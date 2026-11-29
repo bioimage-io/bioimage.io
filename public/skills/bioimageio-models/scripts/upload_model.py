@@ -48,7 +48,6 @@ REVIEWER_GRANT = "rw+"  # read/write, NOT delete — what each reviewer gets on 
 
 # File extensions that count as model weights (higher download weight = ranks
 # higher in the popularity sort).
-WEIGHT_EXTS = (".pt", ".pth", ".onnx", ".h5", ".pb", ".zip")
 
 # --- Large-file upload -------------------------------------------------------
 # A single PUT of a whole weights file is what made uploads fail: the request
@@ -327,6 +326,64 @@ async def _upload_multipart(client, am, artifact_id: str, rel_path: str,
     )
 
 
+def _weight_file_paths(manifest: dict) -> list:
+    """The package paths of a model's weight files, as this uploader stores them.
+
+    ONE RULE, used twice: for the keys of config.download_weights and for the download_weight
+    argument of each put_file. They have to agree, because Hypha MERGES the per-file weights into
+    config.download_weights when the artifact is committed. A review measured the consequence of
+    them not agreeing: this script gave weight 1 to any file ending .pt .pth .onnx .h5 .pb or
+    .zip, so a package carrying a sample_input.h5 or a docs.zip had that file counted as a weight
+    download from the moment the model was committed, whatever the config said at creation.
+
+    This uploader stores a package's files under their relative paths, directories and all, so a
+    source is its stored path. A relative "./" prefix is stripped, because the counter compares
+    against the stored path. A remote source, which the spec allows, is dropped: it is not a file
+    in this artifact, so neither a key nor a weight for it could ever be matched.
+    """
+    if manifest.get("type") != "model":
+        return []
+    weights = manifest.get("weights")
+    if not isinstance(weights, dict):
+        return []
+    paths = []
+    for entry in weights.values():
+        source = (entry or {}).get("source") if isinstance(entry, dict) else None
+        if not isinstance(source, str) or not source:
+            continue
+        if "://" in source:
+            continue
+        path = source[2:] if source.startswith("./") else source
+        if path and path not in paths:
+            paths.append(path)
+    return paths
+
+
+def _download_weights_config(manifest: dict) -> dict:
+    """`{"download_weights": {...}}` for a model, or `{}` when there is nothing to count.
+
+    Hypha attributes a download to the entry in `config.download_weights` whose KEY matches what
+    was fetched, so a model created without one has its weight downloads go uncounted for good:
+    nothing later in the flow adds it. Measured 2026-11-27: 22 of 185 models in the collection
+    were in that state, because neither this script nor the website ever set it.
+
+    Only weight files count, which is the instruction. Counting a cover image or a sample input
+    would inflate a model whose thumbnail happens to be popular.
+
+    THE ZIP KEY IS "create-zip-file", WITH HYPHENS. It is the name of the HTTP endpoint that
+    downloads a whole model (`/artifacts/<id>/create-zip-file`). An underscored spelling matches
+    no request and counts nothing.
+
+    A relative `./` prefix is stripped, because the counter compares against the stored path and
+    `./weights.pt` would match nothing. A remote `source`, which the spec allows, is dropped: it
+    is not a file in this artifact, so an entry for it could never be matched.
+    """
+    paths = _weight_file_paths(manifest)
+    if not paths:
+        return {}
+    return {"download_weights": {**{p: 1 for p in paths}, "create-zip-file": 1}}
+
+
 def build_reviewer_permissions(collection_config: dict) -> dict:
     """Reviewer ids from the collection, each granted rw+ on the new model.
 
@@ -424,7 +481,7 @@ async def upload_model(package_dir: str, token: str) -> str:
             alias=alias_pattern,
             type=model_type,
             manifest={**manifest, "status": "draft"},  # app-level manifest only
-            config={"permissions": permissions},
+            config={"permissions": permissions, **_download_weights_config(manifest)},
             stage=True,           # staged = not publicly visible; awaits curator review
             overwrite=False,
         )
@@ -450,10 +507,13 @@ async def upload_model(package_dir: str, token: str) -> str:
             f for f in package.rglob("*")
             if f.is_file() and "__pycache__" not in f.parts
         ]
+        weight_paths = _weight_file_paths(manifest)
         async with httpx.AsyncClient(timeout=_timeout_for(PART_SIZE)) as client:
             for file_path in files:
                 rel_path = str(file_path.relative_to(package))
-                weight = 1 if rel_path.endswith(WEIGHT_EXTS) else 0
+                # EXACTLY the descriptor's weight files, by stored path. Matching on the
+                # extension counted a sample input or a docs archive as a weight.
+                weight = 1 if rel_path in weight_paths else 0
                 is_rdf = file_path == rdf_path
                 size = len(rdf_bytes) if is_rdf else file_path.stat().st_size
                 megabytes = size / (1024 * 1024)
