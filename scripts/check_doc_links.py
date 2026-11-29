@@ -6,16 +6,19 @@
 Four classes of link, because each is invisible to the checks that cover the others:
 
   routes      `](/x)` and `](./x)`, resolved the way docsify does: the alias table in
-              docs/index.html first, then x.md, then x/README.md.
+              docs/index.html first, then x.md, then x/README.md. Also the alias table itself:
+              an alias pointing into the tree is resolved like any other route, and an entry the
+              table declares but no pattern here could read is REPORTED rather than dropped.
   anchors     `?id=` and `#` resolved against the headings that actually exist. A link can reach
               the right page and still drop the reader at the top of it.
   selflinks   `https://bioimage.io/docs/#/<route>`, an in-tree route written as an absolute URL.
               Fetching one returns 200 whatever the route, because nothing after the `#` reaches
               the server and the single page app answers every path, so the external class cannot
               judge it and the route class skips it for starting with `https:`.
-  external    absolute http and https URLs, fetched. Needs network, and needs a GitHub token to be
-              meaningful: an anonymous pass is rate limited, and a 429 is not an answer about
-              whether a page exists.
+  external    absolute http and https URLs, fetched. This includes the docsify alias targets out
+              of docs/index.html, which is not a markdown file and so is read by nothing else.
+              Needs network, and needs a GitHub token to be meaningful: an anonymous pass is rate
+              limited, and a 429 is not an answer about whether a page exists.
 
 WHAT THIS REPORTS WHEN IT CANNOT RUN SOMETHING. The external class is skipped without a token and
 says so, loudly, as NOT CHECKED. It is never silently treated as passing: a check that could not
@@ -85,13 +88,57 @@ class Tree:
         text = index.read_text(encoding="utf-8") if index.is_file() else ""
         block = re.search(r"alias:\s*\{(.*?)\}", text, re.S)
         body = block.group(1) if block else ""
-        # Both quote styles. These two patterns used to disagree: a route was accepted as an
-        # alias by the first and had no entry in the second, so it was treated as legitimate and
-        # never fetched. That is the exact silent skip this class was added to remove.
-        pairs = re.findall(r"'(/[^']+)'\s*:\s*['\"]([^'\"]+)['\"]", body)
-        self.aliases = set(re.findall(r"'(/[^']+)'\s*:", body))
-        # And if they ever disagree again, say so instead of skipping in silence.
+        # ONE pass decides what is a comment, and everything downstream reads its output. Doing
+        # it for the counter alone left the patterns reading the raw body, so a commented-out
+        # entry, which is how an alias is usually retired, added one to the pattern side and
+        # nothing to the count, cancelling exactly one genuinely unreadable entry.
+        #
+        # A regex cannot do this job at all: `//` occurs inside every `https://` value, so
+        # stripping to end of line eats the closing quote. A comment is only a comment where no
+        # string is open, which only a stateful pass can know.
+        clean, q, i, n = [], "", 0, len(body)
+        while i < n:
+            ch = body[i]
+            if q:
+                clean.append(ch)
+                if ch == q:
+                    q = ""
+                i += 1
+            elif ch in "'\"":
+                q = ch
+                clean.append(ch)
+                i += 1
+            elif ch == "/" and i + 1 < n and body[i + 1] == "/":
+                while i < n and body[i] != "\n":
+                    i += 1
+            elif ch == "/" and i + 1 < n and body[i + 1] == "*":
+                j = body.find("*/", i + 2)
+                i = n if j < 0 else j + 2
+            else:
+                clean.append(ch)
+                i += 1
+        body = "".join(clean)
+
+        # Both quote styles, on the KEY as well as the value. Widening only the value left a
+        # double-quoted key invisible to every pattern at once, including to the disagreement
+        # check below, because the two patterns agreed on missing it.
+        pairs = re.findall(r"['\"](/[^'\"]+)['\"]\s*:\s*['\"]([^'\"]+)['\"]", body)
+        self.aliases = set(re.findall(r"['\"](/[^'\"]+)['\"]\s*:", body))
+        # Widening patterns can only ever catch the forms someone thought of, so count what the
+        # table DECLARES independently: one colon per entry, outside quotes. Comments are gone.
+        declared, q = 0, ""
+        for ch in body:
+            if q:
+                q = "" if ch == q else q
+            elif ch in "'\"":
+                q = ch
+            elif ch == ":":
+                declared += 1
+        self.alias_declared = declared
         self.alias_parse_gap = sorted(self.aliases - {r for r, _ in pairs})
+        # NOT clamped to zero. A count below what the patterns read means they disagree in the
+        # other direction, and clamping was what let a commented-out entry mask a real one.
+        self.alias_unreadable = declared - len(pairs) - len(self.alias_parse_gap)
         # The URL each route expands to. The routes class only ever asked whether a route IS an
         # alias, never whether its destination still exists, and index.html is not a .md file so
         # no class opened it for links. That made an alias the one shape nothing fetched.
@@ -150,6 +197,18 @@ class Tree:
 
 def check_routes(t: Tree):
     bad, n = [], 0
+    if t.alias_unreadable > 0:
+        n += 1
+        bad.append((t.index_path, f"{t.alias_unreadable} alias entr(y/ies)",
+                    f"the alias table declares {t.alias_declared} entries and only "
+                    f"{t.alias_declared - t.alias_unreadable} could be read, so the rest are "
+                    "fetched by nothing and named by nothing"))
+    elif t.alias_unreadable < 0:
+        n += 1
+        bad.append((t.index_path, "alias table",
+                    f"the alias table declares {t.alias_declared} entries but the patterns read "
+                    f"{t.alias_declared - t.alias_unreadable}, so something was read that the "
+                    "table does not declare"))
     for route in t.alias_parse_gap:
         n += 1
         bad.append((t.index_path, route,
@@ -363,7 +422,10 @@ def run(root: Path, only, token: str, why_no_token: str = "", strict: bool = Fal
 # every other arm.
 # --------------------------------------------------------------------------------------------
 INDEX = """<html><head></head><body><script>
-  window.$docsify = { alias: { '/aliased': 'https://example.com/x.md' } };
+  window.$docsify = { alias: {
+    '/aliased': 'https://example.com/x.md',
+    '/unlinked': 'https://example.com/y.md'
+  } };
 </script></body></html>"""
 
 GOOD = {
@@ -377,23 +439,64 @@ GOOD = {
                          "\n```bash\n# fenced heading\nnpm ci\n```\n"
                          "FENCEPROBE\n"),
 }
+# (arm name, class, file, text to replace, replacement, substring the output MUST contain)
 BREAK = [
-    ("routes", "routes", "docs/guides/g.md", "[home](/README.md)", "[home](/nope/missing.md)"),
+    ("routes", "routes", "docs/guides/g.md", "[home](/README.md)", "[home](/nope/missing.md)",
+     "/nope/missing.md"),
     ("anchors", "anchors", "docs/guides/g.md",
-     "id=how-to-setup-ci-service-for-a-community-partners39-repo", "id=no-such-heading"),
+     "id=how-to-setup-ci-service-for-a-community-partners39-repo", "id=no-such-heading",
+     "no-such-heading"),
     ("selflinks", "selflinks", "docs/guides/g.md",
-     "https://bioimage.io/docs/#/README.md", "https://bioimage.io/docs/#/nope/gone"),
+     "https://bioimage.io/docs/#/README.md", "https://bioimage.io/docs/#/nope/gone",
+     "/nope/gone"),
     # A comment line inside a fence must NOT become an anchor. Without this arm, deleting the
     # fence stripping left the self-test fully green.
-    ("fenced heading", "anchors", "docs/guides/g.md", "FENCEPROBE", "[x](#fenced-heading)"),
-    ("ref-style link", "routes", "docs/guides/g.md", "FENCEPROBE", "[r]: /nope/missing.md"),
+    ("fenced heading", "anchors", "docs/guides/g.md", "FENCEPROBE", "[x](#fenced-heading)",
+     "fenced-heading"),
+    ("ref-style link", "routes", "docs/guides/g.md", "FENCEPROBE", "[r]: /nope/missing.md",
+     "/nope/missing.md"),
     # A route the alias table accepts but whose target the parser cannot read used to be treated
     # as legitimate and then fetched by nobody.
     ("alias parse gap", "routes", "docs/index.html",
-     "'/aliased': 'https://example.com/x.md'", "'/aliased': SOME_CONSTANT"),
+     "'/aliased': 'https://example.com/x.md'", "'/aliased': SOME_CONSTANT",
+     "target could not be read"),
     # An alias pointing into the tree rather than out of it was skipped in silence.
     ("alias to missing page", "routes", "docs/index.html",
-     "'https://example.com/x.md'", "'/nope/missing.md'"),
+     "'https://example.com/x.md'", "'/nope/missing.md'", "/nope/missing.md"),
+    # An entry whose KEY no pattern understands. Widening patterns only ever catches the forms
+    # someone thought of, so the table's declared entry count is compared against what was read.
+    # Leaves an ODD number of https values. The previous attempt at comment handling threw the
+    # quote scanner out by one per https entry, so an unreadable entry was dropped whenever that
+    # count was odd, and the real table being even hid it.
+    ("unreadable after odd https", "routes", "docs/index.html",
+     "'/unlinked': 'https://example.com/y.md'", "SOME_CONST: BARE", "declares"),
+    # A comment carrying an apostrophe, which is only harmless if comments are recognised by the
+    # same pass that tracks strings.
+    ("comment with an apostrophe", "routes", "docs/index.html",
+     "'/unlinked': 'https://example.com/y.md'", "// don't touch\n    SOME_CONST: BARE",
+     "declares"),
+    # A commented-out entry is how an alias is retired. While the patterns read the raw body and
+    # the counter read the comment-free one, such an entry added to one side only, cancelling
+    # exactly one genuinely unreadable entry.
+    ("unreadable beside a line comment", "routes", "docs/index.html",
+     "'/unlinked': 'https://example.com/y.md'",
+     "// '/old': 'https://example.com/old.md',\n    SOME_CONST: BARE", "declares"),
+    # An entry whose value contains text shaped like another entry. The pattern matches both,
+    # the counter counts one, so the difference goes NEGATIVE. Clamping that to zero was what
+    # let a commented-out entry cancel a real one, so the clamp is gone and this guards it.
+    ("patterns read more than the table declares", "routes", "docs/index.html",
+     "'/unlinked': 'https://example.com/y.md'", "'/b': \"'/a': 'x'\"",
+     "does not declare"),
+    ("unreadable beside a block comment", "routes", "docs/index.html",
+     "'/unlinked': 'https://example.com/y.md'",
+     "/* '/old': 'https://example.com/old.md', */\n    SOME_CONST: BARE", "declares"),
+]
+
+# Edits after which the run must still PASS.
+GREEN = [
+    # The key half of the alias pattern. A page linking /aliased must still resolve when that
+    # entry is written with double quotes around the KEY.
+    ("double-quoted alias key", "routes", "docs/index.html", "'/aliased':", '"/aliased":'),
 ]
 
 
@@ -461,7 +564,7 @@ def _external_arms() -> list:
     os.environ["DOC_LINKS_GITHUB_API"] = stub.base
     try:
         with tempfile.TemporaryDirectory() as td:
-            def tree(name, extra, alias_url=None, dq=False):
+            def tree(name, extra, alias_url=None, dq=False, dqkey=False):
                 b = Path(td) / name
                 files = dict(GOOD)
                 files["docs/guides/g.md"] = files["docs/guides/g.md"] + extra
@@ -469,6 +572,8 @@ def _external_arms() -> list:
                     idx = INDEX.replace("https://example.com/x.md", alias_url)
                     if dq:
                         idx = idx.replace(f"'{alias_url}'", f'"{alias_url}"')
+                    if dqkey:
+                        idx = idx.replace("'/aliased':", '"/aliased":')
                     files["docs/index.html"] = idx
                 write_tree(b, files)
                 return b
@@ -519,8 +624,9 @@ def _external_arms() -> list:
             # to decide a route was legitimate. That left the destination unfetched by anything.
             rc, txt = run_capture(tree("aliasdead", f"[outside]({stub.base}/ok)\n",
                                        f"{stub.base}/missing"), "good-token")
-            out.append(("external dead alias target", rc == 1 and "[external]" in txt,
-                        "an alias whose destination is gone must turn the run red"))
+            out.append(("external dead alias target",
+                        rc == 1 and f"{stub.base}/missing" in txt,
+                        "an alias whose destination is gone must be named in the output"))
 
             # The same fixture with a sound destination must go green. This arm also proves the
             # alias is COUNTED: it is the tree's only external URL, so if aliases were skipped the
@@ -533,8 +639,34 @@ def _external_arms() -> list:
             # that disagreed about which routes HAVE a target is what let one go unfetched.
             rc, txt = run_capture(tree("aliasdq", f"[outside]({stub.base}/ok)\n",
                                        f"{stub.base}/missing", dq=True), "good-token")
-            out.append(("external double-quoted alias", rc == 1 and "[external]" in txt,
-                        "an alias written with double quotes must be fetched like any other"))
+            out.append(("external double-quoted value",
+                        rc == 1 and f"{stub.base}/missing" in txt,
+                        "a double-quoted alias VALUE must be fetched and named"))
+
+            # The key was the half that stayed single-quoted. An entry written "/aliased": "..."
+            # was absent from the route set, the target map AND the disagreement report.
+            for style, label in (("line", "//"), ("block", "/*")):
+                idx = INDEX.replace(
+                    "'/unlinked': 'https://example.com/y.md'",
+                    (f"// '/retired': '{stub.base}/missing'" if style == "line"
+                     else f"/* '/retired': '{stub.base}/missing' */"))
+                b = Path(td) / f"retired-{style}"
+                files = dict(GOOD)
+                files["docs/index.html"] = idx
+                files["docs/guides/g.md"] = files["docs/guides/g.md"] + f"[live]({stub.base}/ok)\n"
+                write_tree(b, files)
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc2 = run(b, {"external"}, "good-token", "", False)
+                out.append((f"retired alias in a {style} comment",
+                            rc2 == 0 and f"{stub.base}/missing" not in buf.getvalue(),
+                            f"an alias commented out with {label} must not be fetched"))
+
+            rc, txt = run_capture(tree("aliasdqkey", f"[outside]({stub.base}/ok)\n",
+                                       f"{stub.base}/missing", dq=True, dqkey=True), "good-token")
+            out.append(("external double-quoted key",
+                        rc == 1 and f"{stub.base}/missing" in txt,
+                        "a double-quoted alias KEY must be fetched and named"))
     finally:
         os.environ.pop("DOC_LINKS_GITHUB_API", None)
         stub.stop()
@@ -562,7 +694,25 @@ def self_test() -> int:
         else:
             print("  clean tree    ok (green, so a red result below means something)")
 
-        for name, cls, rel, old, new in BREAK:
+        # Arms that must stay GREEN after an edit. A red arm cannot test this: the behaviour
+        # under test is a link continuing to resolve, and every other failure is also red.
+        for name, cls, rel, old, new in GREEN:
+            b = Path(td) / ("green-" + name.replace(" ", "-"))
+            write_tree(b, GOOD)
+            q = b / rel
+            text = q.read_text(encoding="utf-8")
+            assert old in text, f"green fixture is stale: {old!r} not in {rel}"
+            q.write_text(text.replace(old, new), encoding="utf-8")
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = run(b, {cls}, "", "no token in the self-test")
+            if rc != 0:
+                ok = False
+                print(f"  {name:<22} FAIL: must stay green. Output:\n{buf.getvalue()}")
+            else:
+                print(f"  {name:<22} ok (stays green, as it must)")
+
+        for name, cls, rel, old, new, expect in BREAK:
             b = Path(td) / name.replace(" ", "-")
             write_tree(b, GOOD)
             p = b / rel
@@ -573,11 +723,12 @@ def self_test() -> int:
             with contextlib.redirect_stdout(buf):
                 rc = run(b, {cls}, "", "no token in the self-test")
             out = buf.getvalue()
-            if rc == 0 or f"[{cls}]" not in out:
+            if rc == 0 or f"[{cls}]" not in out or expect not in out:
                 ok = False
-                print(f"  {name:<22} FAIL: did not detect its own fault. Output:\n{out}")
+                why = "did not go red" if rc == 0 else f"did not name {expect!r}"
+                print(f"  {name:<22} FAIL: {why}. Output:\n{out}")
             else:
-                print(f"  {name:<22} ok (goes red as [{cls}])")
+                print(f"  {name:<22} ok (red as [{cls}], naming {expect!r})")
     for name, passed, detail in _external_arms():
         if passed:
             print(f"  {name:<22} ok")
