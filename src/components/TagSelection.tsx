@@ -75,14 +75,40 @@ const TagSelection: React.FC<TagSelectionProps> = ({ onTagSelect, selectedTags =
 
   return (
     <div className="relative">
+      {/* The count is shown on the closed button because the selected tags are only visible
+          inside the panel. With the panel shut nothing told you a filter was active, and that
+          became easy to miss once a chosen tag stopped being copied into the search box: a
+          page could be filtered to a fraction of the collection with nothing on screen saying
+          so. */}
       <button
         ref={buttonRef}
         onClick={() => setIsOpen(!isOpen)}
-        className="h-12 w-12 rounded-lg bg-white/80 backdrop-blur-sm border border-white/50 hover:border-blue-200/60 hover:bg-white/90 transition-all duration-300 shadow-sm hover:shadow-md group flex items-center justify-center"
-        aria-label="Filter by tags"
-        title="Filter by tags"
+        className={`relative h-12 w-12 rounded-lg backdrop-blur-sm border transition-all duration-300 shadow-sm hover:shadow-md group flex items-center justify-center ${
+          selectedTags.length
+            ? 'bg-blue-50/90 border-blue-300/70 hover:bg-blue-100/90'
+            : 'bg-white/80 border-white/50 hover:border-blue-200/60 hover:bg-white/90'
+        }`}
+        aria-label={
+          selectedTags.length
+            ? `Filter by tags, ${selectedTags.length} active: ${selectedTags.join(', ')}`
+            : 'Filter by tags'
+        }
+        title={selectedTags.length ? `Tags: ${selectedTags.join(', ')}` : 'Filter by tags'}
       >
-        <TuneIcon className="text-gray-600 group-hover:text-blue-600 transition-colors duration-300" fontSize="small" />
+        <TuneIcon
+          className={`transition-colors duration-300 ${
+            selectedTags.length ? 'text-blue-600' : 'text-gray-600 group-hover:text-blue-600'
+          }`}
+          fontSize="small"
+        />
+        {selectedTags.length > 0 && (
+          <span
+            data-testid="active-tag-count"
+            className="absolute -top-1.5 -right-1.5 min-w-[1.25rem] h-5 px-1 rounded-full bg-blue-600 text-white text-[11px] font-semibold flex items-center justify-center"
+          >
+            {selectedTags.length}
+          </span>
+        )}
       </button>
 
       {isOpen && (

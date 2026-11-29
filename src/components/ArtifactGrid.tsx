@@ -1,4 +1,5 @@
-import React, { useEffect, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
+import { toggleTag } from '../utils/modelSearch';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useHyphaStore } from '../store/hyphaStore';
 import { partnerService } from '../services/partnerService';
@@ -54,6 +55,16 @@ const SEARCH_PLACEHOLDER: Record<NonNullable<ResourceGridProps['type']>, string>
   dataset: 'Search datasets...',
   application: 'Search applications...',
   notebook: 'Search notebooks...',
+};
+
+// What this page is showing, for messages that name it. The partner chip said "models" on
+// every page, so a hand-typed /#/datasets?partner=... announced "Showing models from ..." over
+// a grid of datasets.
+const RESOURCE_PLURAL: Record<NonNullable<ResourceGridProps['type']>, string> = {
+  model: 'models',
+  dataset: 'datasets',
+  application: 'applications',
+  notebook: 'notebooks',
 };
 
 interface PaginationProps {
@@ -184,13 +195,23 @@ export const ArtifactGrid: React.FC<ResourceGridProps> = ({ type }) => {
 
   // Initialize search query, tags, and partner filter from URL search
   // params so back-navigation and shared links restore the same view.
+  // The search BOX is local state, because it must be allowed to run ahead of the address
+  // while someone is typing. The FILTERS are not: they are read from the address on every
+  // render, so the address is the single source of truth.
+  //
+  // They used to be mirrored into state by `useState` initialisers and written back by an
+  // effect. That is two sources of truth, and the order of two effects decided which won: a
+  // filter link opened while the page was already showing was ignored, and the address was
+  // then rewritten to the stale filters. Two attempts to reconcile the two copies with a
+  // comparison and then with an origin flag both made it worse, one inventing filter
+  // combinations nobody asked for and the other freezing on the first filter for ever.
   const [searchQuery, setSearchQuery] = useState(() => searchParams.get('q') || '');
-  const [serverSearchQuery, setServerSearchQuery] = useState(() => searchParams.get('q') || '');
-  const [partnerId, setPartnerId] = useState<string>(() => searchParams.get('partner') || '');
+  const serverSearchQuery = searchParams.get('q') || '';
+  const partnerId = searchParams.get('partner') || '';
   // The partner's own manifest entry, for its declared workspace and tags.
   // Looked up rather than passed from the click handler, because the filter is
   // also restored from a `?partner=` URL where no click happened.
-  const [partnerEntry, setPartnerEntry] = useState<{ workspace?: string; tags?: string[] } | null>(null);
+  const [partnerEntry, setPartnerEntry] = useState<{ name?: string; workspace?: string; tags?: string[] } | null>(null);
   useEffect(() => {
     if (!partnerId) { setPartnerEntry(null); return; }
     let cancelled = false;
@@ -198,45 +219,55 @@ export const ArtifactGrid: React.FC<ResourceGridProps> = ({ type }) => {
       .then(list => {
         if (cancelled) return;
         const hit = list.find(p => String(p.id).toLowerCase() === partnerId.toLowerCase());
-        setPartnerEntry(hit ? { workspace: hit.workspace, tags: hit.tags } : null);
+        setPartnerEntry(hit ? { name: (hit as any).name, workspace: hit.workspace, tags: hit.tags } : null);
       })
       .catch(() => { /* partners unreachable: fall back to id-derived values */ });
     return () => { cancelled = true; };
   }, [partnerId]);
-  const [selectedTags, setSelectedTags] = useState<string[]>(() => {
-    const tags = searchParams.get('tags');
-    return tags ? tags.split(',').filter(Boolean) : [];
-  });
+  const tagsParam = searchParams.get('tags') || '';
+  const selectedTags = useMemo(
+    () => (tagsParam ? tagsParam.split(',').filter(Boolean) : []),
+    [tagsParam],
+  );
   const [isTyping, setIsTyping] = useState(false);
   const [abortController, setAbortController] = useState<AbortController | null>(null);
   const isInitialMount = useRef(true);
 
-  // Sync search query, tags, and partner filter to URL search params
-  useEffect(() => {
-    if (isInitialMount.current) {
-      isInitialMount.current = false;
-      return;
-    }
+  // The ONE place filters are written. Everything that changes a filter goes through here, so
+  // there is no second copy to drift and no effect writing the address behind anyone's back.
+  const applyFilters = useCallback((next: { q?: string; tags?: string[]; partner?: string }) => {
     setSearchParams(prev => {
-      const next = new URLSearchParams(prev);
-      if (serverSearchQuery) {
-        next.set('q', serverSearchQuery);
-      } else {
-        next.delete('q');
+      const p = new URLSearchParams(prev);
+      if (next.q !== undefined) { if (next.q) p.set('q', next.q); else p.delete('q'); }
+      if (next.tags !== undefined) {
+        if (next.tags.length) p.set('tags', next.tags.join(',')); else p.delete('tags');
       }
-      if (selectedTags.length > 0) {
-        next.set('tags', selectedTags.join(','));
-      } else {
-        next.delete('tags');
+      if (next.partner !== undefined) {
+        if (next.partner) p.set('partner', next.partner); else p.delete('partner');
       }
-      if (partnerId) {
-        next.set('partner', partnerId);
-      } else {
-        next.delete('partner');
-      }
-      return next;
+      // Back to page 1, in THIS write rather than a second one.
+      //
+      // Calling setCurrentPage(1) alongside this was the bug: it is also a setSearchParams
+      // call, and the updater is handed the CURRENT params, not the pending ones, so the
+      // second call started from params that did not have the new filter and overwrote it.
+      // Measured with a probe: the debounce fired, applyFilters ran, its updater ran with
+      // prev='', and the address still never changed.
+      p.delete('page');
+      return p;
     }, { replace: true });
-  }, [serverSearchQuery, selectedTags, partnerId, setSearchParams]);
+  }, [setSearchParams]);
+
+  // Keep the box in step with the address when the address changes under it, which is Back,
+  // Forward, and a pasted link. Skipped while typing so it never fights the person at the
+  // keyboard, which is the one case where the box is allowed to lead.
+  // Depends on the ADDRESS only. It must not depend on `isTyping`: the debounce clears that
+  // flag in the same tick as it writes the query, so this effect ran while the address was
+  // still the old one and wiped the box mid-flight, which left typing filtering nothing at all.
+  // Keyed on the address alone it is a no-op for typing, because by the time the address
+  // carries the typed query the box already holds it.
+  useEffect(() => {
+    setSearchQuery(serverSearchQuery);
+  }, [serverSearchQuery]);
 
   const getCurrentType = useCallback(() => {
     const path = location.pathname.split('/')[1];
@@ -304,9 +335,7 @@ export const ArtifactGrid: React.FC<ResourceGridProps> = ({ type }) => {
     if (isTyping) {
       const timer = setTimeout(() => {
         setIsTyping(false);
-        setServerSearchQuery(searchQuery);
-        setPartnerId(''); // Clear partner filter when doing text search
-        setCurrentPage(1);
+        applyFilters({ q: searchQuery, partner: '' }); // a text search is not a partner search
       }, 800);
 
       return () => clearTimeout(timer);
@@ -330,9 +359,7 @@ export const ArtifactGrid: React.FC<ResourceGridProps> = ({ type }) => {
 
   const handleSearchConfirm = () => {
     setIsTyping(false);
-    setServerSearchQuery(searchQuery);
-    setPartnerId(''); // Clear partner filter when doing text search
-    setCurrentPage(1);
+    applyFilters({ q: searchQuery, partner: '' }); // a text search is not a partner search
   };
 
   // Issue #21 fix: filter by the partner link string the model declares
@@ -342,22 +369,32 @@ export const ArtifactGrid: React.FC<ResourceGridProps> = ({ type }) => {
   // partner id so it can be reflected in the URL as `?partner=<id>`.
   const handlePartnerClick = useCallback((id: string) => {
     const normalizedId = id.toLowerCase();
-    setSearchQuery(normalizedId);
+    // The box is CLEARED, not set to the partner's name. It used to show "ilastik" while the
+    // address carried no `q` at all, so the box, the address and the results disagreed. The
+    // partner filter is shown by the partner control itself.
+    setSearchQuery('');
     setIsTyping(false);
-    setServerSearchQuery('');
-    setPartnerId(normalizedId);
-    setCurrentPage(1);
-  }, []);
+    // One write: query, tags and partner together, and the page reset is inside it. Calling
+    // setCurrentPage(1) after this was the same second-write bug removed from the debounce,
+    // and it is why clicking a partner stopped filtering: react-router hands the updater the
+    // params captured at render, so the second write started from the old ones and dropped the
+    // partner that had just been set.
+    applyFilters({ q: '', tags: [], partner: normalizedId });
+    // Depends on applyFilters. The empty list here held the FIRST render's closures, so even
+    // without the second write it would have written back stale parameters.
+  }, [applyFilters]);
 
+  // Selecting a tag TOGGLES it, so several tags can be active at once and they narrow
+  // together. It used to replace the whole selection with the one tag just clicked, which is
+  // why only one tag could ever be filtered on even though the state is a list and the URL
+  // already carries a comma-separated set.
+  //
+  // It also no longer copies the tag into the search box. Doing that made the box and the URL
+  // disagree about what was being filtered, and with word-based search it filtered twice: once
+  // by the tag and again by requiring every word of the tag's text to match.
   const handleTagSelect = (tag: string) => {
-    setSelectedTags(() => {
-      return [tag];
-    });
-    setSearchQuery(tag);
     setIsTyping(false);
-    setServerSearchQuery(tag);
-    setPartnerId(''); // Clear partner filter when doing tag search
-    setCurrentPage(1);
+    applyFilters({ tags: toggleTag(selectedTags, tag), partner: '' });
   };
 
   const totalPages = Math.ceil(totalItems / itemsPerPage);
@@ -396,6 +433,32 @@ export const ArtifactGrid: React.FC<ResourceGridProps> = ({ type }) => {
           </p>
 
         </div>
+
+        {/* An active partner filter has to be visible on the page, not only in the address.
+            Clicking a partner narrows the grid to a fraction of the collection, and nothing said
+            so: the partner row auto-rotates and drops the hover highlight, and the search box is
+            deliberately left empty now. A review took screenshots of 30 of 185 models showing
+            with no indication why. This is the same thing the tag badge does, for partners. */}
+        {partnerId && (
+          <div className="flex justify-center mb-4">
+            <span
+              data-testid="active-partner"
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-blue-50/90 border border-blue-300/70 text-blue-700 text-sm font-medium"
+            >
+              Showing {type ? RESOURCE_PLURAL[type] : 'items'} from {partnerEntry?.name || partnerId}
+              <button
+                type="button"
+                data-testid="clear-partner"
+                onClick={() => applyFilters({ partner: '' })}
+                aria-label={`Stop filtering by ${partnerEntry?.name || partnerId}`}
+                title="Clear this filter"
+                className="ml-0.5 h-5 w-5 rounded-full hover:bg-blue-200/70 flex items-center justify-center text-blue-800"
+              >
+                &times;
+              </button>
+            </span>
+          </div>
+        )}
 
         <div className="relative mb-6 sm:mb-8">
           <div
