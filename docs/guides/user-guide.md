@@ -3,7 +3,7 @@ This guide is intended for users wanting to consume or use models from the BioIm
 
 ## Content
 - [Downloading and using Models from the BioImage Model Zoo](#downloading-and-using-models-from-the-bioimage-model-zoo)
-- [Using BioImage Model Zoo models in different software](#using-bioimage-model-zoo-models-in-different-software)
+- [Using BioImage Model Zoo models in different software](#using-bioimage-model-zoo-models-in-different-software-community-partners)
   - [BiaPy](#biapy)
   - [DeepImageJ](#deepimagej)
   - [Ilastik](#ilastik)
