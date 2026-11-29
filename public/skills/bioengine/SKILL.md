@@ -504,13 +504,16 @@ bioengine call <ws>/<worker_client_id>-<replica>:my-app greet --json --arg name=
 > | `updating_to_version` | `status` | what it means |
 > |---|---|---|
 > | non-null | any | still building — do NOT call `deploy_app` again, that starts a second build |
-> | `null` | `DEPLOYING` | built, now rolling out; the old version may still answer |
+> | `null` | `DEPLOYING` | built, now rolling out; the old version may still answer. `DEPLOYING` is not guaranteed to be transient — see below |
 > | `null` | `RUNNING` + your change present | done |
 > | `null` | `RUNNING` + old behaviour | finished and shipped the old code, or never started — the case the "coming back **on the old code**" passage above is about, which is still live |
+> | `null` | `DEPLOY_FAILED`, or `UNHEALTHY` whose message does **not** name an update | the rollout FAILED after the build — read `result[app_id]["deployments"][<name>]["message"]` for why |
 >
 > Relatedly, during an update a quiet Ray Serve makes the status read `UNHEALTHY` ("marked as
 > deployed but not found in Ray Serve status"). From `0.16.141` the message says an update is in
-> progress, so that `UNHEALTHY` is not necessarily a fault — it may be the deployment replacing the
+> progress, and **that reassurance holds only while the message names an update** — an
+> `UNHEALTHY` with no update named is a real fault, not a rollout. When it does name one, that
+> `UNHEALTHY` is not necessarily a fault — it may be the deployment replacing the
 > old replica.
 
 > **HYPHA_TOKEN inside deployments.** Apps that connect back to Hypha internally need `HYPHA_TOKEN` set in the Ray actor environment. Always pass `--hypha-token $HYPHA_TOKEN` (CLI) or `hypha_token=token` (Python API). Do **NOT** use `--env HYPHA_TOKEN=...`. It is not ignored: the `hypha_token` parameter takes precedence and **overwrites** it, so a token passed that way is not what the replica ends up using. See [Per-deployment tokens](#per-deployment-tokens) for the one path where the env value does reach a replica, and why it is not durable there either.
@@ -795,7 +798,7 @@ From worker `0.16.108` the status payload answers this directly, in `resource_sh
 >     "status": "RUNNING",
 >     "version": "1.0.3",              // target: the artifact version the worker was last told to run
 >     "running_version": "1.0.2",      // live: what the Python replica is ACTUALLY executing — can be null, see below
->     "updating_to_version": null,     // live: version a deploy IN FLIGHT is heading for; null when none. Worker 0.16.141+; .get it
+>     "updating_to_version": null,     // live: version a deploy is MID-BUILD for — NOT the rollout, read status. Worker 0.16.141+; .get it
 >     "version_verified": true,        // do not trust as an update signal — see below
 >     "deployments": {
 >       "MyDeployment":    {"status": "HEALTHY", "message": "...",
