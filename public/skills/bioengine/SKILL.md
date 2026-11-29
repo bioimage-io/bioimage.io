@@ -670,6 +670,16 @@ CLI: `--hypha-token`.
 
 ### App lifecycle
 
+**Every `bioengine apps` command needs a worker**, from the first one. Without `--worker` or
+`BIOENGINE_WORKER_SERVICE_ID` in the environment they exit with
+`Error: No BioEngine worker service ID specified.` That bites hardest on `apps list`, because the
+advice around it is "run this before you pick a name", so it is the first command a new agent runs.
+Resolve the id once (see [references/service_ids.md](references/service_ids.md)) and export it:
+
+```bash
+export BIOENGINE_WORKER_SERVICE_ID=bioimage-io/bioengine-worker-<site>-<hash>:bioengine-worker
+```
+
 ```bash
 bioengine apps list                            # what artifacts are available to deploy
 bioengine apps status [APP_ID]                 # what's actually running on the worker

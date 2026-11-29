@@ -203,13 +203,22 @@ import asyncio, io, random, time, urllib.request
 import numpy as np
 
 async def run_infer(mr, model_id, inputs, *, poll=10.0, timeout=300,
-                    status_timeout=180, return_download_url=True, **kwargs):
+                    status_timeout=180, submit_timeout=120,
+                    return_download_url=True, **kwargs):
     """Submit an inference job and block until the result dict is ready.
 
     ``return_download_url=True`` is the default deliberately — see the warning below.
     Extra kwargs (weights_format, device, ...) pass through."""
-    request_id = await mr.infer(model_id=model_id, inputs=inputs,
-                                return_download_url=return_download_url, **kwargs)
+    # BOUND THE SUBMIT TOO, not only the polls. Measured under two concurrent
+    # clients: `infer` and `get_upload_url` both raise
+    # "TimeoutError: Method call timed out" on a loaded runner, and an UNBOUNDED
+    # call there hangs the client for ever on a request the service never
+    # answers. The same applies to `get_upload_url` and `get_model_rdf`: bound
+    # every call into the runner, not just the one this loop polls.
+    request_id = await asyncio.wait_for(
+        mr.infer(model_id=model_id, inputs=inputs,
+                 return_download_url=return_download_url, **kwargs),
+        timeout=submit_timeout)
     deadline = time.monotonic() + timeout
     while True:
         # wait_for is NOT optional: for some inputs the status call does not return at all,
@@ -1217,7 +1226,10 @@ endpoint ever stops serving `Content-Encoding: gzip` the wire size becomes the l
 check written against either literal breaks. The magic survives both.
 
 `infer` returns the id alone, so poll `get_infer_status` until `state` is `completed`, `failed` or
-`cancelled` — a warm replica takes about five seconds. Quoting note: the `--args` value is JSON
+`cancelled`. **Do not size a timeout from a quoted latency.** A warm replica can answer in about
+five seconds, and the same model on the same image has been measured at 55 s cold, 106 to 170 s
+mid-session, and 350 to 490 s with several clients active. The number moves with queue load, which
+you cannot see, so a deadline set from the happy case kills healthy jobs. Quoting note: the `--args` value is JSON
 inside a shell string, so the inner quotes have to be escaped as above; a single-quoted `--args`
 cannot interpolate `$FP`.
 
