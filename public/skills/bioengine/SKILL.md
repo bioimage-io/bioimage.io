@@ -485,19 +485,28 @@ bioengine call <ws>/<worker_client_id>-<replica>:my-app greet --json --arg name=
 >
 > **That skew has a user-facing consequence, so deploy defensively.** The static site serves the artifact head while the replica serves whatever version it is actually on. A redeploy that changes both can therefore put a new UI in front of users while the old backend is still answering, and the UI asks for a field the backend cannot return. Two habits make this survivable. Land the Python change and confirm it behaviourally *before* shipping frontend code that depends on it. And render new fields defensively — `o.newMetric != null ? fmt(o.newMetric) : "—"` degrades to a dash instead of `undefined` across the window where the two disagree.
 
-> **From worker `0.16.141` the status says whether an update is IN FLIGHT.**
-> `updating_to_version` is the version a deploy currently in flight is heading for, or `null` when
-> none is. It is never `null` while one IS in flight: a caller that named no version reads
-> `"latest"`, because the resolved version does not exist until the build finishes. `.get` it — it
-> is absent on workers older than `0.16.141`. It answers a question nothing answered before: **has
-> my update even started, or did my `deploy_app` call die before the worker took it?** An RPC that
-> times out during an update used to leave no trace a caller could read.
+> **From worker `0.16.141` the status says whether a deploy is MID-BUILD.**
+> `updating_to_version` is the version a deploy is building, or `null` when none is mid-build. It
+> is never `null` during that window, even if you named no version: an update inherits the version
+> the application is already on *before* the id is marked, so a version-less update reports the
+> **currently running** version — which is genuinely what that deploy is heading for. `"latest"`
+> appears only when there is nothing to inherit from, such as a brand-new application. `.get` it —
+> it is absent on workers older than `0.16.141`. It answers a question nothing answered before:
+> **did my `deploy_app` call reach the worker at all, or die before it took it?** An RPC that times
+> out during a deploy used to leave no trace a caller could read.
 >
-> It does **not** say the new code is live — confirming that is still behavioural. Concretely:
-> non-null means an update is in flight, so do NOT call `deploy_app` again (that starts a second
-> build of the same application); null plus the behaviour you changed means done; null plus the old
-> behaviour means the update finished and shipped the old code, or never started — the case the
-> "coming back **on the old code**" passage above is about, which is still live.
+> ⚠ **It covers the BUILD, not the rollout, and the difference will mislead you.** `deploy_app`
+> returns as soon as it has started a background task, and the mid-build marker is cleared at that
+> point — the new replicas come up afterwards. So for the whole rollout `updating_to_version` reads
+> `null` while the old version is still answering. Do **not** read that as "nothing is happening":
+> use `status`, where `DEPLOYING` means it is still rolling out. Concretely:
+>
+> | `updating_to_version` | `status` | what it means |
+> |---|---|---|
+> | non-null | any | still building — do NOT call `deploy_app` again, that starts a second build |
+> | `null` | `DEPLOYING` | built, now rolling out; the old version may still answer |
+> | `null` | `RUNNING` + your change present | done |
+> | `null` | `RUNNING` + old behaviour | finished and shipped the old code, or never started — the case the "coming back **on the old code**" passage above is about, which is still live |
 >
 > Relatedly, during an update a quiet Ray Serve makes the status read `UNHEALTHY` ("marked as
 > deployed but not found in Ray Serve status"). From `0.16.141` the message says an update is in
@@ -786,7 +795,7 @@ From worker `0.16.108` the status payload answers this directly, in `resource_sh
 >     "status": "RUNNING",
 >     "version": "1.0.3",              // target: the artifact version the worker was last told to run
 >     "running_version": "1.0.2",      // live: what the Python replica is ACTUALLY executing — can be null, see below
->     "updating_to_version": null,       // live: version a deploy IN FLIGHT is heading for; null when none. Worker 0.16.141+; .get it
+>     "updating_to_version": null,     // live: version a deploy IN FLIGHT is heading for; null when none. Worker 0.16.141+; .get it
 >     "version_verified": true,        // do not trust as an update signal — see below
 >     "deployments": {
 >       "MyDeployment":    {"status": "HEALTHY", "message": "...",
