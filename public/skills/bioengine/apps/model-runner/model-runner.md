@@ -209,12 +209,17 @@ async def run_infer(mr, model_id, inputs, *, poll=10.0, timeout=300,
 
     ``return_download_url=True`` is the default deliberately — see the warning below.
     Extra kwargs (weights_format, device, ...) pass through."""
-    # BOUND THE SUBMIT TOO, not only the polls. Measured under two concurrent
-    # clients: `infer` and `get_upload_url` both raise
-    # "TimeoutError: Method call timed out" on a loaded runner, and an UNBOUNDED
-    # call there hangs the client for ever on a request the service never
-    # answers. The same applies to `get_upload_url` and `get_model_rdf`: bound
-    # every call into the runner, not just the one this loop polls.
+    # BOUND THE SUBMIT TOO, not only the polls. Under two concurrent clients
+    # `infer` and `get_upload_url` have both been seen raising
+    # "TimeoutError: Method call timed out" on a loaded runner.
+    #
+    # Be precise about what this bound adds, because hypha-rpc already has one:
+    # its own per-call timer defaults to 30 s, so an unanswered call normally
+    # raises on its own. What the timer does NOT cover is a callee that stays
+    # alive and keeps heartbeating without ever returning, because a remote
+    # heartbeat resets it. That is the case this wait_for catches, and it is
+    # why the bound is an outer limit rather than a latency budget. A quiet
+    # runner accepts an `infer` in well under a second.
     request_id = await asyncio.wait_for(
         mr.infer(model_id=model_id, inputs=inputs,
                  return_download_url=return_download_url, **kwargs),
