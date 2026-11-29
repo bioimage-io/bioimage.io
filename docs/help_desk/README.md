@@ -34,7 +34,7 @@ A Community Partner can either be a team behind a software which produces or con
 
 **How can I upload a model to the BioImage Model Zoo?**
 
-To contribute a model to the BioImage Model Zoo, please refer to the [Contribute Models section](https://bioimage.io/docs/#/contribute_models/README). This section provides detailed instructions on how to upload a model, including the necessary steps and required files for your contribution.
+To contribute a model to the BioImage Model Zoo, please refer to the [guide on contributing models](https://bioimage.io/docs/#/guides/developers-guide). It provides detailed instructions on how to upload a model, including the necessary steps and required files for your contribution.
 
 **What does it mean that the model should be cross-compatible among different software?**
 
