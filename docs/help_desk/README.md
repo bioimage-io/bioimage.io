@@ -62,7 +62,7 @@ The code of conducte of the BioImage Model Zoo can be visited here: [Code of Con
 
 If you can't find what you're looking for, there are several ways to communicate with us or get assistance. Here are some options:
 
-- You can write an issue in our [GitHub repository](https://github.com/bioimage-io/bioimage-io/issues).
+- You can write an issue in our [GitHub repository](https://github.com/bioimage-io/bioimage.io/issues).
 
 - You can ask a question or post in the [Image.sc Forum](https://forum.image.sc) using the tag 'bioimageio'. This way, not only our team but also others facing similar issues can benefit from your post.
 

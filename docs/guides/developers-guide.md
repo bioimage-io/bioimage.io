@@ -180,7 +180,7 @@ To support users and developers, we provide a centralized set of resources for u
     <img src="./guides/user-friendly-documentation.png" alt="User-friendly schema example" width="60%"/>
 
 2. **Developer-Focused Documentation**  
-   For technical details, visit the [developer-focused documentation](https://bioimage-io.github.io/spec-bioimage-io/bioimageio/spec/model/v0_5.html#ModelDescr). This documentation provides in-depth explanations of each RDF field, tailored for software developers.
+   For technical details, visit the [developer-focused documentation](https://bioimage-io.github.io/spec-bioimage-io/latest/api/#bioimageio.spec.ModelDescr). This documentation provides in-depth explanations of each RDF field, tailored for software developers.
     <img src="./guides/developer-focused-documentation.png" alt="Developer Focused Documentation" width="60%"/>
 
 3. **JSON Schema**  
@@ -191,7 +191,7 @@ To support users and developers, we provide a centralized set of resources for u
    These schemas are useful for automated validation and RDF generation.
 
 4. **Interactive Rendered Documentation**  
-   Explore the [interactive, flattened documentation](https://bioimage-io.github.io/spec-bioimage-io/interactive_docs_v0-5.html) for a consolidated view of RDF types and constraints. This tool is ideal for refining your RDF file.
+   Explore the [interactive, flattened documentation](https://bioimage-io.github.io/spec-bioimage-io/bioimageio_schema_latest/index.html) for a consolidated view of RDF types and constraints. This tool is ideal for refining your RDF file.
     
     <img src="./guides/interactive-rendered-documentation.png" alt="Rendered documentation example" width="60%"/>
 
@@ -201,7 +201,7 @@ To support users and developers, we provide a centralized set of resources for u
    bioimageio validate path/to/your/rdf.yaml
    ```
 
-Refer to the [examples](https://github.com/bioimage-io/spec-bioimage-io/blob/main/example_descriptions/examples.md) for RDF templates.
+Refer to the [examples](https://github.com/bioimage-io/spec-bioimage-io/tree/main/example_descriptions) for RDF templates.
 
 For further details, visit the [BioImage.IO RDF specification repository](https://github.com/bioimage-io/spec-bioimage-io).
 

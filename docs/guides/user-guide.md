@@ -145,7 +145,7 @@ For more detailed information about the connection between the BioImage Model Zo
 
 1. **Create and export models in the BioImage Model Zoo format**:
    - CAREamics allows you to train models and export them in the BioImage Model Zoo format for sharing and reuse.
-   - Refer to the [Noise2Void SEM Example](https://careamics.github.io/0.1/applications/Noise2Void/SEM/#export-the-model) for detailed steps on exporting a model in the BMZ format.
+   - Refer to the [CAREamics guide to exporting to the BioImage Model Zoo](https://careamics.github.io/latest/content/guides/tutorials/export_to_bmz/) for detailed steps on exporting a model in the BMZ format.
 
 2. **Learn more**:
    - Full documentation is available at [CAREamics Documentation](https://careamics.github.io/0.1/).
