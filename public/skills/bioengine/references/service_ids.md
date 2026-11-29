@@ -89,8 +89,15 @@ somebody registers a second. Measured on 2026-11-28 against `hypha.aicell.io`:
 |---|---|
 | `bioimage-io/bioengine-worker` | the assertion above, two matches (a KTH worker and a de.NBI one) |
 | `bioimage-io/bioengine-worker-kth-<hash>:bioengine-worker` | OK |
-| `bioimage-io/omezarr-view` | the same assertion: the app is registered twice |
+| `bioimage-io/omezarr-view` | the same assertion, the app being registered twice at the time |
 | `bioimage-io/definitely-not-a-service` | `KeyError: Service not found`, which is the different error |
+
+**The counts in that table are a SNAPSHOT, and the advice does not depend on them.** Registrations
+come and go as workers and apps roll, so re-running those four ids on another day can give a
+different answer for any row except the last: a service registered twice today may be registered
+once tomorrow, and vice versa. That is the reason to name the client rather than a reason to doubt
+the table. A short form that happens to resolve for you right now is not a short form that is
+correct, it is one whose second registration has not appeared yet.
 
 Two consequences worth keeping separate:
 

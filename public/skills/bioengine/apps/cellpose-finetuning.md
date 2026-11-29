@@ -17,13 +17,24 @@ Fine-tune Cellpose-SAM on your own annotated microscopy images — no local GPU,
 ## Quick start
 
 **Default server**: `https://hypha.aicell.io`  
-**Default service ID**: `bioimage-io/cellpose-finetuning` (live on the public BioEngine cluster)  
+**Default service ID**: `bioimage-io/cellpose-finetuning`. **Not deployed as of 2026-11-28, so `get_service` on it fails today.** Measured: the service lookup returns 404 while the artifact `bioimage-io/cellpose-finetuning` exists as an undeployed `application`, so the id is right and the app simply is not running. Deploy it first (see [../SKILL.md](../SKILL.md)); older notes showing these calls working are out of date rather than wrong.  
 If the user has their own BioEngine worker in workspace `ws-user-github|49943582`, the service ID becomes `ws-user-github|49943582/cellpose-finetuning`. Use `bioimage-io/cellpose-finetuning` unless specified otherwise.
 
 ```python
 from hypha_rpc import connect_to_server
 
 server = await connect_to_server({"server_url": "https://hypha.aicell.io", "token": "<HYPHA_TOKEN>"})
+# THIS CALL FAILS TODAY, and the short form is not the reason. Measured on
+# 2026-11-28: `cellpose-finetuning` had ZERO registrations in this workspace, so
+# the lookup raises a service-not-found error. Deploy the app first; the id is
+# correct and the artifact exists.
+#
+# The short form is kept rather than resolved because with nothing registered
+# there is nothing to resolve against. Note what that means: the FIRST
+# registration is what makes this work, and a SECOND breaks it, because
+# `<workspace>/<name>` asks for the service on ANY client. Both counts are a
+# snapshot, so see ../references/service_ids.md, which gives a recipe that holds
+# whatever the count is.
 svc = await server.get_service("bioimage-io/cellpose-finetuning")
 
 # 1. Start fine-tuning

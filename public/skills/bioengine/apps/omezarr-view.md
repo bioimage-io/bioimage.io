@@ -31,8 +31,10 @@ from hypha_rpc import connect_to_server
 
 server = await connect_to_server({"server_url": "https://hypha.aicell.io", "token": "<HYPHA_TOKEN>"})
 # Resolve the concrete per-replica id. "bioimage-io/omezarr-view" is a
-# workspace-wide match, and this app is registered more than once, so it fails
+# workspace-wide match: it asks for a service of that name on ANY client, so it
+# works only while exactly one is registered and fails the moment a second is,
 # with "AssertionError: Multiple services found for bioimage-io/*:omezarr-view".
+# That has been observed for this app, so do not rely on the count.
 # Same two steps as every other app: resolve a worker, then ask it. See
 # ../references/service_ids.md for worker_service_id(), which you paste in.
 worker = await server.get_service(worker_service_id("bioimage-io", "bioengine-worker-kth"))
