@@ -49,6 +49,8 @@ Search for runnable deep learning models in the BioImage.IO collection.
 ]
 ```
 
+**Those two fields are all there is, and a missing field comes back as `None` rather than an error.** Through the Python client each result is a `dotdict`, so `result.name`, `result.tags` and `result.nickname` all evaluate to `None` — not because the values are empty but because the keys are not there, and a dotdict answers `None` for anything it does not have. A typo'd field name does the same. Measured: `dict(result)` works and gives exactly `['model_id', 'description']` with real values, so do not read a `None` as "this model has no name". Fetch the rest with [`get_model_rdf`](#get_model_rdf) when you need it.
+
 ### HTTP Usage
 
 ```bash
@@ -124,6 +126,51 @@ Key fields:
     }
 }
 ```
+
+### Reading `axes` before you call `infer`
+
+This block is not decoration: it is the contract your array has to satisfy, and `infer` has **no
+axes parameter**, so there is nowhere to declare what your dimensions mean. The array must already
+be shaped the way the model declares.
+
+For the input above that is four dimensions in this order: batch, channel, y, x. So a plain 2-D
+image of shape `(H, W)` is refused, and the fix is to add the two leading axes rather than to pass
+an axis hint:
+
+```python
+arr = image.astype("float32")          # (H, W)
+arr = arr[None, None, ...]             # (1, 1, H, W) -> batch, channel, y, x
+```
+
+A `channel` axis must have exactly `len(channel_names)` entries, and a `batch` axis with no size is
+free.
+
+**`size: {"min": 64, "step": 16}` is a grid, not a minimum.** The sizes this input declares are
+`min + k*step` for a whole number `k`, so 64, 80, 96, 112 and so on. 100 is not one of them.
+
+**The service does not check the grid for you.** Nothing validates an off-grid size on a
+parameterized axis: the array is handed to the model, and what happens then is the model's
+business, so it either fails inside the network or comes back a shape you did not expect. Do not
+rely on getting an error. Crop or pad onto the grid before calling. (The service does refuse one
+related thing, which is a different case: an input SMALLER than a FIXED declared extent gets an
+explicit error naming the required size, because a too-small input cannot be tiled up.)
+
+A size that is NOT a grid is written differently, and the difference is per format version:
+
+- 0.5.x writes a fixed size as a plain integer (`"size": 256`). It does **not** express a fixed
+  size as a grid with `step: 0`, and rejects that: `step` has to be greater than zero. A size may
+  also be a reference to another tensor's axis, in which case there is nothing for you to choose.
+- 0.4.x is shaped differently throughout, and this is the commoner case in the zoo. Its `axes` is a
+  STRING such as `"bcyx"`, not the list of axis objects the rest of this section teaches you to
+  read, and the extents live in a separate `shape` field on the input. A fixed-size 0.4.x input
+  writes that as a plain list, `shape: [1, 1, 256, 256]`. A variable one writes
+  `shape: {"min": [...], "step": [...]}`, one entry per axis, where a `step` of `0` pins that axis
+  to its `min`. The batch dimension is the exception: its `step` is required to be `0`, and there
+  it means the batch may be any size. So on a 0.4.x RDF, read `shape`, and do not iterate `axes`
+  expecting objects.
+
+This is all unrelated to `default_blocksize_parameter` on [`infer`](#infer), which
+overrides the tiling block size used internally and does not change what shape you may submit.
 
 ### Known Issue
 
@@ -218,7 +265,7 @@ curl -fsSL -X PUT --data-binary @/path/to/image.npy "$UPLOAD_URL"
 
 Run inference on a bioimage.io model.
 
-**Asynchronous.** `infer` enqueues a job and returns a `request_id` string immediately. Poll `get_infer_status(request_id=...)` until `completed_at` is set (`queue_position == 0`); its `result` is the output dict (or `{"error": "..."}` on failure). See [`get_infer_status`](#get_infer_status) below.
+**Asynchronous.** `infer` enqueues a job and returns a `request_id` string immediately. Poll `get_infer_status(request_id=...)` until `completed_at` is set; its `result` is the output dict (or `{"error": "..."}` on failure). See [`get_infer_status`](#get_infer_status) below.
 
 ### Parameters
 
@@ -306,21 +353,41 @@ Poll for an `infer` job's progress and result.
 
 ### Response
 
-Shared progress dict — terminal when `completed_at` is not `null` (`queue_position == 0`):
+Shared progress dict — terminal when `completed_at` is not `null`, or equivalently when `state` is one of `completed`, `failed` or `cancelled`:
 
 ```json
 {
-  "queue_position": 0,
+  "state": "completed",
   "submitted_at": 1735689590.0,
-  "model_download": 1735689600.0,
-  "env_setup": null,
-  "running": 1735689630.0,
   "completed_at": 1735689645.0,
-  "result": {"output0": "https://…/temp/uuid.npy?X-Amz-…"}
+  "result": {"output0": "https://…/temp/uuid.npy?X-Amz-…"},
+  "stages": {
+    "model_download": {"start": 1735689600.0, "end": 1735689625.0},
+    "env_setup":      {"start": null, "end": 1735689625.0, "queue_position": null},
+    "run":            {"start": 1735689630.0, "end": 1735689645.0, "queue_position": null}
+  }
 }
 ```
 
-`result` holds the output dict on success or `{"error": "..."}` on failure. Requests live in memory per Entry replica and expire ~1 h after completion.
+**`queue_position` is `null` on a finished job, and `0` does NOT mean done.** It is non-`null` only
+while the job is in that stage, and there `0` means the job is EXECUTING, not that it is finished.
+`N` means N jobs are ahead of it. Two jobs can execute at once, on two replicas, and both report
+`0`. So a poll loop keyed on `queue_position == 0` fires while the work is still running and never
+fires when it ends: use `completed_at`, or `state`.
+
+Note the `end` without a `start` in `env_setup` above, and that it equals `model_download.end`.
+Neither is a transcription slip. A stage's `end` is the next stage's QUEUE-ENTRY mark, not its
+execution start, falling back to `completed_at` once the job is terminal. On an infer job nothing
+enters the environment-build stage, so both ends are the same value: the moment the run joined the
+GPU queue. `env_setup.start` stays `null` because nothing ever started, and a `start` is only set
+once a stage reaches the front of its queue and actually begins. That also means a stage's `end`
+can precede `run.start`, by however long the GPU queue was.
+
+`state` is one of `queued`, `model_download`, `env_setup`, `running`, `completed`, `failed` or `cancelled`. `env_setup` is reachable only on a custom-environment test run, so an infer job never reports it, but match on the full set rather than on a subset.
+
+**The per-stage timestamps and the queue position live under `stages`, not at the top level.** There is no top-level `queue_position`, `model_download`, `env_setup` or `running`: a loop that reads those gets `None` or a `KeyError`. The queue position for the GPU queue is `stages.run.queue_position`, and `stages.env_setup` is unused on the infer path.
+
+`result` holds the output dict on success or `{"error": "..."}` on failure. A request expires 60 minutes after completion, and an unknown or expired id raises `KeyError` naming that window.
 
 ---
 

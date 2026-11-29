@@ -127,8 +127,12 @@ def generate_html_report(
         """)
 
     figures_html = []
-    for title, image_info in figure_images.items():
-        filename = image_info["filename"]
+    for filename, image_info in figure_images.items():
+        # Keyed by FILENAME, and the title travels in the value. Keying by a
+        # derived title collapsed `x.png` and `x.svg` into one entry and dropped
+        # the first silently, which is exactly the kind of quiet omission this
+        # script was fixed for.
+        title = image_info.get("title") or filename
         image_bytes = image_info["bytes"]
         ext = filename.lower().split(".")[-1]
         mime_type = "image/svg+xml" if ext == "svg" else "image/png"
@@ -335,25 +339,93 @@ def main():
         candidate = output_dir / fname
         if candidate.exists():
             with open(candidate, "rb") as f:
-                figure_images[title] = {"filename": fname, "bytes": f.read()}
+                figure_images[fname] = {"filename": fname, "title": title, "bytes": f.read()}
 
     # Legacy explicit args
     if args.montage:
         p = Path(args.montage)
-        if p.exists() and p.name not in {v["filename"] for v in figure_images.values()}:
-            name = p.stem.replace("_", " ").title()
+        if p.exists() and p.name not in figure_images:
             with open(p, "rb") as f:
-                figure_images[name] = {"filename": p.name, "bytes": f.read()}
+                figure_images[p.name] = {"filename": p.name,
+                                         "title": p.stem.replace("_", " ").title(),
+                                         "bytes": f.read()}
     if args.barplot:
         for bp in args.barplot.split(","):
             p = Path(bp.strip())
-            if p.exists() and p.name not in {v["filename"] for v in figure_images.values()}:
-                name = p.stem.replace("_", " ").title()
+            if p.exists() and p.name not in figure_images:
                 with open(p, "rb") as f:
-                    figure_images[name] = {"filename": p.name, "bytes": f.read()}
+                    figure_images[p.name] = {"filename": p.name,
+                                             "title": p.stem.replace("_", " ").title(),
+                                             "bytes": f.read()}
+
+    # Anything else in the directory that LOOKS like an illustration, in sorted
+    # order. Without this the discovery above is a fixed NAME LIST: a run that
+    # writes `illustration4_*.png`, or anything named differently, is dropped
+    # from the report with no warning, and the report then looks complete. A
+    # silently short report is worse than a missing one, because nobody checks.
+    extra = sorted(
+        q for q in output_dir.iterdir()
+        if q.is_file() and q.suffix.lower() in {".png", ".svg"} and q.name not in figure_images
+    )
+    for q in extra:
+        title = q.stem.replace("_", " ").replace("-", " ").strip().capitalize()
+        with open(q, "rb") as f:
+            figure_images[q.name] = {"filename": q.name, "title": title, "bytes": f.read()}
+    if extra:
+        print(f"  picked up {len(extra)} further image(s) not on the known list: "
+              + ", ".join(q.name for q in extra))
+
+    # ORDER BY FILENAME, over the whole collection rather than per source. The
+    # known list and the glob are two sources, and appending the second after
+    # the first put `illustration1_cmr_ranking.png`, which the page writes and
+    # the list does not carry, AFTER illustration 2. The report then showed the
+    # figures out of order, which is a quieter version of dropping one.
+    #
+    # Known names keep their curated title, so this only moves rows; it does not
+    # rename anything. Sorting is lexicographic on the filename, which is why the
+    # page's own names are numbered. The sort is lexicographic, so an
+    # `illustration10_*` would land before `illustration2_*`; no name in this
+    # skill reaches 10, and a natural sort is not worth carrying until one does.
+    figure_images = {
+        name: figure_images[name] for name in sorted(figure_images)
+    }
+
+    # DISAMBIGUATE COLLIDING HEADINGS, over the whole collection and on the
+    # TITLE rather than on the filename stem.
+    #
+    # Two files render under one heading whenever their derived titles match,
+    # and that is not the same condition as their stems matching: `x_y.png` and
+    # `x-y.png` have different stems and the same title, because the derivation
+    # maps both '_' and '-' to a space. An earlier version keyed on the stem and
+    # so missed exactly that pair. Nothing is dropped either way, but one
+    # heading over two figures is the thing this was fixed for.
+    by_title: Dict[str, List[str]] = {}
+    for name, info in figure_images.items():
+        by_title.setdefault(info["title"], []).append(name)
+    for title, names in by_title.items():
+        if len(names) < 2:
+            continue
+        # First try the extension, which is what a PNG/SVG pair of one figure
+        # needs and reads better than a filename.
+        tagged = {n: f"{title} ({Path(n).suffix.lstrip('.').upper()})" for n in names}
+        if len(set(tagged.values())) == len(names):
+            for n, t in tagged.items():
+                figure_images[n]["title"] = t
+            continue
+        # Same extension, different stems. The filename is unique by
+        # construction, so fall back to it rather than leave a collision.
+        for n in names:
+            figure_images[n]["title"] = f"{title} ({n})"
 
     if not figure_images:
         print("WARNING: no illustration files found in output directory.")
+    else:
+        # Say what went in. The report is self-contained, so this print is the
+        # only place a caller can see WHICH figures it contains without opening
+        # it, and an illustration that failed to render upstream shows up here
+        # as an absence rather than as a surprise in the HTML.
+        print(f"  report will contain {len(figure_images)} figure(s): "
+              + ", ".join(v["filename"] for v in figure_images.values()))
 
     generate_html_report(output_dir, summary, figure_images)
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { resolvePinnedTrainingService } from '../../utils/trainingServicePin';
+import { exportFailureMessage } from './exportFailureMessage';
 import { buildReviewerPermissions } from '../../utils/roles';
 import { FINETUNE_RESUME_CONFIG_KEY } from '../../utils/finetuneCheckpoints';
 import { Spinner } from './Finetune';
@@ -114,6 +115,8 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
   const [statusMessage, setStatusMessage] = useState('');
   const [exportStatus, setExportStatus] = useState<ExportStatus | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
+  /** The service's own text, shown under a toggle rather than as the headline. */
+  const [errorDetails, setErrorDetails] = useState<string | undefined>(undefined);
   const [artifactId, setArtifactId] = useState<string | null>(null);
 
   const abortRef = useRef<{ aborted: boolean }>({ aborted: false });
@@ -136,6 +139,11 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
     abortRef.current = { aborted: false };
     const localAbort = abortRef.current;
     setErrorMessage('');
+    setErrorDetails(undefined);
+    // The draft belongs to THIS attempt. Left over from a previous one, it
+    // made the next export announce a draft from its build phase onward,
+    // about an artifact the new attempt had not created.
+    setArtifactId(null);
 
     try {
       setPhase('building');
@@ -156,7 +164,17 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
         _rkwargs: true,
       });
 
-      setStatusMessage('Building package... (usually about 20 seconds)');
+      // NO ESTIMATE. This said "usually about 20 seconds" and was measured at
+      // fifteen times that: a cpsam export spent about five minutes building
+      // and was still staging ten minutes later. A number that wrong is worse
+      // than none, because a user reads it and concludes the page has hung,
+      // which is what the first measured run looked like from the outside.
+      //
+      // It is also set ONCE, before the poll loop, so it could not have
+      // followed the work even if the number were right. The service reports
+      // its own sub-phases in `status.message`, and that is what the panel
+      // shows underneath now.
+      setStatusMessage('Building the package. This can take several minutes for a large model.');
       let finalStatus: ExportStatus | null = null;
       while (!localAbort.aborted) {
         const status: ExportStatus = await svc.get_export_status({ export_id, _rkwargs: true });
@@ -173,6 +191,17 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
       }
       if (localAbort.aborted || !finalStatus) return;
 
+      // The build's last sub-phase goes with the build: polling stops at
+      // READY, so leaving the MESSAGE in place shows "staging package"
+      // frozen under the two phases that follow, which is the same
+      // stale-sub-phase defect this dialog was just fixed for, one phase
+      // along.
+      //
+      // The message only, NOT the whole status. Clearing the status dropped
+      // the done panel's Download link with it, because that link reads
+      // `exportStatus.download_url`, and the live run caught an export that
+      // finished with nothing to download.
+      setExportStatus({ ...finalStatus, message: undefined });
       setPhase('creating');
       setStatusMessage('Creating the model artifact...');
       const collection = await artifactManager.read({ artifact_id: 'bioimage-io/bioimage.io', _rkwargs: true });
@@ -226,7 +255,16 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
 
       if (localAbort.aborted) return;
       setPhase('pushing');
-      setStatusMessage('Uploading model files...');
+      // The SIZE, because it is the only thing that predicts this wait and it
+      // is known by now. Measured on a cpsam export: 1.07 GB of package, of
+      // which model_weights.pth is 1.22 GB uncompressed. The bytes do not
+      // pass through the browser (the service PUTs them to the presigned URLs
+      // minted just above), but the user is still waiting on them.
+      setStatusMessage(
+        finalStatus.size_bytes
+          ? `Uploading model files (${(finalStatus.size_bytes / 1e9).toFixed(2)} GB)...`
+          : 'Uploading model files...',
+      );
       const filesMap: Record<string, string> = {};
       for (const f of finalStatus.files || []) {
         const putUrl = await artifactManager.put_file({ artifact_id: artifact.id, file_path: f.name, _rkwargs: true });
@@ -239,19 +277,34 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
       setPhase('done');
     } catch (err) {
       if (localAbort.aborted) return;
-      setErrorMessage((err as Error).message || 'Export failed.');
+      // NOT the raw text. A failed export used to print six frames of Ray
+      // internals, a process id and a container address, with the one line
+      // that means anything at the bottom.
+      const failure = exportFailureMessage(err);
+      setErrorMessage(failure.sentence);
+      setErrorDetails(failure.details);
       setPhase('error');
     }
   };
 
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50" onClick={handleClose}>
+      {/* A dialog ROLE, like the import dialog next door. Without it this was
+          a plain overlay: a screen reader announced nothing, and nothing could
+          address it as a dialog. Found by writing the end-to-end export check,
+          which could locate the button that opens it and then not the thing it
+          opened. */}
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="export-model-dialog-title"
         className="bg-white rounded-2xl shadow-lg max-w-lg w-full mx-4 max-h-[85vh] flex flex-col animate-scaleIn"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="p-5 border-b border-gray-200 flex items-center justify-between">
-          <h2 className="text-base font-semibold text-gray-900">Export as model</h2>
+          <h2 id="export-model-dialog-title" className="text-base font-semibold text-gray-900">
+            Export as model
+          </h2>
           {(phase === 'form' || phase === 'done' || phase === 'error') && (
             <button onClick={handleClose} className="text-gray-400 hover:text-gray-600 transition-colors">
               <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -273,8 +326,19 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">Model name</label>
+                {/* BOUND to its control. Both labels here were plain text
+                    beside an input, so a screen reader announced neither
+                    field. Found when a render test could not reach the name
+                    field by its label, which is how this dialog's missing
+                    `role` was found too. */}
+                <label
+                  htmlFor="export-model-name"
+                  className="block text-sm font-medium text-gray-700 mb-1.5"
+                >
+                  Model name
+                </label>
                 <input
+                  id="export-model-name"
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -284,8 +348,14 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">Description (optional)</label>
+                <label
+                  htmlFor="export-model-description"
+                  className="block text-sm font-medium text-gray-700 mb-1.5"
+                >
+                  Description (optional)
+                </label>
                 <textarea
+                  id="export-model-description"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   rows={3}
@@ -364,15 +434,75 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
                   />
                 </div>
               )}
-              {phase === 'building' && exportStatus?.message && (
+              {/* In EVERY in-progress phase, not only while building. The
+                  service names its own sub-phases here ("staging package"),
+                  and hiding them after the build is what left the panel
+                  saying one frozen sentence for ten minutes. */}
+              {exportStatus?.message && (
                 <p className="text-xs text-gray-400 mt-2">{exportStatus.message}</p>
               )}
+              {/* Said BEFORE the loss rather than after it, because after it
+                  there is nothing left to say it with.
+
+                  THE REASON IS THIS PAGE, not the sign-in. The export id
+                  lives only in this component: nothing writes it to storage
+                  or to the url, so a reload unmounts the dialog and the id is
+                  gone. The service carries on building, the page cannot ask
+                  about it again, and the user is shown nothing at all rather
+                  than a refusal.
+
+                  An earlier version of this comment and of the sentence below
+                  blamed the identity, on the reasoning that a reload arrives
+                  as a different caller. MEASURED, and it is not so: only a
+                  signed-in owner can reach this dialog, that token is in
+                  localStorage and survives the reload, and a second
+                  connection carrying it polled an export the first connection
+                  had started. The export is bound to the USER, not to the
+                  socket. So keeping the id across a reload WOULD be enough to
+                  re-attach, which makes recovery a piece of work rather than
+                  an identity problem, and it is proposed on the issue rather
+                  than built here. */}
+              <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-3 py-2 mt-4 max-w-sm">
+                Keep this tab open. This page does not keep track of an export across a reload, so
+                reloading or closing it loses this one and you would have to start it again.
+                {/* NOT "the export carries on". A review caught that as a
+                    promise of something that never arrives: the service does
+                    finish building the package, but it is this PAGE that
+                    turns it into an artifact and uploads the files, so once
+                    the page is gone nothing collects the result. A reader
+                    told the export continues waits for a model that will
+                    not appear.
+
+                    KEYED OFF THE ARTIFACT, not the phase. `creating` begins
+                    before `artifactManager.create` returns, so a phase test
+                    announces a draft that does not exist yet. */}
+                {artifactId && (
+                  <>
+                    {' '}
+                    A draft model has already been created and may be incomplete. Check My
+                    Artifacts, and delete it before exporting again.
+                  </>
+                )}
+              </p>
             </div>
           )}
 
           {phase === 'error' && (
             <div className="space-y-3">
               <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-600">{errorMessage}</div>
+              {errorDetails && (
+                <details className="text-xs text-gray-500">
+                  <summary className="cursor-pointer hover:text-gray-700">
+                    What the training service reported
+                  </summary>
+                  <pre
+                    className="mt-2 p-2 bg-gray-50 border border-gray-200 rounded-lg overflow-x-auto whitespace-pre-wrap max-h-48 text-[11px] text-gray-600"
+                    data-testid="export-error-details"
+                  >
+                    {errorDetails}
+                  </pre>
+                </details>
+              )}
               <button
                 type="button"
                 onClick={() => setPhase('form')}

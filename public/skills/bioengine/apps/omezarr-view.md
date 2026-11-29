@@ -30,7 +30,16 @@ The only RPC method is `get_service_url()`, for clients that have an RPC handle 
 from hypha_rpc import connect_to_server
 
 server = await connect_to_server({"server_url": "https://hypha.aicell.io", "token": "<HYPHA_TOKEN>"})
-svc = await server.get_service("bioimage-io/omezarr-view")
+# Resolve the concrete per-replica id. "bioimage-io/omezarr-view" is a
+# workspace-wide match: it asks for a service of that name on ANY client, so it
+# works only while exactly one is registered and fails the moment a second is,
+# with "AssertionError: Multiple services found for bioimage-io/*:omezarr-view".
+# That has been observed for this app, so do not rely on the count.
+# Same two steps as every other app: resolve a worker, then ask it. See
+# ../references/service_ids.md for worker_service_id(), which you paste in.
+worker = await server.get_service(worker_service_id("bioimage-io", "bioengine-worker-kth"))
+sid = (await worker.get_app_status(None))["omezarr-view"]["service_ids"]["websocket_service_id"]
+svc = await server.get_service(sid)
 info = await svc.get_service_url()
 # {'service_url': 'https://hypha.aicell.io/bioimage-io/apps/omezarr-view:omezarr-view', ...}
 ```

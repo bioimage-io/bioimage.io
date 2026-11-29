@@ -97,6 +97,12 @@ Do **not** commit the artifact — annotation datasets are permanently staged by
 The `annotation-broker` is the standing authority for annotation datasets (roles, presigned URLs, label folders). Resolve it by its qualified name and register the dataset — the caller must match the artifact's `manifest.owner` (id or email), which is why Step 2 wrote it:
 
 ```python
+# The short form, on purpose: `annotation-broker` had exactly ONE registration
+# when measured on 2026-11-28, so this resolved then. That count is a SNAPSHOT,
+# not a property: the form asks for the service on ANY client, so it breaks with
+# "Multiple services found" as soon as a second appears, and resolving for you
+# today says only that the second has not appeared yet. See service_ids.md, its
+# sibling here, for the recipe that holds either way.
 broker = await server.get_service("bioimage-io/annotation-broker")
 await broker.register_dataset(artifact_id=alias)
 await broker.create_label(artifact_id=alias, name="screening", description="Screening ground truth")

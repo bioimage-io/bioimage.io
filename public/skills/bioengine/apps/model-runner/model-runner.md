@@ -94,7 +94,7 @@ The `bioengine call` command is the generic interface for calling any service me
 
 All commands accept `--json` for machine-parseable output.
 
-> **`infer()` and `test()` are asynchronous.** Each returns a **job id** immediately, not a result. Poll `get_infer_status(request_id=...)` / `get_test_status(test_run_id=...)` until the job is terminal (`completed_at` set, `queue_position == 0`); the `result` field then holds the inference dict / test report, or `{"error": "..."}` on failure. The `bioengine call` CLI does **not** poll for you — do it in a loop, or use the Python helpers in [§ Async job API](#async-job-api--infer-and-test-return-job-ids) below.
+> **`infer()` and `test()` are asynchronous.** Each returns a **job id** immediately, not a result. Poll `get_infer_status(request_id=...)` / `get_test_status(test_run_id=...)` until the job is terminal (`completed_at` set, or `state` in `{completed, failed, cancelled}`); the `result` field then holds the inference dict / test report, or `{"error": "..."}` on failure. The `bioengine call` CLI does **not** poll for you — do it in a loop, or use the Python helpers in [§ Async job API](#async-job-api--infer-and-test-return-job-ids) below.
 
 ## Input size — upload to a URL, and keep inline arrays small
 
@@ -141,16 +141,25 @@ The shared status shape (same for infer and test):
 
 ```python
 {
-  "queue_position": int,          # 1-based rank in line; 1 = running now, 0 = done
-  "submitted_at":   float,        # unix ts when queued
-  "model_download": float | None, # ts the download step started
-  "env_setup":      float | None, # ts (custom-env test runs only; None otherwise)
-  "running":        float | None, # ts the GPU work started
-  "completed_at":   float | None, # ts finished; None until terminal
-  "result":         dict | None,  # inference dict / test report on success,
-                                  # {"error": "..."} on failure, None until done
+  "state":        str,          # queued | model_download | env_setup | running | completed | failed | cancelled
+  "submitted_at": float,        # unix ts when queued
+  "completed_at": float | None, # ts finished; None until terminal
+  "result":       dict | None,  # inference dict / test report on success,
+                                # {"error": "..."} on failure, None until done
+  "stages": {                   # per-stage timeline AND the queue position
+    "model_download": {"start": float | None, "end": float | None},
+    "env_setup":      {"start": float | None, "end": float | None,
+                       "queue_position": int | None},   # custom-env test runs only
+    "run":            {"start": float | None, "end": float | None,
+                       "queue_position": int | None},   # shared test+infer GPU queue
+  },
 }
 ```
+
+**The stage timestamps and the queue position are inside `stages`.** There is no top-level
+`queue_position`, `model_download`, `env_setup` or `running`: a loop that reads those gets `None`
+or a `KeyError`. Terminal is `completed_at is not None`, or equivalently `state` in
+`{completed, failed, cancelled}`.
 
 Job registries are **in-memory per Entry replica** and expire after completion (infer ~1 h, test ~24 h). A job id is only known to the replica that created it, and is lost on replica restart — poll it through to completion rather than stashing the id for later.
 
@@ -231,7 +240,7 @@ import asyncio, io, random, time, urllib.request
 import numpy as np
 
 async def run_infer(mr, model_id, inputs, *, poll=10.0, timeout=300,
-                    return_download_url=True, **kwargs):
+                    status_timeout=180, return_download_url=True, **kwargs):
     """Submit an inference job and block until the result dict is ready.
 
     ``return_download_url=True`` is the default deliberately — see the warning below.
@@ -242,15 +251,37 @@ async def run_infer(mr, model_id, inputs, *, poll=10.0, timeout=300,
     while True:
         # wait_for is NOT optional: for some inputs the status call does not return at all,
         # and without a per-call bound the client waits for ever rather than erroring.
-        st = await asyncio.wait_for(mr.get_infer_status(request_id=request_id), timeout=30)
-        if st["completed_at"] is not None:                 # queue_position == 0
+        #
+        # But do NOT make that bound tight. The FIRST poll after the job finishes is the one
+        # that materialises the result: the app reads the output arrays off its shared storage
+        # and mints a presigned URL per output before answering. That poll therefore takes
+        # time proportional to the output, and a short cap aborts exactly the call that was
+        # about to hand you the answer. 180 s is a bound against a hang, not a latency budget.
+        st = await asyncio.wait_for(mr.get_infer_status(request_id=request_id),
+                                    timeout=status_timeout)
+        if st["completed_at"] is not None:        # or st["state"] in {completed, failed, cancelled}
             result = st["result"]
             if isinstance(result, dict) and "error" in result:
                 raise RuntimeError(f"inference failed: {result['error']}")
             if return_download_url:
-                # each value is a presigned .npy URL rather than an inline array
-                return {k: np.load(io.BytesIO(urllib.request.urlopen(v).read()),
-                                   allow_pickle=False) if isinstance(v, str) else v
+                # Each value is a presigned .npy URL rather than an inline array.
+                #
+                # Offloading matters in app code: urlopen is blocking, and awaiting it
+                # directly inside a Ray Serve replica stalls that replica's event loop for
+                # the whole download, so every other caller it is serving waits too.
+                # run_in_executor rather than asyncio.to_thread, which needs Python 3.9 and
+                # raises AttributeError on 3.8.
+                def fetch(url):
+                    # http.client, which urllib.request uses, sends
+                    # `Accept-Encoding: identity`, so the body arrives uncompressed and
+                    # np.load can read it straight (the header is in http.client's
+                    # putrequest, not in urllib, if you go looking). A client that OFFERS gzip
+                    # must also decompress: requests and aiohttp do, a plain curl does not
+                    # (see the curl section below).
+                    with urllib.request.urlopen(url) as r:
+                        return np.load(io.BytesIO(r.read()), allow_pickle=False)
+                loop = asyncio.get_event_loop()
+                return {k: (await loop.run_in_executor(None, fetch, v)) if isinstance(v, str) else v
                         for k, v in result.items()}
             return result
         if time.monotonic() > deadline:
@@ -381,6 +412,13 @@ def normalize_percentile(img, pmin=1.0, pmax=99.8):
 The screening pool is the **union** of two model sources; gather both before scoring:
 
 1. **model-runner models that pass the inference check.** Derive "passes the inference check" from the `bioimage-io/test-reports` collection: each per-model child artifact carries `manifest["score"]` (`+1` valid format, `+2` inference check passed, `+4` reproducible core test, `+0…1` metadata completeness). A model passes the inference check when **`score >= 3`** (the `+2` tier). `search_models(ignore_checks=False)` also returns only passing models and is the convenient default; use the test-reports score when you need the explicit signal.
+
+   **Passing the check is not the same as being runnable on the live runner.** Two models in that
+   pool have been reported failing every call: `stupendous-sheep`, whose inference child cannot
+   import `empanada`, and `good-microbe`. So make the FIRST call of a screening pass a one-image
+   smoke call per candidate and drop whatever fails, instead of discovering it part way through a
+   run of hundreds of calls. The cost is one call per candidate; the alternative is a screening
+   table with holes in it and no record of why.
 2. **Cellpose-3 models** need no separate source from 2.11.2: `search_models` returns them and `mr.infer` runs them like anything else. Note they declare large minimum input sizes (see the banner at the top), so a too-small array fails before inference rather than during it.
 
 > **Loop models OUTSIDE, images INSIDE.** The runner keeps one warm child and evicts it whenever
@@ -424,8 +462,10 @@ GET https://hypha.aicell.io/bioimage-io/services/model-runner/get_model_document
 ```python
 from hypha_rpc import connect_to_server
 server = await connect_to_server(server_url="https://hypha.aicell.io")
-runner = await server.get_service("bioimage-io/model-runner")
-doc = await runner.get_model_documentation(model_id="affable-shark")
+# `mr` is the handle resolved in the "Service ID" section above. Passing
+# "bioimage-io/model-runner" to get_service here is the mistake that section
+# exists to prevent.
+doc = await mr.get_model_documentation(model_id="affable-shark")
 # Returns: Markdown string or None if no documentation file exists
 ```
 
@@ -648,7 +688,13 @@ def cmr_nhd_binary(y_clean_bin, y_pert_bin):
     return 1.0 - n_disagree / n_union
 
 def per_image_cmr(clean_out, pert_out, threshold=0.5):
-    """Reduce two raw model outputs to one CMR-NHD score (mean across output channels)."""
+    """Reduce two raw model outputs to one CMR-NHD score (mean across output channels).
+
+    ONLY for outputs whose channels are INDEPENDENT binary masks, the
+    sigmoid-style case. It thresholds each channel at `threshold` and averages, so
+    on a SOFTMAX output whose channels are mutually exclusive classes it is
+    wrong in two different ways. Reduce by argmax first: see the note below.
+    """
     ca, pa = np.asarray(clean_out), np.asarray(pert_out)
     while ca.ndim > 3 and ca.shape[0] == 1:
         ca, pa = ca[0], pa[0]
@@ -667,6 +713,13 @@ def per_image_cmr(clean_out, pert_out, threshold=0.5):
         "fg_clean": fg_clean,   # foreground fraction, for mode-collapse detection
         "fg_pert": fg_pert,
     }
+
+def argmax_class_mask(out, class_index):
+    """Binary mask for one class of a SOFTMAX output: argmax, not a threshold."""
+    a = np.asarray(out)
+    while a.ndim > 3 and a.shape[0] == 1:
+        a = a[0]
+    return a.argmax(axis=0) == class_index
 
 # ---- driver loop --------------------------------------------------------------
 model_ids = ["affable-shark", "resourceful-otter", "stupendous-blowfish"]
@@ -715,6 +768,40 @@ for r, m in enumerate(ranking, 1):
     flag = "  ⚠ MODE-COLLAPSE" if m in collapsed else ""
     print(f"  {r}. {m:32s} CMR={scores[m]:.4f}  fg={fg_mean[m]:.3f}{flag}")
 ```
+
+### Softmax outputs break the per-channel threshold, in two measured ways
+
+`per_image_cmr` thresholds each channel independently, which is right for a sigmoid-style output
+whose channels are separate binary masks and wrong for a **softmax** output whose channels are
+mutually exclusive classes (the 3-class UNets below, for example). Both failures are quiet:
+
+- **Everything reads as no data.** With three classes summing to 1, a pixel can have every channel
+  below 0.5. Measured on a synthetic `(1, 3, 8, 8)` softmax whose predicted class flips at
+  **every** pixel (argmax agreement 0.0), with channel values 0.40/0.35/0.25 before and
+  0.25/0.35/0.40 after: `per_image_cmr` returns `cmr = nan` and `per_channel = [nan, nan, nan]`.
+  A driver loop that skips NaNs drops the image entirely, so a total change of prediction
+  disappears from the results.
+- **A real collapse is diluted.** Measured on a softmax where the background class is unchanged
+  and a 9-pixel nucleus blob vanishes completely: the nucleus channel scores `0.0`, the background
+  channel `0.859`, the empty class `nan`, and the reported mean is **0.43**. That reads as
+  partial robustness for a prediction that was destroyed, because agreement on background is
+  averaged in with the class you care about.
+
+For a softmax output, reduce to one class first and compare masks, using `argmax_class_mask`
+above:
+
+```python
+k = 2                                             # the class of interest
+yc, yp = argmax_class_mask(r_clean[out_key], k), argmax_class_mask(r_pert[out_key], k)
+score = cmr_nhd_binary(yc, yp)
+```
+
+Pick `k` from the model's own channel meanings rather than by guessing. Where to look, in order:
+the [output interpretation guide](#common-output-formats) and the HPA section below carry a
+per-model mapping for the models named there; otherwise read the output axes from
+`get_model_rdf`, where a 0.5.x channel axis carries `channel_names`. Note that a **0.4.x RDF has
+no `channel_names` at all**, so for one of those the mapping tables, or the model's own
+documentation, are all you have.
 
 ### Mode collapse — the main failure mode
 
@@ -886,7 +973,7 @@ Model outputs are **raw tensors** — not ready-to-use instance labels. Always r
 | Model type | Output shape | Interpretation |
 |---|---|---|
 | UNet nucleus (e.g. affable-shark) | `(1, 2, H, W)` | ch0=foreground prob, ch1=boundary prob. Use `foreground - boundary` → watershed |
-| UNet softmax (e.g. conscientious-seashell) | `(1, 3, H, W)` | Softmax probabilities across 3 classes (background/boundary/nucleus). Sum=1 per pixel. Identify nucleus channel by lowest mean. |
+| UNet softmax (e.g. conscientious-seashell) | `(1, 3, H, W)` | Softmax probabilities across 3 classes, summing to 1 per pixel. Do NOT pick the nucleus channel by lowest mean: see [HPA multi-channel models](#hpa-multi-channel-models-conscientious-seashell-loyal-parrot) below for this model's actual channel order and the correlation test that identifies it. |
 | StarDist | `(1, H, W, 33)` | ch0=object probability, ch1–32=star polygon radii. Requires NMS postprocessing — do NOT threshold naively. |
 | Restoration (e.g. dazzling-spider) | `(1, 1, H, W)` | Direct output; output key is `"prediction"` not `"output0"` |
 
@@ -1032,16 +1119,63 @@ When in doubt, call `search_models(keywords=[...])` first — these IDs are stab
 | `inputs` type | Behaviour |
 |---|---|
 | `str` URL (`https://…/test_input_0.npy`) | Worker downloads, deserialises, runs. Use for bundled test tensors. |
-| `str` file path from `get_upload_url` | **Preferred, and the only memory-safe route for a local file.** Upload the bytes to the presigned URL, then pass the returned `file_path`. The worker resolves it and spills it to disk, so the image never sits in the proxy actor's memory. Worked example below. |
+| `str` file path from `get_upload_url` | **Preferred, and the only memory-safe route for a local file.** Upload the bytes to the presigned URL, then pass the returned `file_path`. The worker resolves it and spills it to disk, so the image never sits in the proxy actor's memory. Worked example below. A bare path needs no key: the worker stages it under an internal single-input sentinel that the model loader maps onto the model's one input member, so a bare path works even when that member is not called `input0` (measured against a 0.4.x model whose only input is called `input`). |
 | `numpy.ndarray` | Sent over RPC, which means the decoded array is held in the proxy actor's memory for the whole call. Fine for one caller, and the wrong choice under concurrency — see the note after the example. Most models accept a bare `(H, W)` float32 array and internally reshape to `(batch, channel, y, x)` per `rdf.inputs[0].axes`. For multi-channel models (HPA, RGB) pre-stack to `(C, H, W)` or `(1, C, H, W)`. |
-| `dict[str, np.ndarray \| str]` | Multi-input models. Key matches `rdf.inputs[i].id`. |
+| `dict[str, np.ndarray \| str]` | Required for multi-input models, and a fine default for a single-input one. Key matches `rdf.inputs[i].id` (`.name` on a 0.4.x RDF). |
+
+**Read the TAIL of a failure, not the head.** A remote error arrives as a traceback that the
+transport has already truncated mid-frame, so the first lines are frame noise and the exception
+type and message are at the END. Printing `repr(e)` and reading the last line is the difference
+between "RemoteError:Traceback (most recent call last):" and
+"ModuleNotFoundError: No module named 'empanada'".
+
+**A multi-input model needs the dict form, and keying from the RDF is a good habit for a
+single-input one too.** It is the same amount of code either way, and it makes the call say which
+tensor the array is for instead of relying on there being exactly one:
+
+```python
+rdf = await mr.get_model_rdf(model_id=model_id)
+first = rdf["inputs"][0]
+key = first.get("id") or first.get("name")   # 0.5.x names it `id`, 0.4.x names it `name`
+result = await run_infer(mr, model_id, {key: file_path})
+```
+
+**Take the input key with that `or`, not `["id"]`.** On a 0.4.x RDF the field comes back as `None`
+(measured on a 0.4.1 model: `id` is `None`, `name` is `'input'`), so `rdf["inputs"][0]["id"]` hands
+you `None`, and the dict you build is keyed on `None` instead of on a member the model declares.
+The screening examples earlier on this page already use the same `or` for the OUTPUT key.
+
+**`'InputTensorDescr' object has no attribute 'id'` is not your bug, and is already fixed.** It
+comes from the runner, not from your call: `get_model_rdf` hands you a dict, and a dict cannot
+raise it. The runner's own fit check read `.id` off an input descriptor, which a 0.4.x model does
+not have. It arrived in model-runner 2.11.14 and is declined cleanly from 2.11.15 on, so seeing it
+means the app you are calling is older than that, and there is nothing to change in your code.
+
+**One error with no confirmed cause.** `block with members [] does not overlap with sample
+members []` has been reported three times, so it is worth recognising, but no explanation of it is
+confirmed, including the obvious one. It is **not** caused by sending a bare path for a model whose
+input member is not `input0`: that exact call was run against such a model and succeeded.
+
+One candidate was examined and ruled out, recorded so nobody spends the afternoon on it again. The
+runner's 2.11.14 axes check could answer `True` for a 0.4.x model whose axes it had not read and so
+route it into the wrong branch, which looks like a promising explanation. It is not reachable: in
+that dispatch the separate, unguarded fit check is evaluated first and raises `AttributeError` on
+the 0.4.x descriptor before the axes check is called at all, and the only branch that skips the fit
+check calls neither. So on 2.11.14 a 0.4.x model raises the error above instead. The axes check is
+UNGUARDED only in that one version: before 2.11.14 it did not exist and the fit check ran only for
+Cellpose models, so a 0.4.x model never reached either, and from 2.11.15 both checks decline a
+0.4.x descriptor rather than misreading it.
+
+If you hit it, record the model id, the RDF format version, the app's version and the exact
+`inputs` you passed.
+
 
 ### Uploading a local image — the full contract
 
 Three steps, and none of the names are guessable from the signature, so copy them:
 
 ```python
-import io, numpy as np, urllib.request
+import asyncio, io, numpy as np, urllib.request
 from PIL import Image
 
 # 1. ask for a slot. The kwarg is `file_type` (NOT `suffix`), and it must be one of
@@ -1049,12 +1183,20 @@ from PIL import Image
 slot = await mr.get_upload_url(file_type=".png")
 # -> {"upload_url": "https://…", "file_path": "…"}   NOTE: "upload_url", not "url"
 
-# 2. PUT the bytes yourself — the worker does not fetch them for you
+# 2. PUT the bytes yourself — the worker does not fetch them for you.
+#    urlopen is blocking, so inside app code hand it to a thread: awaiting it on the
+#    event loop stalls the replica for the whole upload. run_in_executor works on
+#    every supported Python; asyncio.to_thread needs 3.9.
 buf = io.BytesIO()
 Image.fromarray(arr.astype("uint8")).save(buf, format="PNG")
-urllib.request.urlopen(urllib.request.Request(
-    slot["upload_url"], data=buf.getvalue(), method="PUT",
-    headers={"Content-Type": "application/octet-stream"}))
+
+def put(url, data):
+    urllib.request.urlopen(urllib.request.Request(
+        url, data=data, method="PUT",
+        headers={"Content-Type": "application/octet-stream"}))
+
+await asyncio.get_event_loop().run_in_executor(
+    None, put, slot["upload_url"], buf.getvalue())
 
 # 3. infer on the RETURNED PATH, not the URL
 result = await run_infer(mr, model_id, slot["file_path"])   # submit + poll
@@ -1207,7 +1349,18 @@ from hypha_rpc import connect_to_server
 s = await connect_to_server({"server_url": "https://hypha.aicell.io",
                              "token": admin_token,
                              "workspace": my_workspace})
-worker = await s.get_service(f"{my_workspace}/bioengine-worker")
+# Resolve it rather than using f"{my_workspace}/bioengine-worker". That short
+# form asks for a service called `bioengine-worker` on ANY client in the
+# workspace, so it works only while yours holds exactly one worker and fails
+# the day a second is registered, with no change on your side. Nothing
+# guarantees one worker per workspace, so do not rely on it.
+#
+# The match string has to name YOUR worker's client-id stem, not the service
+# name: every worker id ends in `:bioengine-worker`, so passing that matches
+# them all and `worker_service_id` refuses, listing the candidates. Read the
+# stem off the worker's own startup log, or off an HTTP listing of the
+# workspace.
+worker = await s.get_service(worker_service_id(my_workspace, "<your-worker-client-id-stem>"))
 
 result = await worker.deploy_app(
     artifact_id="bioimage-io/model-runner",
