@@ -84,7 +84,19 @@ class Tree:
         index = (self.docs / "index.html")
         text = index.read_text(encoding="utf-8") if index.is_file() else ""
         block = re.search(r"alias:\s*\{(.*?)\}", text, re.S)
-        self.aliases = set(re.findall(r"'(/[^']+)'\s*:", block.group(1))) if block else set()
+        body = block.group(1) if block else ""
+        # Both quote styles. These two patterns used to disagree: a route was accepted as an
+        # alias by the first and had no entry in the second, so it was treated as legitimate and
+        # never fetched. That is the exact silent skip this class was added to remove.
+        pairs = re.findall(r"'(/[^']+)'\s*:\s*['\"]([^'\"]+)['\"]", body)
+        self.aliases = set(re.findall(r"'(/[^']+)'\s*:", body))
+        # And if they ever disagree again, say so instead of skipping in silence.
+        self.alias_parse_gap = sorted(self.aliases - {r for r, _ in pairs})
+        # The URL each route expands to. The routes class only ever asked whether a route IS an
+        # alias, never whether its destination still exists, and index.html is not a .md file so
+        # no class opened it for links. That made an alias the one shape nothing fetched.
+        self.alias_targets = {route: url for route, url in pairs}
+        self.index_path = index
 
     def pages(self):
         return sorted(self.docs.rglob("*.md"))
@@ -138,6 +150,17 @@ class Tree:
 
 def check_routes(t: Tree):
     bad, n = [], 0
+    for route in t.alias_parse_gap:
+        n += 1
+        bad.append((t.index_path, route,
+                    "is accepted as an alias but its target could not be read, so nothing fetches it"))
+    for route, url in sorted(t.alias_targets.items()):
+        if ABS_URL.match(url) or url.startswith("//"):
+            continue          # the external class owns it
+        n += 1
+        if t.resolve(url, t.index_path) is None:
+            bad.append((t.index_path, f"{route} -> {url}",
+                        "alias points at an in-tree path that does not exist"))
     for f in t.pages():
         for target in t.targets(f):
             if ABS_URL.match(target) or target.startswith("//") or ":" in target.split("/")[0]:
@@ -213,6 +236,9 @@ def check_external(t: Tree, token: str):
     TEMPLATE = re.compile(r"[${\[<]|@$|\.git@|/archive/$|=\$|\{[a-z_]+\}")
 
     found, elided = {}, set()
+    for url in t.alias_targets.values():
+        if ABS_URL.match(url):
+            found.setdefault(url, set()).add(t.index_path)
     for f in t.pages():
         for raw in URL_RE.findall(t.raw_body(f)):
             u = raw.rstrip(TRIM)
@@ -361,6 +387,13 @@ BREAK = [
     # fence stripping left the self-test fully green.
     ("fenced heading", "anchors", "docs/guides/g.md", "FENCEPROBE", "[x](#fenced-heading)"),
     ("ref-style link", "routes", "docs/guides/g.md", "FENCEPROBE", "[r]: /nope/missing.md"),
+    # A route the alias table accepts but whose target the parser cannot read used to be treated
+    # as legitimate and then fetched by nobody.
+    ("alias parse gap", "routes", "docs/index.html",
+     "'/aliased': 'https://example.com/x.md'", "'/aliased': SOME_CONSTANT"),
+    # An alias pointing into the tree rather than out of it was skipped in silence.
+    ("alias to missing page", "routes", "docs/index.html",
+     "'https://example.com/x.md'", "'/nope/missing.md'"),
 ]
 
 
@@ -428,10 +461,15 @@ def _external_arms() -> list:
     os.environ["DOC_LINKS_GITHUB_API"] = stub.base
     try:
         with tempfile.TemporaryDirectory() as td:
-            def tree(name, extra):
+            def tree(name, extra, alias_url=None, dq=False):
                 b = Path(td) / name
                 files = dict(GOOD)
                 files["docs/guides/g.md"] = files["docs/guides/g.md"] + extra
+                if alias_url:
+                    idx = INDEX.replace("https://example.com/x.md", alias_url)
+                    if dq:
+                        idx = idx.replace(f"'{alias_url}'", f'"{alias_url}"')
+                    files["docs/index.html"] = idx
                 write_tree(b, files)
                 return b
 
@@ -475,6 +513,28 @@ def _external_arms() -> list:
             rc, txt = run_capture(tree("empty", ""), "good-token")
             out.append(("external empty denominator", rc != 0 and "PASS:" not in txt,
                         "reading no URLs at all must not report a pass"))
+
+            # A docsify alias is a route that expands to an external URL. index.html is not a .md
+            # file, so no class opened it for links, and the routes class read the alias table only
+            # to decide a route was legitimate. That left the destination unfetched by anything.
+            rc, txt = run_capture(tree("aliasdead", f"[outside]({stub.base}/ok)\n",
+                                       f"{stub.base}/missing"), "good-token")
+            out.append(("external dead alias target", rc == 1 and "[external]" in txt,
+                        "an alias whose destination is gone must turn the run red"))
+
+            # The same fixture with a sound destination must go green. This arm also proves the
+            # alias is COUNTED: it is the tree's only external URL, so if aliases were skipped the
+            # class would read nothing and the empty-denominator guard would fail it instead.
+            rc, txt = run_capture(tree("aliasok", "", f"{stub.base}/ok"), "good-token")
+            out.append(("external live alias target", rc == 0 and "PASS:" in txt,
+                        "a sound alias must pass, so the arm above can differ"))
+
+            # The alias table is hand-written JavaScript, so both quote styles occur. Two patterns
+            # that disagreed about which routes HAVE a target is what let one go unfetched.
+            rc, txt = run_capture(tree("aliasdq", f"[outside]({stub.base}/ok)\n",
+                                       f"{stub.base}/missing", dq=True), "good-token")
+            out.append(("external double-quoted alias", rc == 1 and "[external]" in txt,
+                        "an alias written with double quotes must be fetched like any other"))
     finally:
         os.environ.pop("DOC_LINKS_GITHUB_API", None)
         stub.stop()
