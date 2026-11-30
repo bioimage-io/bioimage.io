@@ -15,7 +15,7 @@
 
 ## Service Endpoints
 
-- **HTTP Base**: `https://hypha.aicell.io/bioimage-io/services/model-runner/`
+- **HTTP Base**: `https://hypha.aicell.io/bioimage-io/services/model-runner` (no trailing slash: with one, Hypha routes the request to its file handler and answers `404 {"detail": "File not found: services/model-runner/"}`, which looks like a missing service and is not. Measured 2026-11-30: without the slash the same URL returns the service descriptor, 200. Append a method name to call one, as every example below does.)
 - **MCP Server**: `https://hypha.aicell.io/bioimage-io/mcp/model-runner`
 - **Hypha RPC Service ID**: `bioimage-io/model-runner`
 - **Hypha Server**: `https://hypha.aicell.io`
