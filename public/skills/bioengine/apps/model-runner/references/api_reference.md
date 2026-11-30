@@ -89,7 +89,7 @@ Retrieve model metadata (Resource Description Framework).
 | Name | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
 | `model_id` | `str` | **Yes** | — | Model identifier, e.g., `"affable-shark"` |
-| `stage` | `bool` | No | `false` | Get the staged (draft) version. **Only for a model the user owns.** A draft is unpublished work by its author; reading someone else's means describing a model by content nobody published. Measured 2026-11-30 on `humorous-crab`: the staged read returned a different `weights` section and a `version` the published read does not have. |
+| `stage` | `bool` | No | `false` | Get the staged (draft) version. **Only for a model the user owns.** A draft is unpublished work by its author; reading someone else's means describing a model by content nobody published, and the difference can be the `weights` themselves. `?version=stage` on the file route reaches the same draft, so the rule is about the draft rather than about this one keyword. |
 
 ### Response
 
