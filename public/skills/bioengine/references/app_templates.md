@@ -3222,8 +3222,10 @@ against the `0.20.54` build this template pins:
 > `async def` living in a *separate Ray actor*, which only awaits
 > `entry_deployment_handle.<method>.remote(...)`. Your `@bioengine.method` runs in the entry
 > deployment's actor, a different process. So **your method cannot block the loop that sends the
-> heartbeat**, however synchronous it is, and the 30 s idle timer does not bite because your code
-> is slow. The bound that bites on this path is the proxy's own 600 s ceiling, below.
+> heartbeat**, however synchronous it is, so the 30 s idle timer does not bite merely because your
+> code is slow. The HARD bound on this path is the proxy's own 600 s ceiling, below. The idle timer
+> can still fire here, though, if the heartbeats stop part way, which is a different thing from your
+> method being slow and is the case in the report quoted further down.
 >
 > Measured on a deployed app rather than argued from the source: a `@bioengine.method` written as a
 > plain `def` doing `time.sleep(45)`, called from a client with the **default** 30 s bound,
@@ -3231,8 +3233,8 @@ against the `0.20.54` build this template pins:
 > at the bound (the measurement above). Same blocking method, two call paths, opposite outcomes.
 >
 > **So when you do see `Method call timed out` on an app call, read the SERVICE ID in the message:
-> it names the hop whose timer fired, and that is the whole diagnosis.** Two cases, and they want
-> opposite fixes:
+> it tells you WHICH HOP's timer fired.** That is not the whole diagnosis, and the second case below
+> is why, but it is the first thing to know and it decides which process to look at:
 >
 > - **The id is a service you did not call directly**, an upstream your method calls. Then your own
 >   method was picked up and heartbeating the whole time, and it is YOUR outbound call that timed
@@ -3253,8 +3255,8 @@ against the `0.20.54` build this template pins:
 >   which is not the same thing and does not look different in the message. A report in hand shows
 >   the second: an `analyze()` method that delegates one image to a model-runner queued about 40 deep
 >   died at **302 s** with `Method call timed out: …services.em-mito-quant-c1r03.analyze`, naming the
->   author's own app and method, while that method was demonstrably running. So do not read your own
->   id as proof that nothing started.
+>   author's own app and method, and by that report's account the method was running the whole time.
+>   So do not read your own id as proof that nothing started.
 >
 > **Two things that follow, and a number that is still unexplained.** A blocked method of your own
 > does not by itself stop the heartbeat: measured, a plain `def` sleeping 45 s returned at 45.0 s
