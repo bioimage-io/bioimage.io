@@ -819,37 +819,58 @@ def per_image_cmr(clean_out, pert_out, out_descr, threshold=0.5):
     `out_descr` is `rdf["outputs"][i]`, and it is REQUIRED: the channel axis comes
     from the RDF, never from the array's shape.
 
-    ONLY for outputs whose channels are INDEPENDENT probability-like masks, the
-    sigmoid-style case. It thresholds each channel at `threshold` and averages, so
-    on a SOFTMAX output whose channels are mutually exclusive classes it is
-    wrong in two different ways. Reduce by argmax first: see the note below.
-    An INSTANCE-LABEL output is refused outright, because thresholding instance
-    ids at 0.5 makes every labelled pixel foreground and the score then measures
-    nothing. A FLOW output is not refused and is not meaningful either: see the
-    note below this block.
+    ONLY channels that are PROBABILITY-LIKE are scored, and that test is a
+    measurement, not a promise about the model: a channel is scored when all its
+    values lie in [0, 1], in BOTH images. Everything else is skipped and listed
+    in `skipped_channels`, because a threshold at `threshold` means nothing on it:
+
+      * instance LABELS (ids 0..N) put every labelled pixel above 0.5, so the
+        score stops depending on the labels. Integer or float32 alike; the dtype
+        is the model author's choice and is not the signal.
+      * DISTANCE or other regression channels (StarDist's 32 ray distances, for
+        example) are mostly >= 0.5 whatever the model predicted.
+      * FLOW or vector channels are signed, so >= 0.5 is an arbitrary half-plane.
+
+    If NOTHING is scorable the call raises rather than returning a number.
+    A SOFTMAX output whose channels are mutually exclusive classes IS in [0, 1]
+    and so is not caught here: it is wrong for a different reason and wants an
+    argmax first. See the note below.
     """
     ca = to_channel_first(clean_out, out_descr)
     pa = to_channel_first(pert_out, out_descr)
-    for name, arr in (("clean", ca), ("perturbed", pa)):
-        if np.issubdtype(arr.dtype, np.integer) and arr.max() > 1:
-            raise ValueError(
-                f"the {name} output is integer with max {arr.max()}, so it is a LABEL "
-                f"map, not a probability. Thresholding instance ids at {threshold} "
-                f"marks every labelled pixel as foreground. Compare labels with a "
-                f"matching metric (IoU-matched counts), or binarise deliberately with "
-                f"`arr > 0` and say in the report that that is what you scored.")
-    scores, fg_clean, fg_pert = [], [], []
+
+    def probability_like(arr):
+        return float(arr.min()) >= 0.0 and float(arr.max()) <= 1.0
+
+    scores, fg_clean, fg_pert, skipped = [], [], [], []
     for c in range(ca.shape[0]):
+        if not (probability_like(ca[c]) and probability_like(pa[c])):
+            skipped.append({"channel": c,
+                            "clean_range": [float(ca[c].min()), float(ca[c].max())],
+                            "pert_range": [float(pa[c].min()), float(pa[c].max())]})
+            continue
         yh, yt = ca[c] >= threshold, pa[c] >= threshold
         scores.append(cmr_nhd_binary(yh, yt))
         fg_clean.append(float(yh.mean()))
         fg_pert.append(float(yt.mean()))
+    if not scores:
+        raise ValueError(
+            f"none of this output's {ca.shape[0]} channels is probability-like "
+            f"(ranges {[(s['clean_range']) for s in skipped][:4]}...), so a threshold "
+            f"at {threshold} would measure nothing. Score labels with a matching "
+            f"metric, flows with a continuous one, or pick the model's own "
+            f"probability channel and pass that.")
     valid = [s for s in scores if not np.isnan(s)]
     return {
         "cmr": float(np.mean(valid)) if valid else float("nan"),
         "per_channel": scores,
         "fg_clean": fg_clean,   # foreground fraction, for mode-collapse detection
         "fg_pert": fg_pert,
+        # READ THIS before trusting the number: a StarDist-style output scores
+        # 1 channel of 33 and the other 32 are not masks at all.
+        "scored_channels": len(scores),
+        "total_channels": int(ca.shape[0]),
+        "skipped_channels": skipped,
     }
 
 def argmax_class_mask(out, class_index):
@@ -926,20 +947,38 @@ plausible number. An agent read **CMR 1.0** off exactly that and ranked a model 
 axes are objects with a `type`, 0.4.x `axes` is a string like `"byxc"`), and it raises rather than
 guessing when the declared axis count does not match the array.
 
-Three kinds of output are not scorable by a per-channel threshold at all, and only one of them is
-caught for you:
+**A threshold only means something on a channel whose values are in [0, 1], so that is what the
+helper checks, per channel, in both images.** Anything outside that range is skipped and reported in
+`skipped_channels`; if nothing is left, the call raises instead of returning a number. The dtype is
+not the signal, because the output's `data_type` is the model author's choice: a label map arrives
+as `float32` as readily as `int32`.
 
-- **An instance-label map** (integer ids, one per object). `per_image_cmr` REFUSES it: thresholding
-  ids at 0.5 marks every labelled pixel as foreground, so the score stops depending on the labels
-  and reports agreement that is really just "both images had objects somewhere". Compare labels with
-  a matching metric, or binarise with `arr > 0` deliberately and say so in the report.
-- **A flow or vector field** (signed, often two or three channels of direction). NOT refused,
-  because the dtype is float like a probability, and NOT meaningful either: `>= 0.5` on a flow
-  component is an arbitrary half-plane, not a mask. Either score flows with a continuous measure
-  (cosine similarity per pixel, or mean absolute difference) or score the model's own label output
-  instead, which is what a Cellpose-style model gives you alongside the flows.
-- **A softmax output**, whose channels are mutually exclusive. Reduce by argmax first, which is the
-  next section.
+Four kinds of channel this catches, and what to do instead:
+
+- **Distance or other regression channels.** This is the one that produced the reported fake score,
+  and fixing the channel axis alone does not fix it. StarDist's 33 channels are not 33 masks:
+  channel 0 is the object probability and channels 1 to 32 are ray distances in pixels. Measured on
+  `fearless-crab`'s own `test_output.npy`: channel 0 runs 0 to 0.919 with 1.7% of pixels at or above
+  0.5, while channels 1, 2, 16 and 32 reach 37.7, 36.8, 39.3 and 38.4 with **99.9%** of their pixels
+  at or above 0.5 (and some values negative). Threshold all 33 and the 32 distance channels agree
+  with themselves whatever the model did, which floors the score near 0.97 for a model that found no
+  nuclei at all. Score the probability channel alone, and say in the report that that is what you
+  scored.
+- **An instance-label map** (ids 0..N). Thresholding ids at 0.5 marks every labelled pixel as
+  foreground, so the score stops depending on the labels and reports agreement that is really just
+  "both images had objects somewhere". Compare labels with a matching metric, or binarise with
+  `arr > 0` deliberately and say so.
+- **A flow or vector field** (signed, often two or three channels of direction): `>= 0.5` on a flow
+  component is an arbitrary half-plane, not a mask. Score flows with a continuous measure (cosine
+  similarity per pixel, or mean absolute difference), or score the model's own label output instead,
+  which is what a Cellpose-style model gives you alongside the flows.
+- **A softmax output**, whose channels are mutually exclusive. This one is NOT caught by the range
+  check, because a softmax channel really is in [0, 1]. It is wrong for a different reason, and it
+  wants an argmax first: the next section.
+
+**So read `scored_channels` and `total_channels` before you trust `cmr`.** A StarDist-style output
+scores 1 of 33, and a ranking that mixes it with a model scoring 2 of 2 is comparing two different
+measurements.
 
 ### Softmax outputs break the per-channel threshold, in two measured ways
 
