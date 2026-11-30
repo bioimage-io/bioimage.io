@@ -49,7 +49,15 @@ Search for runnable deep learning models in the BioImage.IO collection.
 ]
 ```
 
-**Those two fields are all there is, and a missing field comes back as `None` rather than an error.** Through the Python client each result is a `dotdict`, so `result.name`, `result.tags` and `result.nickname` all evaluate to `None` — not because the values are empty but because the keys are not there, and a dotdict answers `None` for anything it does not have. A typo'd field name does the same. Measured: `dict(result)` works and gives exactly `['model_id', 'description']` with real values, so do not read a `None` as "this model has no name". Fetch the rest with [`get_model_rdf`](#get_model_rdf) when you need it.
+**Those two fields are all there is, and HOW you ask for a missing one decides what you get.** Each result is an `ObjectProxy`, the same type `get_model_rdf` returns. Measured on the live service, 5 hits for `keywords=["nuclei", "segmentation"]`: `type(results[0]).__name__` is `ObjectProxy` and `sorted(dict(results[0]))` is exactly `['description', 'model_id']`, with real values (`affable-shark`, `chatty-frog`, `organized-badger`, `fearless-crab`, `conscientious-seashell`). For a key that is NOT there, the same hit gives:
+
+| how you ask | what happens |
+|---|---|
+| `hit.name` | raises `AttributeError: name` |
+| `hit["name"]` | raises `KeyError: 'name'` |
+| `hit.get("name")` | returns `None` |
+
+So a screening loop built on `.get()` prints a tidy column of `None` for every hit and reads like an empty result set rather than a missing field, which is how this is usually met; one built on attributes or subscripts crashes instead. Neither means "this model has no name": `name`, `tags` and `nickname` are simply not in a search hit. Fetch them with [`get_model_rdf`](#get_model_rdf).
 
 ### HTTP Usage
 
@@ -86,6 +94,8 @@ Retrieve model metadata (Resource Description Framework).
 ### Response
 
 Full model RDF as an `ObjectProxy` object (not a plain Python dict). Access fields like a dict: `rdf["inputs"][0]["axes"]`. Nested objects are also `ObjectProxy`. To JSON-serialize: `json.dumps(rdf, default=str)`.
+
+> **This is not a property of `get_model_rdf`.** Every dict this service returns over Hypha RPC arrives as an `ObjectProxy`, nested ones included. Measured: a `search_models` hit, `get_model_rdf` and its `inputs[0]`, and `get_infer_status` and its `stages` are all `ObjectProxy`. For an absent key the three ways of asking disagree, which is the part worth remembering: attribute access raises `AttributeError`, subscripting raises `KeyError`, and `.get()` returns `None`. So `.get()` is the one that turns a missing field into a silent `None`. Use `dict(proxy)` to see what is really there before you decide which to use.
 
 Key fields:
 
