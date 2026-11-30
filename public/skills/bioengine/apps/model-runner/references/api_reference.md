@@ -156,22 +156,44 @@ related thing, which is a different case: an input SMALLER than a FIXED declared
 explicit error naming the required size, because a too-small input cannot be tiled up.)
 
 **Both halves of that were measured on the live service** (`affable-shark`, 2026-11-30, whose `y`
-and `x` really are `{"min": 64, "step": 16}`). An on-grid `(1, 1, 80, 80)` input, which is
-`64 + 1*step` and not the test tensor's size, **completed** and returned `output0`. An off-grid
-`(1, 1, 74, 74)` input was **accepted and then failed inside the runtime**, with
+and `x` really are `{"min": 64, "step": 16}`), at two scales rather than one. On-grid
+`(1, 1, 80, 80)` (that is `min + 1*step`, and not the test tensor's size) **completed** and returned
+`output0`; so did on-grid `(1, 1, 528, 704)`. Off-grid `(1, 1, 74, 74)` and off-grid
+`(1, 1, 520, 696)` were both **accepted and then failed inside the runtime**, with
 `Runtime call failed for request 'ij-...': ray::ServeReplica:model-runner:RuntimeDeployment...`,
-not with a message about the size. So the grid is a real constraint and nothing in front of the
-model tells you that you missed it.
+not with a message about the size. So the grid is a real constraint, it bites at a tiled scale as
+well as a tiny one, and nothing in front of the model tells you that you missed it.
+
+**And the crop below is the right crop, which is a separate fact worth measuring.** Running the
+snippet as written on a real `(1, 1, 520, 696)` image: the pad gave `(1, 1, 528, 704)`, and the
+model's output came back `(1, 2, 528, 704)`. The output's spatial extent is the PADDED extent, which
+is what makes `out[..., :h, :w]` correct rather than merely plausible, and the crop then returns
+`(520, 696)`. Two output channels, so crop with an ellipsis and do not assume the array is 2-D.
 
 **Pad up, predict, crop back.** This is the whole remedy, and it is worth writing once rather than
-deriving it per model. Note that a dimension divisible by 8, or by 16, is not the test: `520` is
-divisible by both and still off this grid, because `(520 - 64) / 16 = 28.5`.
+deriving it per model.
+
+**Divisibility is the right test only when the minimum is itself a multiple of the step**, so do not
+reach for it by habit. On this model's `min 64, step 16` grid it happens to hold, because 64 is a
+multiple of 16: `n % 16 == 0` and "on the grid" agree for every size from 64 to 1999, with zero
+disagreements. What catches people is the *other* habitual check, a multiple of 8: `520` and `696`
+are both divisible by 8, and `520 % 16 == 8`, so neither is on this grid, which is the same thing
+`(520 - 64) / 16 = 28.5` says. And on a grid whose minimum is not a multiple of its step, say
+`min 65, step 16`, divisibility stops agreeing at all: 41 sizes between 65 and 399 are on one side
+of that test and the other side of the grid. The helper implements the test that always holds.
 
 ```python
 import numpy as np
 
 def on_grid(n: int, minimum: int, step: int) -> int:
-    """The smallest declared size that is >= n. Sizes are minimum + k*step."""
+    """The smallest declared size that is >= n. Sizes are minimum + k*step.
+
+    `step == 0` is a 0.4.x axis pinned to its minimum (see the format note
+    below), so the only legal size is `minimum` itself. An image LARGER than a
+    pinned axis cannot be padded onto it: crop, or tile, instead.
+    """
+    if step == 0:
+        return minimum
     if n <= minimum:
         return minimum
     k = -(-(n - minimum) // step)          # ceil division, integers only
