@@ -288,16 +288,21 @@ bioengine cluster status --json
 }
 ```
 
-**`total_vram_mb` / `used_vram_mb` are an advertised Ray resource, not a GPU-memory reading — and they are `0` on Kubernetes.** They aggregate a custom Ray resource called `VRAM_MB`, which exists only because a node declared it at `ray start`. The worker declares it on nodes it starts itself, and only for a **single** GPU (on a multi-GPU node a node-level total would be a sum Ray could satisfy across devices, letting a replica claim more memory than any one card has):
+**`total_vram_mb` / `used_vram_mb` are an advertised Ray resource, not a GPU-memory reading — and they are `0` on Kubernetes.** They aggregate a custom Ray resource called `VRAM_MB`, which exists only because a node declared it at `ray start`. BioEngine declares it from exactly two places, both on nodes it starts itself: the **single-machine head** and a **SLURM worker job**.
+
+Both require the node to have exactly **one** GPU — on a multi-GPU node a node-level total would be a sum Ray could satisfy across devices, letting a replica claim more memory than any one card has — and both need `nvidia-smi` to answer. **But they differ on which card they believe, and that matters on a host whose cards are not all the same size:**
 
 | where the node comes from | `total_vram_mb` |
 |---|---|
-| SLURM worker job with exactly 1 GPU, `nvidia-smi` present | the device's real VRAM, as in the example above |
-| single-machine head with exactly 1 GPU, `nvidia-smi` present | the device's real VRAM |
+| single-machine head, 1 GPU, every card it asked about the **same size** | that card's real VRAM |
+| single-machine head, 1 GPU, visible cards of **differing sizes** | `0` — it cannot tell which card Ray took, so it advertises nothing |
+| SLURM worker job, 1 GPU, `nvidia-smi` present | the **first** card `nvidia-smi` lists — there is no size check |
 | multi-GPU head or worker | `0` — deliberately not a sum |
-| **external cluster (Kubernetes)** | **`0`, always** — KubeRay starts the pods, so nothing declares `VRAM_MB` |
+| external cluster (Kubernetes) | `0`, unless the cluster's operator declares `VRAM_MB` in `rayStartParams`; BioEngine never does |
 
-Measured 2026-11-30 on two production external-cluster workers: every GPU node reported `total_vram_mb: 0` with a real `total_gpu_memory` beside it — 3 x NVIDIA A40-16C at 17179869184 bytes each, and 4 x Tesla T4 at 16106127360 bytes each. The cluster aggregate read `0` as well.
+The head path asks `nvidia-smi` for the `CUDA_VISIBLE_DEVICES` subset **if that is set**, and otherwise for every card on the host, then gives up when those cards differ in size. So what decides it is the **visible set, not the host**. Measured on a host with 2048, 24576 and 24576 MiB cards: `--num-gpus=1` with `CUDA_VISIBLE_DEVICES` unset advertised **nothing**, while the same worker pinned to one 24576 MiB card advertised **24576** — only the visible set changed. On that same host the SLURM pipeline (`nvidia-smi … | head -n 1`) returns **2048**, the first card listed, which on a node where `nvidia-smi` is not confined to the allocated device need not be the card the job was given.
+
+Measured 2026-11-30 on two production external-cluster workers: every GPU node reported `total_vram_mb: 0` with a real `total_gpu_memory` beside it — 3 x NVIDIA A40-16C at 17179869184 bytes each, and 4 x Tesla T4 at 16106127360 bytes each. The cluster aggregate read `0` as well. (The SLURM row above is read from the source; it has not been measured on a live SLURM job.)
 
 So **`0` here means "no node advertised `VRAM_MB`", not "no GPU memory"**, and a `0` is indistinguishable from an unknown. To size anything in MB, divide `total_gpu_memory` (bytes) yourself; to ask whether a replica can be *packed by memory*, `total_vram_mb` is the right field, because it is what Ray will actually schedule against.
 
