@@ -105,6 +105,16 @@ All commands accept `--json` for machine-parseable output.
 
 Both `infer()` and `test()` are **submit-and-poll**. Calling them enqueues a background job on the worker and returns a short id string right away; you then poll a status method until the job is terminal and read its `result`. This keeps the GPU free while requests queue and lets large downloads happen off the RPC call.
 
+**And it is not a style choice: a blocking call could not do this job.** model-runner is a BioEngine
+app, so every call to it goes through its own `ProxyDeployment`, which from BioEngine 0.16.116 wraps
+each method call in `asyncio.wait_for(..., timeout=600)`, cancels the work at the cap and raises
+`Method '<m>' on application 'model-runner' did not complete within 600.0 seconds.` Nothing in the
+manifest or in `deploy_app` changes that number, and raising the client's `method_timeout` does not
+move it. So **ten minutes is the hard ceiling on any single call into this app**, while a queued GPU
+job can easily take longer. Submit-and-poll sidesteps the ceiling by construction: `infer` returns
+in milliseconds and every `get_infer_status` is short. Do not wrap `infer` in a longer wait; there
+is nothing to wait for.
+
 The shared status shape (same for infer and test):
 
 ```python
@@ -339,6 +349,26 @@ on). What it does, and does not do:
   behind the job, not the device the job is already on.
 - An unknown id raises `KeyError`, which includes an id whose TTL has passed (1 hour after an infer
   completes, 24 hours for a test).
+
+**If the queue is the problem, you do not have to use this service at all.** The page's advice up to
+here is about being a good tenant of one shared replica, and none of it shortens the queue. Two ways
+out, and the right one depends on how many jobs you have:
+
+- **A few images, one model: run it locally.** The same models are a `pip install bioimageio.core`
+  away, and `bioimageio.core` is what the website's own Test button delegates to, so it is not a
+  lesser path. `bioimageio predict --help` is the CLI;
+  `bioimageio.core.create_prediction_pipeline` is the library. What you give up is real and worth
+  stating: you build the model's environment yourself (the weights framework, its version, CUDA if
+  you want the GPU), you get no GPU unless the machine you are on has one, and you produce no entry
+  in the zoo's test-reports collection. What you gain is a queue of one. Mind the
+  spec/core version chain while you are at it: a `bioimageio.core` too old for a model's
+  `format_version` rejects an otherwise valid RDF.
+- **Many jobs, repeatedly: run your own model-runner.** Deploy the same app to a worker you control
+  and you get the same API with a queue nobody else is in. See
+  [SKILL.md § Deploy an existing app](../../SKILL.md#3-deploy-an-existing-app); the artifact id is
+  `bioimage-io/model-runner`.
+
+Nothing in a client can make the public queue shorter. Those two can.
 
 ## Default operating mode
 
