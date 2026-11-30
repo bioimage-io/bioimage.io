@@ -960,7 +960,7 @@ for r, m in enumerate(ranking, 1):
           f"ch={s_n}/{s_tot}{flag}")
 ```
 
-### The channel axis is in the RDF, and four kinds of channel are not scorable this way
+### The channel axis is in the RDF, and four kinds of channel cannot be scored this way
 
 **Read the channel axis off `rdf["outputs"][i]["axes"]`, never off the array's shape.** This is the
 one that silently corrupts a ranking rather than failing. StarDist's output is `byxc`: 33 channels,
@@ -976,7 +976,7 @@ helper checks, per channel, in both images.** Anything outside that range is ski
 not the signal, because the output's `data_type` is the model author's choice: a label map arrives
 as `float32` as readily as `int32`.
 
-Four kinds of channel this catches, and what to do instead:
+Four kinds of channel, three of which this catches for you, and what to do instead:
 
 - **Distance or other regression channels.** This is the one that produced the reported fake score,
   and fixing the channel axis alone does not fix it. StarDist's 33 channels are not 33 masks:
