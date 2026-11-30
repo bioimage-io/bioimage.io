@@ -413,7 +413,7 @@ In Python, the `run_infer` helper above wraps this submit-and-poll loop.
 
 Submit-and-poll `infer()` is the API — use the `run_infer` helper from [§ Async job API](#async-job-api--infer-and-test-return-job-ids). Write the small amount of tensor-prep glue yourself: import `numpy` / `httpx` / `tifffile` etc. and do it in your own script.
 
-> **There IS a `scripts/utils.py` beside this page, and you should still not build on it.** It is served at `apps/model-runner/scripts/utils.py` and exports `infer_http`, `infer_with_retry`, `get_model_rdf`, `get_input_axes_info`, `pad_or_crop_to_valid_size`, `prepare_image_for_model`, `normalize_image`, `compute_instance_f1` and `evaluate_segmentation`, so it looks like exactly the glue you were about to write. At least one of those does not do what its name and docstring say. **`pad_or_crop_to_valid_size` is a no-op**: both of its branches return the array unchanged, while its docstring promises to pad height and width to the model's `min`/`step` requirements. Measured 2026-11-30 by downloading the served file and running it: a 74x74 array came back 74x74 (it must become 80x80 on a `min` 64 / `step` 16 axis) and 520x696 came back 520x696 (it must become 528x704). A caller who trusts it submits an off-grid array and gets the runtime refusal that [§ Reading `axes` before you call `infer`](references/api_reference.md#reading-axes-before-you-call-infer) exists to prevent, with nothing in the traceback pointing back at the padding step. Treat the file as the app's own scratch tooling, not as a client library, and if you do copy from it, read the body of each function first rather than its name.
+> There used to be a `scripts/utils.py` beside this page offering ready-made inference and tensor-prep helpers. It was removed on 2026-11-30 because four of its nine functions were measurably wrong, including both inference entry points: `infer_http` read the submit-and-poll `request_id` string as a dict of output URLs, so it raised on its first call after enqueueing a GPU job it then had no id to cancel. If you have a copy, delete it.
 
 ```python
 from hypha_rpc import connect_to_server
@@ -530,7 +530,11 @@ server = await connect_to_server(server_url="https://hypha.aicell.io")
 # "bioimage-io/model-runner" to get_service here is the mistake that section
 # exists to prevent.
 doc = await mr.get_model_documentation(model_id="affable-shark")
-# Returns: Markdown string or None if no documentation file exists
+# Returns: the documentation text, or None. None covers three cases, not just a
+# missing file: the RDF has no `documentation` field, the referenced file 404s,
+# or the download fails. Measured 2026-11-30 over all 52 models in the
+# collection: every one returned a non-empty string, so the None branch is real
+# in the service but unexercised by anything currently published.
 ```
 
 **HTTP (requests)**:
