@@ -649,11 +649,26 @@ Use this when the user has unlabelled images and wants to rank candidate models 
 import numpy as np
 
 def add_gaussian_noise(img, sigma_frac=0.10, seed=0):
-    """Additive Gaussian noise scaled to sigma_frac * (p99 - p1) of the input."""
+    """Additive Gaussian noise scaled to sigma_frac * (p99 - p1) of the input.
+
+    CLIP BEFORE THE CAST. Without the clip this wraps on any integer dtype, and
+    it wraps worst exactly where it matters: a bright object near the ceiling
+    comes back near zero and dark background near the floor comes back near
+    white. Measured on a 128x128 uint8 image with objects at 252 and background
+    at 8, sigma_frac=0.10: 683 of 1600 bright pixels landed below 50, 6818 of
+    14784 background pixels landed above 200, and the foreground mask at >127
+    went from 1600 pixels to 7894. A perturbation that inverts half the image is
+    not a perturbation, and every CMR computed from it is meaningless rather
+    than merely noisy.
+    """
     p1, p99 = np.percentile(img, [1, 99])
     sigma = sigma_frac * max(p99 - p1, 1e-6)
     rng = np.random.default_rng(seed)
-    return (img + rng.normal(0.0, sigma, size=img.shape)).astype(img.dtype)
+    noised = img + rng.normal(0.0, sigma, size=img.shape)
+    if np.issubdtype(img.dtype, np.integer):
+        info = np.iinfo(img.dtype)
+        noised = np.clip(noised, info.min, info.max)
+    return noised.astype(img.dtype)
 
 def cmr_nhd_binary(y_clean_bin, y_pert_bin):
     """Foreground-restricted normalised Hamming distance (Eq. 2). Returns NaN if both masks empty."""
