@@ -103,7 +103,7 @@ All commands accept `--json` for machine-parseable output.
 
 ## Input size — upload to a URL, and keep inline arrays small
 
-**Nothing in model-runner enforces an input size limit.** Measured 2026-11-27 against the app
+**Nothing in model-runner enforces an input size limit.** Measured on 2026-11-27 against the app
 source: the only `MAX_*` ceiling anywhere in it governs the conda environment cache
 (`CONDA_ENV_CACHE_MAX_GB`), not your data. So an oversized input does **not** come back as a clean
 "too large" error — it degrades instead: a slow call, a saturated admission slot, a result you
@@ -131,7 +131,7 @@ with no token of its own can upload there.
 
 - Every byte crosses that single websocket in **256 KB chunks** (`hypha_rpc` 0.21.40
   `CHUNK_SIZE = 262144`; anything larger is split and sent sequentially).
-- Measured 2026-11-27 on that transport: **52 MB/s, and a single 128 MB payload moved in 2.4 s
+- Measured on 2026-11-27 on that transport: **52 MB/s, and a single 128 MB payload moved in 2.4 s
   with no disconnect.** So transport is **not** the binding constraint up to at least 128 MB.
   That is precisely why the ceiling above is *lower than what a transfer survives*: a successful
   send tells you nothing about what the array then costs everyone else.
