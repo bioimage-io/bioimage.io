@@ -177,7 +177,9 @@ my-app/
 └── frontend/index.html    # optional static UI
 ```
 
-**Anything else in the directory is uploaded with it**, so small assets a deployment needs at import time (weights, a label map, a config) can simply sit beside the code and be opened by relative path. Two limits decide whether that is the right choice. A committed artifact version is immutable, so a bundled file can only be replaced by uploading a new version, and every version keeps its own copy: large weights bundled this way are paid for on every iteration. Fetching from a URL or an artifact at startup keeps the app directory small and the file replaceable, at the cost of a network dependency in the replica's cold start. Bundle what is small and stable; fetch what is large or changes independently of the code.
+**Anything in the directory that git does not ignore is uploaded with it**, so small assets a deployment needs at import time (weights, a label map, a config) can sit beside the code and be opened by relative path. Two limits decide whether that is the right choice. A committed artifact version is immutable, so a bundled file can only be replaced by uploading a new version, and every version keeps its own copy: large weights bundled this way are paid for on every iteration. Fetching from a URL or an artifact at startup keeps the app directory small and the file replaceable, at the cost of a network dependency in the replica's cold start. Bundle what is small and stable; fetch what is large or changes independently of the code.
+
+> ⚠️ **A git-ignored ASSET is dropped silently, and `assets/weights.pt` above is the case that breaks.** The packer's ignore check is per FILE, not only per directory, so a single `*.pt` line in a `.gitignore` anywhere above the app (the ordinary line in an ML repository) removes the weights from the upload while the manifest and the code go up normally. There is no error: the upload succeeds, the version commits, and the first replica fails at import with the app's own `FileNotFoundError`, against a version that is already immutable. Measured 2026-11-30 with the worker's own packer: a tree with `.gitignore` of `*.pt` packed `['manifest.yaml', 'my_deployment.py']`, and the identical tree with no `.gitignore` packed all three. **So check what will actually be uploaded before you upload it** (`git check-ignore -v my-app/assets/weights.pt`, or print the packed file list), and prefer a tracked path for anything a deployment opens. `__pycache__` and `.git` are always skipped whatever git says, which is deliberate and not something to work around.
 
 > ⚠️ **The app directory must not sit under a path your git ignores.** The packer skips anything git would ignore when the directory is inside a work tree, which is deliberate (a committed version is immutable, so a local leftover swept in is permanent). If the app directory ITSELF is under an ignored path, every file in it is skipped, the file list comes back EMPTY, and the upload fails with a message that mentions neither git nor the empty list:
 >
@@ -395,7 +397,7 @@ Deploy once with `gpu_memory_mb=-1` (whole device, schedulable on an idle GPU �
 
 | You over-request | What happens |
 |---|---|
-| CPU or RAM | `DEPLOY_FAILED` in ~9 s, with `Insufficient resources` |
+| CPU or RAM | `DEPLOY_FAILED` within seconds, with `Insufficient resources` (single-machine; see the per-mode table below, one mode never fails at all) |
 | VRAM | stays `DEPLOYING` indefinitely — measured at **10.8 minutes** before it was killed by hand |
 
 On the `VRAM_MB` path Ray has nothing to schedule the replica onto, so it queues rather than failing. Put a wall-clock deadline on every GPU deploy loop (3 minutes is generous for an app whose image is warm), and at the deadline **ask `unschedulable` rather than assuming**. This is the one path where that field answers the question cleanly: your number became a `VRAM_MB` request, so an over-request exceeds the node's own `total_vram_mb` and reports `true` with the shortfall naming it. A `false` here means the opposite diagnosis — contention, or a reading taken before Ray Serve wrote its slow-start message — and the fix for that is waiting or capacity, not a smaller number. `bioengine cluster status` will show the request pending against a device that cannot satisfy it.
@@ -727,12 +729,12 @@ App states: `NOT_STARTED` → `DEPLOYING` → `RUNNING` / `DEPLOY_FAILED`. Deplo
 
 **How to tell which case you are in:** a node that does not advertise `VRAM_MB` reports `total_vram_mb: 0` in the per-node cluster status. If every GPU node reports `0`, you are on one of the non-`VRAM_MB` paths and whether you get a refusal depends on whether a smallest-GPU size is known.
 
-**A CPU or RAM over-request fails in about 9 seconds, but only where the worker gates on it, and one mode never does.** The admission check compares the request against each node's free resources (per node, because a replica has to fit one node) and then branches on the cluster mode:
+**A CPU or RAM over-request fails fast only where the worker gates on it, and one mode never gates at all.** The admission check runs before deployment, comparing the request against each node's free resources (per node, because a replica has to fit one node), and then branches on the cluster mode:
 
 | mode | an over-request it cannot place |
 |---|---|
-| single-machine | raises at deploy time: `ValueError: Insufficient resources for application '<id>'`, with the per-node free figures. This is the ~9 s case |
-| SLURM | first asks whether one more worker *could* satisfy it, from `default_num_cpus` / `default_num_gpus` / `default_mem_in_gb_per_cpu` and the `max_workers` headroom, counting a submitted-but-unregistered job as capacity on the way. If one could, the deploy PENDS until that worker joins. If none could, it raises as above |
+| single-machine | raises at deploy time: `ValueError: Insufficient resources for application '<id>'`, with the per-node free figures. This is the fail-fast case: it is a pre-flight check, so it answers in seconds rather than minutes |
+| SLURM | first asks whether one more worker *could* satisfy it, from `default_num_cpus` / `default_num_gpus` / `default_mem_in_gb_per_cpu` and the `max_workers` headroom, counting a submitted-but-unregistered job as capacity on the way. If one could, the deploy PENDS until that worker joins, and **`resource_shortfall` stays `null` the whole time** because the check decided the request is satisfiable. A job that never starts (full partition, held job) therefore looks exactly like a healthy pending deploy: read `squeue` for the worker's job and keep a wall-clock deadline on the loop. If none could, it raises as above |
 | external-cluster | **never raises.** It logs the same refusal as a warning with `Assuming Ray autoscaling is available.` and proceeds |
 
 So on an external cluster an unplaceable CPU or RAM request does not fail at all: it waits for a node that may never come, which is the `NOT_STARTED`-is-terminal case described below. Read `resource_shortfall` rather than waiting on a failure that is not coming.
