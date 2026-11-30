@@ -30,11 +30,18 @@ The only RPC method is `get_service_url()`, for clients that have an RPC handle 
 from hypha_rpc import connect_to_server
 
 server = await connect_to_server({"server_url": "https://hypha.aicell.io", "token": "<HYPHA_TOKEN>"})
-# Resolve the concrete per-replica id. "bioimage-io/omezarr-view" is a
-# workspace-wide match: it asks for a service of that name on ANY client, so it
-# works only while exactly one is registered and fails the moment a second is,
-# with "AssertionError: Multiple services found for bioimage-io/*:omezarr-view".
-# That has been observed for this app, so do not rely on the count.
+# Resolve the concrete per-replica id. Do NOT ask for "bioimage-io/omezarr-view":
+# that is a workspace-wide match for the name on ANY client, and a healthy
+# deployment of this app has TWO services under that name, so it raises
+# "AssertionError: Multiple services found for bioimage-io/*:omezarr-view".
+# It can appear to work: while the ASGI service was missing on 2026-11-30 only
+# one service carried the name and the bare form resolved. Do not take that as
+# the normal case, it is the symptom of a broken deployment.
+# Measured 2026-11-30: the two are the `asgi` service at the stable id
+# bioimage-io/omezarr-view:omezarr-view, whose only method is `serve`, and the
+# `bioengine-app` service on the worker's per-replica client, which is the one
+# that carries get_service_url. So the stable id does not have the method and
+# the id that has it is not stable, which is why this resolves via the worker.
 # Same two steps as every other app: resolve a worker, then ask it. See
 # ../references/service_ids.md for worker_service_id(), which you paste in.
 worker = await server.get_service(worker_service_id("bioimage-io", "bioengine-worker-kth"))
@@ -53,7 +60,13 @@ curl -sSL "$BASE/api/datasets/idr0106"            # one dataset; builds the view
 curl -sSL "$BASE/zarr/idr0106/.zattrs"            # the OME-Zarr store
 ```
 
-The client id is pinned (`OMEZARR_VIEW_CLIENT_ID`, default `omezarr-view`) precisely so this URL survives a redeploy — a random per-replica id would change it every time.
+The client id is pinned (`OMEZARR_VIEW_CLIENT_ID`, default `omezarr-view`) so that this URL does not change on every deploy, which a random per-replica id would. **Do not read the pin as a guarantee that the URL always resolves.**
+
+What was measured, on 2026-11-30: the base above returned `404 Service not found` for about eight hours while Ray Serve reported the app `RUNNING`, and `get_service_url()` kept handing out that same dead URL throughout. The ASGI service was simply absent server-side, and the app's own `register_service` call had returned without raising. Restarting the app re-registered it, and the base answers again.
+
+**Why it happened is not settled, so do not plan around a mechanism.** Two explanations fit the same evidence and have not been told apart: the service was registered at startup and later reaped, or it was refused at startup and the restart's fresh client entry is what fixed it. The reaper pass around the restart logged no orphaned client services, which does not favour the first. The pin is the leading suspect only because it is the one structural difference from every other app here, and that is an argument from a single case, not a demonstration.
+
+Two things do follow, and they are what to act on. A `RUNNING` status and a `register_service` that did not raise are **not** evidence that the HTTP surface resolves, so fetch it before relying on it. And if the base 404s, restarting the app is the known recovery.
 
 ## Endpoints
 
