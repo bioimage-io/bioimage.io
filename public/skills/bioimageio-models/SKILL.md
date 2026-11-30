@@ -27,6 +27,32 @@ Your job: gather information, build a valid `rdf.yaml` package, validate it, sub
   *Why bundling a library breaks the model:* it may run in the exact environment you built it in, but a published model's whole point is to run **elsewhere** — on a user's laptop, a different OS/CPU/GPU, a cluster. A hard-coded, encoded copy of a library is frozen to your machine: it can fail to import on a different platform, and it silently drifts out of sync when the *real* dependencies (torch, numpy, the framework) are upgraded around it, so the model that "passed" quietly stops working. Declaring dependencies the sanctioned way lets them resolve and update correctly wherever the model lands — that portability is what makes a model *reusable* instead of a one-machine curiosity.
 
 - **Reference large public weights by URL, don't duplicate them.** When the real trained weights are already published at a stable upstream location (HuggingFace, Zenodo), point the weights `source` at the direct file URL with its `sha256` rather than copying the bytes into the package (see Phase 2). This keeps provenance clear, keeps the package small, and ties the model to the canonical, maintained weights.
+- **Never read a staged version of a model that is not yours.** A staged version is an unpublished draft: its author is still working on it, and the published record is the one the community has agreed to stand behind. Downloading, testing, citing or quoting someone else's model always uses the **published** read. The stage argument belongs to your own submission, where it is the entire point of Phases 5 and 6, and to a model the user you are working for owns.
+
+  *Why this is a rule about conduct and not a permission the platform applies:* **nothing stops you.** Measured against the live collection with no token at all, on a published model the caller does not own. `humorous-crab` is used throughout because it **carried a draft when this was measured on 2026-11-30**, which is what made the comparison visible. It no longer does: that draft was published later the same day, so re-running the reads below now returns the same thing each time. The readings are kept because the DIFFERENCE between the two routes is the point, and that does not change; the numbers are a snapshot, not a current fact about this model.
+
+  ```
+  # read 2026-11-30, while this model still had a draft; see the note above
+  GET /bioimage-io/artifacts/humorous-crab                 -> 200  manifest.version 1.3    staging null
+  GET /bioimage-io/artifacts/humorous-crab?version=stage   -> 200  manifest.version '1.2'  staging non-null   <- the DRAFT
+  GET /bioimage-io/artifacts/humorous-crab?stage=true      -> 200  manifest.version 1.3    staging null
+  ```
+
+  Three things to take from that. The draft is handed to anyone who asks, so this skill is the only thing enforcing the rule. `?version=stage` is the argument that selects it, and on **this** route `?stage=true` is ignored and returns the published record. And the two reads differ in the manifest version and in `staging` (plus `view_count`), so the record itself does say which one you are holding, as long as you read the right field.
+
+  **The file route does not agree with the metadata route about `stage=true`.** There, both arguments select the draft, which is why a stage argument you did not mean to send can change the bytes you download even where it did not change the record you read:
+
+  ```
+  # read 2026-11-30, while this model still had a draft
+  GET .../humorous-crab/files/                -> cover_em.png last_modified 1787398631.56   (published)
+  GET .../humorous-crab/files/?version=stage  -> cover_em.png last_modified 1796056264.54   (draft)
+  GET .../humorous-crab/files/?stage=true     -> cover_em.png last_modified 1796056264.54   (draft)
+  ```
+
+  **How to tell which one you are holding:** the `staging` key is present in **every** response. What differs is its value: `null` on a published read, a list of pending paths on a staged one. Test for non-null, never for the key being there, or every published read looks staged to you.
+
+  The equivalent through the Python API: `read(artifact_id=...)` is the published version, `read(artifact_id=..., version="stage")` is the draft, and `list(parent_id=..., stage=True)` lists staged children. Measured with no token: 28 staged drafts were listable, all 28 manifests readable, and a staged weight file served a ranged request.
+
 - **A clean package is ~5–9 files** — exactly what `rdf.yaml` references, nothing more. If `generated/` is much larger, something is being bundled that shouldn't be.
 
 In short: the checks are proxies for real qualities users depend on — **reproducibility, portability, and honest provenance**. Optimise for those and the checks pass naturally; optimise for the checks alone and you ship a model that fails the people it was meant to help.
@@ -675,6 +701,273 @@ async def submit_skill_feedback(report_md_path, slug, title, summary, tags=None)
 The `report.md` section structure + the full tag list live on the collection manifest — `am.read("bioimage-io/issues").manifest` — fetch from there if this section looks stale.
 
 ---
+
+## Maintaining your model
+
+Everything above gets a model published. This section is about its life afterwards: changing it, versioning it, and keeping a downloaded copy honest. It applies to a model **you or the user you are working for owns**. For anyone else's model you are a reader, and the published-only rule in Integrity holds.
+
+Every `curl` below was run against the live collection, read-only, on 2026-11-30, and its real
+output is shown. The write calls (`edit`, `put_file`, `commit`, `discard`) are NOT run against
+the collection anywhere in this file: they are shown as the shape of the call, and the one place
+a write was measured, the discard probe further down, used a throwaway in a personal workspace.
+
+### Two version numbers, and which one moves
+
+A published model carries two, and confusing them is the usual cause of a release nobody can cite:
+
+- **The RDF version**, `version:` in your `rdf.yaml` / `bioimageio.yaml`. This is what a citation means.
+- **The release list** the Zoo keeps on the artifact, one entry per published release.
+
+Both come from one request, no token needed:
+
+```bash
+curl -s https://hypha.aicell.io/bioimage-io/artifacts/affable-shark \
+  | python3 -c "import json,sys; d=json.load(sys.stdin); print('rdf version:', d['manifest']['version']); print('releases   :', [v['version'] for v in d['versions']])"
+```
+
+```
+rdf version: 1.2
+releases   : ['v0']
+```
+
+A model released more than once shows every entry. Measured on `humorous-crab` on 2026-11-30 at
+18:08 UTC: `releases: ['v0', 'v1', 'v2']`, with `manifest.version` reading `1.2` on v0, `1.3` on v1
+and `'1.2'` on v2. **Re-run it and you may well see different numbers**, because this is a live
+record that its maintainer can release again at any time, and that one did so while this page was
+being written. Treat every count and version on this page as a reading taken on 2026-11-30 rather
+than a fact about the model.
+
+A new release made through the website is named after the RDF version verbatim **when it is a new
+version with a non-empty version field**, so for those the two names stop drifting apart. That is
+not universal: v2 above was named `v2`, not `1.2`. Models released before that keep their `v0` / `v1` names deliberately: renaming a published identifier would move a citation that already exists.
+
+### Changing weight files means a new release
+
+**Bump `version` in the descriptor first, and do not rely on being stopped if you forget.** Through
+the website, publishing a release can be refused with `This model already has a published version
+<v>. Bump the version field in the RDF before publishing a new one`. Two releases claiming one
+version number cannot be told apart afterwards, which is what the guard is for.
+
+⚠ **That guard fires far less often than it reads.** It refuses only when the descriptor's version
+string EQUALS the name of an existing release. Releases made before the naming change are called
+`v0`, `v1` and so on, so for most of the collection a version like `1.3` is never in that list and
+an unbumped publish is not refused at all. It compares equality and never order, so it also permits
+a version that goes DOWN: measured on 2026-11-30, a release took a published model from `1.3` to
+`'1.2'` and nothing objected. Bump deliberately; the guard is a backstop for one narrow case, not a
+check that your version makes sense.
+
+**That guard lives in the website, not in the service.** A direct `commit()` is not refused, so an agent publishing through the API gets no warning at all and has to bump the version itself.
+
+**Changing a weight file obliges you to update its `sha256` in the descriptor.** The descriptor declares `weights.<fmt>.sha256` for its own source file, so a new weight with the old hash fails the model's own declared check. Measured on a model published this way: the descriptor declared `c155a21c9c0c...` while the new weight file hashed to `32b92ab64959...`. The architecture entry's `sha256` covers a different file and stays valid as long as you do not touch that file.
+
+**Edit the descriptor surgically rather than round-tripping the YAML.** A `yaml.safe_dump` of one model's `rdf.yaml` was semantically identical, verified by a deep walk, and still rewrote 4344 characters into 5629 by expanding every flow mapping into block style. For a published record that turns a two-line change into a whole-file diff. Replace the hash string and insert the `version:` key as text.
+
+Then publish a **new release**, not an edit of the old one. Editing an already-published version in place blocks weight-file changes on purpose: the weights are what a citation of that version promises, and swapping them underneath it makes every result anyone already published with it unreproducible.
+
+**A new release inherits nothing, and this is the one that silently publishes a broken model.** `commit` copies no files, and the service has no copy method, so a release contains exactly what was uploaded into it. Measured while publishing six models this way: each one needed all 13 of its files re-uploaded, not just the 2 weights that had changed. Upload only the changed weight and you publish a model with no documentation, no covers and no test tensors, and every call returns success.
+
+The website does the copying for you, with a "Copy existing files to new version" option that is on by default and that names any file it could not copy. Through the API it is your job.
+
+### The release cycle through the API
+
+```
+edit(artifact_id=..., version="new", stage=True)   a private staged release. The published
+                                                   path keeps serving the old bytes until commit
+put_file(artifact_id=..., file_path=...)           returns a presigned PUT url, one per file
+commit(artifact_id=...)                            publishes it as the new latest
+```
+
+Save is `put_file` plus `edit` into the staged release, and publish is `commit`. **Whether a reader sees your unpublished work before that `commit` depends on which kind of stage you opened**, and the answer for an in-place edit is not the one most people assume. See "What Save and Discard actually expose" below before relying on either.
+
+Two traps, both measured:
+
+⚠ **Check the status code of the PUT, every time.** Uploading to a presigned URL can fail in a way that looks like success if you ignore the response. One measured case: publishing new versions of models in the collection, a `urllib` PUT was rejected with 403 while `curl -X PUT --upload-file` of the same bytes succeeded, the likely cause being a default `Content-Type` the URL was not signed for, and the 403 reads as a missing upload permission rather than as a header problem.
+
+It is not universal: a separate probe uploading to an artifact in a personal workspace with a bare `urllib` PUT had its bytes arrive intact. So the condition is not pinned down, which is exactly why the instruction is to read the status rather than to prefer one client. A helper that returns the status as a string and never checks it will publish a version with files missing.
+
+⚠ **`edit(config=...)` replaces `config` wholesale.** Its own docstring says the values "fully replace existing values... they are not deep-merged", so a partial write deletes everything else under `config`. A full round-trip of `config.permissions` silently dropped an `attach` entry that could not then be written back. Prefer the in-place manifest edit for descriptive changes and keep away from `config` unless you have the whole object.
+
+List what the previous release holds, so you know what has to be carried over:
+
+```bash
+curl -s https://hypha.aicell.io/bioimage-io/artifacts/affable-shark/files/ \
+  | python3 -c "import json,sys; [print(f\"{e['type']:9} {e['name']:28} {e.get('size')}\") for e in json.load(sys.stdin)]"
+```
+
+```
+file      cover.png                    89114
+file      documentation.md             1571
+file      rdf.yaml                     4656
+file      sample_input_0.tif           65824
+file      sample_output_0.tif          524718
+file      test_input_0.npy             262272
+file      test_output_0.npy            524416
+file      unet.py                      20934
+file      weights-torchscript.pt       115899173
+file      weights.pt                   115785997
+file      zero_mean_unit_variance.ijm  845
+directory new-dir                      None
+```
+
+The **trailing slash matters**: `files/` returns the listing, `files` without it returns `404 File not found`. Entries of type `directory` are not walked for you, so a nested path needs another request for that subdirectory.
+
+### Changes that need no new release
+
+Documentation, covers, tags, authors, links, the description: change these in place. An in-place edit overwrites the latest released version and the release list does not grow, which is what you want for a typo or a better cover. The version number is for what the model **does**, not for how it is described.
+
+The call, which is the same three steps with `version` left out:
+
+```
+edit(artifact_id=..., manifest=..., stage=True)   an in-place staged edit of the latest release
+put_file(artifact_id=..., file_path=...)          only for files whose bytes change
+commit(artifact_id=...)                           overwrites that release
+```
+
+`edit()` accepts `version` as `None`, `"new"` or `"stage"`. Leaving it out is what makes this in place rather than a new release. Read the warning below before using it on a published model.
+
+### Telling what a pending change will do before you publish it
+
+A read always carries a `staging` key. It is `null` when there is no draft and a list of pending paths when there is, so test it for non-null rather than for being there. Inside that list, a marker entry carries the intent of the pending publish:
+
+- `edit_version` overwrites the latest released version in place.
+- `new_version` appends a fresh release.
+- `new_artifact` is a draft that has never been released.
+
+Read that field before publishing rather than inferring it from which button you pressed.
+
+### What Save and Discard actually expose
+
+For a **new release** (`version="new"`), nothing a reader of the published model sees changes until `commit`. That is the safe shape and the one to prefer.
+
+For an **in-place staged edit**, it is not true, and the difference is worth stating plainly because it is the opposite of what "staged" suggests: **the staged bytes are served to everyone reading the published artifact straight away.** Measured on Hypha with a throwaway artifact, two files, one edited during the stage and one not, every read authenticated and pinned to the committed version:
+
+```
+after commit            edited.txt = V0-EDITED-ORIGINAL    untouched.txt = V0-UNTOUCHED-ORIGINAL
+staged, before discard  edited.txt = STAGED-REPLACEMENT    untouched.txt = V0-UNTOUCHED-ORIGINAL
+after discard           edited.txt = V0-EDITED-ORIGINAL    untouched.txt = V0-UNTOUCHED-ORIGINAL
+```
+
+So an in-place stage is public the moment you save it, and `discard` put the committed bytes back rather than destroying them.
+
+⚠ **Two cautions on that measurement, because it is narrower than it looks.** It was taken on a generic artifact in a personal workspace, not on a model in the collection, so it describes Hypha and not the website's model flow, which goes through different code and different permissions. And the website's own Discard button is **disabled**, with the stated reason that discard on an in-place edit deletes committed files without restoring them: that is the opposite of what the probe above saw, and the contradiction is unresolved. Until it is, treat an in-place edit of a published model as immediately public and not reliably undoable, and use a new release for anything you would want to take back.
+
+**`staging` is a LIST, and the marker is one entry in it.** Reading it as a mapping is the obvious mistake. In Python it is at least loud: `staging.get("_intent")` raises `AttributeError: 'list' object has no attribute 'get'`, so you find out immediately. The silent version is the one to watch for: a guarded read such as `isinstance(staging, dict) and staging.get("_intent")` returns `False`, and a property read in JavaScript (`staging._intent`) returns `undefined`, whatever the server sent. Both are falsy, so a truth test on them looks like "no intent" rather than like a bug. Measured on `humorous-crab` on 2026-11-30, when its draft carried 13 entries:
+
+```python
+st = read(artifact_id=..., version="stage")["staging"]   # a list
+intent = next((e["_intent"] for e in st if isinstance(e, dict) and "_intent" in e), None)
+# -> 'new_version'
+```
+
+Find it by scanning the list, which is what the website does too.
+
+### Working with a downloaded model, and noticing when it goes stale
+
+A cached copy has no way of knowing the model moved on. Three signals can tell you, and they catch different things, so which one you need depends on what changed. **No single one of them is sufficient.**
+
+| signal | where it lives | catches | misses |
+|---|---|---|---|
+| `manifest.version` | the descriptor | a new release, when the author bumped it | an in-place edit, and an author who did not bump |
+| `weights.<fmt>.sha256` | the descriptor | changed bytes in a file that declares a hash | every file that declares none |
+| `last_modified` | the `files/` listing | any file whose bytes were replaced | a DELETED file, which no longer appears in the listing at all, and it cannot tell a published change from an open in-place draft |
+
+**What the BioEngine model runner actually does**, since the row asks for the equivalent and it is worth copying rather than guessing: it compares each file's `last_modified` from the `files/` listing against a `.file_metadata.json` it stores beside the cache, and it also looks for files that have been deleted. It uses neither the version nor any sha256.
+
+The weak check is the version: compare the `manifest.version` you recorded when you downloaded against the published one. It catches a new release but not an in-place edit, since an in-place edit deliberately leaves the version alone. It is also only a label somebody typed: six models published recently claimed `1.3` for months while holding the bytes of version 1.
+
+It is weaker still than that, and the reason is not obvious from one model. `manifest.version` has no agreed type across the collection, and a quarter of the time there is nothing to compare. Counted over every published model, with no token:
+
+```
+185 published models
+  str     102   e.g. modest-octopus -> '0.1.3'
+  int      44   e.g. hiding-blowfish -> 1
+  float    14   e.g. affable-shark -> 1.2
+  absent   25   e.g. self-disciplined-blowfish -> None
+```
+
+So the obvious comparison is wrong in two ways that both look like "not stale":
+
+```python
+1.3 == "1.3"    # False, same version, different type
+"1.3" < 1.4     # TypeError: '<' not supported between instances of 'str' and 'float'
+```
+
+Compare `str(version)` against `str(version)` if you compare at all, treat an absent version as "unknown, re-check the hash" rather than as unchanged, and never order these values. Twenty-five models cannot answer the version question at all, which is the strongest argument for the hash below.
+
+**The hash is the strongest check, and it covers fewer files than you would expect.** A `sha256` is declared only where the descriptor uses a file descriptor: the weights, the architecture, the test and sample tensors, the attachments. On `affable-shark`, `covers` is the plain string `["cover.png"]` and `documentation` is the plain string `"documentation.md"`, and **neither declares a hash**. Those are exactly the files the "Changes that need no new release" section above edits in place, so the hash check cannot see the one kind of staleness that section creates. Use `last_modified` for them.
+
+Per file that does declare one:
+
+```bash
+MODEL=affable-shark
+declared=$(curl -s "https://hypha.aicell.io/bioimage-io/artifacts/$MODEL" \
+  | python3 -c "import json,sys; print(json.load(sys.stdin)['manifest']['weights']['pytorch_state_dict']['architecture']['sha256'])")
+local=$(sha256sum unet.py | cut -d' ' -f1)
+echo "declared $declared"
+echo "local    $local"
+[ "$declared" = "$local" ] && echo "current" || echo "STALE, re-download"
+```
+
+On a freshly downloaded copy:
+
+```
+declared 7f5b15948e8e2c91f78dcff34fbf30af517073e91ba487f3edb982b948d099b3
+local    7f5b15948e8e2c91f78dcff34fbf30af517073e91ba487f3edb982b948d099b3
+current
+```
+
+Then with one line appended to that same file, which is the half that proves the check works:
+
+```
+declared 7f5b15948e8e2c91f78dcff34fbf30af517073e91ba487f3edb982b948d099b3
+local    0233b23060c2d258c604324a3a0c622da6b4e328f2a10a12c006bc0e6273355d
+STALE, re-download
+```
+
+A check that cannot report a stale copy is not a check, so alter a byte and watch it say so before trusting it in a pipeline.
+
+**For every other file, compare `last_modified` from the listing**, which is what the runner does and what catches an in-place edit of documentation or a cover:
+
+```bash
+curl -s https://hypha.aicell.io/bioimage-io/artifacts/humorous-crab/files/ \
+  | python3 -c "import json,sys; [print(e['name'], e['last_modified']) for e in json.load(sys.stdin) if e['name']=='documentation.md']"
+```
+
+```
+documentation.md 1787398636.19
+```
+
+Store that number beside the cached file and compare on the next run. A newer value means the bytes were replaced, whether or not anybody touched the version.
+
+**Pinning a version, and a typo that does not look like one.** The plain file route serves the latest release; `?version=vN` pins one:
+
+```
+documentation.md              -> 206
+documentation.md?version=v0   -> 206
+documentation.md?version=v1   -> 206
+documentation.md?version=v9   -> 500
+documentation.md?version=nonsense -> 500
+```
+
+⚠ An unknown version answers **500, not 404**. A downloader that retries on 5xx will retry a typo for ever, so treat 500 from this route as a bad version name rather than a server to wait for.
+
+**Checking a large weight file without downloading it.** `HEAD` is refused on the file route (`405`), so ask for one byte and read the total out of the range header:
+
+```bash
+curl -s -r 0-0 -D - -o /dev/null \
+  https://hypha.aicell.io/bioimage-io/artifacts/affable-shark/files/weights.pt | grep -i content-range
+```
+
+```
+content-range: bytes 0-0/115785997
+```
+
+A size that differs from your copy proves it is stale; a size that matches proves nothing, so fall back to the hash when it matters. **Re-download is the plain file route** with no stage argument anywhere in it. That is the published
+copy in the ordinary case, but not "by definition": while the author has an in-place staged edit
+open, that same route serves the staged bytes, as measured above. There is no argument you can add
+to avoid it, and pinning `?version=` to the current release does not help either. If you are
+refreshing a cache at a moment that matters, check the hash you end up with against the descriptor
+rather than trusting the route.
 
 ## If Stuck (after 3 retries at any phase)
 
