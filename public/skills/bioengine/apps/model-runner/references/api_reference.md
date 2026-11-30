@@ -336,7 +336,7 @@ Run inference on a bioimage.io model.
 
 **Asynchronous.** `infer` enqueues a job and returns a `request_id` string immediately. Poll `get_infer_status(request_id=...)` until `completed_at` is set; its `result` is the output dict (or `{"error": "..."}` on failure). See [`get_infer_status`](#get_infer_status) below.
 
-**`result`'s value type is decided by `return_download_url`, and the default is the one that breaks the status read.** With `return_download_url=True` each output is a presigned URL **string** you then fetch. With the default `false` each output is the array itself, marshalled back inside the status payload, and that payload is what fails. **How it fails depends on the transport, not on the size of the array.**
+**`result`'s value type is decided by `return_download_url`, and the default is the one that can break the status read.** With `return_download_url=True` each output is a presigned URL **string** you then fetch. With the default `false` each output is the array itself, marshalled back inside the status payload, and that payload is what fails. **How it fails depends on the transport, not on the size of the array.**
 
 **Over HTTP, every inline array output fails, at any size.** The call answers
 
