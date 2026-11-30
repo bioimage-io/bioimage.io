@@ -3260,9 +3260,10 @@ against the `0.20.54` build this template pins:
 >
 > **Two things that follow, and a number that is still unexplained.** A blocked method of your own
 > does not by itself stop the heartbeat: measured, a plain `def` sleeping 45 s returned at 45.0 s
-> under the default 30 s bound. And 302 s matches neither bound this page documents, the 30 s idle
-> timer nor the 600 s proxy ceiling below, so there is at least one more bound on that path and this
-> page does not know what it is. Which is the practical argument for not having the hop at all: the
+> under the default 30 s bound. And 302 s is not a bound this page documents, which leaves two
+> readings and no way to choose between them from the report alone: the heartbeats stopped about
+> 30 s earlier and the ordinary idle timer then fired on schedule, or there is another bound on that
+> path. Either way the fix is the same, which is why the page does not pretend to know which. Which is the practical argument for not having the hop at all: the
 > author of that report reached the same conclusion and rewrote the method as submit-and-poll.
 >
 > If you genuinely need a longer bound on a single call to a plain service, raise it where it is set
