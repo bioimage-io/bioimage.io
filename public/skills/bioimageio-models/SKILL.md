@@ -934,10 +934,13 @@ curl -s https://hypha.aicell.io/bioimage-io/artifacts/humorous-crab/files/ \
 ```
 
 ```
-documentation.md 1787398636.19
+# read 2026-11-30
+documentation.md 1796059180.743
 ```
 
 Store that number beside the cached file and compare on the next run. A newer value means the bytes were replaced, whether or not anybody touched the version.
+
+If the number differs from the one above, the file was replaced after these notes were written. That is the check working, not a broken command.
 
 **Pinning a version, and a typo that does not look like one.** The plain file route serves the latest release; `?version=vN` pins one:
 
