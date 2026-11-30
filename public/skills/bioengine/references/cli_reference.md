@@ -288,6 +288,19 @@ bioengine cluster status --json
 }
 ```
 
+**`total_vram_mb` / `used_vram_mb` are an advertised Ray resource, not a GPU-memory reading — and they are `0` on Kubernetes.** They aggregate a custom Ray resource called `VRAM_MB`, which exists only because a node declared it at `ray start`. The worker declares it on nodes it starts itself, and only for a **single** GPU (on a multi-GPU node a node-level total would be a sum Ray could satisfy across devices, letting a replica claim more memory than any one card has):
+
+| where the node comes from | `total_vram_mb` |
+|---|---|
+| SLURM worker job with exactly 1 GPU, `nvidia-smi` present | the device's real VRAM, as in the example above |
+| single-machine head with exactly 1 GPU, `nvidia-smi` present | the device's real VRAM |
+| multi-GPU head or worker | `0` — deliberately not a sum |
+| **external cluster (Kubernetes)** | **`0`, always** — KubeRay starts the pods, so nothing declares `VRAM_MB` |
+
+Measured 2026-11-30 on two production external-cluster workers: every GPU node reported `total_vram_mb: 0` with a real `total_gpu_memory` beside it — 3 x NVIDIA A40-16C at 17179869184 bytes each, and 4 x Tesla T4 at 16106127360 bytes each. The cluster aggregate read `0` as well.
+
+So **`0` here means "no node advertised `VRAM_MB`", not "no GPU memory"**, and a `0` is indistinguishable from an unknown. To size anything in MB, divide `total_gpu_memory` (bytes) yourself; to ask whether a replica can be *packed by memory*, `total_vram_mb` is the right field, because it is what Ray will actually schedule against.
+
 **Use `gpu_device_name`, not `accelerator_type`, for anything a person reads.** The two fields are not two spellings of the same thing. `accelerator_type` is the *schedulable* label — the exact string `@ray.remote(accelerator_type=...)` matches on — and Ray derives it from the device name by keeping only uppercase letters and digits, so a GeForce card legitimately reports `"G"` and nothing is wrong. `gpu_device_name` carries the full name (`"NVIDIA GeForce RTX 3090"`) and exists for display only. Showing the label instead is the single most common cause of "the GPU type is wrong" reports.
 
 Both fields read `"NA"` on a CPU-only node. `gpu_device_name` is absent or `null` on workers older than **0.16.11**, which is when it was added — so if it is missing on a GPU node, check `bioengine_version` before looking for a bug. `total_gpu_memory` and `used_gpu_memory` are bytes, or the string `"NA"` when the Ray dashboard cannot be reached. `slurm_job_id` is `null` outside SLURM mode.
