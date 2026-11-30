@@ -11,7 +11,34 @@
  * session ids, two workspace ids and five absolute paths.
  *
  *   node scripts/check-no-agent-environment.js              # exit 1 on a violation
+ *   node scripts/check-no-agent-environment.js --require-all # also exit 1 if a check was skipped
  *   node scripts/check-no-agent-environment.js --self-test  # prove it goes RED
+ *
+ * WHAT THE EXIT CODE MEANS, because two different findings used to share it
+ * ------------------------------------------------------------------------
+ * The same table holds for the scan and for --self-test, because both route their exit code
+ * through verdictExit(). An earlier version decided the self-test's inline and ignored
+ * --require-all there, so this table was false for `--self-test --require-all` precisely because
+ * the previous change had made that combination runnable.
+ *
+ *   0  PASS          no violation, and every check ran
+ *   0  PARTIAL PASS  no violation, but some check could not run. The verdict line says
+ *                    "PARTIAL PASS ... only N of M checks ran" and the per-check lines say which.
+ *                    For --self-test, some case GROUP did not run.
+ *   1  FAIL          a violation, a failing self-test case, or nothing scanned at all
+ *   1  PARTIAL PASS with --require-all
+ *   2  a bad argument. An unknown flag is refused, not ignored, because `--require_all` with an
+ *      underscore used to run an ordinary scan and exit 0: a typo in the strictness flag turned
+ *      a weak result back into a passing one.
+ *
+ * A partial run exits 0 ON PURPOSE. CI has no vocabulary and no developer home, so making a
+ * skipped check fatal by default would turn every CI run red and the check would be switched off
+ * within a day, which is how this repo lost an earlier gate. The distinction is carried by the
+ * WORD in the verdict. Note what that does and does not buy: an UNANCHORED `grep PASS` matches
+ * `PARTIAL PASS` too, so a caller already grepping for PASS sees no change and keeps passing. To
+ * tell the two apart the pattern has to be anchored, `grep '^PASS:'`. The word helps a reader and
+ * an anchored matcher; it does not retrofit a distinction into an existing loose grep. A caller
+ * that genuinely requires every check asks with --require-all.
  *
  * WHY THERE IS NO REGEX FOR A SESSION ID
  * --------------------------------------
@@ -656,11 +683,24 @@ function scanOneFile(file, text, roots, ids, names, machines) {
   return { violations, matchable };
 }
 
+// `vocabAvailable` is an INPUT with a default rather than a module global read from inside, for
+// the same reason `roots` and `ids` already are: a self-test case cannot construct a full run if
+// one of the six checks answers from the environment. It used to read VOCAB_ALT directly, which
+// made the full-pass assertion unrunnable wherever no vocabulary is configured, and that is
+// exactly where the automated run happens. The default keeps the real call site unchanged.
 function report({ violations, scanned, matchable, roots, ids, names, skipped,
-                  trackedCount, untrackedCount }, quiet) {
+                  trackedCount, untrackedCount, vocabAvailable = VOCAB_ALT }, quiet) {
   // `quiet` exists so --self-test can assert the match-to-exit-1 wiring without
   // printing an alarming FAIL block in the middle of a passing run.
-  const console = quiet ? { log() {}, error() {} } : global.console;
+  //
+  // Pass an ARRAY instead of `true` to capture the lines as well as suppress them. That is what
+  // lets a case assert the VERDICT WORD rather than only the exit code, which matters here
+  // because PASS and PARTIAL PASS share an exit code on purpose: the exit code cannot tell them
+  // apart, so a test that only checked the exit code could not tell them apart either.
+  const sink = Array.isArray(quiet) ? quiet : null;
+  const console = sink
+    ? { log: (...a) => sink.push(a.join(' ')), error: (...a) => sink.push(a.join(' ')) }
+    : (quiet ? { log() {}, error() {} } : global.console);
   // Say the two groups separately. "checked N tracked file(s)" was true and misleading: the
   // group it did NOT name is the one a run before `git add` cares about most.
   console.log(
@@ -682,39 +722,38 @@ function report({ violations, scanned, matchable, roots, ids, names, skipped,
       console.error(`  NOT CHECKED (tracked but could not be read): ${f}`);
     }
   }
-  console.log(`  workspace ids                                : CHECKED`);
+  // Each check reports its own state AND is counted, so the verdict line below can say how
+  // much of this report actually ran. Printing the states and then asserting a flat "PASS" was
+  // the defect: the per-check lines were honest and the one line a caller greps for was not.
+  let checksRan = 0;
+  let checksTotal = 0;
+  const check = (label, ok, detail) => {
+    checksTotal += 1;
+    if (ok) checksRan += 1;
+    console.log(`  ${label.padEnd(44)} : ${ok ? 'CHECKED' : 'NOT CHECKED'}${detail ? ` ${detail}` : ''}`);
+  };
+
+  check('workspace ids', true);
   // The vocabulary rules are the ones that need words this repository may not contain, so
   // their state is reported rather than assumed. Unconfigured is a legitimate state and is
   // the CI one, but it is never silent: three rules did not run and this is where it says so.
-  console.log(
-    `  agent backlog, commands, row references      : ${
-      VOCAB_ALT
-        ? `CHECKED (${VOCAB.length} configured word(s), not printed)`
-        : 'NOT CHECKED - 3 rules dropped, no vocabulary configured (AGENT_VOCAB, '
-          + 'AGENT_VOCAB_FILE, or the git-ignored default beside the repo root)'
-    }`,
-  );
-  console.log(
-    `  developer home/data paths (by shape)         : CHECKED`,
-  );
-  console.log(
-    `  this machine's own paths (by name)           : ${
-      roots ? `CHECKED (${roots.length} root(s), not printed)` : 'NOT CHECKED - no developer home here, which is expected in CI; the shape rule above still ran'
-    }`,
-  );
-  console.log(
-    `  session names, derived from the same list    : ${
-      ids ? 'CHECKED (covers reachable sessions ONLY, see sessionNames)' : 'NOT CHECKED - the tooling is not reachable from here'
-    }`,
-  );
-  console.log(
-    `  session ids                                  : ${
-      ids
-        ? `CHECKED (${ids.length} id(s), not printed; registry ${
-          REGISTRY_REACHED ? 'READ' : 'NOT reached, so these came from the environment only'})`
-        : 'NOT CHECKED - the agent tooling is not reachable from here'
-    }`,
-  );
+  check('agent backlog, commands, row references', vocabAvailable,
+    vocabAvailable
+      ? `(${VOCAB.length} configured word(s), not printed)`
+      : '- 3 rules dropped, no vocabulary configured (AGENT_VOCAB, '
+        + 'AGENT_VOCAB_FILE, or the git-ignored default beside the repo root)');
+  check('developer home/data paths (by shape)', true);
+  check("this machine's own paths (by name)", Boolean(roots),
+    roots ? `(${roots.length} root(s), not printed)`
+      : '- no developer home here, which is expected in CI; the shape rule above still ran');
+  check('session names, derived from the same list', Boolean(ids),
+    ids ? '(covers reachable sessions ONLY, see sessionNames)'
+      : '- the tooling is not reachable from here');
+  check('session ids', Boolean(ids),
+    ids
+      ? `(${ids.length} id(s), not printed; registry ${
+        REGISTRY_REACHED ? 'READ' : 'NOT reached, so these came from the environment only'})`
+      : '- the agent tooling is not reachable from here');
 
   // A scan that matched nothing because it read nothing is not a pass.
   if (scanned === 0 || matchable === 0) {
@@ -722,7 +761,25 @@ function report({ violations, scanned, matchable, roots, ids, names, skipped,
     return 1;
   }
   if (!violations.length) {
-    console.log('PASS: no tracked file names the agent environment');
+    // A FULL pass and a PARTIAL one are different findings and must not share a word. The
+    // per-check lines above already said which did not run, but the verdict line is what a
+    // hook, a CI step and a person in a hurry actually read, and it used to say PASS either way.
+    //
+    // THE EXIT CODE IS DELIBERATELY 0 FOR BOTH. CI legitimately has no vocabulary and no
+    // developer home, so a non-zero exit for a partial run would turn every CI run red and the
+    // check would be disabled within a day. The distinction is carried by the WORD, and a caller
+    // that wants a dropped check to be fatal asks for it with --require-all.
+    if (checksRan < checksTotal) {
+      console.log(
+        `PARTIAL PASS: no tracked file names the agent environment, but only ${checksRan} of `
+        + `${checksTotal} checks ran. The NOT CHECKED lines above say which, and why.`,
+      );
+      // Same decision as the self-test's, through the same function, so the two cannot drift.
+      return verdictExit(true, checksTotal - checksRan, REQUIRE_ALL);
+    }
+    console.log(
+      `PASS: no tracked file names the agent environment (${checksRan} of ${checksTotal} checks ran)`,
+    );
     return 0;
   }
   console.error(`\nFAIL: ${violations.length} violation(s)`);
@@ -977,8 +1034,82 @@ function selfTest() {
   // fail" would not notice if report() stopped failing.
   say('a collected violation makes report() return 1',
     report({ violations: r2.violations, scanned: 1, matchable: 1, roots: null, ids: null, names: null }, true) === 1);
+  // A FULL run, so this case keeps testing the one thing it is named for: that no violations is
+  // not a failure. It used to pass roots/ids as null, which is a PARTIAL run, and once
+  // --require-all existed that made the expected exit code depend on a flag this case says
+  // nothing about. It failed under `--require-all --self-test` for exactly that reason, which is
+  // only visible because the same change made that flag combination run the self-test at all.
   say('CONTROL an empty violation list makes report() return 0',
-    report({ violations: [], scanned: 200, matchable: 5000, roots: null, ids: null, names: null }, true) === 0);
+    report({
+      violations: [],
+      scanned: 200,
+      matchable: 5000,
+      roots: ['/example/root'],
+      ids: ['an-id'],
+      names: ['a-name'],
+      vocabAvailable: 'an-example-word',
+    }, true) === 0);
+
+  // THE VERDICT WORD, which is the whole point of distinguishing a partial run. PASS and
+  // PARTIAL PASS share an exit code deliberately, so these cases read the LINE. Asserting the
+  // exit code here would pass for either and prove nothing.
+  //
+  // The partial case is environment-independent: with no roots and no ids at least three checks
+  // cannot run whatever the vocabulary is, so this case means the same thing in CI and here.
+  const partialOut = [];
+  const partialRc = report(
+    { violations: [], scanned: 200, matchable: 5000, roots: null, ids: null, names: null },
+    partialOut,
+  );
+  const partialLine = partialOut.find((l) => l.includes('PASS'));
+  say('a run with checks skipped says PARTIAL PASS, not PASS',
+    Boolean(partialLine && partialLine.startsWith('PARTIAL PASS:')));
+  say('and it names how many of how many ran',
+    Boolean(partialLine && /only \d+ of \d+ checks ran/.test(partialLine)));
+  say('and it still exits 0, so CI does not go red for a legitimate partial run',
+    partialRc === (REQUIRE_ALL ? 1 : 0));
+
+  // The FULL pass. This used to run only where a vocabulary was configured, because report()
+  // read VOCAB_ALT from the module. CI runs --self-test with no vocabulary, so the one case
+  // asserting the full verdict string was SKIPPED in precisely the run that matters, and a
+  // mutant turning PASS into PARTIAL PASS went undetected there. Every input is now passed in,
+  // so this runs everywhere and there is nothing to skip.
+  const fullOut = [];
+  report(
+    {
+      violations: [],
+      scanned: 200,
+      matchable: 5000,
+      roots: ['/example/root'],
+      ids: ['an-id'],
+      names: ['a-name'],
+      vocabAvailable: 'an-example-word',
+    },
+    fullOut,
+  );
+  const fullLine = fullOut.find((l) => l.includes('PASS'));
+  say('a run with every check available says PASS, not PARTIAL PASS',
+    Boolean(fullLine && fullLine.startsWith('PASS:') && !fullLine.startsWith('PARTIAL')));
+  say('and the two counts in a full pass are equal',
+    Boolean(fullLine && (() => { const m = fullLine.match(/\((\d+) of (\d+) checks ran\)/); return m && m[1] === m[2]; })()));
+  // The pair of them is the real assertion: the SAME report() says PASS when everything ran and
+  // PARTIAL PASS when it did not. Either alone could be satisfied by a constant string.
+  say('CONTROL the full and partial verdicts differ, so the word tracks the input',
+    Boolean(fullLine && partialLine && fullLine !== partialLine));
+
+  // The EXIT CODE for a verdict, which neither the scan nor the self-test can assert by running
+  // itself: whichever one is running has already fixed its own flags and environment. Deciding
+  // it inline is what let the header promise an exit 1 that --self-test --require-all did not
+  // give. All six combinations, so the table in the header has something holding it up.
+  say('a clean run exits 0', verdictExit(true, 0, false) === 0);
+  say('a clean run exits 0 even when strictness was asked for', verdictExit(true, 0, true) === 0);
+  say('a partial run exits 0 by default, so CI does not go red for a legitimate skip',
+    verdictExit(true, 2, false) === 0);
+  say('a partial run exits 1 when --require-all asked for every check',
+    verdictExit(true, 2, true) === 1);
+  say('a failure exits 1', verdictExit(false, 0, false) === 1);
+  say('CONTROL a failure exits 1 regardless of skips or strictness',
+    verdictExit(false, 5, false) === 1 && verdictExit(false, 0, true) === 1);
 
   // The derived-name rule, and its stated limit.
   say('a derived session name is caught',
@@ -1264,12 +1395,61 @@ function selfTest() {
     for (const why of skips) console.log(`  SKIPPED: ${why}`);
   }
   console.log(
-    `${ok ? 'self-test: PASS' : 'self-test: FAIL'}`
-    + `${skips.length ? ` (with ${skips.length} skipped group(s), listed above)` : ''}`,
+    // The same distinction the scan verdict now makes, for the same reason: a self-test that
+    // skipped groups has not proved what a clean one proves, and "self-test: PASS" with the
+    // skips in a parenthetical read as a full pass to anything that is not reading closely.
+    // This row's own full-verdict case was one of those skips until it was made to run
+    // everywhere, which is precisely how the gap hides.
+    `${ok ? (skips.length ? 'self-test: PARTIAL PASS' : 'self-test: PASS') : 'self-test: FAIL'}`
+    + `${skips.length ? ` (${skips.length} group(s) did NOT run, listed above)` : ''}`,
   );
-  return ok ? 0 : 1;
+  // A FAILING self-test exits 1 WITHOUT consulting verdictExit, and that asymmetry is the point.
+  // The self-test asserts verdictExit, so routing its own failure path through it made the
+  // suite's exit code depend on the thing under test: breaking the `!ok` branch printed 2 FAIL
+  // lines and still exited 0, and plain --self-test is what CI runs, so CI would have gone green
+  // over a failing self-test. Measured before this line existed.
+  //
+  // Only the PARTIAL decision is delegated, which is safe because it cannot turn a failure into
+  // a pass: `ok` is already true on that path.
+  if (!ok) return 1;
+  return verdictExit(true, skips.length, REQUIRE_ALL);
 }
 
-const arg = process.argv[2];
-if (arg === '--self-test') process.exit(selfTest());
+/**
+ * The exit code for a run that produced a verdict, as a function of the three things that decide
+ * it. Extracted so it can be ASSERTED: the self-test's own exit code is the one number the
+ * self-test cannot check by running itself, and the previous version decided it inline with
+ * `ok ? 0 : 1`, which ignored --require-all entirely. The header's table then promised an exit 1
+ * for a combination that returned 0, which is this row's defect wearing the flag added to fix it.
+ *
+ * `skipped > 0` is a PARTIAL result: a pass that did not prove everything. It exits 0 unless the
+ * caller asked for strictness, for the same reason the scan does.
+ */
+function verdictExit(ok, skipped, requireAll) {
+  if (!ok) return 1;
+  if (skipped > 0 && requireAll) return 1;
+  return 0;
+}
+
+// BOTH flags are read from the WHOLE argv, not from one position. Reading --require-all from
+// anywhere while --self-test was still pinned to argv[2] meant `--require-all --self-test` ran a
+// plain scan and silently skipped the self-test, which is worse than rejecting the combination.
+const args = process.argv.slice(2);
+
+// An UNKNOWN flag is refused rather than ignored. It used to be dropped silently, so
+// `--require_all` with an underscore ran an ordinary scan and exited 0: a typo in the one flag
+// whose entire purpose is to make a weak result fatal, turning it back into a weak result that
+// passes. That is the failure this whole row is about, so it cannot be left in the argument
+// parser. Refusing costs nothing: the only callers pass no flags at all.
+const KNOWN_FLAGS = ['--self-test', '--require-all'];
+const unknown = args.filter((a) => !KNOWN_FLAGS.includes(a));
+if (unknown.length) {
+  console.error(`check-no-agent-environment: unknown argument(s): ${unknown.join(' ')}`);
+  console.error(`  known flags: ${KNOWN_FLAGS.join(' ')}`);
+  process.exit(2);
+}
+
+const REQUIRE_ALL = args.includes('--require-all');
+
+if (args.includes('--self-test')) process.exit(selfTest());
 process.exit(report(scan()));
