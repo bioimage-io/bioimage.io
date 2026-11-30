@@ -292,6 +292,58 @@ const PATTERNS = [
     why: 'a backlog row number, which is meaningless outside the agent environment',
   },
   {
+    // The WORDED form: the word `row` or `issue` followed by a zero-padded
+    // number, with no `#` in front of it. The rule above keys on the hash, so
+    // this spelling walked straight past it. A real instance sat in a tracked
+    // test file, passed the check, and was found by a reviewer READING the diff
+    // rather than by this script. Switching this on found a second one that had
+    // been in src/components/MyArtifacts.tsx all along.
+    //
+    // The leading zero does the same work here as it does above, and it is the
+    // only thing that makes matching on a word safe. Backlog rows are written
+    // zero-padded to four digits, so `row 3`, `issue 42` and `rows 1 to 20` in
+    // ordinary prose do not fire, and neither do this repository's own GitHub
+    // references, which are never padded. A table or a grid that really does
+    // number a row `0123` would fire, and the allow marker covers it.
+    //
+    // Case-insensitive because the found instance was capitalised, at the start
+    // of a sentence, which is where this spelling naturally occurs.
+    //
+    // THE SEPARATOR IS A SHORT RUN OF PUNCTUATION, not just whitespace. A first
+    // version allowed only `\s+`, and two review rounds named the shapes that
+    // walked past it for want of one character class: a colon, an abbreviated or
+    // spelled-out number word, a hyphen, an underscore, a comma, a bracket and a
+    // dash of either width. Each one is asserted as a fixture in the self-test,
+    // which is where they belong, because written out here they would make this
+    // comment itself a violation of the rule it documents.
+    //
+    // The run is capped, so the word and the number still have to be NEXT TO
+    // each other. That cap is the whole reason this rule is safe to switch on:
+    // without it `the issue here ...` would pair with an unrelated `0123` later
+    // in the same line. Widening the separator trades a longer reach for that
+    // safety, so it is deliberately not widened further.
+    //
+    // TWO THINGS IT STILL CANNOT SEE, measured and left open rather than left to
+    // be rediscovered:
+    //   - a reference wrapped across two comment lines, the word ending one and
+    //     the number starting the next. This script reads ONE LINE AT A TIME, so
+    //     catching it means joining continuation lines, a different change.
+    //   - a number welded into the MIDDLE of a longer identifier, with a word
+    //     character before the `row`. The leading `\b` cannot fire after an
+    //     underscore, since that is a word character. The same underscored form
+    //     IS caught when the word starts the token, and the self-test asserts
+    //     both halves of that so the distinction stays deliberate.
+    // Neither is a reason to trust this rule as a proof. It is a backstop, and
+    // the project rule still says to read the diff before a push.
+    name: 'worded backlog row number',
+    // The number word is spelled out as an alternation because a LETTER cannot go
+    // in the separator class: allowing arbitrary letters would pair
+    // `the issue here ... 0123` across a whole clause, which is the one failure
+    // mode that would make this rule unusable.
+    re: /\b(?:rows?|issues?)[\s:#._,()\-–—]{1,4}(?:(?:no|nr|num|number)[\s.:_-]{1,3})?0\d{3}\b/gi,
+    why: 'a backlog row number, which is meaningless outside the agent environment',
+  },
+  {
     // A person's home or data directory, by SHAPE rather than by name, so this
     // runs in CI where there is no developer home and so that naming the
     // developer is not itself required to forbid naming the developer.
@@ -789,6 +841,101 @@ function selfTest() {
     probe('// decided on #0000.').includes('bare backlog row number'));                  // agent-env-check: allow
   say('a parenthesised bare row number is caught',
     probe('a separate decision (#0000).').includes('bare backlog row number'));          // agent-env-check: allow
+
+  // The WORDED row number. Every fixture below is the shape that actually got
+  // through: a real tracked line opened with the capitalised word, a zero-padded
+  // number and a colon, then described a change, and the rule above did not see
+  // it because there is no hash. The controls are the reason this can be switched on
+  // at all, since `row` and `issue` are ordinary English.
+  say('a worded row number is caught',
+    probe('// Row 0000: the listing now orders through this corpus')                     // agent-env-check: allow
+      .includes('worded backlog row number'));
+  say('a lower-case worded row number is caught',
+    probe('// see row 0000 for the measurement')                                         // agent-env-check: allow
+      .includes('worded backlog row number'));
+  say('a worded issue number is caught',
+    probe('// answered in issue 0000')                                                   // agent-env-check: allow
+      .includes('worded backlog row number'));
+  say('a plural worded row number is caught',
+    probe('// rows 0000 and 0001 both cover this')                                       // agent-env-check: allow
+      .includes('worded backlog row number'));
+  say('CONTROL an unpadded row number in prose does not fire',
+    probe('// the third row 3 of the table is the total').length === 0);
+  say('CONTROL an unpadded issue reference in prose does not fire',
+    probe('// see issue 167 in the tracker upstream').length === 0);
+  say('CONTROL a row range in prose does not fire',
+    probe('// rows 1 to 20 are the header block').length === 0);
+  say('CONTROL the word row alone does not fire',
+    probe('// each row carries its own cover path').length === 0);
+
+  // The punctuated separators. Each of these passed the first version of the
+  // rule, which allowed whitespace only, and a review named all four.
+  say('a colon between the word and the number is caught',
+    probe('// answered in issue: 0000')                                                  // agent-env-check: allow
+      .includes('worded backlog row number'));
+  say('an abbreviation between the word and the number is caught',
+    probe('// see issue no. 0000 for the measurement')                                   // agent-env-check: allow
+      .includes('worded backlog row number'));
+  say('the spelled-out number word is caught',
+    probe('// answered in issue number 0000')                                            // agent-env-check: allow
+      .includes('worded backlog row number'));
+  say('a hyphenated row number is caught',
+    probe('// branch for row-0000')                                                      // agent-env-check: allow
+      .includes('worded backlog row number'));
+  say('an underscored issue number is caught',
+    probe('// fixture named issue_0000')                                                 // agent-env-check: allow
+      .includes('worded backlog row number'));
+
+  say('an abbreviated nr is caught',
+    probe('// answered in issue nr. 0000')                                               // agent-env-check: allow
+      .includes('worded backlog row number'));
+  say('a comma before the number is caught',
+    probe('// answered in issue, 0000')                                                  // agent-env-check: allow
+      .includes('worded backlog row number'));
+  say('a bracketed row number is caught',
+    probe('// a separate decision (row 0000)')                                           // agent-env-check: allow
+      .includes('worded backlog row number'));
+  say('an en dash before the number is caught',
+    probe('// see rows–0000 for the measurement')                                        // agent-env-check: allow
+      .includes('worded backlog row number'));
+  say('an em dash before the number is caught',
+    probe('// see rows—0000 for the measurement')                                        // agent-env-check: allow
+      .includes('worded backlog row number'));
+
+  // Controls for what the WIDER separator could now wrongly catch. The cap is
+  // the thing under test: without it, a word in one clause would pair with an
+  // unrelated padded number later on the same line. The last two assert the gaps
+  // the rule's own comment admits to, so that they stay KNOWN rather than being
+  // taken for coverage this rule does not have.
+  say('CONTROL a distant padded number does not pair with an earlier word',
+    probe('// the issue here is that the cache key is not 0123 at all').length === 0);
+  say('CONTROL a word ending in row does not fire',
+    probe('// the arrow 0123 marks the origin').length === 0);
+  say('CONTROL a longer number is not a row number',
+    probe('// row 01234 of the generated table').length === 0);
+  say('CONTROL a padded number with no word before it does not fire',
+    probe('// the offset is 0123 bytes').length === 0);
+  say('CONTROL a separator run over the cap does not fire',
+    probe('// issues    -   0123 is too far apart to be a reference').length === 0);
+  // The two KNOWN GAPS, asserted so they cannot quietly become coverage. If
+  // either of these ever starts firing, the rule got wider than it is documented
+  // to be, and the comment on it needs correcting.
+  say('KNOWN GAP a number welded into a longer identifier is not caught',
+    probe('// const my_row_0123 = 1;').length === 0);
+  // This fixture is TWO lines, and the padded number is really in it. An earlier
+  // version was a single line with no number in it at all, so it could not fire
+  // under any version of this rule and asserted nothing while wearing a KNOWN GAP
+  // label. scanOneFile splits on newlines, so the two lines are scanned
+  // separately and the pair stays silent today.
+  //
+  // The second line carries no comment marker, which is what makes this a real
+  // guard rather than a weaker one: joined, the word and the number end up
+  // adjacent, so it goes RED whether a future change strips `//` while joining or
+  // simply concatenates. A fixture with `//` on the second line only goes red for
+  // the first of those.
+  say('KNOWN GAP a reference wrapped across two lines is not caught',
+    probe('// the measurement is in issue\n   0123 and nowhere else').length === 0);
+
   say('CONTROL a url path does not fire',
     probe('https://example.com/home/dashboard').length === 0);
   say('a capitalised home is caught',

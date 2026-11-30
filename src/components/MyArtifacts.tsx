@@ -201,9 +201,11 @@ const MyArtifacts: React.FC = () => {
       // nothing to match an author entry on. The artifacts already proved to be
       // this user's carry the answer in `manifest.uploader.name`: their own
       // account of who they are, in the spelling they used in the author lists.
-      // It also recovers spellings a single session name would miss (the author
-      // in issue 0006 signs as both "Daniel Franco-Barranco" and "Daniel Franco
-      // Barranco"). Nothing is read from an artifact the user does not own.
+      // It also recovers spellings a single stored name would miss. Authors in
+      // this collection really do sign the same name two ways, a double surname
+      // hyphenated in one model and spaced in the next, so matching one spelling
+      // alone drops some of their own models from this list.
+      // Nothing is read from an artifact the user does not own.
       const firstPass = [...(createdRes || []), ...keywordResults.flat(), ...stagedItems];
       const extraNames = ownedDisplayNames(firstPass, currentUser).filter(
         (name) => !keywordQueries.includes(name)
