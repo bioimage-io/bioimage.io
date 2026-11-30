@@ -411,7 +411,9 @@ In Python, the `run_infer` helper above wraps this submit-and-poll loop.
 
 ### Direct Python — the actual API
 
-Submit-and-poll `infer()` is the API — use the `run_infer` helper from [§ Async job API](#async-job-api--infer-and-test-return-job-ids). There is no `scripts/utils.py` helper module — you import `numpy` / `httpx` / `tifffile` etc. and write the small amount of tensor-prep glue yourself.
+Submit-and-poll `infer()` is the API — use the `run_infer` helper from [§ Async job API](#async-job-api--infer-and-test-return-job-ids). Write the small amount of tensor-prep glue yourself: import `numpy` / `httpx` / `tifffile` etc. and do it in your own script.
+
+> **There IS a `scripts/utils.py` beside this page, and you should still not build on it.** It is served at `apps/model-runner/scripts/utils.py` and exports `infer_http`, `infer_with_retry`, `get_model_rdf`, `get_input_axes_info`, `pad_or_crop_to_valid_size`, `prepare_image_for_model`, `normalize_image`, `compute_instance_f1` and `evaluate_segmentation`, so it looks like exactly the glue you were about to write. At least one of those does not do what its name and docstring say. **`pad_or_crop_to_valid_size` is a no-op**: both of its branches return the array unchanged, while its docstring promises to pad height and width to the model's `min`/`step` requirements. Measured 2026-11-30 by downloading the served file and running it: a 74x74 array came back 74x74 (it must become 80x80 on a `min` 64 / `step` 16 axis) and 520x696 came back 520x696 (it must become 528x704). A caller who trusts it submits an off-grid array and gets the runtime refusal that [§ Reading `axes` before you call `infer`](references/api_reference.md#reading-axes-before-you-call-infer) exists to prevent, with nothing in the traceback pointing back at the padding step. Treat the file as the app's own scratch tooling, not as a client library, and if you do copy from it, read the body of each function first rather than its name.
 
 ```python
 from hypha_rpc import connect_to_server
