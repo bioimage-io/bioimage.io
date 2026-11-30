@@ -54,13 +54,18 @@ from hypha_rpc import connect_to_server
 # workspace and connecting as bioimage-io is refused; reach its services by exact id.
 s = await connect_to_server({"server_url": "https://hypha.aicell.io", "token": token})
 
-# 1. Pick a worker (KTH and deNBI both run model-runner today). Do NOT use
-#    `list_services` in a script: it hangs against a busy workspace, with no upper
-#    bound, and a hung script looks exactly like a dead worker. `worker_service_id()`
-#    is the ready-to-paste HTTP helper in
+# 1. Pick a worker. model-runner runs on the KTH worker; the deNBI one does NOT
+#    have it (measured 2026-11-30: deNBI reported 16 applications, none of them
+#    model-runner, while KTH reported annotation-broker, model-runner and
+#    omezarr-view). Treat that as a SNAPSHOT and let step 2 be the check: a
+#    worker that is not running the app answers with the app absent from
+#    get_app_status, which is the only reliable way to know.
+#    Do NOT use `list_services` in a script: it hangs against a busy workspace,
+#    with no upper bound, and a hung script looks exactly like a dead worker.
+#    `worker_service_id()` is the ready-to-paste HTTP helper in
 #    references/service_ids.md § "Step 1's helper: resolve the worker over HTTP, never by RPC listing".
 #    It also refuses rather than guessing when your match hits both sites.
-worker_sid = worker_service_id("bioimage-io", "bioengine-worker-kth")   # or "...-denbi"
+worker_sid = worker_service_id("bioimage-io", "bioengine-worker-kth")
 
 # 2. Get the concrete app service ID from the worker:
 worker = await s.get_service(worker_sid)
@@ -217,6 +222,24 @@ for you.
 import asyncio, io, random, time, urllib.request
 import numpy as np
 
+async def cancel_on_timeout(mr, request_id, kind, timeout):
+    """Raise TimeoutError for an abandoned job, having tried to cancel it first.
+
+    An abandoned request is not free: it stays in the shared GPU queue and WILL
+    run, taking a slot from everyone else to produce a result nobody reads. So
+    give it back. `cancel_request` is best-effort by design, routes on the id
+    prefix (`tj-` test, `ij-` infer), and is a no-op on an already finished
+    request (`cancelled: False`). A GPU call already dispatched to the runtime is
+    NOT force-killed: it runs to completion on the replica and its result is
+    discarded, so cancelling frees the queue, not the GPU already in use.
+    """
+    try:
+        got = await asyncio.wait_for(mr.cancel_request(request_id=request_id), timeout=30)
+        note = "cancelled" if got.get("cancelled") else f"not cancellable (state {got.get('state')})"
+    except Exception as e:                       # noqa: BLE001 - the timeout is the real error
+        note = f"cancel_request failed: {e!r}"
+    raise TimeoutError(f"{kind} {request_id} timed out after {timeout}s; {note}")
+
 async def run_infer(mr, model_id, inputs, *, poll=10.0, timeout=300,
                     status_timeout=180, submit_timeout=120,
                     return_download_url=True, **kwargs):
@@ -277,7 +300,7 @@ async def run_infer(mr, model_id, inputs, *, poll=10.0, timeout=300,
                         for k, v in result.items()}
             return result
         if time.monotonic() > deadline:
-            raise TimeoutError(f"infer {request_id} timed out after {timeout}s")
+            await cancel_on_timeout(mr, request_id, "infer", timeout)
         # jittered so that N clients starting together do not all poll on the same tick
         await asyncio.sleep(poll * random.uniform(0.8, 1.2))
 
@@ -294,11 +317,28 @@ async def run_test(mr, model_id, *, poll=10.0, timeout=600, **kwargs):
                 raise RuntimeError(f"test failed: {report['error']}")
             return report
         if time.monotonic() > deadline:
-            raise TimeoutError(f"test {test_run_id} timed out after {timeout}s")
+            await cancel_on_timeout(mr, test_run_id, "test", timeout)
         await asyncio.sleep(poll * random.uniform(0.8, 1.2))
 ```
 
 Everywhere below, `await run_infer(mr, model_id, inputs)` returns the output dict directly — it is the submit-and-poll wrapper, not a raw `mr.infer` (which returns only the id).
+
+**`cancel_request(request_id=...)` exists, and giving up without calling it is antisocial.** The
+queue is shared, so a job you have stopped waiting for still runs: it takes a GPU slot from the next
+caller to compute a result nobody reads. Both wrappers above now call it on their own timeout, and
+you should call it anywhere else you abandon a request (a user navigating away, a batch loop moving
+on). What it does, and does not do:
+
+- It routes on the id prefix, `tj-` for a `test` and `ij-` for an `infer`, so one method covers both.
+- It returns `{"request_id", "state", "cancelled"}`. `cancelled: False` means there was nothing to
+  cancel, which is the answer for an already finished request rather than an error.
+- The request becomes terminal `cancelled`, with `result = {"error": "cancelled"}`, so a poll loop
+  that keys on `completed_at` or on a terminal `state` ends cleanly.
+- **It is best-effort, and it does not stop a GPU call that has already been dispatched.** That call
+  runs to completion on the replica and its result is thrown away. So cancelling frees the queue
+  behind the job, not the device the job is already on.
+- An unknown id raises `KeyError`, which includes an id whose TTL has passed (1 hour after an infer
+  completes, 24 hours for a test).
 
 ## Default operating mode
 
@@ -1222,7 +1262,7 @@ When in doubt, call `search_models(keywords=[...])` first — these IDs are stab
 |---|---|
 | `str` URL (`https://…/test_input_0.npy`) | Worker downloads, deserialises, runs. Use for bundled test tensors. |
 | `str` file path from `get_upload_url` | **Preferred, and the only memory-safe route for a local file.** Upload the bytes to the presigned URL, then pass the returned `file_path`. The worker resolves it and spills it to disk, so the image never sits in the proxy actor's memory. Worked example below. A bare path needs no key: the worker stages it under an internal single-input sentinel that the model loader maps onto the model's one input member, so a bare path works even when that member is not called `input0` (measured against a 0.4.x model whose only input is called `input`). |
-| `numpy.ndarray` | Sent over RPC, which means the decoded array is held in the proxy actor's memory for the whole call. Fine for one caller, and the wrong choice under concurrency — see the note after the example. Most models accept a bare `(H, W)` float32 array and internally reshape to `(batch, channel, y, x)` per `rdf.inputs[0].axes`. For multi-channel models (HPA, RGB) pre-stack to `(C, H, W)` or `(1, C, H, W)`. |
+| `numpy.ndarray` | Sent over RPC, which means the decoded array is held in the proxy actor's memory for the whole call. Fine for one caller, and the wrong choice under concurrency — see the note after the example. **There is no internal reshape: shape the array the way the model declares.** A bare `(H, W)` for a model that declares four axes is REFUSED, with `the array has 2 dimensions but this model declares 4 axes, so no single axis can be named`, and for a 1-channel array against a multi-channel model the refusal names the axis, the required count and the `np.repeat` remedy. Add the leading axes yourself: `arr[None, None, ...]` for `(batch, channel, y, x)`, and pre-stack multi-channel models (HPA, RGB) to `(1, C, H, W)`. |
 | `dict[str, np.ndarray \| str]` | Required for multi-input models, and a fine default for a single-input one. Key matches `rdf.inputs[i].id` (`.name` on a 0.4.x RDF). |
 
 **Read the TAIL of a failure, not the head.** A remote error arrives as a traceback that the
