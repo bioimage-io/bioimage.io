@@ -291,7 +291,7 @@ arr = zarr.open(zarr_root, mode="r")                 # Option A: fsspec-managed
 | **OMERO web JSON API** (`/api/v0/m/...`) | Metadata discovery: project / dataset / image listings, channels, ROIs, map-annotations | HTTPS + optional `X-OMERO-Session-Key` for private servers. Public projects on IDR need no auth. |
 | **`omero-py` / BlitzGateway** | Last resort, only when neither of the above covers what you need | OS-level dependencies on the Ice C++ library; see the caveat below. |
 
-The first two cover ~all bioimage workflows on IDR and on any modern OMERO deployment that runs the [omero-ms-zarr](https://github.com/ome/omero-ms-zarr) microservice (it moved from the `glencoesoftware` org to `ome`, and the old URL is a hard 404 rather than a redirect; its own description still calls it experimental, so do not promise a user it is production-grade) or has otherwise published OME-Zarr exports. Reach for the third path only when you genuinely need primary-pixel access to a non-zarr-exported OMERO server.
+The first two cover ~all bioimage workflows on IDR and on any modern OMERO deployment that runs the [omero-ms-zarr](https://github.com/ome/omero-ms-zarr) microservice (**experimental**, by its own description, so do not promise a user it is production-grade) or has otherwise published OME-Zarr exports. Reach for the third path only when you genuinely need primary-pixel access to a non-zarr-exported OMERO server.
 
 ### IDR discovery: the OME-NGFF samples catalogue
 
