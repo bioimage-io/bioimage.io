@@ -87,7 +87,7 @@ Supported `file_type` values for `get_upload_url`: `.npy`, `.png`, `.tiff`/`.tif
 | Name | Type | Default | Notes |
 |---|---|---|---|
 | `model_id` | str | — | Model nickname. |
-| `stage` | bool | false | Test the staged version; report lands in the `staged/` slot. |
+| `stage` | bool | false | Test the staged version; report lands in the `staged/` slot. **Only for a model the user owns** — a draft is unpublished work by its author, and a report on it is filed against their model. |
 | `cache` | `skip`\|`check`\|`reuse` | `check` | Model-cache policy (same values as `infer`). `check` re-downloads + re-tests only if the artifact changed; `skip` forces a fresh download + re-test; `reuse` trusts the cached package and report. |
 | `custom_environment` | bool | false | Run inside the model's declared `dependencies` conda env (test-only; env cached on the shared PVC, LRU-evicted). |
 

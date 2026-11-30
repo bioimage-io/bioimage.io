@@ -89,7 +89,7 @@ Retrieve model metadata (Resource Description Framework).
 | Name | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
 | `model_id` | `str` | **Yes** | — | Model identifier, e.g., `"affable-shark"` |
-| `stage` | `bool` | No | `false` | Get staged (draft) version |
+| `stage` | `bool` | No | `false` | Get the staged (draft) version. **Only for a model the user owns.** A draft is unpublished work by its author; reading someone else's means describing a model by content nobody published. Measured 2026-11-30 on `humorous-crab`: the staged read returned a different `weights` section and a `version` the published read does not have. |
 
 ### Response
 
@@ -485,7 +485,7 @@ Run the official bioimage.io test suite on a model.
 | Name | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
 | `model_id` | `str` | **Yes** | — | Model identifier |
-| `stage` | `bool` | No | `false` | Test the staged version instead of the published one; report lands in the `staged/` slot |
+| `stage` | `bool` | No | `false` | Test the staged version instead of the published one; report lands in the `staged/` slot. **Only for a model the user owns.** Testing someone else's draft produces a report about weights its author has not published, filed against their model. Leave it at the default for every model that is not the user's. |
 | `cache` | `"skip" \| "check" \| "reuse"` | No | `"check"` | Model-cache policy (same values as `infer`). `check` (default) re-downloads only if the artifact changed and re-runs the test; `skip` forces a fresh download + re-test, bypassing cached results; `reuse` trusts the cached package and any cached report. |
 | `custom_environment` | `bool` | No | `false` | If `true`, run inside the conda env declared by the model's own weights `dependencies` (built via `mamba`, **cached** on the shared PVC and LRU-evicted — not deleted per call). Test-only: `infer()` always uses the shared venv. If `false`, run in the RuntimeApp's shared venv — the same one that serves `infer()`. |
 

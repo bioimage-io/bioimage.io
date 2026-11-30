@@ -98,6 +98,24 @@ export BIOENGINE_WORKER_SERVICE_ID=<workspace>/bioengine-worker   # which worker
 > | Running a model, screening or testing models | `bioimage-io/model-runner` |
 > | Fine-tuning a foundation model | `bioimage-io/model-finetune` — see [apps/model-finetune.md](apps/model-finetune.md) |
 >
+> ⚠️ **Never read, test or run a STAGED version of a model that is not the user's own. Testing, running and deploying use the PUBLISHED version.**
+>
+> A bioimage.io model can have an uncommitted staged version while its author is editing it. Reading that draft means evaluating work nobody has published, and then attributing the result to the model. Every call that can do this takes a `stage` flag, and **every one of them already defaults to the published version**, so the rule is simply: do not add `stage=True` to a model you do not own.
+>
+> | call | can it reach a draft? | default | what the default resolves to |
+> |---|---|---|---|
+> | `infer` | **no `stage` parameter at all** | n/a | always the published version |
+> | `test` | yes, `stage=True` | `false` | published; the report also lands in `published/` rather than `staged/` |
+> | `get_model_rdf` | yes, `stage=True` | `false` | published |
+> | `get_model_documentation` | yes, `stage=True` | `false` | published |
+> | artifact file URL `.../artifacts/<id>/files/<path>` | yes, `?stage=true` | absent = `false` | published |
+>
+> **This is not hypothetical.** Measured 2026-11-30 on `humorous-crab` (`vit_l_em_organelles`), a model staged for editing at the time: `stage=false` returned the published RDF with no `version` field, `stage=true` returned `version: '1.2'` **and a different `weights` section**. An agent that passed `stage=True` would have tested weights the author had not published, and reported the score as the model's.
+>
+> **The own-model case stays open**, and is the only case: when the user is editing their own model and asks you to check it before publishing, `stage=True` is exactly right. Say which version you read in the result either way, so a reader can tell a draft check from a published one.
+>
+> Staging is also normal and correct for artifacts the agent creates itself: a problem report, an annotation dataset, a fine-tuning draft, a worker dashboard. Those are the user's own by construction and nothing here restricts them.
+
 > Both live in the public `bioimage-io` workspace and need no worker of the user's own. Resolve the concrete callable id at run time (see [references/service_ids.md](references/service_ids.md)) rather than hardcoding one: the client id embeds a ReplicaSet hash that changes on every pod roll. Only fall back to asking about a worker when the user says they have their own, or when the task genuinely needs one (deploying a new app, changing worker configuration).
 >
 > The user can browse what else is deployed, and copy service ids, at `https://bioimage.io/#/bioengine/apps`.
