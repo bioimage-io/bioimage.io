@@ -173,8 +173,19 @@ A BioEngine app is a directory with at minimum a `manifest.yaml` and one Python 
 my-app/
 ├── manifest.yaml          # identity, deployments, auth
 ├── my_deployment.py       # Ray Serve class
+├── assets/weights.pt      # optional bundled asset, uploaded with the code
 └── frontend/index.html    # optional static UI
 ```
+
+**Anything else in the directory is uploaded with it**, so small assets a deployment needs at import time (weights, a label map, a config) can simply sit beside the code and be opened by relative path. Two limits decide whether that is the right choice. A committed artifact version is immutable, so a bundled file can only be replaced by uploading a new version, and every version keeps its own copy: large weights bundled this way are paid for on every iteration. Fetching from a URL or an artifact at startup keeps the app directory small and the file replaceable, at the cost of a network dependency in the replica's cold start. Bundle what is small and stable; fetch what is large or changes independently of the code.
+
+> ⚠️ **The app directory must not sit under a path your git ignores.** The packer skips anything git would ignore when the directory is inside a work tree, which is deliberate (a committed version is immutable, so a local leftover swept in is permanent). If the app directory ITSELF is under an ignored path, every file in it is skipped, the file list comes back EMPTY, and the upload fails with a message that mentions neither git nor the empty list:
+>
+> ```
+> ValueError: No manifest file found in files list. Expected 'manifest.yaml'
+> ```
+>
+> That sends you looking for a missing or misnamed manifest while the manifest is present and correctly named. Measured 2026-11-30: the same directory under an ignored `.dev/` path inside a work tree packed 0 files, and copied outside any work tree packed 2 and deployed first try. A scratch app inside a checkout is the ordinary way to meet this, so keep the app directory on a tracked path, or build it outside the repository.
 
 ### Minimal `manifest.yaml`
 
@@ -716,7 +727,15 @@ App states: `NOT_STARTED` → `DEPLOYING` → `RUNNING` / `DEPLOY_FAILED`. Deplo
 
 **How to tell which case you are in:** a node that does not advertise `VRAM_MB` reports `total_vram_mb: 0` in the per-node cluster status. If every GPU node reports `0`, you are on one of the non-`VRAM_MB` paths and whether you get a refusal depends on whether a smallest-GPU size is known.
 
-A CPU or RAM over-request fails in about 9 seconds either way.
+**A CPU or RAM over-request fails in about 9 seconds, but only where the worker gates on it, and one mode never does.** The admission check compares the request against each node's free resources (per node, because a replica has to fit one node) and then branches on the cluster mode:
+
+| mode | an over-request it cannot place |
+|---|---|
+| single-machine | raises at deploy time: `ValueError: Insufficient resources for application '<id>'`, with the per-node free figures. This is the ~9 s case |
+| SLURM | first asks whether one more worker *could* satisfy it, from `default_num_cpus` / `default_num_gpus` / `default_mem_in_gb_per_cpu` and the `max_workers` headroom, counting a submitted-but-unregistered job as capacity on the way. If one could, the deploy PENDS until that worker joins. If none could, it raises as above |
+| external-cluster | **never raises.** It logs the same refusal as a warning with `Assuming Ray autoscaling is available.` and proceeds |
+
+So on an external cluster an unplaceable CPU or RAM request does not fail at all: it waits for a node that may never come, which is the `NOT_STARTED`-is-terminal case described below. Read `resource_shortfall` rather than waiting on a failure that is not coming.
 
 **What `unschedulable` actually reports is narrower than "cannot be placed right now".** The comparison is against each node's **total** capacity, not its free capacity — a replica has to fit on one node, so the question asked is whether *any single node could ever* satisfy the requirement, however idle the cluster. Two consequences a reader has to have:
 
