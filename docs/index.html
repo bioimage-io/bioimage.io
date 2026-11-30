@@ -7,8 +7,8 @@
   <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1" />
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="description" content="ImJoy Docs">
-  <meta name="author" content="ImJoy Team">
+  <meta name="description" content="Documentation for the BioImage Model Zoo: find, run and contribute deep learning models for bioimage analysis.">
+  <meta name="author" content="BioImage Model Zoo">
   <link rel="apple-touch-icon" sizes="180x180" href="/static/icons/apple-touch-icon.png">
   <link rel="icon" type="image/png" sizes="32x32" href="/static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="/static/icons/favicon-16x16.png">
@@ -47,9 +47,30 @@
       repo: repo,
       homepage: homepage,
       alias: {
+        // THE SIDEBAR IS DEFINED ONCE, at docs/_sidebar.md, and every page must resolve to it.
+        //
+        // `loadSidebar: true` makes docsify request `_sidebar.md` NEXT TO the page being read, so
+        // /docs/#/guides/developers-guide asked for /docs/guides/_sidebar.md, which does not
+        // exist. Measured in a browser, over EVERY nested directory under docs/: each one made
+        // such a request and got a 404, and a directory two levels down made TWO of them, for
+        // /guides/community_partners_guide/ and then for /guides/, before docsify fell back to
+        // the top-level file. The fallback is why a reader never lost the sidebar: the links were
+        // always rendered. What the 404s cost is a wasted round trip per page load and a console
+        // full of errors that hides real ones.
+        //
+        // ONE entry redirects every nested request to the single file, at any depth, because
+        // `.*` crosses slashes in both JavaScript and Python regular expressions. A second
+        // `/.*/.*/_sidebar.md` pattern was written first and then measured to be dead: the
+        // checker's own self-test went green with it removed, and the browser run below agrees,
+        // including for the one directory that is two levels down.
+        //
+        // Copying the sidebar into each directory would also silence the 404s and is refused on
+        // purpose: six copies go stale in six different ways, and the next person to add a guide
+        // would not know to update them all.
+        '/.*/_sidebar.md': '/_sidebar.md',
         '/bioimageio_spec': 'https://raw.githubusercontent.com/bioimage-io/spec-bioimage-io/master/README.md',
         '/bioimageio_model_spec': 'https://raw.githubusercontent.com/bioimage-io/spec-bioimage-io/gh-pages/user_docs/model_descr_latest.md',
-        '/bioimageio_collection_spec': 'https://raw.githubusercontent.com/bioimage-io/spec-bioimage-io/gh-pages/collection_spec_latest.md',
+        '/bioimageio_collection_spec': 'https://raw.githubusercontent.com/bioimage-io/collection/main/README.md',
         '/bioimageio_collection_repo': 'https://raw.githubusercontent.com/bioimage-io/collection-bioimage-io/main/README.md',
         '/usecase1stardist': 'https://raw.githubusercontent.com/bioimage-io/use-cases/main/case1-stardist/README.md',
         '/usecase2finetune': 'https://raw.githubusercontent.com/bioimage-io/use-cases/main/case2-finetuning/README.md',

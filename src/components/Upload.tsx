@@ -19,26 +19,14 @@ import { updateManifestSha256 } from '../utils/sha-handling';
 import { BIOIMAGEIO_YAML, RDF_YAML, isRdfFileName, endsWithRdfFileName, findRdfFile } from '../utils/rdfFile';
 import { isInternalArtifactFile } from '../utils/internalFiles';
 import { buildReviewerPermissions, buildContributorPermissions } from '../utils/roles';
+import { deriveDownloadWeights, weightStoredPaths, isWeightStoredPath, storedUploadPath } from '../utils/downloadWeights';
 import { logFailure } from '../utils/failureLog';
 
-// Helper function to extract weight file paths from manifest
-const extractWeightFiles = (manifest: any): string[] => {
-  if (!manifest || !manifest.weights) return [];
-  
-  const weightFiles: string[] = [];
-  Object.entries(manifest.weights).forEach(([_, weightInfo]: [string, any]) => {
-    if (weightInfo && weightInfo.source) {
-      // Handle paths that might start with ./ or just be filenames
-      let path = weightInfo.source;
-      if (path.startsWith('./')) {
-        path = path.substring(2);
-      }
-      weightFiles.push(path);
-    }
-  });
-  
-  return weightFiles;
-};
+// The local extractWeightFiles helper that used to live here is gone. It was the second of two
+// derivations of the same thing: it fed the per-file download_weight argument while
+// config.download_weights was derived separately, and a review found the two disagreeing for a
+// weight stored in a subdirectory. Both now come from utils/downloadWeights, which also drops a
+// remote source rather than writing a key no stored file can match.
 
 interface FileNode {
   name: string;
@@ -876,8 +864,13 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
             console.log(`Updated ${count} SHA references in ${rdfFile.name}`);
         }
 
-        // Extract weight files for later use
-        weightFilePaths = manifest.type === 'model' ? extractWeightFiles(manifest) : [];
+        // THE WEIGHT FILES, AS THIS PAGE WILL STORE THEM, and from the same derivation that
+        // produces config.download_weights. There used to be two: `extractWeightFiles` fed the
+        // per-file download_weight argument while the config came from the descriptor's own
+        // sources, and a review showed the two disagreeing for a nested weight. Hypha merges the
+        // per-file weights into the config at commit, so the loose one wins whatever the config
+        // said at creation.
+        weightFilePaths = manifest.type === 'model' ? weightStoredPaths(manifest) : [];
 
         // Set uploader email automatically
         manifest.uploader = {
@@ -943,6 +936,8 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
         undefined,
       );
 
+      const downloadWeights = deriveDownloadWeights(manifest);
+
       // Create new artifact with type-specific alias pattern
       const artifact = await artifactManager.create({
         parent_id: "bioimage-io/bioimage.io",
@@ -952,7 +947,13 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
         config: {
           publish_to: "sandbox_zenodo",
           permissions: contributorPermissions.permissions,
-          contributor_permission_keys: contributorPermissions.contributorKeys
+          contributor_permission_keys: contributorPermissions.contributorKeys,
+          // Downloads are counted per entry in `download_weights`, so a model created
+          // without one has its weight downloads go uncounted for good: nothing later in
+          // the flow adds it, and 22 of 185 models in the collection are in that state.
+          // Only weight files and the whole-model zip get an entry; see the util for why
+          // the zip key is spelled with hyphens.
+          ...(Object.keys(downloadWeights).length > 0 ? { download_weights: downloadWeights } : {}),
         },
         stage: true,
         _rkwargs: true,
@@ -1136,13 +1137,11 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
             fileSize = content instanceof ArrayBuffer ? content.byteLength : content.length;
           }
 
-          // Check if this is a weight file that needs download_weight=1
-          const isWeightFile = weightFilePaths.some((weightPath: string) => {
-            const normalizedFilePath = file.path.startsWith('./') ? file.path.substring(2) : file.path;
-            return normalizedFilePath === weightPath || 
-                   normalizedFilePath.endsWith(`/${weightPath}`) ||
-                   weightPath.endsWith(`/${normalizedFilePath}`);
-          });
+          // Which file gets download_weight 1 is decided LOWER DOWN, once the stored path is
+          // known, because the stored path is what Hypha counts against and what the config is
+          // keyed on. It used to be decided here from `file.path` by asking whether either path
+          // ended with the other, which counts a `sample_input.h5` as a weight whenever a weight
+          // file happens to be called `input.h5`.
           
           // Calculate SHA256 for the file
           let fileSha256: string | null = null;
@@ -1170,16 +1169,17 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
             console.error(`Error calculating SHA256 for ${file.name}:`, error);
           }
           
-          // For directory uploads, we need to strip the folder name from the path
-          // and only use the file name for the artifact manager
-          let uploadPath = file.path;
-          
-          // Check if this is a directory upload (path contains slashes)
-          if (uploadPath.includes('/')) {
-            // Extract just the filename without the directory structure
-            uploadPath = file.name;
+          // The path this file is stored under. A directory upload is flattened to the file's
+          // own name, which is what `storedUploadPath` encodes, shared with the derivation of
+          // config.download_weights so a key cannot be written that no stored file can match.
+          const uploadPath = storedUploadPath(file.path, file.name);
+          if (uploadPath !== file.path) {
             console.log(`Directory upload detected: Changed path from "${file.path}" to "${uploadPath}"`);
           }
+
+          // EXACTLY the weight files, by stored path. One rule for the config key and for this
+          // argument, because Hypha merges this into config.download_weights at commit.
+          const isWeightFile = isWeightStoredPath(weightFilePaths, uploadPath);
           
           // Debug log for file paths with SHA256
           console.log('📄 Uploading file:', {

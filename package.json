@@ -63,7 +63,9 @@
     "typecheck:tests": "npx -y -p typescript@5.6 tsc --noEmit -p tsconfig.tests.json",
     "eject": "react-scripts eject",
     "check-prebuilt-images": "node scripts/check-prebuilt-image-tags.js",
-    "check-agent-env": "node scripts/check-no-agent-environment.js"
+    "check-agent-env": "node scripts/check-no-agent-environment.js",
+    "check-doc-links": "python3 scripts/check_doc_links.py",
+    "check-doc-links-self-test": "python3 scripts/check_doc_links.py --self-test"
   },
   "eslintConfig": {
     "extends": [

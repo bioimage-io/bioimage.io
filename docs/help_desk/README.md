@@ -34,7 +34,7 @@ A Community Partner can either be a team behind a software which produces or con
 
 **How can I upload a model to the BioImage Model Zoo?**
 
-To contribute a model to the BioImage Model Zoo, please refer to the [Contribute Models section](https://bioimage.io/docs/#/contribute_models/README). This section provides detailed instructions on how to upload a model, including the necessary steps and required files for your contribution.
+To contribute a model to the BioImage Model Zoo, please refer to the [guide on contributing models](https://bioimage.io/docs/#/guides/developers-guide). It provides detailed instructions on how to upload a model, including the necessary steps and required files for your contribution.
 
 **What does it mean that the model should be cross-compatible among different software?**
 
@@ -62,7 +62,7 @@ The code of conducte of the BioImage Model Zoo can be visited here: [Code of Con
 
 If you can't find what you're looking for, there are several ways to communicate with us or get assistance. Here are some options:
 
-- You can write an issue in our [GitHub repository](https://github.com/bioimage-io/bioimage-io/issues).
+- You can write an issue in our [GitHub repository](https://github.com/bioimage-io/bioimage.io/issues).
 
 - You can ask a question or post in the [Image.sc Forum](https://forum.image.sc) using the tag 'bioimageio'. This way, not only our team but also others facing similar issues can benefit from your post.
 

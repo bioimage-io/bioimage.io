@@ -173,8 +173,37 @@ A BioEngine app is a directory with at minimum a `manifest.yaml` and one Python 
 my-app/
 ├── manifest.yaml          # identity, deployments, auth
 ├── my_deployment.py       # Ray Serve class
+├── assets/weights.pt      # optional bundled asset, uploaded with the code
 └── frontend/index.html    # optional static UI
 ```
+
+**Anything in the directory that git does not ignore is uploaded with it**, so small assets a deployment needs at import time (weights, a label map, a config) can sit beside the code and be opened by relative path. Two limits decide whether that is the right choice. A committed artifact version is immutable, so a bundled file can only be replaced by uploading a new version, and every version keeps its own copy: large weights bundled this way are paid for on every iteration. Fetching from a URL or an artifact at startup keeps the app directory small and the file replaceable, at the cost of a network dependency in the replica's cold start. Bundle what is small and stable; fetch what is large or changes independently of the code.
+
+> ⚠️ **A git-ignored ASSET is left out of the upload, and `assets/weights.pt` above is the case that breaks.** The packer's ignore check is per FILE, not only per directory, so a single `*.pt` rule (the ordinary line in an ML repository) removes the weights from the upload while the manifest and the code go up normally. **On no version is this an error**: the upload succeeds, the version commits, and the first replica fails at import with the app's own `FileNotFoundError`, against a version that is already immutable. Measured 2026-11-30: a tree with `.gitignore` of `*.pt` packed `['manifest.yaml', 'my_deployment.py']`, and the identical tree with no `.gitignore` packed all three. From **`bioengine` 0.16.155** the packer does at least say so, logging one warning per file it left out and naming the rule that decided it — `Not packing 'assets/weights.pt': git ignores it (.gitignore:4:*.pt)` — while **below 0.16.155 the file goes missing with no message at all**. **That is the version of the `bioengine` package on YOUR machine (`pip show bioengine`, or `uv pip show bioengine` — and read it with the SAME interpreter that runs the upload, since a different environment reports a different version), not the worker's**: the file list is built locally and only then sent, so the worker's version has no bearing on whether you are warned. A log line is easy to miss and the committed version is permanent either way, so on every version the instruction is the same: **check what will actually be uploaded before you upload it** (`git check-ignore -v my-app/assets/weights.pt`, or print the packed file list). Use `check-ignore` rather than reading `.gitignore` files: the rule can also come from a `.gitignore` in any parent directory, from `.git/info/exclude`, or from the global `core.excludesFile`, and only `check-ignore` reports all three with the file and line that decided, and prefer a tracked path for anything a deployment opens. `__pycache__` and `.git` are always skipped whatever git says, which is deliberate and not something to work around.
+
+> ⚠️ **The app directory must not sit under a path your git ignores.** The packer skips anything git would ignore when the directory is inside a work tree, which is deliberate (a committed version is immutable, so a local leftover swept in is permanent). If the app directory ITSELF is under an ignored path, every file in it is skipped and the file list comes back EMPTY. What you then see depends on **the `bioengine` version in the environment you run the upload from** (`pip show bioengine`) — the list is packed locally, before anything is sent, so the worker's version does not decide this.
+>
+> From **`bioengine` 0.16.155** the packer refuses locally and names the cause (one line, wrapped here to fit):
+>
+> ```
+> ValueError: No files to upload from /path/to/my-app: git ignores every file in it.
+> Ignored: 'manifest.yaml' (.gitignore:1:.dev/); 'my_deployment.py' (.gitignore:1:.dev/).
+> A committed artifact version is immutable, so git-ignored files are never packed.
+> Move the app outside the ignored path, or narrow the rule; `git check-ignore -v <path>`
+> names the line responsible.
+> ```
+>
+> **Below 0.16.155** the empty list is sent, and the worker — any worker version — raises on it instead, with a message that mentions neither git nor the empty list. The worker wraps it, so the error you actually see is a `RuntimeError` carrying the real cause as text:
+>
+> ```
+> RuntimeError: Failed to create/update artifact: No manifest file found in files list. Expected 'manifest.yaml'
+> ```
+>
+> which sends you looking for a missing or misnamed manifest while the manifest is present and correctly named. Measured 2026-11-30: the same directory under an ignored `.dev/` path inside a work tree packed 0 files, and copied outside any work tree packed 2 and deployed first try. A scratch app inside a checkout is the ordinary way to meet this, so keep the app directory on a tracked path, or build it outside the repository.
+
+> ⚠️ **Which upload routes the packer governs — and the one that did not, until `bioengine` 0.16.156.** Everything above describes the *packer*, which `scripts/upload_app.py` calls. **`bioengine apps upload` and `bioengine apps deploy` did not call it: below `bioengine` 0.16.156 they walked the directory themselves, skipping only `__pycache__`, and so uploaded git-ignored files AND the whole of `.git` — including `.git/config`, which carries remote URLs and therefore any credential embedded in one.** A committed artifact version is immutable, so a file published that way cannot be withdrawn, only superseded: if a token went up, the remedy is to revoke it, not to delete the file. From **0.16.156** both commands use the same packer, so everything above applies to them too. The exposure needed the app directory to BE, or to contain, a repository root — which is exactly what a scratch app created with `git init` is, and what a vendored submodule is. If you uploaded an app from such a directory with an older CLI, list the published artifact's files and look for `.git/` entries. **And the packer has not always filtered by git either**: older `bioengine` releases published `.git` and git-ignored files on *every* route, the script one included. Below 0.16.156, do not assume either route filters — print the packed file list and look.
+>
+> ⚠️ **Where git filtering applies at all, it applies only INSIDE a work tree.** On **0.16.156** and later, on both routes, a `.gitignore` sitting beside an app that no repository encloses is inert, and a file it names IS published. That is the sharp edge of "skips anything git would ignore": the check asks git, and outside a work tree git has no answer to give. On those versions `__pycache__` and `.git` are skipped regardless of what git says. This does not describe older releases, which filtered nothing on the CLI route and, further back, nothing on any route.
 
 ### Minimal `manifest.yaml`
 
@@ -378,11 +407,13 @@ Deploy once with `gpu_memory_mb=-1` (whole device, schedulable on an idle GPU �
 
 **It is a scheduling reservation, not a cap.** Nothing enforces it at runtime. A replica declaring `gpu_memory_mb=8192` was observed allocating **12 GiB** and continuing to run. So the number does not protect you from your own OOM, and it does not protect co-tenants from you either. Two consequences: your headroom estimate has to be right, because the runtime will not clip you at the boundary, and a card that looks half-free by reservation can be full in fact.
 
+**Read the nodes before you pick a target, not after the error.** Everything below this line is about recognising a request that was already too big. One call avoids most of that: `get_status()["ray_cluster"]["nodes"]`, or `bioengine cluster status`, which prints each node's GPU count, its booked and total `VRAM_MB`, its VRAM in bytes and its CPUs. **A replica has to fit one single node**, so it is the largest node that bounds you, never the cluster total: four nodes with 24 GB each cannot hold a 32 GB replica, and the cluster line that adds up to 96 GB does not say so. Two readings worth taking from that output before you choose a worker: a node whose `total_vram_mb` is `0` advertises no `VRAM_MB` at all, so your `gpu_memory_mb` never enters the request there and the replica takes a whole GPU; and the GPU fraction on a `VRAM_MB` node counts 0.01-device handles, so it reads as nearly idle even when the booked VRAM leaves no room, which is why the booked figure is printed next to it. On an elastic (SLURM) cluster the list is what has joined *so far* and is empty before any worker does, so there it bounds nothing yet.
+
 **Over-requesting VRAM hangs with no terminal state on the path where your number becomes a `VRAM_MB` request** — a cluster that advertises it. That is the failure you must recognise, because the skill's usual "poll until terminal state" advice deadlocks on it. The other three paths do something else: with a smallest-GPU size known, `deploy_app` raises up front and you get an error rather than a wait; on an elastic cluster with no GPU worker yet, the request pends until one joins — but it is **the same `VRAM_MB` request**, entered through the same branch, so once a worker is there it is compared against that worker's GPU exactly as above. A request that fits starts; one that does not goes back to hanging with no terminal state, and now nothing else is coming. `placement_shortfall` then reads a non-zero `largest_node`, which is how you tell this from a worker that advertises no `VRAM_MB` (`largest_node: 0`) and from the true cold start before anything has joined (`false` with an empty shortfall, since SLURM excludes the head from node status); and where nothing is known, `gpu_memory_mb` never enters the request at all — the replica reserves a whole GPU and then runs or runs out of memory, so an over-request shows up as a crash, not a hang.
 
 | You over-request | What happens |
 |---|---|
-| CPU or RAM | `DEPLOY_FAILED` in ~9 s, with `Insufficient resources` |
+| CPU or RAM | the **deploy call itself raises** `ValueError: Insufficient resources`, within seconds (single-machine). **No app is created, so there is no status to poll and it never reads `DEPLOY_FAILED`.** See the per-mode table below: one mode never fails at all |
 | VRAM | stays `DEPLOYING` indefinitely — measured at **10.8 minutes** before it was killed by hand |
 
 On the `VRAM_MB` path Ray has nothing to schedule the replica onto, so it queues rather than failing. Put a wall-clock deadline on every GPU deploy loop (3 minutes is generous for an app whose image is warm), and at the deadline **ask `unschedulable` rather than assuming**. This is the one path where that field answers the question cleanly: your number became a `VRAM_MB` request, so an over-request exceeds the node's own `total_vram_mb` and reports `true` with the shortfall naming it. A `false` here means the opposite diagnosis — contention, or a reading taken before Ray Serve wrote its slow-start message — and the fix for that is waiting or capacity, not a smaller number. `bioengine cluster status` will show the request pending against a device that cannot satisfy it.
@@ -498,13 +529,20 @@ A committed artifact version is **immutable** and its content is exactly what a 
 
 To iterate without inflating the release history, use pre-releases: upload `X.Y.Z-dev1`, `-dev2`, … (each a real, deployable, strictly-increasing pre-release), then delete the `-dev*` pre-releases and publish the verified bundle **once** as `X.Y.Z`. Hypha supports `delete(artifact_id, version=…)`; pre-releases have no consumers so deleting them is safe — **never delete a *released* version** (it breaks `list_apps().artifact_versions` consumers).
 
-**Order matters: delete the pre-releases BEFORE uploading the release, and delete them newest-first.** Deleting a version re-points every later version at the preceding slot's payload, so deleting afterwards leaves `X.Y.Z` silently serving a dev bundle — it still resolves and still deploys, it just returns the wrong files. Deleting first is safe because the pre-releases are the newest versions at that point, so nothing follows them to shift; within them, working backwards keeps that true for every single delete. `worker.delete_app_version` enforces this from BioEngine 0.16.53 — it refuses any version that has a later committed version, naming the ones at risk. The helper does exactly this:
+**Order matters: delete the pre-releases BEFORE uploading the release, and delete them newest-first.** Deleting a version re-points every later version at the preceding slot's payload, so deleting afterwards leaves `X.Y.Z` silently serving a dev bundle — it still resolves and still deploys, it just returns the wrong files. Deleting first is safe because the pre-releases are the newest versions at that point, so nothing follows them to shift; within them, working backwards keeps that true for every single delete. `worker.delete_app_version` enforces this from BioEngine 0.16.53 — it refuses any version that has a later committed version, naming the ones at risk.
+
+**Stop `<app>-dev` before deleting its pre-releases, and WAIT for it to be gone.** `delete_app_version` also refuses a version that is *currently deployed* (`Version 'X' of 'Y' is currently deployed as application 'Z'. Stop it first with stop_app().`), and a `--dev` run always leaves `<app>-dev` running on the newest pre-release. So the full order is: `stop_app('<app>-dev')`, wait until it is really gone, delete the pre-releases newest-first, then upload the release.
+
+The wait is the part that is easy to miss, because **`stop_app` is fire and forget**: it starts the teardown in a background task and returns at once, while the worker keeps the application in the table the delete guard reads. That teardown covers a `serve.delete` that can take up to a minute, plus a confirmation window after it. Stop and delete back to back and you get the very refusal the stop was meant to clear. Poll `get_app_status(application_ids=['<app>-dev'])` until it answers `NOT_RUNNING`, which the worker returns exactly when the application has left that table, and put a deadline on the loop (three minutes is generous).
+
+On a worker older than 0.16.53 there is no `delete_app_version` at all and the delete falls through to `public/artifact-manager`, which has **no deployed-version guard**: there, deleting a still-deployed version is not refused, it simply happens, and the release then serves the dev bundle. So confirm the app is gone whichever worker you are on. The helper does all of this:
 
 ```bash
 # iterate — uploads <version>-devN (auto), deploys <app>-dev; test, fix, repeat
 python scripts/upload_app.py ./my-app --worker <worker_service_id> --dev [--disable-gpu]
 
-# publish — deletes the -dev* pre-releases, THEN uploads the SAME folder as the clean release <version>
+# publish — stops <app>-dev and waits for it to go, deletes the -dev* pre-releases,
+#           THEN uploads the SAME folder as the clean release <version>
 python scripts/upload_app.py ./my-app --worker <worker_service_id> --release
 ```
 
@@ -670,6 +708,22 @@ CLI: `--hypha-token`.
 
 ### App lifecycle
 
+**Every `bioengine apps` command that talks to a worker needs one named**, which is all of them
+except `validate`: `upload`, `run`, `list`, `status`, `logs`, `stop` and `deploy`. Without
+`--worker` or `BIOENGINE_WORKER_SERVICE_ID` in the environment they exit with
+`Error: No BioEngine worker service ID specified.` `validate` is the exception and is offline, which
+is why the advice above runs it with no worker at all.
+
+That bites hardest on `apps list`, because the advice around it is "run this before you pick a
+name", so it is the first worker-facing command a new agent runs. Resolve the id once (see
+[references/service_ids.md](references/service_ids.md)) and export it:
+
+```bash
+# the value is whatever service_ids.md resolves for your site; the client-id shape
+# differs between sites and some carry no hash at all
+export BIOENGINE_WORKER_SERVICE_ID=bioimage-io/bioengine-worker-<site>:bioengine-worker
+```
+
 ```bash
 bioengine apps list                            # what artifacts are available to deploy
 bioengine apps status [APP_ID]                 # what's actually running on the worker
@@ -691,7 +745,15 @@ App states: `NOT_STARTED` → `DEPLOYING` → `RUNNING` / `DEPLOY_FAILED`. Deplo
 
 **How to tell which case you are in:** a node that does not advertise `VRAM_MB` reports `total_vram_mb: 0` in the per-node cluster status. If every GPU node reports `0`, you are on one of the non-`VRAM_MB` paths and whether you get a refusal depends on whether a smallest-GPU size is known.
 
-A CPU or RAM over-request fails in about 9 seconds either way.
+**A CPU or RAM over-request fails fast only where the worker gates on it, and one mode never gates at all.** The admission check runs before deployment, comparing the request against each node's free resources (per node, because a replica has to fit one node), and then branches on the cluster mode:
+
+| mode | an over-request it cannot place |
+|---|---|
+| single-machine | raises at deploy time: `ValueError: Insufficient resources for application '<id>'`, with the per-node free figures. This is the fail-fast case: it is a pre-flight check, so it answers in seconds rather than minutes |
+| SLURM | first asks whether one more worker *could* satisfy it, from `default_num_cpus` / `default_num_gpus` / `default_mem_in_gb_per_cpu` and the `max_workers` headroom, counting a submitted-but-unregistered job as capacity on the way. If one could, the deploy PENDS until that worker joins, and **`resource_shortfall` stays `null` the whole time** because the check decided the request is satisfiable. A job that never starts (full partition, held job) therefore looks exactly like a healthy pending deploy: read `squeue` for the worker's job and keep a wall-clock deadline on the loop. If none could, it raises as above |
+| external-cluster | **never raises.** It logs the same refusal as a warning with `Assuming Ray autoscaling is available.` and proceeds |
+
+So on an external cluster an unplaceable CPU or RAM request does not fail at all: it waits for a node that may never come, which is the `NOT_STARTED`-is-terminal case described below. Read `resource_shortfall` rather than waiting on a failure that is not coming.
 
 **What `unschedulable` actually reports is narrower than "cannot be placed right now".** The comparison is against each node's **total** capacity, not its free capacity — a replica has to fit on one node, so the question asked is whether *any single node could ever* satisfy the requirement, however idle the cluster. Two consequences a reader has to have:
 
@@ -1001,6 +1063,9 @@ When working with a specific deployed app, load its dedicated subskill for the m
 | App UNHEALTHY — `HYPHA_TOKEN` missing | Use `--hypha-token $HYPHA_TOKEN`, not `--env HYPHA_TOKEN=...` |
 | Composition runtime not injected | In 0.6.0 the wiring is the **import + type hint**: `from runtime_a import RuntimeA` and annotate the `__init__` parameter `runtime_a: RuntimeA` (not `DeploymentHandle`). The parameter *name* is free; there is no `deployments:` list to match |
 | `Field()` mutable default crash | Use `Field(None)`, assign default inside method |
+| `PydanticUserError: '<your method>' is not fully defined; you should define 'Optional', then call '<method>.model_rebuild()'` | **Delete `from __future__ import annotations` from any module holding a `@bioengine.method`.** The error names `Optional` even though your module imports it, which sends you looking in the wrong place. Under PEP 563 every annotation is a *string*, and the schema builder reads `inspect.signature(func).parameters[...].annotation` and hands that string to `pydantic.create_model` as the field type, where it is resolved without your module's globals. So `Optional` is undefined *there*, not in your file. Reproduced on hypha-rpc 0.21.47 with pydantic 2.13.5: two modules identical but for that one line, one builds the schema, the other raises. The cause is upstream (the builder does not pass the function's globals), so there is nothing to fix in your app but the import |
+| `TimeoutError: Method call timed out` on a method that waits on something | The client's 30 s default is an **idle** timer the callee resets by heartbeat every 15 s, so a long call is fine until the callee stops heartbeating. **Which callee depends on what you called.** A plain Hypha service you registered yourself is your own function, so keep its event loop free: `async def`, or `run_in_executor` for blocking work. A BioEngine **app** method is fronted by the app's `ProxyDeployment` in a separate actor, which your method cannot block, so this error is never evidence that your own code was slow (measured: a plain `def` sleeping 45 s, called at the default 30 s bound, returned at 45.0 s). **Read the service id in the message: it names the hop whose timer fired.** A DIFFERENT id means your app's own outbound call to that service timed out and propagated through you; if that service is itself a BioEngine app, do not hunt for a blocking method in it, apply this same rule one level down and prefer its submit-and-poll API where it has one. Your own id means that hop's timer fired, which can be "never picked up" (`bioengine apps status`) or heartbeats that stopped part way: one report died at 302 s naming its own `analyze` while that method was running, and 302 s is neither the 30 s idle timer nor the 600 s ceiling below. Raise the bound, if you must, with `method_timeout` on connect (no per-call `_rtimeout` exists) |
+| `TimeoutError: Method '<m>' on application '<app>' did not complete within 600.0 seconds.` | A different bound, and a real deadline: from 0.16.116 the app's `ProxyDeployment` cancels any method call at 600 s, and nothing in the manifest or `deploy_app` changes it. **10 minutes is the ceiling on one call into an app**, so a wait that can exceed it has to be split into submit + poll, where the work runs outside the capped call: [app_templates.md § submit and poll](references/app_templates.md#a-method-that-fronts-a-queued-job-submit-and-poll-not-one-call) |
 | `TypeError: float() argument must be … not 'FieldInfo'` | You called your own `@bioengine.method` in-process (usually from a smoke test) and omitted a `Field(...)`-defaulted argument. Factor the body into a separate undecorated module and call that from both sides |
 | `apps status --json` fails to parse while `DEPLOYING` | Pip/progress output leaks unescaped control characters into `message`/`logs`. Use `json.loads(text, strict=False)`, or only parse strictly once `status` is `RUNNING` / `DEPLOY_FAILED` |
 | Frontend URL missing from `bioengine apps status` | The plain status output never prints it. Read `static_site_url` from `bioengine apps status <id> --json` |

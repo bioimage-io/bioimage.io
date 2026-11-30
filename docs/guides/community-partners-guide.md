@@ -23,7 +23,7 @@ The main responsibilities of a community partner are:
  * A organization, group, company or team (of one or more) who contributed and will keep contributing more models to BioImage.IO.
 
 ### How does it work?
-Community partners can host their own Github repository for storing models and other resources that are relevant. These resources are listed in a [collection RDF](https://github.com/bioimage-io/spec-bioimage-io/blob/gh-pages/collection_spec_latest.md)–a yaml file–which will be dynamically linked to the [central repository of BioImage.IO](https://github.com/bioimage-io/bioimage-io-models). The [continuous integration (CI) service](https://github.com/bioimage-io/bioimage-io-models/actions) configured in the central repo will then pull the resources from partners' repo and compile them into items displayed in the BioImage.IO website. Each community partner is responsible for maintaining the resources that are relevant. 
+Community partners can host their own Github repository for storing models and other resources that are relevant. These resources are listed in a [collection RDF](https://bioimage-io.github.io/spec-bioimage-io/)–a yaml file–which will be dynamically linked to the [central repository of BioImage.IO](https://github.com/bioimage-io/bioimage-io-models). The [continuous integration (CI) service](https://github.com/bioimage-io/bioimage-io-models/actions) configured in the central repo will then pull the resources from partners' repo and compile them into items displayed in the BioImage.IO website. Each community partner is responsible for maintaining the resources that are relevant. 
 
 ![bioimage-io-community-partners](./community_partners_guide/bioimage-io-community-partners.png)
 
@@ -196,7 +196,7 @@ The CI service is an useful tool to autotomize the maintenance of the model repo
 You basically need to add some testing scripts to your repo and  configure it using CI services such as Github Actions,  Travis or Circle CI etc. The testing script will be triggered by a new commit or pull request to the repo. For simplicity, we recommend Github Actions which can be triggered by adding a yaml file under the folder `.github/workflows`. For example, here is an example file [.github/workflows/compile-manifest.yml](https://github.com/deepimagej/models/blob/master/.github/workflows/compile-manifest.yml) that we used to verify the model spec in the central repo.
 
 There are at least three steps are recommended:
- 1. Run the [`compile_model_manifest.py`](https://github.com/bioimage-io/bioimage-io-models/blob/master/manifest.bioimage.io.yaml) script to make sure the manifest can be correctly compiled.
+ 1. Check that the manifest can be correctly compiled. The [example workflow](https://github.com/deepimagej/models/blob/master/.github/workflows/compile-manifest.yml) named above shows how this was done, though the script it fetches is no longer published.
  2. Verify the yaml files according to model spec with [.github.com/bioimage-io/python-bioimage-io](https://github.com/bioimage-io/python-bioimage-io).
  3. If possible, test every models added to the repo.
 
@@ -292,9 +292,9 @@ config:
   default_type: all
 ```
 
-You can find a complete example [here](https://github.com/ilastik/bioimage-io-models/blob/master/collection.yaml).
+You can find a complete example [here](https://github.com/ilastik/bioimage-io-resources/blob/2d2f1b12b185b1b880bfb679ed2aa981bf88d1ed/collection.yaml).
 
-If you want to join as a community partner, please send the link to BioImage.IO by following the instructions for [joining community partners](https://github.com/bioimage-io/bioimage.io/blob/master/docs/community_partners/how_to_join.md).
+If you want to join as a community partner, please send the link to BioImage.IO by following the instructions for [joining community partners](https://github.com/bioimage-io/bioimage.io/blob/main/docs/guides/community-partners-guide.md).
 
 ## How to contribute tests summaries
 

@@ -15,9 +15,10 @@ Workflow
   python upload_app.py ./my-app --worker <worker_service_id> --dev
   # ... test the -dev deployment, fix, repeat ...
 
-  # publish — delete the throwaway -dev* pre-releases, THEN upload the
-  # SAME folder as the clean release <version> (deleting after publishing
-  # would re-point the release at a dev bundle)
+  # publish — stop <app>-dev and WAIT for it to go, delete the throwaway -dev*
+  # pre-releases, THEN upload the SAME folder as the clean release <version>
+  # (deleting after publishing would re-point the release at a dev bundle, and
+  # deleting before the -dev app is really gone is refused)
   python upload_app.py ./my-app --worker <worker_service_id> --release
 
 `<version>` is read from manifest.yaml; the local manifest is never modified
@@ -28,13 +29,17 @@ import asyncio
 import os
 import re
 import sys
+import time
 
 import yaml
 from hypha_rpc import connect_to_server
 from packaging.version import Version
 
 # Requires `pip install bioengine` for the whole-folder packer (handles text +
-# binary, applies the same excludes the worker uses).
+# binary, and skips anything git ignores plus __pycache__ and .git). The packer runs
+# HERE, in this interpreter's bioengine install -- so which files are packed, and
+# whether you are told about the ones that were left out, depends on the version
+# installed locally and not on the worker's.
 from bioengine.utils import create_file_list_from_directory
 
 SERVER_URL = os.environ.get("HYPHA_SERVER_URL", "https://hypha.aicell.io")
@@ -141,6 +146,45 @@ def artifact_workspace(worker):
     )
 
 
+# How long to wait for a stopped application to actually leave the worker's
+# tracking table. The worker's own numbers set the floor: `serve.delete` is
+# commented as taking up to 60 s, and after it returns there is a confirmation
+# window of 5 polls at 3 s. 180 s is three times that, so a timeout here means
+# something is wrong rather than merely slow.
+STOP_WAIT_SECONDS = 180
+STOP_POLL_SECONDS = 3
+
+
+async def _wait_until_gone(worker, application_id):
+    """Seconds waited once `application_id` is no longer deployed, else None.
+
+    `stop_app` returns as soon as it has STARTED the teardown, so this is what
+    makes "stopped" mean stopped. The condition is `get_app_status` reporting
+    `NOT_RUNNING`, which the worker returns exactly when the application is
+    absent from its deployed-application table -- the same table
+    `delete_app_version`'s guard walks, which is why this is the right question
+    rather than a sleep or a Ray Serve query.
+
+    The result is always a dict keyed by application id, including for a single
+    id, so an absent key means the worker answered about something else. That
+    counts as "still there": guessing the other way would resume exactly the
+    sequence this wait exists to prevent.
+    """
+    deadline = time.monotonic() + STOP_WAIT_SECONDS
+    started = time.monotonic()
+    while True:
+        try:
+            status = await worker.get_app_status(application_ids=[application_id])
+            entry = status.get(application_id) if isinstance(status, dict) else None
+            if entry is not None and str(entry.get("status")) == "NOT_RUNNING":
+                return time.monotonic() - started
+        except Exception as e:  # noqa: BLE001 - a transient read must not end the wait
+            print(f"  note: could not read {application_id} status: {e!r}")
+        if time.monotonic() >= deadline:
+            return None
+        await asyncio.sleep(STOP_POLL_SECONDS)
+
+
 def _abort_if_elsewhere(returned, derived, did_what):
     """STOP if the upload did not land where this run's id points.
 
@@ -227,6 +271,71 @@ async def main() -> None:
     else:  # --release
         if base in existing:
             sys.exit(f"ERROR: {base} already exists — bump manifest.yaml version for the next release.")
+        # Stop the pre-release deployment FIRST, before deleting its versions.
+        # `--dev` always leaves `<app_id>-dev` running at the newest pre-release,
+        # and the worker refuses to delete a version that is deployed:
+        #
+        #     Version '0.1.2-dev1' of '<ws>/<app>' is currently deployed as
+        #     application '<app>-dev'. Stop it first with stop_app().
+        #
+        # so a --release that deleted first aborted every single time it followed
+        # a --dev run. It failed safe (nothing was published), but it also never
+        # succeeded, which made the documented dev-then-release workflow a dead
+        # end.
+        #
+        # Unconditional and tolerant. There may be no such deployment at all -- a
+        # --release with no --dev before it, or one already stopped by hand -- and
+        # that is an ordinary first release, not an error. The worker raises
+        # "Application '<id>' is not currently deployed" for that case.
+        #
+        # AND THEN WAIT FOR IT, which is the part that is easy to miss. `stop_app`
+        # is FIRE AND FORGET: it starts the teardown in a background task and
+        # returns at once, while the application stays in the worker's tracking
+        # table with its `is_deployed` flag still set. That table, and that flag,
+        # are exactly what the delete guard walks. So stopping and deleting back to
+        # back hits the very refusal the stop was meant to clear -- a round trip is
+        # nowhere near the teardown, which covers a `serve.delete` the worker's own
+        # comments measure at up to 60 s plus a 5 x 3 s confirmation window.
+        #
+        # `get_app_status` answers `NOT_RUNNING` precisely when the application is
+        # no longer in that table, so that is the condition to poll on rather than
+        # a sleep. Anything else (RUNNING, DELETING, DEPLOYING, UNHEALTHY) means it
+        # is still there and the delete would still be refused.
+        dev_app_id = f"{app_id}-dev"
+        dev_stopped = False
+        try:
+            await worker.stop_app(application_id=dev_app_id)
+            dev_stopped = True
+            print(f"  stopping {dev_app_id} before deleting its pre-releases")
+        except Exception as e:  # noqa: BLE001 - absence is the ordinary first-release case
+            print(f"  note: stop_app({dev_app_id}) did not run: {e!r}")
+            print(f"        Expected when there is no -dev deployment. The check below "
+                  f"confirms that either way, and aborts if it is still up.")
+
+        # Confirm it either way, INCLUDING when the stop above failed. Two reasons
+        # not to make this conditional on the stop having succeeded. A stop can
+        # fail for a reason that is not absence (a permissions error, a worker that
+        # lost the application's record), and then the app is still up. And on a
+        # worker older than 0.16.53 the delete below falls through to the
+        # artifact-manager, which has NO deployed-version guard at all: there,
+        # deleting a deployed version is not refused, it simply happens. So the
+        # confirmation is this script's own guard, not a convenience. When there
+        # genuinely is no such application the first poll answers NOT_RUNNING, so
+        # the ordinary first release pays one status call and no wait.
+        waited = await _wait_until_gone(worker, dev_app_id)
+        if waited is None:
+            sys.exit(
+                f"ERROR: {dev_app_id} is still deployed {STOP_WAIT_SECONDS}s after "
+                f"{'the stop was requested' if dev_stopped else 'the stop could not be requested'}.\n"
+                f"  Nothing was deleted and nothing was published. Deleting a pre-release that "
+                f"is still deployed is either refused (0.16.53+) or silently destructive (older "
+                f"workers, where the delete falls through to the unguarded artifact-manager), "
+                f"and neither is worth risking.\n"
+                f"  Check `bioengine apps status` for {dev_app_id} and re-run --release once it "
+                f"is gone."
+            )
+        if dev_stopped:
+            print(f"  {dev_app_id} is gone after {waited:.0f}s")
         # Drop the throwaway pre-releases BEFORE publishing. Deleting a version
         # re-points every later version at the preceding slot's payload, so
         # deleting afterwards makes the release silently serve the dev bundle.
@@ -279,6 +388,13 @@ async def main() -> None:
             stopped_at, err = failed
             print(f"\nERROR: refusing to publish the release: pre-release {stopped_at} "
                   f"could not be deleted.\n  {err}", file=sys.stderr)
+            # Say what DID change. Nothing was published, but the dev deployment
+            # was taken down a few lines up, so "nothing was published" on its own
+            # would read as "nothing happened" and leave the reader wondering why
+            # their -dev app is gone.
+            if dev_stopped:
+                print(f"  note: {dev_app_id} was stopped before this failure and is still down; "
+                      f"re-deploy it with --dev if you want it back.", file=sys.stderr)
             sys.exit("Nothing was published. Fix the cause above and re-run --release; "
                      "the deletes are only safe while these are still the newest versions.")
         returned = await worker.upload_app(files=_set_files_version(files, base))
@@ -290,11 +406,11 @@ async def main() -> None:
                             f"the pre-release cleanup ran against {artifact_id!r}, and the "
                             f"release {base} was then uploaded to {returned!r}.")
         print(f"published release {artifact_id}@{base}")
-        try:
-            await worker.stop_app(application_id=f"{app_id}-dev")
-            print(f"  stopped {app_id}-dev")
-        except Exception:
-            pass
+        # No stop_app here any more: it moved above the deletes, which is the only
+        # place it can run and still let them succeed. Reaching this line means
+        # every pre-release delete went through, and the worker's guard would have
+        # refused each one had `<app_id>-dev` still been deployed on it, so there
+        # is nothing left to stop.
         print(f"deploy the release:  worker.deploy_app('{artifact_id}', application_id='{app_id}', version='{base}')")
 
 

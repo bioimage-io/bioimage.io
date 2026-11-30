@@ -12,7 +12,7 @@ BioEngine service IDs follow `<workspace>/<client_id>:<service_name>`. There are
   ```
   <workspace>/<worker_client_id>-<replica_id>:<application_id>
   ```
-  e.g. `bioimage-io/bioengine-worker-denbi-<hash>-<replica>:model-runner`. The `<replica_id>` is appended to the worker's `client_id` so each app replica is its own Hypha client.
+  e.g. `bioimage-io/bioengine-worker-kth-<hash>-<replica>:model-runner`, and it is the KTH worker in that example because that is the one running model-runner (measured 2026-11-30: the deNBI worker reported 16 applications, none of them model-runner). The `<replica_id>` is appended to the worker's `client_id` so each app replica is its own Hypha client.
 
 > ⚠️ **`<workspace>/<app-id>` alone (e.g. `bioimage-io/model-runner`) is NOT the callable app service.** That short form exists as a WebRTC offer endpoint registered by the proxy, and calling it returns only `{offer}`, not the app methods. **Always use the per-worker per-replica form above when calling an app.**
 
@@ -50,8 +50,11 @@ s = await connect_to_server({"server_url": "https://hypha.aicell.io", "token": t
 # 1. Resolve a worker. Use the HTTP helper `worker_service_id()` defined in the next
 #    section of this file -- NOT `list_services`, which hangs against a busy workspace
 #    with no upper bound and makes a healthy worker look dead.
-worker_sid = worker_service_id("bioimage-io", "bioengine-worker-kth")   # or "...-denbi"
+worker_sid = worker_service_id("bioimage-io", "bioengine-worker-kth")
 #   → "bioimage-io/bioengine-worker-kth-<hash>:bioengine-worker"
+#   Both sites run a worker, but they do not run the same APPS: model-runner is on
+#   KTH and not on deNBI (measured 2026-11-30). Step 2 is what tells you, for any
+#   worker and any app, rather than a name you picked here.
 
 # 2. For a chosen worker, ask which apps it has running AND get their concrete service IDs:
 worker = await s.get_service(worker_sid)
@@ -66,7 +69,7 @@ for app_id, info in status.items():
         print(app_id, "→", ws_sid)
 
 # 3. Call the app:
-app = await s.get_service(ws_sid)                     # e.g. "...-denbi-<hash>-<replica>:model-runner"
+app = await s.get_service(ws_sid)                     # e.g. "...-kth-<hash>-<replica>:model-runner"
 # model-runner's infer() is async: returns a request_id, then poll get_infer_status
 # (see apps/model-runner/model-runner.md § Async job API).
 request_id = await app.infer(model_id="affable-shark", inputs="<url-or-tensor>")

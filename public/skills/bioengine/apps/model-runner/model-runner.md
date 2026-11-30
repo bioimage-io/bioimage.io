@@ -54,13 +54,18 @@ from hypha_rpc import connect_to_server
 # workspace and connecting as bioimage-io is refused; reach its services by exact id.
 s = await connect_to_server({"server_url": "https://hypha.aicell.io", "token": token})
 
-# 1. Pick a worker (KTH and deNBI both run model-runner today). Do NOT use
-#    `list_services` in a script: it hangs against a busy workspace, with no upper
-#    bound, and a hung script looks exactly like a dead worker. `worker_service_id()`
-#    is the ready-to-paste HTTP helper in
+# 1. Pick a worker. model-runner runs on the KTH worker; the deNBI one does NOT
+#    have it (measured 2026-11-30: deNBI reported 16 applications, none of them
+#    model-runner, while KTH reported annotation-broker, model-runner and
+#    omezarr-view). Treat that as a SNAPSHOT and let step 2 be the check: a
+#    worker that is not running the app answers with the app absent from
+#    get_app_status, which is the only reliable way to know.
+#    Do NOT use `list_services` in a script: it hangs against a busy workspace,
+#    with no upper bound, and a hung script looks exactly like a dead worker.
+#    `worker_service_id()` is the ready-to-paste HTTP helper in
 #    references/service_ids.md § "Step 1's helper: resolve the worker over HTTP, never by RPC listing".
 #    It also refuses rather than guessing when your match hits both sites.
-worker_sid = worker_service_id("bioimage-io", "bioengine-worker-kth")   # or "...-denbi"
+worker_sid = worker_service_id("bioimage-io", "bioengine-worker-kth")
 
 # 2. Get the concrete app service ID from the worker:
 worker = await s.get_service(worker_sid)
@@ -154,6 +159,16 @@ tile, a thumbnail, a quick shape check — and never as the way you move a datas
 
 Both `infer()` and `test()` are **submit-and-poll**. Calling them enqueues a background job on the worker and returns a short id string right away; you then poll a status method until the job is terminal and read its `result`. This keeps the GPU free while requests queue and lets large downloads happen off the RPC call.
 
+**And it is not a style choice: a blocking call could not do this job.** model-runner is a BioEngine
+app, so every call to it goes through its own `ProxyDeployment`, which from BioEngine 0.16.116 wraps
+each method call in `asyncio.wait_for(..., timeout=600)`, cancels the work at the cap and raises
+`Method '<m>' on application 'model-runner' did not complete within 600.0 seconds.` Nothing in the
+manifest or in `deploy_app` changes that number, and raising the client's `method_timeout` does not
+move it. So **ten minutes is the hard ceiling on any single call into this app**, while a queued GPU
+job can easily take longer. Submit-and-poll sidesteps the ceiling by construction: `infer` returns
+in milliseconds and every `get_infer_status` is short. Do not wrap `infer` in a longer wait; there
+is nothing to wait for.
+
 The shared status shape (same for infer and test):
 
 ```python
@@ -178,7 +193,22 @@ The shared status shape (same for infer and test):
 or a `KeyError`. Terminal is `completed_at is not None`, or equivalently `state` in
 `{completed, failed, cancelled}`.
 
-Job registries are **in-memory per Entry replica** and expire after completion (infer ~1 h, test ~24 h). A job id is only known to the replica that created it, and is lost on replica restart — poll it through to completion rather than stashing the id for later.
+**Job records: an infer request survives a replica replacement, a test run does not.** Both
+registries live in memory on the single Entry replica and both expire after completion (infer 1 h,
+test 24 h), but they are not equally durable, so do not reason about them together:
+
+- **infer** mirrors every record to `<request_id>/job.json` on the app's shared `HOME` and rebuilds
+  the registry when a replica starts, so autoscaling the Entry tier to zero and back does not lose
+  a request that had already finished. One that was still running when the replica died is not
+  resumed: it comes back `completed` if the runtime had already written its outputs, and `failed`
+  otherwise, with an error saying so. All of this assumes the app's `HOME` is on storage every node
+  the deployment can land on can read, which is the same assumption the entry-to-runtime handoff
+  already makes.
+- **test** is in memory only. Runs from a killed replica simply disappear, and `get_test_status`
+  raises `KeyError` for their ids.
+
+Either way, poll a job through to completion rather than stashing its id for later: once the TTL
+sweeps the record, both getters raise `KeyError`.
 
 Two blocking helpers used throughout this skill. `mr` is the resolved model-runner handle (see [Service ID](#service-id--discover-before-calling)):
 
@@ -256,14 +286,46 @@ for you.
 import asyncio, io, random, time, urllib.request
 import numpy as np
 
+async def cancel_on_timeout(mr, request_id, kind, timeout):
+    """Raise TimeoutError for an abandoned job, having tried to cancel it first.
+
+    An abandoned request is not free: it stays in the shared GPU queue and WILL
+    run, taking a slot from everyone else to produce a result nobody reads. So
+    give it back. `cancel_request` is best-effort by design, routes on the id
+    prefix (`tj-` test, `ij-` infer), and is a no-op on an already finished
+    request (`cancelled: False`). A GPU call already dispatched to the runtime is
+    NOT force-killed: it runs to completion on the replica and its result is
+    discarded, so cancelling frees the queue, not the GPU already in use.
+    """
+    try:
+        got = await asyncio.wait_for(mr.cancel_request(request_id=request_id), timeout=30)
+        note = "cancelled" if got.get("cancelled") else f"not cancellable (state {got.get('state')})"
+    except Exception as e:                       # noqa: BLE001 - the timeout is the real error
+        note = f"cancel_request failed: {e!r}"
+    raise TimeoutError(f"{kind} {request_id} timed out after {timeout}s; {note}")
+
 async def run_infer(mr, model_id, inputs, *, poll=10.0, timeout=300,
-                    status_timeout=180, return_download_url=True, **kwargs):
+                    status_timeout=180, submit_timeout=120,
+                    return_download_url=True, **kwargs):
     """Submit an inference job and block until the result dict is ready.
 
     ``return_download_url=True`` is the default deliberately — see the warning below.
     Extra kwargs (weights_format, device, ...) pass through."""
-    request_id = await mr.infer(model_id=model_id, inputs=inputs,
-                                return_download_url=return_download_url, **kwargs)
+    # BOUND THE SUBMIT TOO, not only the polls. Under two concurrent clients
+    # `infer` and `get_upload_url` have both been seen raising
+    # "TimeoutError: Method call timed out" on a loaded runner.
+    #
+    # Be precise about what this bound adds, because hypha-rpc already has one:
+    # its own per-call timer defaults to 30 s, so an unanswered call normally
+    # raises on its own. What the timer does NOT cover is a callee that stays
+    # alive and keeps heartbeating without ever returning, because a remote
+    # heartbeat resets it. That is the case this wait_for catches, and it is
+    # why the bound is an outer limit rather than a latency budget. A quiet
+    # runner accepts an `infer` in well under a second.
+    request_id = await asyncio.wait_for(
+        mr.infer(model_id=model_id, inputs=inputs,
+                 return_download_url=return_download_url, **kwargs),
+        timeout=submit_timeout)
     deadline = time.monotonic() + timeout
     while True:
         # wait_for is NOT optional: for some inputs the status call does not return at all,
@@ -302,7 +364,7 @@ async def run_infer(mr, model_id, inputs, *, poll=10.0, timeout=300,
                         for k, v in result.items()}
             return result
         if time.monotonic() > deadline:
-            raise TimeoutError(f"infer {request_id} timed out after {timeout}s")
+            await cancel_on_timeout(mr, request_id, "infer", timeout)
         # jittered so that N clients starting together do not all poll on the same tick
         await asyncio.sleep(poll * random.uniform(0.8, 1.2))
 
@@ -319,11 +381,91 @@ async def run_test(mr, model_id, *, poll=10.0, timeout=600, **kwargs):
                 raise RuntimeError(f"test failed: {report['error']}")
             return report
         if time.monotonic() > deadline:
-            raise TimeoutError(f"test {test_run_id} timed out after {timeout}s")
+            await cancel_on_timeout(mr, test_run_id, "test", timeout)
         await asyncio.sleep(poll * random.uniform(0.8, 1.2))
 ```
 
 Everywhere below, `await run_infer(mr, model_id, inputs)` returns the output dict directly — it is the submit-and-poll wrapper, not a raw `mr.infer` (which returns only the id).
+
+**`cancel_request(request_id=...)` exists, and giving up without calling it is antisocial.** The
+queue is shared, so a job you have stopped waiting for still runs: it takes a GPU slot from the next
+caller to compute a result nobody reads. Both wrappers above now call it on their own timeout, and
+you should call it anywhere else you abandon a request (a user navigating away, a batch loop moving
+on). What it does, and does not do:
+
+- It routes on the id prefix, `tj-` for a `test` and `ij-` for an `infer`, so one method covers both.
+- It returns `{"request_id", "state", "cancelled"}`. `cancelled: False` means there was nothing to
+  cancel, which is the answer for an already finished request rather than an error.
+- The request becomes terminal `cancelled`, with `result = {"error": "cancelled"}`, so a poll loop
+  that keys on `completed_at` or on a terminal `state` ends cleanly.
+- **It is best-effort, and it does not stop a GPU call that has already been dispatched.** That call
+  runs to completion on the replica and its result is thrown away. So cancelling frees the queue
+  behind the job, not the device the job is already on.
+- An unknown id raises `KeyError`, which includes an id whose TTL has passed (1 hour after an infer
+  completes, 24 hours for a test).
+
+**If the queue is the problem, you do not have to use this service at all.** The page's advice up to
+here is about being a good tenant of one shared replica, and none of it shortens the queue. Two ways
+out, and the right one depends on how many jobs you have:
+
+- **A few images, one model: run it locally.** The same models are a `pip install bioimageio.core`
+  away, and `bioimageio.core` is what the website's own Test button delegates to, so it is not a
+  lesser path. `bioimageio predict --help` is the CLI;
+  `bioimageio.core.create_prediction_pipeline` is the library. What you give up is real and worth
+  stating: you build the model's environment yourself (the weights framework, its version, CUDA if
+  you want the GPU), you get no GPU unless the machine you are on has one, and you produce no entry
+  in the zoo's test-reports collection. What you gain is a queue of one. Mind the
+  spec/core version chain while you are at it: a `bioimageio.core` too old for a model's
+  `format_version` rejects an otherwise valid RDF.
+
+  > ⚠️ **Pin `pydantic<2.14`, or the bare `pip install bioimageio.core` above gives you a broken
+  > install.** Measured 2026-11-30: a fresh resolve for Python 3.11 picks `bioimageio.core` 0.11.0,
+  > which pins `bioimageio.spec` 0.5.12.0, which declares `pydantic<3,>=2.10.3` and therefore admits
+  > `pydantic` 2.14.4. On that combination **every** model load fails:
+  >
+  > ```
+  > >>> load_model_description("affable-shark")
+  > ValueError: Invalid model description:
+  > : Value error, Error calling function `package_file_descr_serializer`:
+  >   TypeError: 'index_key' is expected to be an integer or a string, got 'SerializationInfo(...)'
+  > ```
+  >
+  > It is the serialiser, not your model or your call, so it reproduces on any id. Measured against
+  > `load_model_description("affable-shark")` with `bioimageio.spec==0.5.12.0`:
+  >
+  > | `pydantic` | result |
+  > |---|---|
+  > | 2.11.10, 2.12.5, 2.13.5 | loads |
+  > | 2.14.0, 2.14.2, 2.14.4 | raises as above |
+  > | below 2.10.3 | not installable: spec requires `>=2.10.3` |
+  >
+  > So `pip install "bioimageio.core" "pydantic<2.14"`. Two pieces of advice in circulation are
+  > wrong and were checked here: the break starts at **2.14**, not 2.12, and `pydantic<2.10` is not
+  > a fix because spec will not install with it at all.
+
+  > ⚠️ **`ImportError: Failed to import ...py` names the file and almost never means the file is
+  > broken.** Loading a model whose architecture is a custom module runs that module, and
+  > `bioimageio.core` wraps ANY exception it raises into one message:
+  >
+  > ```python
+  > except Exception as e:
+  >     raise ImportError(f"Failed to import {source}") from e   # digest_spec.py
+  > ```
+  >
+  > So a missing dependency the architecture imports, `torchvision` being the usual one, surfaces as
+  > `ImportError: Failed to import attention_unet.py`, which reads like a corrupt or truncated
+  > download and sends you to re-fetch a file that is fine. **The real cause is chained, not lost:**
+  > read the `The above exception was the direct cause ...` block in the traceback, or
+  > `err.__cause__` if you caught it, and you will usually find
+  > `ModuleNotFoundError: No module named 'torchvision'`. Install what the architecture imports and
+  > the same model loads. This is why the environment is yours to build on this path: the model's
+  > weights entry names its framework, but its architecture module may import anything.
+- **Many jobs, repeatedly: run your own model-runner.** Deploy the same app to a worker you control
+  and you get the same API with a queue nobody else is in. See
+  [SKILL.md § Deploy an existing app](../../SKILL.md#3-deploy-an-existing-app); the artifact id is
+  `bioimage-io/model-runner`.
+
+Nothing in a client can make the public queue shorter. Those two can.
 
 ## Default operating mode
 
@@ -333,7 +475,7 @@ Everywhere below, `await run_infer(mr, model_id, inputs)` returns the output dic
 - Default to models that pass BioImage.IO checks (omit `--ignore-checks` unless necessary).
 - **Output keys vary by model** — read `outputs[0].id` from the RDF (`get_model_rdf`), not assume `"output0"`.
 - **Search keywords**: AND-matched against model tags. If a keyword like `"denoising"` returns few results, try synonyms: `"restoration"`, `"noise"`. Use `assets/search_keywords.yaml` for known working presets.
-- **RDF objects**: `get_model_rdf` via RPC returns `ObjectProxy` (not plain dict). JSON-serialize with `json.dumps(rdf, default=str)` if needed.
+- **Every dict this service returns over RPC is an `ObjectProxy`**, not a plain dict, nested ones included: a `search_models` hit, `get_model_rdf` and its `inputs[0]`, `get_infer_status` and its `stages`. For an ABSENT key the three ways of asking disagree, which is the part that bites: `x.key` raises `AttributeError`, `x["key"]` raises `KeyError`, and `x.get("key")` returns `None` — so `.get()` is the one that turns a missing field into a silent `None`, and a screening loop built on it prints a tidy column of `None` rather than failing. `dict(x)` shows what is really there; `json.dumps(x, default=str)` serialises it. Measured, with the three outcomes, in [references/api_reference.md § get_model_rdf](references/api_reference.md#get_model_rdf).
 
 ## Single model inference workflow
 
@@ -366,7 +508,9 @@ In Python, the `run_infer` helper above wraps this submit-and-poll loop.
 
 ### Direct Python — the actual API
 
-Submit-and-poll `infer()` is the API — use the `run_infer` helper from [§ Async job API](#async-job-api--infer-and-test-return-job-ids). There is no `scripts/utils.py` helper module — you import `numpy` / `httpx` / `tifffile` etc. and write the small amount of tensor-prep glue yourself.
+Submit-and-poll `infer()` is the API — use the `run_infer` helper from [§ Async job API](#async-job-api--infer-and-test-return-job-ids). Write the small amount of tensor-prep glue yourself: import `numpy` / `httpx` / `tifffile` etc. and do it in your own script.
+
+> There used to be a `scripts/utils.py` beside this page offering ready-made inference and tensor-prep helpers. It was removed on 2026-11-30 because four of its nine functions were measurably wrong, including both inference entry points: `infer_http` read the submit-and-poll `request_id` string as a dict of output URLs, so it raised on its first call after enqueueing a GPU job it then had no id to cancel. If you have a copy, delete it.
 
 ```python
 from hypha_rpc import connect_to_server
@@ -483,7 +627,11 @@ server = await connect_to_server(server_url="https://hypha.aicell.io")
 # "bioimage-io/model-runner" to get_service here is the mistake that section
 # exists to prevent.
 doc = await mr.get_model_documentation(model_id="affable-shark")
-# Returns: Markdown string or None if no documentation file exists
+# Returns: the documentation text, or None. None covers three cases, not just a
+# missing file: the RDF has no `documentation` field, the referenced file 404s,
+# or the download fails. Measured 2026-11-30 over all 52 models in the
+# collection: every one returned a non-empty string, so the None branch is real
+# in the service but unexercised by anything currently published.
 ```
 
 **HTTP (requests)**:
@@ -683,17 +831,47 @@ Use this when the user has unlabelled images and wants to rank candidate models 
 - [ ] Step 10: Generate HTML report
 ```
 
+**`add_gaussian_noise` must clip before casting back, and the driver below is why you may never
+have noticed.** Cast an integer image back without a clip and the noise wraps: a bright object near
+the dtype ceiling returns near zero, a dark pixel near the floor returns near white. Measured on a
+128x128 uint8 fixture, `sigma_frac=0.10`, built as zeros with one 40x40 block at 252 and another at
+8 (so p1 = 0, p99 = 252, sigma = 25.2): 683 of the 1600 pixels at 252 landed below 50, 6818 of the
+14784 pixels at or below 8 landed above 200, and a foreground mask at >127 went from 1600 pixels to
+7894.
+
+**The documented loop below is NOT affected, and that is the point of saying so.** It does
+`np.load(p).astype(np.float32)` before any perturbation, so its arrays are never integer and never
+wrapped. Measured through this page's own `cmr_nhd_binary`, comparing an unclipped helper with the
+clipped one on the fixture above:
+
+| input dtype | unclipped | clipped |
+|---|---|---|
+| `uint8` | foreground 1600 to 7894, CMR-NHD **0.1027** | foreground 1600 to 1600, CMR-NHD **1.0000** |
+| `float32` (what the loop uses) | CMR-NHD 1.0000 | CMR-NHD 1.0000 |
+
+So the wrap bites a caller who drops that cast or passes a uint array straight in, and nobody who
+ran the loop as written. This is a trap in the helper for reuse outside the loop, not a defect in
+the published workflow. Note also that an unclipped uint run scores 0.1027 rather than 0.0: it
+reports a large spurious change, not a total one, which is harder to notice than a zero would be.
+
 ```python
 # Assumes `mr` is the resolved model-runner handle and `infer_with_retry` is in scope
 # (see "Direct Python — the actual API" and "Inference retry on OOM" above).
 import numpy as np
 
 def add_gaussian_noise(img, sigma_frac=0.10, seed=0):
-    """Additive Gaussian noise scaled to sigma_frac * (p99 - p1) of the input."""
+    """Additive Gaussian noise scaled to sigma_frac * (p99 - p1) of the input.
+
+    Clips before casting back to an integer dtype, or the noise wraps.
+    """
     p1, p99 = np.percentile(img, [1, 99])
     sigma = sigma_frac * max(p99 - p1, 1e-6)
     rng = np.random.default_rng(seed)
-    return (img + rng.normal(0.0, sigma, size=img.shape)).astype(img.dtype)
+    noised = img + rng.normal(0.0, sigma, size=img.shape)
+    if np.issubdtype(img.dtype, np.integer):
+        info = np.iinfo(img.dtype)
+        noised = np.clip(noised, info.min, info.max)
+    return noised.astype(img.dtype)
 
 def cmr_nhd_binary(y_clean_bin, y_pert_bin):
     """Foreground-restricted normalised Hamming distance (Eq. 2). Returns NaN if both masks empty."""
@@ -704,31 +882,103 @@ def cmr_nhd_binary(y_clean_bin, y_pert_bin):
     n_disagree = int((y_clean_bin != y_pert_bin)[union].sum())
     return 1.0 - n_disagree / n_union
 
-def per_image_cmr(clean_out, pert_out, threshold=0.5):
+def to_channel_first(arr, out_descr):
+    """Reshape one raw output to (channel, *space), using the RDF's OWN axes.
+
+    DO NOT assume the channel axis is first. StarDist's output is `byxc`, so its
+    33 channels are LAST: a loop over axis 0 of that array scores image ROWS as
+    channels, which produces a plausible number rather than an error. One agent
+    read a CMR of 1.0 off exactly that.
+
+    `out_descr` is `rdf["outputs"][i]`, so this reads 0.5.x (axes is a list of
+    objects with a `type`) and 0.4.x (axes is a STRING such as `"byxc"`) alike.
+    """
+    a = np.asarray(arr)
+    axes = out_descr.get("axes")
+    if isinstance(axes, str):                       # 0.4.x
+        kinds = ["batch" if k == "b" else "channel" if k == "c" else "space"
+                 for k in axes]
+    else:                                           # 0.5.x
+        kinds = [(ax.get("type") if isinstance(ax, dict) else None)
+                 for ax in (axes or [])]
+    if len(kinds) != a.ndim:
+        raise ValueError(f"the RDF declares {len(kinds)} output axes {kinds} but the "
+                         f"array has {a.ndim} ({a.shape}); do not guess which is which")
+    batch = [i for i, k in enumerate(kinds) if k == "batch"]
+    chans = [i for i, k in enumerate(kinds) if k == "channel"]
+    for i in sorted(batch, reverse=True):
+        if a.shape[i] != 1:
+            raise ValueError("a batch axis with more than one entry: score each item "
+                             "separately rather than averaging them together")
+        a = a.take(0, axis=i)
+    if not chans:
+        return a[None]                              # no channel axis: one channel
+    c = chans[0] - sum(1 for b in batch if b < chans[0])
+    return np.moveaxis(a, c, 0)
+
+def per_image_cmr(clean_out, pert_out, out_descr, threshold=0.5):
     """Reduce two raw model outputs to one CMR-NHD score (mean across output channels).
 
-    ONLY for outputs whose channels are INDEPENDENT binary masks, the
-    sigmoid-style case. It thresholds each channel at `threshold` and averages, so
-    on a SOFTMAX output whose channels are mutually exclusive classes it is
-    wrong in two different ways. Reduce by argmax first: see the note below.
+    `out_descr` is `rdf["outputs"][i]`, and it is REQUIRED: the channel axis comes
+    from the RDF, never from the array's shape.
+
+    ONLY channels that are PROBABILITY-LIKE are scored, and that test is a
+    measurement, not a promise about the model: a channel is scored when all its
+    values lie in [0, 1], in BOTH images. Everything else is skipped and listed
+    in `skipped_channels`, because a threshold at `threshold` means nothing on it:
+
+      * instance LABELS (ids 0..N) put every labelled pixel above 0.5, so the
+        score stops depending on the labels. Integer or float32 alike; the dtype
+        is the model author's choice and is not the signal.
+      * DISTANCE or other regression channels (StarDist's 32 ray distances, for
+        example) are mostly >= 0.5 whatever the model predicted.
+      * FLOW or vector channels are signed, so >= 0.5 is an arbitrary half-plane.
+
+    If NOTHING is scorable the call raises rather than returning a number.
+    A SOFTMAX output whose channels are mutually exclusive classes IS in [0, 1]
+    and so is not caught here: it is wrong for a different reason and wants an
+    argmax first. See the note below.
     """
-    ca, pa = np.asarray(clean_out), np.asarray(pert_out)
-    while ca.ndim > 3 and ca.shape[0] == 1:
-        ca, pa = ca[0], pa[0]
-    if ca.ndim == 2:
-        ca, pa = ca[None], pa[None]
-    scores, fg_clean, fg_pert = [], [], []
+    ca = to_channel_first(clean_out, out_descr)
+    pa = to_channel_first(pert_out, out_descr)
+
+    def probability_like(arr):
+        return float(arr.min()) >= 0.0 and float(arr.max()) <= 1.0
+
+    scores, fg_clean, fg_pert, skipped, scored_idx = [], [], [], [], []
     for c in range(ca.shape[0]):
+        if not (probability_like(ca[c]) and probability_like(pa[c])):
+            skipped.append({"channel": c,
+                            "clean_range": [float(ca[c].min()), float(ca[c].max())],
+                            "pert_range": [float(pa[c].min()), float(pa[c].max())]})
+            continue
+        scored_idx.append(c)
         yh, yt = ca[c] >= threshold, pa[c] >= threshold
         scores.append(cmr_nhd_binary(yh, yt))
         fg_clean.append(float(yh.mean()))
         fg_pert.append(float(yt.mean()))
+    if not scores:
+        raise ValueError(
+            f"none of this output's {ca.shape[0]} channels is probability-like "
+            f"(ranges {[(s['clean_range']) for s in skipped][:4]}...), so a threshold "
+            f"at {threshold} would measure nothing. Score labels with a matching "
+            f"metric, flows with a continuous one, or pick the model's own "
+            f"probability channel and pass that.")
     valid = [s for s in scores if not np.isnan(s)]
     return {
         "cmr": float(np.mean(valid)) if valid else float("nan"),
         "per_channel": scores,
         "fg_clean": fg_clean,   # foreground fraction, for mode-collapse detection
         "fg_pert": fg_pert,
+        # READ THIS before trusting the number: a StarDist-style output scores
+        # 1 channel of 33 and the other 32 are not masks at all.
+        "scored_channels": len(scores),
+        "total_channels": int(ca.shape[0]),
+        "skipped_channels": skipped,
+        # WHICH channels, not just how many. The test is per IMAGE, so a model
+        # can score a different SET on two images of the same run -- see the
+        # driver, which refuses to average across that.
+        "scored_index": tuple(scored_idx),
     }
 
 def argmax_class_mask(out, class_index):
@@ -746,15 +996,17 @@ SIGMA_FRAC, THRESHOLD = 0.10, 0.5
 per_model = {}    # model_id -> list[per-image CMR]
 fg_track  = {}    # model_id -> list[mean foreground fraction across (clean, pert)]
 failed    = {}    # model_id -> error string
+scored_on = {}    # model_id -> (channels scored, channels total). PRINT THIS.
 
 for mid in model_ids:
     try:
         rdf = await mr.get_model_rdf(model_id=mid)
-        out_key = rdf["outputs"][0].get("id") or rdf["outputs"][0].get("name")
+        out_descr = rdf["outputs"][0]          # carries the AXES, not just the key
+        out_key = out_descr.get("id") or out_descr.get("name")
     except Exception as e:
         failed[mid] = f"RDF lookup failed: {e}"
         continue
-    cmr_list, fg_list = [], []
+    cmr_list, fg_list, scored_sets = [], [], set()
     for i, img in enumerate(images):
         img_pert = add_gaussian_noise(img, SIGMA_FRAC, seed=i)
         try:
@@ -764,13 +1016,34 @@ for mid in model_ids:
             failed[mid] = f"inference failed on image {i}: {e}"
             cmr_list = []   # discard partial
             break
-        scored = per_image_cmr(r_clean[out_key], r_pert[out_key], THRESHOLD)
+        try:
+            scored = per_image_cmr(r_clean[out_key], r_pert[out_key], out_descr, THRESHOLD)
+        except ValueError as e:
+            # NOTHING in this output was scorable (every channel outside [0,1]),
+            # or the declared axes do not match the array. Record it and move on
+            # rather than scoring something meaningless: a model dropped here is
+            # honest, a model scored wrongly corrupts the whole ranking.
+            failed[mid] = f"not scorable by CMR on image {i}: {e}"
+            cmr_list = []
+            break
+        # The scorable set is decided PER IMAGE, so it can differ between two
+        # images of the same model: a 2-object label channel has values outside
+        # [0,1] and is skipped, while a 1-object one does not and is scored, and
+        # then the median mixes a 1-of-2 score with a 2-of-2 one and tracks the
+        # object count instead of the perturbation. Refuse that outright.
+        scored_sets.add(scored["scored_index"])
+        if len(scored_sets) > 1:
+            failed[mid] = (f"the scorable channel set changed between images "
+                           f"({sorted(scored_sets)}), so these scores are not comparable")
+            cmr_list = []
+            break
         if not np.isnan(scored["cmr"]):
             cmr_list.append(scored["cmr"])
         fg_list.extend(scored["fg_clean"] + scored["fg_pert"])
     if cmr_list:
         per_model[mid] = cmr_list
         fg_track[mid] = fg_list
+        scored_on[mid] = (len(next(iter(scored_sets))), scored["total_channels"])
 
 # ---- aggregate, flag mode collapse, rank --------------------------------------
 MODE_COLLAPSE_LO, MODE_COLLAPSE_HI = 0.01, 0.95
@@ -783,8 +1056,64 @@ ranking = sorted(scores, key=scores.get, reverse=True)   # best → worst
 print(f"Median CMR ranking (n={len(images)} images, sigma_frac={SIGMA_FRAC}):")
 for r, m in enumerate(ranking, 1):
     flag = "  ⚠ MODE-COLLAPSE" if m in collapsed else ""
-    print(f"  {r}. {m:32s} CMR={scores[m]:.4f}  fg={fg_mean[m]:.3f}{flag}")
+    s_n, s_tot = scored_on[m]
+    # The channel count is part of the result, not a footnote: a model scored on
+    # 1 of 33 channels and one scored on 2 of 2 are not the same measurement.
+    print(f"  {r}. {m:32s} CMR={scores[m]:.4f}  fg={fg_mean[m]:.3f}  "
+          f"ch={s_n}/{s_tot}{flag}")
 ```
+
+### The channel axis is in the RDF, and four kinds of channel cannot be scored this way
+
+**Read the channel axis off `rdf["outputs"][i]["axes"]`, never off the array's shape.** This is the
+one that silently corrupts a ranking rather than failing. StarDist's output is `byxc`: 33 channels,
+LAST. Feed that to a loop over axis 0 and it scores image ROWS as channels, which returns a
+plausible number. An agent read **CMR 1.0** off exactly that and ranked a model top on it. The
+`to_channel_first` helper above takes the output descriptor and handles both format versions (0.5.x
+axes are objects with a `type`, 0.4.x `axes` is a string like `"byxc"`), and it raises rather than
+guessing when the declared axis count does not match the array.
+
+**A threshold only means something on a channel whose values are in [0, 1], so that is what the
+helper checks, per channel, in both images.** Anything outside that range is skipped and reported in
+`skipped_channels`; if nothing is left, the call raises instead of returning a number. The dtype is
+not the signal, because the output's `data_type` is the model author's choice: a label map arrives
+as `float32` as readily as `int32`.
+
+Four kinds of channel, three of which this catches for you, and what to do instead:
+
+- **Distance or other regression channels.** This is the one that produced the reported fake score,
+  and fixing the channel axis alone does not fix it. StarDist's 33 channels are not 33 masks:
+  channel 0 is the object probability and channels 1 to 32 are ray distances in pixels. Measured on
+  `fearless-crab`'s own `test_output.npy`: channel 0 runs 0 to 0.919 with 1.7% of pixels at or above
+  0.5, while channels 1, 2, 16 and 32 reach 37.7, 36.8, 39.3 and 38.4 with **99.9%** of their pixels
+  at or above 0.5 (and some values negative). Threshold all 33 and the 32 distance channels agree
+  with themselves whatever the model did, which floors the score near 0.97 for a model that found no
+  nuclei at all. Score the probability channel alone, and say in the report that that is what you
+  scored.
+- **An instance-label map** (ids 0..N). Thresholding ids at 0.5 marks every labelled pixel as
+  foreground, so the score stops depending on the labels and reports agreement that is really just
+  "both images had objects somewhere". Compare labels with a matching metric, or binarise with
+  `arr > 0` deliberately and say so.
+- **A flow or vector field** (signed, often two or three channels of direction): `>= 0.5` on a flow
+  component is an arbitrary half-plane, not a mask. Score flows with a continuous measure (cosine
+  similarity per pixel, or mean absolute difference), or score the model's own label output instead,
+  which is what a Cellpose-style model gives you alongside the flows.
+- **A softmax output**, whose channels are mutually exclusive. This one is NOT caught by the range
+  check, because a softmax channel really is in [0, 1]. It is wrong for a different reason, and it
+  wants an argmax first: the next section.
+
+**So read `scored_channels` and `total_channels` before you trust `cmr`.** A StarDist-style output
+scores 1 of 33, and a ranking that mixes it with a model scoring 2 of 2 is comparing two different
+measurements. The driver above prints the pair on every ranking line for that reason.
+
+**And the test is per IMAGE, which is a trap the driver has to close.** The same model can score a
+different SET of channels on two of your images: a label channel holding a single object has values
+in [0, 1] and is scored, while the same channel on an image with two objects does not and is
+skipped. Measured on a 2-channel `[probability, labels]` output with the probability fully inverted
+in the perturbed run, the same destruction in both images: the 1-object image gives `cmr` 0.5 over
+2 of 2 channels, and the 2-object image gives 0.0 over 1 of 2. A median across those tracks the
+object count, not the perturbation. So the driver records `scored_index` per image and DROPS a model
+whose scorable set changes, rather than averaging two different measurements into one number.
 
 ### Softmax outputs break the per-channel threshold, in two measured ways
 
@@ -1137,7 +1466,7 @@ When in doubt, call `search_models(keywords=[...])` first — these IDs are stab
 |---|---|
 | `str` URL (`https://…/test_input_0.npy`) | Worker downloads, deserialises, runs. Use for bundled test tensors. |
 | `str` file path from `get_upload_url` | **Preferred, and the only memory-safe route for a local file.** Upload the bytes to the presigned URL, then pass the returned `file_path`. The worker resolves it and spills it to disk, so the image never sits in the proxy actor's memory. Worked example below. A bare path needs no key: the worker stages it under an internal single-input sentinel that the model loader maps onto the model's one input member, so a bare path works even when that member is not called `input0` (measured against a 0.4.x model whose only input is called `input`). |
-| `numpy.ndarray` | Sent over RPC, which means the decoded array is held in the proxy actor's memory for the whole call. Fine for one caller, and the wrong choice under concurrency — see the note after the example. Most models accept a bare `(H, W)` float32 array and internally reshape to `(batch, channel, y, x)` per `rdf.inputs[0].axes`. For multi-channel models (HPA, RGB) pre-stack to `(C, H, W)` or `(1, C, H, W)`. |
+| `numpy.ndarray` | Sent over RPC, which means the decoded array is held in the proxy actor's memory for the whole call. Fine for one caller, and the wrong choice under concurrency — see the note after the example. **There is no internal reshape: shape the array the way the model declares.** A bare `(H, W)` for a model that declares four axes is REFUSED, with `the array has 2 dimensions but this model declares 4 axes, so no single axis can be named`, and for a 1-channel array against a multi-channel model the refusal names the axis, the required count and the `np.repeat` remedy. Add the leading axes yourself: `arr[None, None, ...]` for `(batch, channel, y, x)`, and pre-stack multi-channel models (HPA, RGB) to `(1, C, H, W)`. |
 | `dict[str, np.ndarray \| str]` | Required for multi-input models, and a fine default for a single-input one. Key matches `rdf.inputs[i].id` (`.name` on a 0.4.x RDF). |
 
 **Read the TAIL of a failure, not the head.** A remote error arrives as a traceback that the
@@ -1271,7 +1600,10 @@ endpoint ever stops serving `Content-Encoding: gzip` the wire size becomes the l
 check written against either literal breaks. The magic survives both.
 
 `infer` returns the id alone, so poll `get_infer_status` until `state` is `completed`, `failed` or
-`cancelled` — a warm replica takes about five seconds. Quoting note: the `--args` value is JSON
+`cancelled`. **Do not size a timeout from a quoted latency.** A warm replica can answer in about
+five seconds, and the same model on the same image has been measured at 55 s cold, 106 to 170 s
+mid-session, and 350 to 490 s with several clients active. The number moves with queue load, which
+you cannot see, so a deadline set from the happy case kills healthy jobs. Quoting note: the `--args` value is JSON
 inside a shell string, so the inner quotes have to be escaped as above; a single-quoted `--args`
 cannot interpolate `$FP`.
 

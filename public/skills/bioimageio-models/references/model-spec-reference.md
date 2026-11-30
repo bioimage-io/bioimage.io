@@ -2,7 +2,7 @@
 
 Format version: **0.5.11** (or the latest released model spec supported by `bioimageio.spec`)  
 Spec source: https://github.com/bioimage-io/spec-bioimage-io  
-Full interactive docs: https://bioimage-io.github.io/spec-bioimage-io/interactive_docs_v0-5.html
+Full interactive docs: https://bioimage-io.github.io/spec-bioimage-io/
 
 ---
 

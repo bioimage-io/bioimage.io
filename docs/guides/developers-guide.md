@@ -23,8 +23,8 @@ This guide is intended for developers who want to contribute models to the BioIm
   - [Interactive Rendered Documentation](#interactive-rendered-documentation)
   - [Validation and Examples](#validation-and-examples)
 
-- [Other contributions](#other-contributions)
-  - [Submit to BioImage.IO](#submit-to-bioimageio)
+- [Other contributions](/guides/other-contributions-guide.md)
+  - [Submit to BioImage.IO](/guides/other-contributions-guide.md?id=submit-to-bioimageio)
 
 
 
@@ -152,7 +152,7 @@ You can include different cover images that represent the analysed tissue, imagi
 ### Considerations for the model description file
 
 When following the BioImage.IO model RDF specification provided at https://github.com/bioimage-io/spec-bioimage-io, it is important that you pay special attention to the following:
-* Choose test input image(s) and generate the respective test output tensor(s). This enables our scripts to test your model for technical correctness and to test which [consumer software](https://bioimage.io/docs/#/guides/user-guide?id=using-bioimage-model-zoo-models-in-different-software) can process it.
+* Choose test input image(s) and generate the respective test output tensor(s). This enables our scripts to test your model for technical correctness and to test which [consumer software](https://bioimage.io/docs/#/guides/user-guide?id=using-bioimage-model-zoo-models-in-different-software-community-partners) can process it.
 * Pre-processing and post-processing should be always described. You can check which [preprocessing](https://github.com/bioimage-io/spec-bioimage-io/blob/gh-pages/user_docs/model_descr_v0-5.md#inputspreprocessing-sequence--) and [postprocessing](https://github.com/bioimage-io/spec-bioimage-io/blob/gh-pages/user_docs/model_descr_v0-5.md#outputspostprocessing-sequence--) functions are supported at the moment and open an [issue here](https://github.com/bioimage-io/spec-bioimage-io/issues) if you are missing a specific operation. 
 * Do not forget to include any additional files needed for the correct execution of the model during the upload process.
 
@@ -179,29 +179,29 @@ To support users and developers, we provide a centralized set of resources for u
 
     <img src="./guides/user-friendly-documentation.png" alt="User-friendly schema example" width="60%"/>
 
-2. **Developer-Focused Documentation**  
-   For technical details, visit the [developer-focused documentation](https://bioimage-io.github.io/spec-bioimage-io/bioimageio/spec/model/v0_5.html#ModelDescr). This documentation provides in-depth explanations of each RDF field, tailored for software developers.
+2. <a id="developer-focused-documentation"></a>**Developer-Focused Documentation**  
+   For technical details, visit the [developer-focused documentation](https://bioimage-io.github.io/spec-bioimage-io/latest/api/#bioimageio.spec.ModelDescr). This documentation provides in-depth explanations of each RDF field, tailored for software developers.
     <img src="./guides/developer-focused-documentation.png" alt="Developer Focused Documentation" width="60%"/>
 
-3. **JSON Schema**  
+3. <a id="json-schema"></a>**JSON Schema**  
    Access the RDF specification in JSON Schema format:
    - [JSON Schema for the latest version](https://github.com/bioimage-io/spec-bioimage-io/blob/gh-pages/bioimageio_schema_latest.json)
    - [Rendered schema documentation](https://bioimage-io.github.io/spec-bioimage-io/bioimageio_schema_latest/index.html)
 
    These schemas are useful for automated validation and RDF generation.
 
-4. **Interactive Rendered Documentation**  
-   Explore the [interactive, flattened documentation](https://bioimage-io.github.io/spec-bioimage-io/interactive_docs_v0-5.html) for a consolidated view of RDF types and constraints. This tool is ideal for refining your RDF file.
+4. <a id="interactive-rendered-documentation"></a>**Interactive Rendered Documentation**  
+   Explore the [interactive, flattened documentation](https://bioimage-io.github.io/spec-bioimage-io/bioimageio_schema_latest/index.html) for a consolidated view of RDF types and constraints. This tool is ideal for refining your RDF file.
     
     <img src="./guides/interactive-rendered-documentation.png" alt="Rendered documentation example" width="60%"/>
 
-5. **Validation and Examples**  
+5. <a id="validation-and-examples"></a>**Validation and Examples**  
    Use the `bioimageio.core` Python package to validate your RDF files:
    ```bash
    bioimageio validate path/to/your/rdf.yaml
    ```
 
-Refer to the [examples](https://github.com/bioimage-io/spec-bioimage-io/blob/main/example_descriptions/examples.md) for RDF templates.
+Refer to the [examples](https://github.com/bioimage-io/spec-bioimage-io/tree/main/example_descriptions) for RDF templates.
 
 For further details, visit the [BioImage.IO RDF specification repository](https://github.com/bioimage-io/spec-bioimage-io).
 

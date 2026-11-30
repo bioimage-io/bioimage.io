@@ -1,4 +1,6 @@
 import { create } from 'zustand';
+import { searchModels, reportAliasToModelAlias } from '../utils/modelSearch';
+import { createCorpusLoader } from '../utils/corpusCache';
 import { hyphaWebsocketClient } from 'hypha-rpc';
 // import { hRPC } from 'hypha';
 import { ArtifactInfo } from '../types/artifact';
@@ -149,6 +151,29 @@ export interface HyphaState {
   // Resolves true when a live connection is available afterwards.
   attemptReconnect: () => Promise<boolean>;
 }
+
+// The corpus the client-side search matches against lives in its own module, so its failure
+// behaviour is testable: see src/utils/corpusCache.ts. The first version of this was inline
+// here and cached an EMPTY corpus on an error response, which blanked every search for five
+// minutes.
+// Which fetch is allowed to publish its results.
+//
+// A grid fetch is async and several can be in flight at once: type a letter, click a tag, hit
+// Back. Nothing stopped an older one from finishing last and overwriting a newer one's results,
+// so the page could end up showing the answer to a question the user had already moved on from.
+// Seen for real: a fresh load of ?tags=electron-microscopy displayed 185 items, the unfiltered
+// count, because the initial fetch resolved after the filtered one.
+//
+// The grid does build an AbortController, but it was never handed to this function, so nothing
+// was actually cancelled. Rather than thread a signal through every call site, each fetch takes
+// a ticket and only the newest ticket may write. A late reply is then harmless instead of wrong.
+let latestFetchTicket = 0;
+
+const corpusLoader = createCorpusLoader({
+  modelsUrl: `${HYPHA_SERVER_URL}/bioimage-io/artifacts/bioimage.io/children?pagination=true&limit=2000&stage=false&filters=${encodeURIComponent(JSON.stringify({ type: 'model' }))}&order_by=created_at>`,
+  scoresUrl: `${HYPHA_SERVER_URL}/bioimage-io/artifacts/test-reports/children?pagination=true&limit=2000&filters=${encodeURIComponent(JSON.stringify({ type: 'published-model' }))}`,
+  reportAliasToModelAlias,
+});
 
 export const useHyphaStore = create<HyphaState>((set, get) => ({
   client: hyphaWebsocketClient,
@@ -432,6 +457,8 @@ export const useHyphaStore = create<HyphaState>((set, get) => ({
     return pendingConnectPromise;
   },
   fetchResources: async (page: number, searchQuery?: string, filterOptions?: FilterOptions) => {
+    const ticket = ++latestFetchTicket;
+    const isStale = () => ticket !== latestFetchTicket;
     set({ isLoading: true });
     try {
       console.log('Fetching resources for page:', page, searchQuery);
@@ -475,6 +502,7 @@ export const useHyphaStore = create<HyphaState>((set, get) => ({
           const modelId = (report.id?.split('/').pop() || '').replace(/^test-report-/, '');
           return { id: `bioimage-io/${modelId}`, type: 'model', manifest: m };
         });
+        if (isStale()) return; // a newer query has started; this reply is history
         set({ resources, totalItems: reportData.total || 0, isLoading: false });
         return;
       }
@@ -496,50 +524,28 @@ export const useHyphaStore = create<HyphaState>((set, get) => ({
       // are evaluated here because Hypha cannot OR across two filter keys in one
       // query (same-key filters are AND, and a top-level $or throws), so merging
       // client-side is the only way to express it.
-      if (resourceType === 'model' && (hasQuery || filterOptions?.partnerLink)) {
-        const q = (searchQuery || '').trim().toLowerCase();
-        const tagFilters = (filterOptions?.tags || []).map(t => String(t).toLowerCase());
-        const searchUrl = `${HYPHA_SERVER_URL}/bioimage-io/artifacts/bioimage.io/children?pagination=true&limit=2000&stage=false&filters=${encodeURIComponent(JSON.stringify({ type: 'model' }))}&order_by=created_at>`;
-        const searchResp = await fetch(searchUrl);
-        const searchData = await searchResp.json();
-        const HIDDEN = ['draft', 'in-review', 'in-revision'];
-        const matches = (searchData.items || []).filter((it: any) => {
-          const m = it.manifest || {};
-          if (HIDDEN.includes(m.status)) return false;
-          const tags = (m.tags || []).map((t: any) => String(t).toLowerCase());
-          if (tagFilters.length && !tagFilters.every(t => tags.includes(t))) return false;
+      // Tags go down this path too. They used to fall through to the server filter, which
+      // sends them as KEYWORDS: measured, "electron-microscopy" alone and
+      // "electron-microscopy,segmentation" both returned 41 models, while the number carrying
+      // BOTH tags is 15. So a second tag silently did nothing. The client path ANDs them.
+      const hasTags = !!(filterOptions?.tags && filterOptions.tags.length);
+      if (resourceType === 'model' && (hasQuery || hasTags || filterOptions?.partnerLink)) {
+        // Matching and ranking live in src/utils/modelSearch.ts so they can be tested
+        // without a store or a network. See that file for why the old whole-string
+        // `includes` could not match a two-word query.
+        const { models, scores } = await corpusLoader.get();
 
-          // Partner filter: a declared link OR a tag naming the partner.
-          // Compared lower-case because collection tags are case-inconsistent
-          // (both "ZeroCostDL4Mic" and "zerocostdl4mic" occur).
-          if (filterOptions?.partnerLink) {
-            const links = (m.links || []).map((l: any) => String(l).toLowerCase());
-            const wantLink = filterOptions.partnerLink.toLowerCase();
-            // Prefer the partner's declared tags; fall back to its id when the
-            // manifest lists none. Both lower-cased: the manifest says "BiaPy"
-            // and the models say "biapy".
-            const wantTags = (filterOptions.partnerTags && filterOptions.partnerTags.length
-              ? filterOptions.partnerTags
-              : [filterOptions.partnerId || '']
-            ).map(t => String(t).toLowerCase()).filter(Boolean);
-            const byLink = links.includes(wantLink);
-            const byTag = wantTags.some(t => tags.includes(t));
-            if (!byLink && !byTag) return false;
-            // A partner click with no free-text query filters on the partner alone.
-            if (!q) return true;
-          }
-
-          const alias = (it.id || '').split('/').pop().toLowerCase();
-          return (
-            alias.includes(q) ||
-            m.name?.toLowerCase().includes(q) ||
-            m.description?.toLowerCase().includes(q) ||
-            tags.some((t: string) => t.includes(q))
-          );
+        const ranked = searchModels(models, searchQuery, {
+          scores,
+          tags: filterOptions?.tags as string[] | undefined,
+          partnerLink: filterOptions?.partnerLink,
+          partnerTags: filterOptions?.partnerTags,
+          partnerId: filterOptions?.partnerId,
         });
+        if (isStale()) return; // a newer query has started; this reply is history
         set({
-          resources: matches.slice(offset, offset + get().itemsPerPage),
-          totalItems: matches.length,
+          resources: ranked.slice(offset, offset + get().itemsPerPage).map(r => r.item),
+          totalItems: ranked.length,
           isLoading: false
         });
         return;
@@ -604,6 +610,7 @@ export const useHyphaStore = create<HyphaState>((set, get) => ({
         (it: any) => !HIDDEN_GRID_STATUSES.includes(it?.manifest?.status)
       );
 
+      if (isStale()) return; // a newer query has started; this reply is history
       set({
         resources: visibleItems,
         totalItems: data.total || 0,
@@ -611,6 +618,7 @@ export const useHyphaStore = create<HyphaState>((set, get) => ({
       });
     } catch (error) {
       console.error('Error fetching resources:', error);
+      if (isStale()) return; // do not report a superseded fetch's failure over a live one
       set({
         isLoading: false,
         error: (error instanceof Error) ? error.message : 'Failed to fetch resources'

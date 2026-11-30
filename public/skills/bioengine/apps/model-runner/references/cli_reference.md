@@ -41,7 +41,7 @@ All commands accept `--json` for machine-parseable output.
 
 ## `infer` and `test` are asynchronous — submit then poll
 
-Neither returns a result directly. `infer` returns a `request_id`, `test` returns a `test_run_id`; you poll the matching status method until the job is terminal (`completed_at` set, `queue_position == 0`) and read its `result`:
+Neither returns a result directly. `infer` returns a `request_id`, `test` returns a `test_run_id`; you poll the matching status method until the job is terminal (`completed_at` set, or `state` in `{completed, failed, cancelled}`) and read its `result`. Do NOT key the loop on `queue_position == 0`: there is no top-level `queue_position`, and inside `stages` a `0` means the job is EXECUTING, so such a loop exits while the work is still running and never exits when it ends.
 
 - `infer` → poll `get_infer_status(request_id=...)`; `result` is the output dict (or `{"error": "..."}`).
 - `test` → poll `get_test_status(test_run_id=...)`; `result` is the BioImage.IO test report (`result["status"]` ∈ `passed` / `valid-format` / `failed`).

@@ -453,6 +453,113 @@ chk("nor the URL at all", SECRET_URL not in msg and "store.example" not in msg, 
 chk("and it DOES name the part", "weights.pt part 3/6" in msg, msg[:80])
 chk("and the status code", "403" in msg, msg[:80])
 
+print("\n[N] the per-file download_weight the REAL upload loop passes to put_file")
+#
+# WHY THIS DRIVES upload_model() AND NOT A COPY OF ITS RULE. Round 2 of review refused the
+# previous evidence for exactly this reason: the per-file cases in test_download_weights.py
+# restate "1 if rel_path in weight_paths else 0" inside the test, so they test a copy of the call
+# site. The reviewer proved it by changing the real line back to the extension rule and watching
+# every test and the live check stay green.
+#
+# So this stubs the server and records what the loop ACTUALLY passes. The only decision left in the
+# test is what the recorded weights should be.
+with tempfile.TemporaryDirectory() as td:
+    pkg = Path(td) / "pkg"
+    (pkg / "weights").mkdir(parents=True)
+    (pkg / "rdf.yaml").write_text(
+        "name: weight rule probe\ntype: model\n"
+        "weights:\n  pytorch_state_dict:\n    source: weights/model.pt\n",
+        encoding="utf-8",
+    )
+    (pkg / "weights" / "model.pt").write_bytes(b"not really a weight")
+    # A sample input and a documentation archive, both with weight-like extensions. These are the
+    # files the old extension rule counted.
+    (pkg / "sample_input.h5").write_bytes(b"not a weight")
+    (pkg / "docs.zip").write_bytes(b"nor this")
+
+    recorded = {}
+
+    async def recording_upload(client, am, artifact_id, rel_path, source, weight):
+        recorded[rel_path] = weight
+
+    class _AM:
+        async def read(self, *a, **kw):
+            return {"config": {"permissions": {}}, "manifest": {}}
+
+        async def create(self, *a, **kw):
+            return {"id": "ws/probe-model", "alias": "probe-model"}
+
+        async def edit(self, *a, **kw):
+            return None
+
+        async def list_children(self, *a, **kw):
+            return []
+
+    class _Server:
+        # What upload_model reads off the server: the signed-in account, for the rd+ grant.
+        config = {"user": {"email": "probe@example.org", "id": "probe-id"}}
+
+        async def get_service(self, name):
+            return _AM()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+    def _connect(config):
+        return _Server()
+
+    class _Client:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+    fake_rpc = types.ModuleType("hypha_rpc")
+    fake_rpc.connect_to_server = _connect
+    sys.modules["hypha_rpc"] = fake_rpc
+
+    real_yaml = sys.modules.get("yaml")
+    yaml_mod = types.ModuleType("yaml")
+    yaml_mod.safe_load = lambda f: {
+        "name": "weight rule probe",
+        "type": "model",
+        "weights": {"pytorch_state_dict": {"source": "weights/model.pt"}},
+    }
+    sys.modules["yaml"] = yaml_mod
+
+    real_upload_file = um._upload_file
+    real_client = httpx.AsyncClient
+    um._upload_file = recording_upload
+    httpx.AsyncClient = _Client
+    try:
+        run(um.upload_model(str(pkg), "token-not-used"))
+        ran = True
+        why = ""
+    except Exception as exc:                                        # noqa: BLE001
+        ran = False
+        why = f"{type(exc).__name__}: {exc}"
+    finally:
+        um._upload_file = real_upload_file
+        httpx.AsyncClient = real_client
+        if real_yaml is not None:
+            sys.modules["yaml"] = real_yaml
+
+    chk("the real upload loop ran", ran, why)
+    chk("the declared weight file gets download_weight 1",
+        recorded.get("weights/model.pt") == 1, str(recorded))
+    chk("a sample input with a weight extension gets 0",
+        recorded.get("sample_input.h5") == 0, str(recorded))
+    chk("a documentation archive gets 0",
+        recorded.get("docs.zip") == 0, str(recorded))
+    chk("the descriptor itself gets 0", recorded.get("rdf.yaml") == 0, str(recorded))
+
 print(f"\n{len(PASS)} passed, {len(FAIL)} failed, {len(PASS)+len(FAIL)} cases ran")
 if FAIL:
     print("FAILED: " + "; ".join(FAIL))

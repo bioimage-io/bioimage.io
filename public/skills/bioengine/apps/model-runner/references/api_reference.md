@@ -15,7 +15,7 @@
 
 ## Service Endpoints
 
-- **HTTP Base**: `https://hypha.aicell.io/bioimage-io/services/model-runner/`
+- **HTTP Base**: `https://hypha.aicell.io/bioimage-io/services/model-runner` (no trailing slash: with one, Hypha routes the request to its file handler and answers `404 {"detail": "File not found: services/model-runner/"}`, which looks like a missing service and is not. Measured 2026-11-30: without the slash the same URL returns the service descriptor, 200. Append a method name to call one, as every example below does.)
 - **MCP Server**: `https://hypha.aicell.io/bioimage-io/mcp/model-runner`
 - **Hypha RPC Service ID**: `bioimage-io/model-runner`
 - **Hypha Server**: `https://hypha.aicell.io`
@@ -49,7 +49,15 @@ Search for runnable deep learning models in the BioImage.IO collection.
 ]
 ```
 
-**Those two fields are all there is, and a missing field comes back as `None` rather than an error.** Through the Python client each result is a `dotdict`, so `result.name`, `result.tags` and `result.nickname` all evaluate to `None` — not because the values are empty but because the keys are not there, and a dotdict answers `None` for anything it does not have. A typo'd field name does the same. Measured: `dict(result)` works and gives exactly `['model_id', 'description']` with real values, so do not read a `None` as "this model has no name". Fetch the rest with [`get_model_rdf`](#get_model_rdf) when you need it.
+**Those two fields are all there is, and HOW you ask for a missing one decides what you get.** Each result is an `ObjectProxy`, the same type `get_model_rdf` returns. Measured on the live service, 5 hits for `keywords=["nuclei", "segmentation"]`: `type(results[0]).__name__` is `ObjectProxy` and `sorted(dict(results[0]))` is exactly `['description', 'model_id']`, with real values (`affable-shark`, `chatty-frog`, `organized-badger`, `fearless-crab`, `conscientious-seashell`). For a key that is NOT there, the same hit gives:
+
+| how you ask | what happens |
+|---|---|
+| `hit.name` | raises `AttributeError: name` |
+| `hit["name"]` | raises `KeyError: 'name'` |
+| `hit.get("name")` | returns `None` |
+
+So a screening loop built on `.get()` prints a tidy column of `None` for every hit and reads like an empty result set rather than a missing field, which is how this is usually met; one built on attributes or subscripts crashes instead. Neither means "this model has no name": `name`, `tags` and `nickname` are simply not in a search hit. Fetch them with [`get_model_rdf`](#get_model_rdf).
 
 ### HTTP Usage
 
@@ -86,6 +94,8 @@ Retrieve model metadata (Resource Description Framework).
 ### Response
 
 Full model RDF as an `ObjectProxy` object (not a plain Python dict). Access fields like a dict: `rdf["inputs"][0]["axes"]`. Nested objects are also `ObjectProxy`. To JSON-serialize: `json.dumps(rdf, default=str)`.
+
+> **This is not a property of `get_model_rdf`.** Every dict this service returns over Hypha RPC arrives as an `ObjectProxy`, nested ones included. Measured: a `search_models` hit, `get_model_rdf` and its `inputs[0]`, and `get_infer_status` and its `stages` are all `ObjectProxy`. For an absent key the three ways of asking disagree, which is the part worth remembering: attribute access raises `AttributeError`, subscripting raises `KeyError`, and `.get()` returns `None`. So `.get()` is the one that turns a missing field into a silent `None`. Use `dict(proxy)` to see what is really there before you decide which to use.
 
 Key fields:
 
@@ -154,6 +164,65 @@ business, so it either fails inside the network or comes back a shape you did no
 rely on getting an error. Crop or pad onto the grid before calling. (The service does refuse one
 related thing, which is a different case: an input SMALLER than a FIXED declared extent gets an
 explicit error naming the required size, because a too-small input cannot be tiled up.)
+
+**Both halves of that were measured on the live service** (`affable-shark`, 2026-11-30, whose `y`
+and `x` really are `{"min": 64, "step": 16}`), at two scales rather than one. On-grid
+`(1, 1, 80, 80)` (that is `min + 1*step`, and not the test tensor's size) **completed** and returned
+`output0`; so did on-grid `(1, 1, 528, 704)`. Off-grid `(1, 1, 74, 74)` and off-grid
+`(1, 1, 520, 696)` were both **accepted and then failed inside the runtime**, with
+`Runtime call failed for request 'ij-...': ray::ServeReplica:model-runner:RuntimeDeployment...`,
+not with a message about the size. So the grid is a real constraint, it bites at a tiled scale as
+well as a tiny one, and nothing in front of the model tells you that you missed it.
+
+**And the crop below is the right crop, which is a separate fact worth measuring.** Running the
+snippet as written on a real `(1, 1, 520, 696)` image: the pad gave `(1, 1, 528, 704)`, and the
+model's output came back `(1, 2, 528, 704)`. The output's spatial extent is the PADDED extent, which
+is what makes `out[..., :h, :w]` correct rather than merely plausible, and the crop then returns
+`(520, 696)`. Two output channels, so crop with an ellipsis and do not assume the array is 2-D.
+
+**Pad up, predict, crop back.** This is the whole remedy, and it is worth writing once rather than
+deriving it per model.
+
+**Divisibility is the right test only when the minimum is itself a multiple of the step**, so do not
+reach for it by habit. On this model's `min 64, step 16` grid it happens to hold, because 64 is a
+multiple of 16: `n % 16 == 0` and "on the grid" agree for every size from 64 to 1999, with zero
+disagreements. What catches people is the *other* habitual check, a multiple of 8: `520` and `696`
+are both divisible by 8, and `520 % 16 == 8`, so neither is on this grid, which is the same thing
+`(520 - 64) / 16 = 28.5` says. And on a grid whose minimum is not a multiple of its step, say
+`min 65, step 16`, divisibility stops agreeing at all: 41 sizes between 65 and 399 are on one side
+of that test and the other side of the grid. The helper implements the test that always holds.
+
+```python
+import numpy as np
+
+def on_grid(n: int, minimum: int, step: int) -> int:
+    """The smallest declared size that is >= n. Sizes are minimum + k*step.
+
+    `step == 0` is a 0.4.x axis pinned to its minimum (see the format note
+    below), so the only legal size is `minimum` itself. An image LARGER than a
+    pinned axis cannot be padded onto it: crop, or tile, instead.
+    """
+    if step == 0:
+        return minimum
+    if n <= minimum:
+        return minimum
+    k = -(-(n - minimum) // step)          # ceil division, integers only
+    return minimum + k * step
+
+# img is already shaped the way the model declares, e.g. (batch, channel, y, x).
+h, w = img.shape[-2:]
+H, W = on_grid(h, 64, 16), on_grid(w, 64, 16)        # 520 x 696 -> 528 x 704
+padded = np.pad(img, ((0, 0), (0, 0), (0, H - h), (0, W - w)), mode="reflect")
+
+# ... submit `padded`, poll, read the output array ...
+
+out = out_array[..., :h, :w]           # crop BEFORE you measure anything
+```
+
+Two things that matter more than they look. Use `reflect` rather than zeros: a zero border is a
+hard edge the model will happily segment, and those phantom objects survive into whatever you
+count. And crop before any measurement, not after: a mean, a count or a mask area taken on the
+padded output includes the padding you invented.
 
 A size that is NOT a grid is written differently, and the difference is per format version:
 
@@ -266,6 +335,20 @@ curl -fsSL -X PUT --data-binary @/path/to/image.npy "$UPLOAD_URL"
 Run inference on a bioimage.io model.
 
 **Asynchronous.** `infer` enqueues a job and returns a `request_id` string immediately. Poll `get_infer_status(request_id=...)` until `completed_at` is set; its `result` is the output dict (or `{"error": "..."}` on failure). See [`get_infer_status`](#get_infer_status) below.
+
+**`result`'s value type is decided by `return_download_url`, and the default is the one that can break the status read.** With `return_download_url=True` each output is a presigned URL **string** you then fetch. With the default `false` each output is the array itself, marshalled back inside the status payload, and that payload is what fails. **How it fails depends on the transport, not on the size of the array.**
+
+**Over HTTP, every inline array output fails, at any size.** The call answers
+
+```
+500 {"detail":"TypeError: Object of type bytes is not JSON serializable"}
+```
+
+because an ndarray is encoded as raw bytes before the service-call route JSON-encodes the response, and bytes have no JSON encoding whatever their length. A small native-size output gets this too, so do not read it as "my array was too big". `get_status` on the same route answers 200 in the same second, so the service is up and only this payload is unserialisable.
+
+**Over Hypha RPC it is size-dependent instead.** A large or server-tiled result fails to marshal and the `get_infer_status` call never returns, while a small native-size one can come back normally; see [model-runner.md § the inline-result table](../model-runner.md) for the measured sizes.
+
+Two consequences for a caller: **pass `return_download_url=True` unless you have a reason not to**, which avoids both failure modes, and if you are reading `result` programmatically, know which variant you asked for, because one gives you strings to fetch and the other gives you arrays. A reader who documents one shape as "the" shape of `result` is wrong for the other call.
 
 ### Parameters
 
