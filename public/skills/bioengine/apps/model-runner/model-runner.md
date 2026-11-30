@@ -124,7 +124,22 @@ The shared status shape (same for infer and test):
 or a `KeyError`. Terminal is `completed_at is not None`, or equivalently `state` in
 `{completed, failed, cancelled}`.
 
-Job registries are **in-memory per Entry replica** and expire after completion (infer ~1 h, test ~24 h). A job id is only known to the replica that created it, and is lost on replica restart — poll it through to completion rather than stashing the id for later.
+**Job records: an infer request survives a replica replacement, a test run does not.** Both
+registries live in memory on the single Entry replica and both expire after completion (infer 1 h,
+test 24 h), but they are not equally durable, so do not reason about them together:
+
+- **infer** mirrors every record to `<request_id>/job.json` on the app's shared `HOME` and rebuilds
+  the registry when a replica starts, so autoscaling the Entry tier to zero and back does not lose
+  a request that had already finished. One that was still running when the replica died is not
+  resumed: it comes back `completed` if the runtime had already written its outputs, and `failed`
+  otherwise, with an error saying so. All of this assumes the app's `HOME` is on storage every node
+  the deployment can land on can read, which is the same assumption the entry-to-runtime handoff
+  already makes.
+- **test** is in memory only. Runs from a killed replica simply disappear, and `get_test_status`
+  raises `KeyError` for their ids.
+
+Either way, poll a job through to completion rather than stashing its id for later: once the TTL
+sweeps the record, both getters raise `KeyError`.
 
 Two blocking helpers used throughout this skill. `mr` is the resolved model-runner handle (see [Service ID](#service-id--discover-before-calling)):
 
