@@ -842,13 +842,14 @@ def per_image_cmr(clean_out, pert_out, out_descr, threshold=0.5):
     def probability_like(arr):
         return float(arr.min()) >= 0.0 and float(arr.max()) <= 1.0
 
-    scores, fg_clean, fg_pert, skipped = [], [], [], []
+    scores, fg_clean, fg_pert, skipped, scored_idx = [], [], [], [], []
     for c in range(ca.shape[0]):
         if not (probability_like(ca[c]) and probability_like(pa[c])):
             skipped.append({"channel": c,
                             "clean_range": [float(ca[c].min()), float(ca[c].max())],
                             "pert_range": [float(pa[c].min()), float(pa[c].max())]})
             continue
+        scored_idx.append(c)
         yh, yt = ca[c] >= threshold, pa[c] >= threshold
         scores.append(cmr_nhd_binary(yh, yt))
         fg_clean.append(float(yh.mean()))
@@ -871,6 +872,10 @@ def per_image_cmr(clean_out, pert_out, out_descr, threshold=0.5):
         "scored_channels": len(scores),
         "total_channels": int(ca.shape[0]),
         "skipped_channels": skipped,
+        # WHICH channels, not just how many. The test is per IMAGE, so a model
+        # can score a different SET on two images of the same run -- see the
+        # driver, which refuses to average across that.
+        "scored_index": tuple(scored_idx),
     }
 
 def argmax_class_mask(out, class_index):
@@ -888,6 +893,7 @@ SIGMA_FRAC, THRESHOLD = 0.10, 0.5
 per_model = {}    # model_id -> list[per-image CMR]
 fg_track  = {}    # model_id -> list[mean foreground fraction across (clean, pert)]
 failed    = {}    # model_id -> error string
+scored_on = {}    # model_id -> (channels scored, channels total). PRINT THIS.
 
 for mid in model_ids:
     try:
@@ -897,7 +903,7 @@ for mid in model_ids:
     except Exception as e:
         failed[mid] = f"RDF lookup failed: {e}"
         continue
-    cmr_list, fg_list = [], []
+    cmr_list, fg_list, scored_sets = [], [], set()
     for i, img in enumerate(images):
         img_pert = add_gaussian_noise(img, SIGMA_FRAC, seed=i)
         try:
@@ -910,10 +916,22 @@ for mid in model_ids:
         try:
             scored = per_image_cmr(r_clean[out_key], r_pert[out_key], out_descr, THRESHOLD)
         except ValueError as e:
-            # A label output, or axes that do not match the array. Record it and
-            # move on rather than scoring something meaningless: a model dropped
-            # here is honest, a model scored wrongly corrupts the whole ranking.
+            # NOTHING in this output was scorable (every channel outside [0,1]),
+            # or the declared axes do not match the array. Record it and move on
+            # rather than scoring something meaningless: a model dropped here is
+            # honest, a model scored wrongly corrupts the whole ranking.
             failed[mid] = f"not scorable by CMR on image {i}: {e}"
+            cmr_list = []
+            break
+        # The scorable set is decided PER IMAGE, so it can differ between two
+        # images of the same model: a 2-object label channel has values outside
+        # [0,1] and is skipped, while a 1-object one does not and is scored, and
+        # then the median mixes a 1-of-2 score with a 2-of-2 one and tracks the
+        # object count instead of the perturbation. Refuse that outright.
+        scored_sets.add(scored["scored_index"])
+        if len(scored_sets) > 1:
+            failed[mid] = (f"the scorable channel set changed between images "
+                           f"({sorted(scored_sets)}), so these scores are not comparable")
             cmr_list = []
             break
         if not np.isnan(scored["cmr"]):
@@ -922,6 +940,7 @@ for mid in model_ids:
     if cmr_list:
         per_model[mid] = cmr_list
         fg_track[mid] = fg_list
+        scored_on[mid] = (len(next(iter(scored_sets))), scored["total_channels"])
 
 # ---- aggregate, flag mode collapse, rank --------------------------------------
 MODE_COLLAPSE_LO, MODE_COLLAPSE_HI = 0.01, 0.95
@@ -934,10 +953,14 @@ ranking = sorted(scores, key=scores.get, reverse=True)   # best → worst
 print(f"Median CMR ranking (n={len(images)} images, sigma_frac={SIGMA_FRAC}):")
 for r, m in enumerate(ranking, 1):
     flag = "  ⚠ MODE-COLLAPSE" if m in collapsed else ""
-    print(f"  {r}. {m:32s} CMR={scores[m]:.4f}  fg={fg_mean[m]:.3f}{flag}")
+    s_n, s_tot = scored_on[m]
+    # The channel count is part of the result, not a footnote: a model scored on
+    # 1 of 33 channels and one scored on 2 of 2 are not the same measurement.
+    print(f"  {r}. {m:32s} CMR={scores[m]:.4f}  fg={fg_mean[m]:.3f}  "
+          f"ch={s_n}/{s_tot}{flag}")
 ```
 
-### The channel axis is in the RDF, and three output kinds are not scorable this way
+### The channel axis is in the RDF, and four kinds of channel are not scorable this way
 
 **Read the channel axis off `rdf["outputs"][i]["axes"]`, never off the array's shape.** This is the
 one that silently corrupts a ranking rather than failing. StarDist's output is `byxc`: 33 channels,
@@ -978,7 +1001,16 @@ Four kinds of channel this catches, and what to do instead:
 
 **So read `scored_channels` and `total_channels` before you trust `cmr`.** A StarDist-style output
 scores 1 of 33, and a ranking that mixes it with a model scoring 2 of 2 is comparing two different
-measurements.
+measurements. The driver above prints the pair on every ranking line for that reason.
+
+**And the test is per IMAGE, which is a trap the driver has to close.** The same model can score a
+different SET of channels on two of your images: a label channel holding a single object has values
+in [0, 1] and is scored, while the same channel on an image with two objects does not and is
+skipped. Measured on a 2-channel `[probability, labels]` output with the probability fully inverted
+in the perturbed run, the same destruction in both images: the 1-object image gives `cmr` 0.5 over
+2 of 2 channels, and the 2-object image gives 0.0 over 1 of 2. A median across those tracks the
+object count, not the perturbation. So the driver records `scored_index` per image and DROPS a model
+whose scorable set changes, rather than averaging two different measurements into one number.
 
 ### Softmax outputs break the per-channel threshold, in two measured ways
 
