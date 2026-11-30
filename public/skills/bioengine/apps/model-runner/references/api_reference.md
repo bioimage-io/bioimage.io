@@ -336,6 +336,14 @@ Run inference on a bioimage.io model.
 
 **Asynchronous.** `infer` enqueues a job and returns a `request_id` string immediately. Poll `get_infer_status(request_id=...)` until `completed_at` is set; its `result` is the output dict (or `{"error": "..."}` on failure). See [`get_infer_status`](#get_infer_status) below.
 
+**`result`'s value type is decided by `return_download_url`, and the default is the one that can break the status read.** With `return_download_url=True` each output is a presigned URL **string** you then fetch. With the default `false` each output is the array itself, marshalled back inside the status payload, and that payload is what fails when the array is large: over Hypha RPC the `get_infer_status` call never returns (see [model-runner.md § the inline-result table](../model-runner.md) for the measured sizes), and over HTTP it answers
+
+```
+500 {"detail":"TypeError: Object of type bytes is not JSON serializable"}
+```
+
+with `get_status` on the same route answering 200 in the same second, so the service is up and only this payload is unserialisable. Two consequences for a caller: **pass `return_download_url=True` unless you have a reason not to**, and if you are reading `result` programmatically, know which variant you asked for, because one gives you strings to fetch and the other gives you arrays. A reader who documents one shape as "the" shape of `result` is wrong for the other call.
+
 ### Parameters
 
 | Name | Type | Required | Default | Description |
