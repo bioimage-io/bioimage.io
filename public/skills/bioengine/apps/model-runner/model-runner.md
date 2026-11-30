@@ -363,6 +363,31 @@ out, and the right one depends on how many jobs you have:
   in the zoo's test-reports collection. What you gain is a queue of one. Mind the
   spec/core version chain while you are at it: a `bioimageio.core` too old for a model's
   `format_version` rejects an otherwise valid RDF.
+
+  > ⚠️ **Pin `pydantic<2.14`, or the bare `pip install bioimageio.core` above gives you a broken
+  > install.** Measured 2026-11-30: a fresh resolve for Python 3.11 picks `bioimageio.core` 0.11.0,
+  > which pins `bioimageio.spec` 0.5.12.0, which declares `pydantic<3,>=2.10.3` and therefore admits
+  > `pydantic` 2.14.4. On that combination **every** model load fails:
+  >
+  > ```
+  > >>> load_model_description("affable-shark")
+  > ValueError: Invalid model description:
+  > : Value error, Error calling function `package_file_descr_serializer`:
+  >   TypeError: 'index_key' is expected to be an integer or a string, got 'SerializationInfo(...)'
+  > ```
+  >
+  > It is the serialiser, not your model or your call, so it reproduces on any id. Measured against
+  > `load_model_description("affable-shark")` with `bioimageio.spec==0.5.12.0`:
+  >
+  > | `pydantic` | result |
+  > |---|---|
+  > | 2.11.10, 2.12.5, 2.13.5 | loads |
+  > | 2.14.0, 2.14.2, 2.14.4 | raises as above |
+  > | below 2.10.3 | not installable: spec requires `>=2.10.3` |
+  >
+  > So `pip install "bioimageio.core" "pydantic<2.14"`. Two pieces of advice in circulation are
+  > wrong and were checked here: the break starts at **2.14**, not 2.12, and `pydantic<2.10` is not
+  > a fix because spec will not install with it at all.
 - **Many jobs, repeatedly: run your own model-runner.** Deploy the same app to a worker you control
   and you get the same API with a queue nobody else is in. See
   [SKILL.md § Deploy an existing app](../../SKILL.md#3-deploy-an-existing-app); the artifact id is
