@@ -3234,22 +3234,34 @@ against the `0.20.54` build this template pins:
 > it names the hop whose timer fired, and that is the whole diagnosis.** Two cases, and they want
 > opposite fixes:
 >
-> - **The id is the app's own.** Then the call was never picked up by a running callee: the app's
->   proxy service gone or mid-restart, the replica dead, the message undelivered. The heartbeat
->   starts only once a callee has begun handling the method, so nothing was ever sent. Read
->   `bioengine apps status` for that app; a timeout setting is not the problem.
-> - **The id is a DIFFERENT service** (model-runner, say, or anything else your method calls). Then
->   your app was picked up and heartbeating the whole time, and it is your app's OWN outbound call
->   that timed out: the error propagated up through your method to your caller, carrying the inner
->   hop's id with it. Fix that inner call, which usually means not making it blocking at all.
->   Measured, with a client at the default 30 s calling an `async def` service A that calls a
->   loop-blocking service B at `method_timeout=4`: the client saw the error **at 4.2 s**, A had been
->   picked up, and the text read
->   `Method call timed out: …:services.nested-b….block`, naming B and not A.
+> - **The id is a service you did not call directly**, an upstream your method calls. Then your own
+>   method was picked up and heartbeating the whole time, and it is YOUR outbound call that timed
+>   out: the error propagated up through you to your caller, carrying the inner hop's id. Measured,
+>   with a client at the default 30 s calling an `async def` service A that calls a loop-blocking
+>   service B at `method_timeout=4`: the client saw the error **at 4.2 s**, A had been picked up, and
+>   the text read `Method call timed out: …:services.nested-b….block`, naming B and not A.
+>   What to do depends on what that inner service is. A plain Hypha service: unblock its loop, which
+>   is the first case at the top of this note. **A BioEngine app (model-runner, say): do NOT go
+>   looking for a blocking method in it**, because its own proxy heartbeats whatever its method does.
+>   An id naming an app means that app's own hop timed out, so apply this same list one level down,
+>   starting with its status. If it offers a submit-and-poll API, as model-runner does with
+>   `infer` + `get_infer_status`, use that instead of a blocking call and the hop stops existing.
+> - **The id is the one you called.** The timer fired on that hop, and there is more than one way
+>   for it to. The call may never have been picked up at all (proxy gone or mid-restart, replica
+>   dead, message undelivered), since the heartbeat starts only once a callee begins handling the
+>   method; `bioengine apps status` is where to look. But the heartbeats can also STOP part way,
+>   which is not the same thing and does not look different in the message. A report in hand shows
+>   the second: an `analyze()` method that delegates one image to a model-runner queued about 40 deep
+>   died at **302 s** with `Method call timed out: …services.em-mito-quant-c1r03.analyze`, naming the
+>   author's own app and method, while that method was demonstrably running. So do not read your own
+>   id as proof that nothing started.
 >
-> That second shape is the one two app authors hit on a method fronting the shared model-runner, and
-> it is why "my app timed out" and "my app's upstream timed out" are the same sentence until you read
-> the id.
+> **Two things that follow, and a number that is still unexplained.** A blocked method of your own
+> does not by itself stop the heartbeat: measured, a plain `def` sleeping 45 s returned at 45.0 s
+> under the default 30 s bound. And 302 s matches neither bound this page documents, the 30 s idle
+> timer nor the 600 s proxy ceiling below, so there is at least one more bound on that path and this
+> page does not know what it is. Which is the practical argument for not having the hop at all: the
+> author of that report reached the same conclusion and rewrote the method as submit-and-poll.
 >
 > If you genuinely need a longer bound on a single call to a plain service, raise it where it is set
 > rather than racing it: `method_timeout` on `connect_to_server` / `connectToServer` (there is no
