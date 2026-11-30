@@ -103,17 +103,24 @@ source: the only `MAX_*` ceiling anywhere in it governs the conda environment ca
 (`CONDA_ENV_CACHE_MAX_GB`), not your data. So an oversized input does **not** come back as a clean
 "too large" error — it degrades instead: a slow call, a saturated admission slot, a result you
 cannot read, or a replica under memory pressure that every other caller is sharing. The numbers
-below are **advisory ceilings, not limits the service will enforce for you.**
+below are **advisory ceilings, not limits the service will enforce for you** — and the 16 MB /
+64 MB figures are a judgement with a safety margin, **not measured**. The size at which `infer`
+actually fails has not been established.
 
 | how you pass `inputs` | how the bytes travel | advisory ceiling |
 |---|---|---|
-| `get_upload_url()` + HTTP PUT, then `inputs="<file_path>"` | **straight to S3 over HTTP, bypassing Hypha entirely** | **the go-to way for anything over ~16 MB.** A single presigned PUT is bounded by the storage backend (5 GB for an S3-compatible single-object PUT); tile or pyramid beyond a few hundred MB |
-| a direct `https://` URL | fetched server-side by the worker, off your RPC call | same |
+| `get_upload_url()` + HTTP PUT, then `inputs="<file_path>"` | **straight to object storage over HTTP, bypassing the Hypha websocket** — the presigned URL is Hypha's own S3 proxy (`https://hypha.aicell.io/s3/...`), so it bypasses the websocket and the app, not Hypha | **the go-to way for anything over ~16 MB.** A single presigned PUT is bounded by the storage backend (5 GB for an S3-compatible single-object PUT) |
+| a direct `https://` URL | fetched **during your call, by the entry replica**: `infer` resolves a URL synchronously before it queues anything, reads the whole response into memory and decodes it | bounded by the **entry replica's 4 GiB, shared by every caller** — this path avoids the queued-proxy cost but NOT the shared-memory constraint below. Not measured; treat a few hundred MB as the point to tile or pyramid instead |
 | `inputs=<np.ndarray>` inline | across the **one** Hypha websocket that app's proxy owns, in 256 KB chunks | keep under **16 MB**; do not exceed **64 MB** |
 
-`get_upload_url` **requires an authenticated caller** — it refuses an anonymous connection, so if
-you connected without a token this path is closed to you and you are stuck with the inline array
-or a URL you host yourself.
+`get_upload_url` depends on **the runner's** credentials, not yours. It is refused when that
+model-runner was deployed without a token — the refusal says so, naming
+`HYPHA_TOKEN ... runs in public read-only mode` — and the check is the runner's own login, not the
+identity of the caller. **Your own connection may be anonymous and still use this path.**
+
+Ask the instance rather than assuming: `get_status()["s3_upload_available"]`. Measured
+anonymously against the public KTH runner, 2026-11-30: `s3_upload_available: True`, so an agent
+with no token of its own can upload there.
 
 ### Why the inline array is the constrained path, and why a transfer test will mislead you
 
@@ -127,8 +134,18 @@ or a URL you host yourself.
   for as long as the request is queued; a submit holds an admission slot for **0.74–2.8 s** and a
   large array lengthens that; and model-runner runs on a **single replica** whose memory and GPU
   every concurrent caller shares.
-- An inline array also has to come **back**. Results above a few MB are unreadable inline — see
-  the `return_download_url` warning in [§ Async job API](#async-job-api--infer-and-test-return-job-ids).
+- The **result** has its own, separate failure, and it is not about size: when a result is tiled
+  server-side the assembled array fails to marshal back and `get_infer_status` never returns — a
+  320x320 Cellpose-SAM result, far under a few MB, never returns. Ask for
+  `return_download_url=True` whenever the input may be tiled, **regardless of size**, and note
+  this applies however the input was sent. See the `return_download_url` warning in
+  [§ Async job API](#async-job-api--infer-and-test-return-job-ids).
+- A second, separate reason to ask for the URL, observed on the public KTH app (2026-11-30): when a
+  completed job's outputs are raw arrays, **its status is unreadable by both transports** — the
+  HTTP route answers `500 TypeError: Object of type bytes is not JSON serializable`, and the RPC
+  route times out on the size. The job itself succeeded; only reading it fails, so the GPU work is
+  spent and then discarded. With `return_download_url=True` each output comes back as a presigned
+  URL string and the status answers normally.
 
 **So: send a URL by default.** Reach for an inline `np.ndarray` only for small arrays — a single
 tile, a thumbnail, a quick shape check — and never as the way you move a dataset.
