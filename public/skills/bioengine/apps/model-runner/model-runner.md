@@ -709,19 +709,65 @@ def cmr_nhd_binary(y_clean_bin, y_pert_bin):
     n_disagree = int((y_clean_bin != y_pert_bin)[union].sum())
     return 1.0 - n_disagree / n_union
 
-def per_image_cmr(clean_out, pert_out, threshold=0.5):
+def to_channel_first(arr, out_descr):
+    """Reshape one raw output to (channel, *space), using the RDF's OWN axes.
+
+    DO NOT assume the channel axis is first. StarDist's output is `byxc`, so its
+    33 channels are LAST: a loop over axis 0 of that array scores image ROWS as
+    channels, which produces a plausible number rather than an error. One agent
+    read a CMR of 1.0 off exactly that.
+
+    `out_descr` is `rdf["outputs"][i]`, so this reads 0.5.x (axes is a list of
+    objects with a `type`) and 0.4.x (axes is a STRING such as `"byxc"`) alike.
+    """
+    a = np.asarray(arr)
+    axes = out_descr.get("axes")
+    if isinstance(axes, str):                       # 0.4.x
+        kinds = ["batch" if k == "b" else "channel" if k == "c" else "space"
+                 for k in axes]
+    else:                                           # 0.5.x
+        kinds = [(ax.get("type") if isinstance(ax, dict) else None)
+                 for ax in (axes or [])]
+    if len(kinds) != a.ndim:
+        raise ValueError(f"the RDF declares {len(kinds)} output axes {kinds} but the "
+                         f"array has {a.ndim} ({a.shape}); do not guess which is which")
+    batch = [i for i, k in enumerate(kinds) if k == "batch"]
+    chans = [i for i, k in enumerate(kinds) if k == "channel"]
+    for i in sorted(batch, reverse=True):
+        if a.shape[i] != 1:
+            raise ValueError("a batch axis with more than one entry: score each item "
+                             "separately rather than averaging them together")
+        a = a.take(0, axis=i)
+    if not chans:
+        return a[None]                              # no channel axis: one channel
+    c = chans[0] - sum(1 for b in batch if b < chans[0])
+    return np.moveaxis(a, c, 0)
+
+def per_image_cmr(clean_out, pert_out, out_descr, threshold=0.5):
     """Reduce two raw model outputs to one CMR-NHD score (mean across output channels).
 
-    ONLY for outputs whose channels are INDEPENDENT binary masks, the
+    `out_descr` is `rdf["outputs"][i]`, and it is REQUIRED: the channel axis comes
+    from the RDF, never from the array's shape.
+
+    ONLY for outputs whose channels are INDEPENDENT probability-like masks, the
     sigmoid-style case. It thresholds each channel at `threshold` and averages, so
     on a SOFTMAX output whose channels are mutually exclusive classes it is
     wrong in two different ways. Reduce by argmax first: see the note below.
+    An INSTANCE-LABEL output is refused outright, because thresholding instance
+    ids at 0.5 makes every labelled pixel foreground and the score then measures
+    nothing. A FLOW output is not refused and is not meaningful either: see the
+    note below this block.
     """
-    ca, pa = np.asarray(clean_out), np.asarray(pert_out)
-    while ca.ndim > 3 and ca.shape[0] == 1:
-        ca, pa = ca[0], pa[0]
-    if ca.ndim == 2:
-        ca, pa = ca[None], pa[None]
+    ca = to_channel_first(clean_out, out_descr)
+    pa = to_channel_first(pert_out, out_descr)
+    for name, arr in (("clean", ca), ("perturbed", pa)):
+        if np.issubdtype(arr.dtype, np.integer) and arr.max() > 1:
+            raise ValueError(
+                f"the {name} output is integer with max {arr.max()}, so it is a LABEL "
+                f"map, not a probability. Thresholding instance ids at {threshold} "
+                f"marks every labelled pixel as foreground. Compare labels with a "
+                f"matching metric (IoU-matched counts), or binarise deliberately with "
+                f"`arr > 0` and say in the report that that is what you scored.")
     scores, fg_clean, fg_pert = [], [], []
     for c in range(ca.shape[0]):
         yh, yt = ca[c] >= threshold, pa[c] >= threshold
@@ -755,7 +801,8 @@ failed    = {}    # model_id -> error string
 for mid in model_ids:
     try:
         rdf = await mr.get_model_rdf(model_id=mid)
-        out_key = rdf["outputs"][0].get("id") or rdf["outputs"][0].get("name")
+        out_descr = rdf["outputs"][0]          # carries the AXES, not just the key
+        out_key = out_descr.get("id") or out_descr.get("name")
     except Exception as e:
         failed[mid] = f"RDF lookup failed: {e}"
         continue
@@ -769,7 +816,15 @@ for mid in model_ids:
             failed[mid] = f"inference failed on image {i}: {e}"
             cmr_list = []   # discard partial
             break
-        scored = per_image_cmr(r_clean[out_key], r_pert[out_key], THRESHOLD)
+        try:
+            scored = per_image_cmr(r_clean[out_key], r_pert[out_key], out_descr, THRESHOLD)
+        except ValueError as e:
+            # A label output, or axes that do not match the array. Record it and
+            # move on rather than scoring something meaningless: a model dropped
+            # here is honest, a model scored wrongly corrupts the whole ranking.
+            failed[mid] = f"not scorable by CMR on image {i}: {e}"
+            cmr_list = []
+            break
         if not np.isnan(scored["cmr"]):
             cmr_list.append(scored["cmr"])
         fg_list.extend(scored["fg_clean"] + scored["fg_pert"])
@@ -790,6 +845,31 @@ for r, m in enumerate(ranking, 1):
     flag = "  ⚠ MODE-COLLAPSE" if m in collapsed else ""
     print(f"  {r}. {m:32s} CMR={scores[m]:.4f}  fg={fg_mean[m]:.3f}{flag}")
 ```
+
+### The channel axis is in the RDF, and three output kinds are not scorable this way
+
+**Read the channel axis off `rdf["outputs"][i]["axes"]`, never off the array's shape.** This is the
+one that silently corrupts a ranking rather than failing. StarDist's output is `byxc`: 33 channels,
+LAST. Feed that to a loop over axis 0 and it scores image ROWS as channels, which returns a
+plausible number. An agent read **CMR 1.0** off exactly that and ranked a model top on it. The
+`to_channel_first` helper above takes the output descriptor and handles both format versions (0.5.x
+axes are objects with a `type`, 0.4.x `axes` is a string like `"byxc"`), and it raises rather than
+guessing when the declared axis count does not match the array.
+
+Three kinds of output are not scorable by a per-channel threshold at all, and only one of them is
+caught for you:
+
+- **An instance-label map** (integer ids, one per object). `per_image_cmr` REFUSES it: thresholding
+  ids at 0.5 marks every labelled pixel as foreground, so the score stops depending on the labels
+  and reports agreement that is really just "both images had objects somewhere". Compare labels with
+  a matching metric, or binarise with `arr > 0` deliberately and say so in the report.
+- **A flow or vector field** (signed, often two or three channels of direction). NOT refused,
+  because the dtype is float like a probability, and NOT meaningful either: `>= 0.5` on a flow
+  component is an arbitrary half-plane, not a mask. Either score flows with a continuous measure
+  (cosine similarity per pixel, or mean absolute difference) or score the model's own label output
+  instead, which is what a Cellpose-style model gives you alongside the flows.
+- **A softmax output**, whose channels are mutually exclusive. Reduce by argmax first, which is the
+  next section.
 
 ### Softmax outputs break the per-channel threshold, in two measured ways
 
