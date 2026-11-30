@@ -643,6 +643,29 @@ Use this when the user has unlabelled images and wants to rank candidate models 
 - [ ] Step 10: Generate HTML report
 ```
 
+**`add_gaussian_noise` must clip before casting back, and the driver below is why you may never
+have noticed.** Cast an integer image back without a clip and the noise wraps: a bright object near
+the dtype ceiling returns near zero, a dark pixel near the floor returns near white. Measured on a
+128x128 uint8 fixture, `sigma_frac=0.10`, built as zeros with one 40x40 block at 252 and another at
+8 (so p1 = 0, p99 = 252, sigma = 25.2): 683 of the 1600 pixels at 252 landed below 50, 6818 of the
+14784 pixels at or below 8 landed above 200, and a foreground mask at >127 went from 1600 pixels to
+7894.
+
+**The documented loop below is NOT affected, and that is the point of saying so.** It does
+`np.load(p).astype(np.float32)` before any perturbation, so its arrays are never integer and never
+wrapped. Measured through this page's own `cmr_nhd_binary`, comparing an unclipped helper with the
+clipped one on the fixture above:
+
+| input dtype | unclipped | clipped |
+|---|---|---|
+| `uint8` | foreground 1600 to 7894, CMR-NHD **0.1027** | foreground 1600 to 1600, CMR-NHD **1.0000** |
+| `float32` (what the loop uses) | CMR-NHD 1.0000 | CMR-NHD 1.0000 |
+
+So the wrap bites a caller who drops that cast or passes a uint array straight in, and nobody who
+ran the loop as written. This is a trap in the helper for reuse outside the loop, not a defect in
+the published workflow. Note also that an unclipped uint run scores 0.1027 rather than 0.0: it
+reports a large spurious change, not a total one, which is harder to notice than a zero would be.
+
 ```python
 # Assumes `mr` is the resolved model-runner handle and `infer_with_retry` is in scope
 # (see "Direct Python — the actual API" and "Inference retry on OOM" above).
@@ -651,15 +674,7 @@ import numpy as np
 def add_gaussian_noise(img, sigma_frac=0.10, seed=0):
     """Additive Gaussian noise scaled to sigma_frac * (p99 - p1) of the input.
 
-    CLIP BEFORE THE CAST. Without the clip this wraps on any integer dtype, and
-    it wraps worst exactly where it matters: a bright object near the ceiling
-    comes back near zero and dark background near the floor comes back near
-    white. Measured on a 128x128 uint8 image with objects at 252 and background
-    at 8, sigma_frac=0.10: 683 of 1600 bright pixels landed below 50, 6818 of
-    14784 background pixels landed above 200, and the foreground mask at >127
-    went from 1600 pixels to 7894. A perturbation that inverts half the image is
-    not a perturbation, and every CMR computed from it is meaningless rather
-    than merely noisy.
+    Clips before casting back to an integer dtype, or the noise wraps.
     """
     p1, p99 = np.percentile(img, [1, 99])
     sigma = sigma_frac * max(p99 - p1, 1e-6)
