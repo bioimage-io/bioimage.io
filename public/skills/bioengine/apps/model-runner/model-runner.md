@@ -388,6 +388,24 @@ out, and the right one depends on how many jobs you have:
   > So `pip install "bioimageio.core" "pydantic<2.14"`. Two pieces of advice in circulation are
   > wrong and were checked here: the break starts at **2.14**, not 2.12, and `pydantic<2.10` is not
   > a fix because spec will not install with it at all.
+
+  > ⚠️ **`ImportError: Failed to import ...py` names the file and almost never means the file is
+  > broken.** Loading a model whose architecture is a custom module runs that module, and
+  > `bioimageio.core` wraps ANY exception it raises into one message:
+  >
+  > ```python
+  > except Exception as e:
+  >     raise ImportError(f"Failed to import {source}") from e   # digest_spec.py
+  > ```
+  >
+  > So a missing dependency the architecture imports, `torchvision` being the usual one, surfaces as
+  > `ImportError: Failed to import attention_unet.py`, which reads like a corrupt or truncated
+  > download and sends you to re-fetch a file that is fine. **The real cause is chained, not lost:**
+  > read the `The above exception was the direct cause ...` block in the traceback, or
+  > `err.__cause__` if you caught it, and you will usually find
+  > `ModuleNotFoundError: No module named 'torchvision'`. Install what the architecture imports and
+  > the same model loads. This is why the environment is yours to build on this path: the model's
+  > weights entry names its framework, but its architecture module may import anything.
 - **Many jobs, repeatedly: run your own model-runner.** Deploy the same app to a worker you control
   and you get the same API with a queue nobody else is in. See
   [SKILL.md § Deploy an existing app](../../SKILL.md#3-deploy-an-existing-app); the artifact id is
