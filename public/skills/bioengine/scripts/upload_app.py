@@ -36,7 +36,10 @@ from hypha_rpc import connect_to_server
 from packaging.version import Version
 
 # Requires `pip install bioengine` for the whole-folder packer (handles text +
-# binary, applies the same excludes the worker uses).
+# binary, and skips anything git ignores plus __pycache__ and .git). The packer runs
+# HERE, in this interpreter's bioengine install -- so which files are packed, and
+# whether you are told about the ones that were left out, depends on the version
+# installed locally and not on the worker's.
 from bioengine.utils import create_file_list_from_directory
 
 SERVER_URL = os.environ.get("HYPHA_SERVER_URL", "https://hypha.aicell.io")
