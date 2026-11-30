@@ -291,7 +291,7 @@ arr = zarr.open(zarr_root, mode="r")                 # Option A: fsspec-managed
 | **OMERO web JSON API** (`/api/v0/m/...`) | Metadata discovery: project / dataset / image listings, channels, ROIs, map-annotations | HTTPS + optional `X-OMERO-Session-Key` for private servers. Public projects on IDR need no auth. |
 | **`omero-py` / BlitzGateway** | Last resort, only when neither of the above covers what you need | OS-level dependencies on the Ice C++ library; see the caveat below. |
 
-The first two cover ~all bioimage workflows on IDR and on any modern OMERO deployment that runs the [omero-ms-zarr](https://github.com/glencoesoftware/omero-ms-zarr) microservice or has otherwise published OME-Zarr exports. Reach for the third path only when you genuinely need primary-pixel access to a non-zarr-exported OMERO server.
+The first two cover ~all bioimage workflows on IDR and on any modern OMERO deployment that runs the [omero-ms-zarr](https://github.com/ome/omero-ms-zarr) microservice (it moved from the `glencoesoftware` org to `ome`, and the old URL is a hard 404 rather than a redirect; its own description still calls it experimental, so do not promise a user it is production-grade) or has otherwise published OME-Zarr exports. Reach for the third path only when you genuinely need primary-pixel access to a non-zarr-exported OMERO server.
 
 ### IDR discovery: the OME-NGFF samples catalogue
 
@@ -468,7 +468,7 @@ The pattern is identical for any HTTPS-served Zarr:
 |---|---|---|
 | BioImage Archive (beta) | `beta.bioimagearchive.org/search/v1/search/fts/image` | `_source.representation[].file_uri[0]` |
 | IDR (Image Data Resource) | OME-NGFF samples CSV at `raw.githubusercontent.com/IDR/ome-ngff-samples/main/_data/table.csv` + JSON API at `idr.openmicroscopy.org/api/v0/m/...`. See [Worked example: OMERO servers](#worked-example-omero-servers-incl-idr). | `File Path` column in the catalogue |
-| Other OMERO servers | omero-ms-zarr export URL + `/api/v0/m/...` JSON API (optionally with `X-OMERO-Session-Key`). See [Worked example: OMERO servers](#worked-example-omero-servers-incl-idr). | per-image direct URL |
+| Other OMERO servers | [omero-ms-zarr](https://github.com/ome/omero-ms-zarr) export URL + `/api/v0/m/...` JSON API (optionally with `X-OMERO-Session-Key`). See [Worked example: OMERO servers](#worked-example-omero-servers-incl-idr). | per-image direct URL |
 | Allen Brain Observatory | dataset manifest CSV + S3 OME-Zarr | per-experiment S3 path |
 | Generic OME-Zarr S3 bucket | bucket listing, then choose a `.ome.zarr/` prefix | the prefix itself |
 
