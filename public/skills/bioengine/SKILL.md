@@ -500,14 +500,18 @@ To iterate without inflating the release history, use pre-releases: upload `X.Y.
 
 **Order matters: delete the pre-releases BEFORE uploading the release, and delete them newest-first.** Deleting a version re-points every later version at the preceding slot's payload, so deleting afterwards leaves `X.Y.Z` silently serving a dev bundle — it still resolves and still deploys, it just returns the wrong files. Deleting first is safe because the pre-releases are the newest versions at that point, so nothing follows them to shift; within them, working backwards keeps that true for every single delete. `worker.delete_app_version` enforces this from BioEngine 0.16.53 — it refuses any version that has a later committed version, naming the ones at risk.
 
-**Stop `<app>-dev` before deleting its pre-releases.** `delete_app_version` also refuses a version that is *currently deployed* (`Version 'X' of 'Y' is currently deployed as application 'Z'. Stop it first with stop_app().`), and a `--dev` run always leaves `<app>-dev` running on the newest pre-release. So the full order is: `stop_app('<app>-dev')`, then delete the pre-releases newest-first, then upload the release. Deleting by hand without the stop fails on the first pre-release. The helper does exactly this:
+**Stop `<app>-dev` before deleting its pre-releases, and WAIT for it to be gone.** `delete_app_version` also refuses a version that is *currently deployed* (`Version 'X' of 'Y' is currently deployed as application 'Z'. Stop it first with stop_app().`), and a `--dev` run always leaves `<app>-dev` running on the newest pre-release. So the full order is: `stop_app('<app>-dev')`, wait until it is really gone, delete the pre-releases newest-first, then upload the release.
+
+The wait is the part that is easy to miss, because **`stop_app` is fire and forget**: it starts the teardown in a background task and returns at once, while the worker keeps the application in the table the delete guard reads. That teardown covers a `serve.delete` that can take up to a minute, plus a confirmation window after it. Stop and delete back to back and you get the very refusal the stop was meant to clear. Poll `get_app_status(application_ids=['<app>-dev'])` until it answers `NOT_RUNNING`, which the worker returns exactly when the application has left that table, and put a deadline on the loop (three minutes is generous).
+
+On a worker older than 0.16.53 there is no `delete_app_version` at all and the delete falls through to `public/artifact-manager`, which has **no deployed-version guard**: there, deleting a still-deployed version is not refused, it simply happens, and the release then serves the dev bundle. So confirm the app is gone whichever worker you are on. The helper does all of this:
 
 ```bash
 # iterate — uploads <version>-devN (auto), deploys <app>-dev; test, fix, repeat
 python scripts/upload_app.py ./my-app --worker <worker_service_id> --dev [--disable-gpu]
 
-# publish — stops <app>-dev, deletes the -dev* pre-releases, THEN uploads the SAME folder
-#           as the clean release <version>
+# publish — stops <app>-dev and waits for it to go, deletes the -dev* pre-releases,
+#           THEN uploads the SAME folder as the clean release <version>
 python scripts/upload_app.py ./my-app --worker <worker_service_id> --release
 ```
 
