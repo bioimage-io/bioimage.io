@@ -3225,16 +3225,31 @@ against the `0.20.54` build this template pins:
 > heartbeat**, however synchronous it is, and the 30 s idle timer does not bite because your code
 > is slow. The bound that bites on this path is the proxy's own 600 s ceiling, below.
 >
-> One consequence worth having, because it points at the right suspect: on an app call,
-> `Method call timed out` means the call was **never picked up by a running callee** (the app's
-> proxy service gone or mid-restart, the replica dead, the message undelivered), since the
-> heartbeat only starts once the callee has begun handling the method. It is not evidence that your
-> method is slow. Read `bioengine apps status` for that app before changing any timeout.
+> Measured on a deployed app rather than argued from the source: a `@bioengine.method` written as a
+> plain `def` doing `time.sleep(45)`, called from a client with the **default** 30 s bound,
+> **returned normally after 45.0 s**. The same code registered as your own Hypha service times out
+> at the bound (the measurement above). Same blocking method, two call paths, opposite outcomes.
 >
-> Two reports from app authors did hit `TimeoutError: Method call timed out` on an app method that
-> fronted the shared model-runner. **Their cause is not established**, and the paragraph above is
-> why it cannot simply be a blocked loop. It has not been reproduced on a deployed app, so treat
-> the "never picked up" reading as the leading candidate rather than the answer.
+> **So when you do see `Method call timed out` on an app call, read the SERVICE ID in the message:
+> it names the hop whose timer fired, and that is the whole diagnosis.** Two cases, and they want
+> opposite fixes:
+>
+> - **The id is the app's own.** Then the call was never picked up by a running callee: the app's
+>   proxy service gone or mid-restart, the replica dead, the message undelivered. The heartbeat
+>   starts only once a callee has begun handling the method, so nothing was ever sent. Read
+>   `bioengine apps status` for that app; a timeout setting is not the problem.
+> - **The id is a DIFFERENT service** (model-runner, say, or anything else your method calls). Then
+>   your app was picked up and heartbeating the whole time, and it is your app's OWN outbound call
+>   that timed out: the error propagated up through your method to your caller, carrying the inner
+>   hop's id with it. Fix that inner call, which usually means not making it blocking at all.
+>   Measured, with a client at the default 30 s calling an `async def` service A that calls a
+>   loop-blocking service B at `method_timeout=4`: the client saw the error **at 4.2 s**, A had been
+>   picked up, and the text read
+>   `Method call timed out: …:services.nested-b….block`, naming B and not A.
+>
+> That second shape is the one two app authors hit on a method fronting the shared model-runner, and
+> it is why "my app timed out" and "my app's upstream timed out" are the same sentence until you read
+> the id.
 >
 > If you genuinely need a longer bound on a single call to a plain service, raise it where it is set
 > rather than racing it: `method_timeout` on `connect_to_server` / `connectToServer` (there is no
