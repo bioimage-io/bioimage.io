@@ -2889,14 +2889,13 @@ Use nearest-neighbour (`order=0`, no anti-aliasing) for label and mask images â€
 
 `callBackend()` above is one blocking RPC call, which is right when your method does the work itself. It is wrong when your method *waits on something queued*, and the commonest case of that is an app method that calls the shared model-runner. Then the time your user waits is mostly **other people's jobs**: the model-runner proxy fronts one combined GPU queue for every `test` and `infer` request from everyone, and your request joins the back of it.
 
-A single call cannot survive that, and the reason is not a tuning choice. Your own app's proxy cancels any method call at **600 s** (see the timeout note above), and no setting on the caller moves that, so ten minutes is the ceiling on the whole approach. Before you even reach it, a method sitting in one long `await` with a blocked event loop stops heartbeating and the client's 30 s idle timer fires. Nor can one call report the wait honestly: it is a single `await` with nothing to say while the queue drains.
+A single call cannot survive that, and the reason is not a tuning choice. Your own app's proxy cancels any method call at **600 s** (the two call bounds are set out under [Never silently drop an external error](#never-silently-drop-an-external-error)), and no setting on the caller moves that, so ten minutes is the ceiling on the whole approach, whatever the client's `method_timeout` says. Nor can one call report the wait honestly: it is a single `await` with nothing to say while the queue drains.
 
 **Split the method in two.** `submit_*` starts the work and returns an id immediately, `*_status` answers for that id, and the page polls.
 
 ```python
-# Backend. `self._jobs: Dict[str, dict] = {}` in __init__; `import asyncio, uuid`
-# at module level. Both methods are `async def` so the event loop stays free and
-# the callee keeps heartbeating (see the timeout note above).
+# Backend. In __init__: `self._jobs: Dict[str, dict] = {}` and
+# `self._tasks: set = set()`; `import asyncio, uuid` at module level.
 @bioengine.method
 async def submit_segment(
     self,
@@ -2911,7 +2910,15 @@ async def submit_segment(
         "error": None,
     }
     # create_task, not await: the point is to return before the work starts.
-    asyncio.create_task(self._run_segment(job_id, image_bytes))
+    #
+    # KEEP THE REFERENCE. The event loop holds tasks only WEAKLY, so a bare
+    # `asyncio.create_task(...)` can be garbage-collected mid-execution: the job
+    # then sits at "queued" for ever and the poll loop runs to its deadline with
+    # nothing having happened. Hold it in a set and discard on completion, which
+    # is what the asyncio docs tell you to do.
+    task = asyncio.create_task(self._run_segment(job_id, image_bytes))
+    self._tasks.add(task)
+    task.add_done_callback(self._tasks.discard)
     return {"job_id": job_id}
 
 @bioengine.method
@@ -2927,9 +2934,12 @@ async def segment_status(
 ```
 
 `_run_segment` is an ordinary undecorated coroutine: it moves the record to
-`running`, does the work (awaiting the upstream service, or
-`run_in_executor` for anything blocking), writes `result` or `error`, and sets
-`state` last so a poll never sees a result before the state that announces it.
+`running`, does the work (awaiting the upstream service, or `run_in_executor` for anything
+blocking), writes `result` or `error`, and sets `state` last so a poll never sees a result before
+the state that announces it. **Wrap its whole body in `try/except` and set
+`state = "failed"` with the message in the exception handler.** Nothing awaits this task, so an
+exception that escapes it is reported nowhere: the job stays `queued` or `running`, and the only
+symptom is a poll loop that never ends.
 
 ```javascript
 // Frontend. One submit, then a poll loop with a deadline. 10 s, not 1 s:
@@ -3192,23 +3202,43 @@ against the `0.20.54` build this template pins:
 > duration, opposite outcomes, and the only difference is whether the loop was free to heartbeat.
 >
 > So a long call is fine *while the callee can still send heartbeats*, and the timeout fires when
-> it cannot. Three ways to lose the heartbeat, all of them yours to avoid:
+> it cannot. **Who the callee is depends on what you are calling, and the two cases behave
+> differently.** Getting this the wrong way round sends you tuning something that was never the
+> cause.
 >
-> - **A method registered as a plain `def`.** hypha-rpc invokes a non-coroutine method inline on
->   the event loop (`result = method(*args, **kwargs)`), so the loop is blocked for the whole
->   call and the heartbeat task never runs. Register it with `run_in_executor`, or make it
->   `async def`.
-> - **A blocking section inside an `async def`.** A synchronous HTTP call, a long `numpy` or
->   `torch` op on the loop thread, a `time.sleep`. Same effect. Push it into
->   `await asyncio.get_event_loop().run_in_executor(None, fn)` (there is a pitfall row for this).
-> - **A replica that is wedged or starved** (every worker thread busy, or the process swapping).
->   Nothing in your code can heartbeat then.
+> **Calling a plain Hypha service** (anything you `register_service` yourself, including a service
+> your app registers on the side): the callee is your own function, in your own process, so its
+> loop is yours to block. Three ways to lose the heartbeat there, all of them yours to avoid.
+> A method registered as a plain `def` is invoked inline on the event loop
+> (`result = method(*args, **kwargs)`), so the loop is blocked for the whole call and the heartbeat
+> task never runs; register it with `run_in_executor` or make it `async def`. A blocking section
+> inside an `async def` does the same (a synchronous HTTP call, a long `numpy` or `torch` op on the
+> loop thread, a `time.sleep`): push it into
+> `await asyncio.get_event_loop().run_in_executor(None, fn)`. And a wedged or starved process
+> cannot heartbeat at all. The measurement above is this case.
 >
-> Two reports from app authors hit exactly this and read it as a plain 30 s cap:
-> `TimeoutError: Method call timed out` on an app method that fronted the shared model-runner.
-> If you genuinely need a longer bound on a single call, raise it where it is set rather than
-> racing it: `method_timeout` on `connect_to_server` / `connectToServer` (there is no per-call
-> `_rtimeout`).
+> **Calling a BioEngine app method is NOT this case, and the difference matters.** The function
+> registered with Hypha is not yours: it is the app's `ProxyDeployment.deployment_function`, an
+> `async def` living in a *separate Ray actor*, which only awaits
+> `entry_deployment_handle.<method>.remote(...)`. Your `@bioengine.method` runs in the entry
+> deployment's actor, a different process. So **your method cannot block the loop that sends the
+> heartbeat**, however synchronous it is, and the 30 s idle timer does not bite because your code
+> is slow. The bound that bites on this path is the proxy's own 600 s ceiling, below.
+>
+> One consequence worth having, because it points at the right suspect: on an app call,
+> `Method call timed out` means the call was **never picked up by a running callee** (the app's
+> proxy service gone or mid-restart, the replica dead, the message undelivered), since the
+> heartbeat only starts once the callee has begun handling the method. It is not evidence that your
+> method is slow. Read `bioengine apps status` for that app before changing any timeout.
+>
+> Two reports from app authors did hit `TimeoutError: Method call timed out` on an app method that
+> fronted the shared model-runner. **Their cause is not established**, and the paragraph above is
+> why it cannot simply be a blocked loop. It has not been reproduced on a deployed app, so treat
+> the "never picked up" reading as the leading candidate rather than the answer.
+>
+> If you genuinely need a longer bound on a single call to a plain service, raise it where it is set
+> rather than racing it: `method_timeout` on `connect_to_server` / `connectToServer` (there is no
+> per-call `_rtimeout`).
 >
 > **But there is a second bound, it is a real deadline, and raising `method_timeout` does not
 > move it.** From BioEngine **0.16.116** the app's `ProxyDeployment` wraps every method call in
