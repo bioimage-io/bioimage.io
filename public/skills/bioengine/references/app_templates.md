@@ -7,6 +7,7 @@
   - [Getting the frontend URL](#getting-the-frontend-url)
   - [Sending an uploaded image to the backend](#sending-an-uploaded-image-to-the-backend)
   - [Capping what you send back](#capping-what-you-send-back)
+  - [A method that fronts a queued job: submit and poll, not one call](#a-method-that-fronts-a-queued-job-submit-and-poll-not-one-call)
   - [Shipping a multi-file frontend](#shipping-a-multi-file-frontend)
   - [Testing your frontend](#testing-your-frontend)
   - [Choosing your theme (both are shipped)](#choosing-your-theme-both-are-shipped)
@@ -2884,6 +2885,81 @@ payload["overlay_scale"] = scale        # 1.0 when untouched
 
 Use nearest-neighbour (`order=0`, no anti-aliasing) for label and mask images — interpolating between label IDs invents objects that do not exist. Full-resolution masks belong in a downloadable artifact, not in the RPC response.
 
+### A method that fronts a queued job: submit and poll, not one call
+
+`callBackend()` above is one blocking RPC call, which is right when your method does the work itself. It is wrong when your method *waits on something queued*, and the commonest case of that is an app method that calls the shared model-runner. Then the time your user waits is mostly **other people's jobs**: the model-runner proxy fronts one combined GPU queue for every `test` and `infer` request from everyone, and your request joins the back of it.
+
+A single call cannot survive that, and the reason is not a tuning choice. Your own app's proxy cancels any method call at **600 s** (see the timeout note above), and no setting on the caller moves that, so ten minutes is the ceiling on the whole approach. Before you even reach it, a method sitting in one long `await` with a blocked event loop stops heartbeating and the client's 30 s idle timer fires. Nor can one call report the wait honestly: it is a single `await` with nothing to say while the queue drains.
+
+**Split the method in two.** `submit_*` starts the work and returns an id immediately, `*_status` answers for that id, and the page polls.
+
+```python
+# Backend. `self._jobs: Dict[str, dict] = {}` in __init__; `import asyncio, uuid`
+# at module level. Both methods are `async def` so the event loop stays free and
+# the callee keeps heartbeating (see the timeout note above).
+@bioengine.method
+async def submit_segment(
+    self,
+    image_bytes: bytes = Field(..., description="the image, raw bytes"),
+) -> dict:
+    """Queue a segmentation and return its job id."""
+    job_id = f"sj-{uuid.uuid4().hex[:12]}"
+    self._jobs[job_id] = {
+        "state": "queued",          # queued / running / completed / failed
+        "queue_position": None,     # copied from upstream while it is queued
+        "result": None,
+        "error": None,
+    }
+    # create_task, not await: the point is to return before the work starts.
+    asyncio.create_task(self._run_segment(job_id, image_bytes))
+    return {"job_id": job_id}
+
+@bioengine.method
+async def segment_status(
+    self,
+    job_id: str = Field(..., description="id returned by submit_segment"),
+) -> dict:
+    """State of one submitted job: queued / running / completed / failed."""
+    job = self._jobs.get(job_id)
+    if job is None:
+        raise KeyError(f"Unknown job_id {job_id!r}. Submit a new one.")
+    return job
+```
+
+`_run_segment` is an ordinary undecorated coroutine: it moves the record to
+`running`, does the work (awaiting the upstream service, or
+`run_in_executor` for anything blocking), writes `result` or `error`, and sets
+`state` last so a poll never sees a result before the state that announces it.
+
+```javascript
+// Frontend. One submit, then a poll loop with a deadline. 10 s, not 1 s:
+// see the polling floor the model-runner page measured.
+async function runViaQueue(report) {
+  const { job_id } = await svc.submit_segment({ image_bytes: state.bytes, _rkwargs: true });
+  report("Queued");                                      // before the first sleep
+  const deadline = Date.now() + 60 * 60 * 1000;          // YOUR bound, chosen here
+  for (;;) {
+    if (Date.now() > deadline) throw new Error("Timed out waiting for the job.");
+    await new Promise(r => setTimeout(r, 10_000));       // sleep first: no burst of polls
+    const st = await svc.segment_status({ job_id, _rkwargs: true });
+    if (st.state === "completed") return st.result;
+    if (st.state === "failed") throw new Error(st.error || "The job failed.");
+    // queue_position is null unless the job is queued upstream, and 0 means
+    // executing, so test for a positive number rather than for truthiness.
+    report(st.queue_position > 0 ? `Queued (${st.queue_position} ahead)`
+                                 : st.state === "queued" ? "Queued" : "Running");
+  }
+}
+```
+
+**Why this escapes the 600 s ceiling:** the proxy's `wait_for` wraps the *call*, and `submit_segment` returns at once, so the work that `create_task` started is not inside anything the proxy is timing. Each `*_status` poll is its own short call. Nothing in the pattern asks the proxy to hold a slot for an hour, which is also why it does not hog your app's `max_ongoing_requests`.
+
+Three things to get right, each of which has bitten someone:
+
+- **Your job registry is in memory, per replica.** A job id survives only as long as the replica that made it. If your app can autoscale to zero, or gets replaced, every outstanding id becomes unknown. Either set `min_replicas: 1` for the lifetime of a job, or mirror each record to a file under the app's `HOME` and rebuild the registry in `async_init` (model-runner's own infer registry does exactly this, and its test registry does not, which is why a test run does not survive a replica replacement and an infer request does).
+- **Pass the upstream queue position through rather than inventing a percentage.** If your method fronts model-runner, poll `get_infer_status(request_id)` and copy `stages.run.queue_position` into your own status. Read it as a *diagnosis*, not as a gate: it is `None` unless that stage is current, `0` means the job is executing (up to 2 GPU jobs run at once, so `run` can drop 2 to 0), and `N` means N jobs are ahead. Terminal is `completed_at is not None`, never `queue_position == 0`.
+- **A deep shared queue is a capacity problem, not a code problem.** If your users are routinely behind tens of jobs, the fix is a model-runner on *your own* worker, which gives you a queue nobody else is in. Nothing in the client can shorten the public one.
+
 ### Shipping a multi-file frontend
 
 The template is a single self-contained `index.html`, but you are not limited to one file. **Sibling files and nested subdirectories under `frontend/` are all served, with correct MIME types**, at paths relative to the `static_site_url` base (the `root_directory: frontend` prefix is stripped). So this layout works as written:
@@ -3099,13 +3175,60 @@ against the `0.20.54` build this template pins:
 | **Unexpected drop** (network blip, laptop sleep, proxy timeout) | **Reconnects silently, effectively forever** — the retry cap is 10<sup>6</sup> — and reports each attempt to the *console only*. `on_disconnected` is **never called**. | Nothing to hook. Do not claim live connection state you do not have. |
 | **A call in flight when the socket dropped** | Rejects on the per-call method timeout, eventually. | Already covered: it arrives at your `catch` as an ordinary RPC failure. |
 
-> **Do not design around a 30 s call timeout.** It is documented as the hypha-rpc default and it
-> is not what apps observe: a single call measured at **72.7 s** returned normally, no timeout,
-> no retry. Whatever the effective value is, it is longer than 30 s and it is not something to
-> build a UI contract on. Two practical consequences. Your progress affordance has to cover
-> arbitrarily long calls rather than assume one resolves or rejects inside half a minute (see
-> the busy-state notes above). And if you need a bound, impose your own with
-> `Promise.race([call, rejectAfter(ms)])` — then you know the number, because you chose it.
+> **The 30 s call timeout is real, and it is an IDLE timer, not a deadline.** This matters because
+> both readings of it are wrong in different ways, and apps have been built on each. The default
+> *is* 30 s: `_method_timeout = 30` when you pass nothing, in the Python client and in the
+> JavaScript one (hypha-rpc 0.21.47 `rpc.py`, hypha-rpc 0.20.58 `src/rpc.js`). But the caller
+> arms a timer that the **callee resets**: with the call it sends a `heartbeat` callback and an
+> `interval` of `method_timeout / 2`, and while your method is still running the callee's own
+> loop calls that heartbeat every 15 s, resetting the caller's 30 s timer each time. That, and
+> not a longer hidden default, is why a single call measured at **72.7 s** returned normally.
+>
+> Measured directly rather than inferred, on hypha-rpc 0.21.47 against the live server with the
+> callee in its own process: one service, two methods, and a caller with `method_timeout=4`.
+> A 12 s wait written `await asyncio.sleep(12)` **returned normally at 12.0 s**, three times its
+> own bound. The same 12 s wait written `time.sleep(12)` raised
+> `TimeoutError: Method call timed out` **at 4.0 s**, exactly on the bound. Same timeout, same
+> duration, opposite outcomes, and the only difference is whether the loop was free to heartbeat.
+>
+> So a long call is fine *while the callee can still send heartbeats*, and the timeout fires when
+> it cannot. Three ways to lose the heartbeat, all of them yours to avoid:
+>
+> - **A method registered as a plain `def`.** hypha-rpc invokes a non-coroutine method inline on
+>   the event loop (`result = method(*args, **kwargs)`), so the loop is blocked for the whole
+>   call and the heartbeat task never runs. Register it with `run_in_executor`, or make it
+>   `async def`.
+> - **A blocking section inside an `async def`.** A synchronous HTTP call, a long `numpy` or
+>   `torch` op on the loop thread, a `time.sleep`. Same effect. Push it into
+>   `await asyncio.get_event_loop().run_in_executor(None, fn)` (there is a pitfall row for this).
+> - **A replica that is wedged or starved** (every worker thread busy, or the process swapping).
+>   Nothing in your code can heartbeat then.
+>
+> Two reports from app authors hit exactly this and read it as a plain 30 s cap:
+> `TimeoutError: Method call timed out` on an app method that fronted the shared model-runner.
+> If you genuinely need a longer bound on a single call, raise it where it is set rather than
+> racing it: `method_timeout` on `connect_to_server` / `connectToServer` (there is no per-call
+> `_rtimeout`).
+>
+> **But there is a second bound, it is a real deadline, and raising `method_timeout` does not
+> move it.** From BioEngine **0.16.116** the app's `ProxyDeployment` wraps every method call in
+> `asyncio.wait_for(..., timeout=600)` and, at the cap, **cancels the work** and raises
+>
+> ```
+> TimeoutError: Method '<method>' on application '<app-id>' did not complete within 600.0 seconds.
+> ```
+>
+> Nothing in the manifest or in `deploy_app` passes a different value, so **10 minutes is the
+> hard ceiling on any single call into a BioEngine app**, heartbeats or not. (On a worker older
+> than 0.16.116 there was no cap and a held slot waited indefinitely, which is the behaviour the
+> cap replaced.) The two bounds are told apart by their text, which is worth knowing before you
+> start guessing: `Method call timed out` is the client's idle timer, so look for a blocked event
+> loop; `did not complete within 600.0 seconds` is the proxy's ceiling, so the call was simply
+> too long to be one call.
+>
+> So if the wait is a *queue*, or anything that can exceed ten minutes, do not lengthen the call
+> at all, because you cannot:
+> [a method that fronts a queued job](#a-method-that-fronts-a-queued-job-submit-and-poll-not-one-call).
 
 So the hook exists but only covers the clean case:
 
