@@ -336,13 +336,19 @@ Run inference on a bioimage.io model.
 
 **Asynchronous.** `infer` enqueues a job and returns a `request_id` string immediately. Poll `get_infer_status(request_id=...)` until `completed_at` is set; its `result` is the output dict (or `{"error": "..."}` on failure). See [`get_infer_status`](#get_infer_status) below.
 
-**`result`'s value type is decided by `return_download_url`, and the default is the one that can break the status read.** With `return_download_url=True` each output is a presigned URL **string** you then fetch. With the default `false` each output is the array itself, marshalled back inside the status payload, and that payload is what fails when the array is large: over Hypha RPC the `get_infer_status` call never returns (see [model-runner.md § the inline-result table](../model-runner.md) for the measured sizes), and over HTTP it answers
+**`result`'s value type is decided by `return_download_url`, and the default is the one that breaks the status read.** With `return_download_url=True` each output is a presigned URL **string** you then fetch. With the default `false` each output is the array itself, marshalled back inside the status payload, and that payload is what fails. **How it fails depends on the transport, not on the size of the array.**
+
+**Over HTTP, every inline array output fails, at any size.** The call answers
 
 ```
 500 {"detail":"TypeError: Object of type bytes is not JSON serializable"}
 ```
 
-with `get_status` on the same route answering 200 in the same second, so the service is up and only this payload is unserialisable. Two consequences for a caller: **pass `return_download_url=True` unless you have a reason not to**, and if you are reading `result` programmatically, know which variant you asked for, because one gives you strings to fetch and the other gives you arrays. A reader who documents one shape as "the" shape of `result` is wrong for the other call.
+because an ndarray is encoded as raw bytes before the service-call route JSON-encodes the response, and bytes have no JSON encoding whatever their length. A small native-size output gets this too, so do not read it as "my array was too big". `get_status` on the same route answers 200 in the same second, so the service is up and only this payload is unserialisable.
+
+**Over Hypha RPC it is size-dependent instead.** A large or server-tiled result fails to marshal and the `get_infer_status` call never returns, while a small native-size one can come back normally; see [model-runner.md § the inline-result table](../model-runner.md) for the measured sizes.
+
+Two consequences for a caller: **pass `return_download_url=True` unless you have a reason not to**, which avoids both failure modes, and if you are reading `result` programmatically, know which variant you asked for, because one gives you strings to fetch and the other gives you arrays. A reader who documents one shape as "the" shape of `result` is wrong for the other call.
 
 ### Parameters
 
