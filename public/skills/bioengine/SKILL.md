@@ -102,6 +102,8 @@ export BIOENGINE_WORKER_SERVICE_ID=<workspace>/bioengine-worker   # which worker
 >
 > The user can browse what else is deployed, and copy service ids, at `https://bioimage.io/#/bioengine/apps`.
 
+> **Env-var naming split.** The CLI and every command in this skill read `BIOENGINE_SERVER_URL` (`bioengine --help` documents it; default `https://hypha.aicell.io` if unset). If your shell environment instead provides `HYPHA_SERVER_URL` (a different variable — common when a harness or notebook sets up Hypha credentials generically), the CLI does **not** read it and will silently fall back to its own default. If your `HYPHA_SERVER_URL` differs from the CLI default, explicitly `export BIOENGINE_SERVER_URL="$HYPHA_SERVER_URL"` — don't assume the two are interchangeable.
+
 ### Never read a staged model that is not the user's own
 
 **Testing, running and deploying a bioimage.io model use the PUBLISHED version.** A model can carry
@@ -137,8 +139,6 @@ you read, so a reader can tell a draft check from a published one.
 
 Staging the agent does for its **own** artifacts is untouched by this rule: a problem report, an
 annotation dataset, a fine-tuning draft, a worker dashboard are the user's by construction.
-
-> **Env-var naming split.** The CLI and every command in this skill read `BIOENGINE_SERVER_URL` (`bioengine --help` documents it; default `https://hypha.aicell.io` if unset). If your shell environment instead provides `HYPHA_SERVER_URL` (a different variable — common when a harness or notebook sets up Hypha credentials generically), the CLI does **not** read it and will silently fall back to its own default. If your `HYPHA_SERVER_URL` differs from the CLI default, explicitly `export BIOENGINE_SERVER_URL="$HYPHA_SERVER_URL"` — don't assume the two are interchangeable.
 
 ### Getting a token
 
