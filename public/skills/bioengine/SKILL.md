@@ -201,6 +201,10 @@ my-app/
 >
 > which sends you looking for a missing or misnamed manifest while the manifest is present and correctly named. Measured 2026-11-30: the same directory under an ignored `.dev/` path inside a work tree packed 0 files, and copied outside any work tree packed 2 and deployed first try. A scratch app inside a checkout is the ordinary way to meet this, so keep the app directory on a tracked path, or build it outside the repository.
 
+> ⚠️ **Which upload routes the packer governs — and the one that did not, until `bioengine` 0.16.156.** Everything above describes the *packer*. `scripts/upload_app.py` has always called it. **`bioengine apps upload` and `bioengine apps deploy` did not: below `bioengine` 0.16.156 they walked the directory themselves, skipping only `__pycache__`, and so uploaded git-ignored files AND the whole of `.git` — including `.git/config`, which carries remote URLs and therefore any credential embedded in one.** A committed artifact version is immutable, so a file published that way cannot be withdrawn, only superseded: if a token went up, the remedy is to revoke it, not to delete the file. From **0.16.156** both commands use the same packer, so everything above applies to them too. The exposure needed the app directory to BE, or to contain, a repository root — which is exactly what a scratch app created with `git init` is, and what a vendored submodule is. If you uploaded an app from such a directory with an older CLI, list the published artifact's files and look for `.git/` entries.
+>
+> ⚠️ **On every version and every route, filtering by git applies only INSIDE a work tree.** A `.gitignore` sitting beside an app that no repository encloses is inert, and a file it names IS published. That is the sharp edge of "skips anything git would ignore": the check asks git, and outside a work tree git has no answer to give. `__pycache__` and `.git` are still always skipped.
+
 ### Minimal `manifest.yaml`
 
 ```yaml
