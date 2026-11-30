@@ -155,6 +155,43 @@ rely on getting an error. Crop or pad onto the grid before calling. (The service
 related thing, which is a different case: an input SMALLER than a FIXED declared extent gets an
 explicit error naming the required size, because a too-small input cannot be tiled up.)
 
+**Both halves of that were measured on the live service** (`affable-shark`, 2026-11-30, whose `y`
+and `x` really are `{"min": 64, "step": 16}`). An on-grid `(1, 1, 80, 80)` input, which is
+`64 + 1*step` and not the test tensor's size, **completed** and returned `output0`. An off-grid
+`(1, 1, 74, 74)` input was **accepted and then failed inside the runtime**, with
+`Runtime call failed for request 'ij-...': ray::ServeReplica:model-runner:RuntimeDeployment...`,
+not with a message about the size. So the grid is a real constraint and nothing in front of the
+model tells you that you missed it.
+
+**Pad up, predict, crop back.** This is the whole remedy, and it is worth writing once rather than
+deriving it per model. Note that a dimension divisible by 8, or by 16, is not the test: `520` is
+divisible by both and still off this grid, because `(520 - 64) / 16 = 28.5`.
+
+```python
+import numpy as np
+
+def on_grid(n: int, minimum: int, step: int) -> int:
+    """The smallest declared size that is >= n. Sizes are minimum + k*step."""
+    if n <= minimum:
+        return minimum
+    k = -(-(n - minimum) // step)          # ceil division, integers only
+    return minimum + k * step
+
+# img is already shaped the way the model declares, e.g. (batch, channel, y, x).
+h, w = img.shape[-2:]
+H, W = on_grid(h, 64, 16), on_grid(w, 64, 16)        # 520 x 696 -> 528 x 704
+padded = np.pad(img, ((0, 0), (0, 0), (0, H - h), (0, W - w)), mode="reflect")
+
+# ... submit `padded`, poll, read the output array ...
+
+out = out_array[..., :h, :w]           # crop BEFORE you measure anything
+```
+
+Two things that matter more than they look. Use `reflect` rather than zeros: a zero border is a
+hard edge the model will happily segment, and those phantom objects survive into whatever you
+count. And crop before any measurement, not after: a mean, a count or a mask area taken on the
+padded output includes the padding you invented.
+
 A size that is NOT a grid is written differently, and the difference is per format version:
 
 - 0.5.x writes a fixed size as a plain integer (`"size": 256`). It does **not** express a fixed
