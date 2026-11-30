@@ -3281,9 +3281,11 @@ against the `0.20.54` build this template pins:
 > hard ceiling on any single call into a BioEngine app**, heartbeats or not. (On a worker older
 > than 0.16.116 there was no cap and a held slot waited indefinitely, which is the behaviour the
 > cap replaced.) The two bounds are told apart by their text, which is worth knowing before you
-> start guessing: `Method call timed out` is the client's idle timer, so look for a blocked event
-> loop; `did not complete within 600.0 seconds` is the proxy's ceiling, so the call was simply
-> too long to be one call.
+> start guessing. `did not complete within 600.0 seconds` is the proxy's ceiling, so the call was
+> simply too long to be one call. `Method call timed out` is an IDLE timer, and what to do about it
+> depends on which hop it names, which is the paragraph above: on a plain service you registered
+> yourself, look for a blocked event loop; on an app call, read the service id, because your own
+> method cannot block the loop that heartbeats for it.
 >
 > So if the wait is a *queue*, or anything that can exceed ten minutes, do not lengthen the call
 > at all, because you cannot:
