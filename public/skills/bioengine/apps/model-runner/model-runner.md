@@ -378,7 +378,7 @@ Nothing in a client can make the public queue shorter. Those two can.
 - Default to models that pass BioImage.IO checks (omit `--ignore-checks` unless necessary).
 - **Output keys vary by model** — read `outputs[0].id` from the RDF (`get_model_rdf`), not assume `"output0"`.
 - **Search keywords**: AND-matched against model tags. If a keyword like `"denoising"` returns few results, try synonyms: `"restoration"`, `"noise"`. Use `assets/search_keywords.yaml` for known working presets.
-- **RDF objects**: `get_model_rdf` via RPC returns `ObjectProxy` (not plain dict). JSON-serialize with `json.dumps(rdf, default=str)` if needed.
+- **Every dict this service returns over RPC is an `ObjectProxy`**, not a plain dict, nested ones included: a `search_models` hit, `get_model_rdf` and its `inputs[0]`, `get_infer_status` and its `stages`. For an ABSENT key the three ways of asking disagree, which is the part that bites: `x.key` raises `AttributeError`, `x["key"]` raises `KeyError`, and `x.get("key")` returns `None` — so `.get()` is the one that turns a missing field into a silent `None`, and a screening loop built on it prints a tidy column of `None` rather than failing. `dict(x)` shows what is really there; `json.dumps(x, default=str)` serialises it. Measured, with the three outcomes, in [references/api_reference.md § get_model_rdf](references/api_reference.md#get_model_rdf).
 
 ## Single model inference workflow
 
