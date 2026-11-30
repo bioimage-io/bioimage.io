@@ -288,14 +288,14 @@ bioengine cluster status --json
 }
 ```
 
-**`total_vram_mb` / `used_vram_mb` are an advertised Ray resource, not a GPU-memory reading — and they are `0` on Kubernetes.** They aggregate a custom Ray resource called `VRAM_MB`, which exists only because a node declared it at `ray start`. BioEngine declares it from exactly two places, both on nodes it starts itself: the **single-machine head** and a **SLURM worker job**.
+**`total_vram_mb` / `used_vram_mb` are an advertised Ray resource, not a GPU-memory reading — and they are `0` on Kubernetes.** They aggregate a custom Ray resource called `VRAM_MB`, which exists only because a node declared it at `ray start`. BioEngine declares it from exactly two places, both on nodes it starts itself: **a head node it starts** and a **SLURM worker job**. (The head path does not look at the worker's mode, and `--head-num-gpus` is accepted in every mode, so a SLURM-mode head given one GPU advertises it too — not only a single-machine one.)
 
 Both require the node to have exactly **one** GPU — on a multi-GPU node a node-level total would be a sum Ray could satisfy across devices, letting a replica claim more memory than any one card has — and both need `nvidia-smi` to answer. **But they differ on which card they believe, and that matters on a host whose cards are not all the same size:**
 
 | where the node comes from | `total_vram_mb` |
 |---|---|
-| single-machine head, 1 GPU, every card it asked about the **same size** | that card's real VRAM |
-| single-machine head, 1 GPU, visible cards of **differing sizes** | `0` — it cannot tell which card Ray took, so it advertises nothing |
+| a head BioEngine starts, 1 GPU, every card it asked about the **same size** | that card's real VRAM |
+| a head BioEngine starts, 1 GPU, visible cards of **differing sizes** | `0` — it cannot tell which card Ray took, so it advertises nothing |
 | SLURM worker job, 1 GPU, `nvidia-smi` present | the **first** card `nvidia-smi` lists — there is no size check |
 | multi-GPU head or worker | `0` — deliberately not a sum |
 | external cluster (Kubernetes) | `0`, unless the cluster's operator declares `VRAM_MB` in `rayStartParams`; BioEngine never does |
@@ -304,9 +304,9 @@ The head path asks `nvidia-smi` for the `CUDA_VISIBLE_DEVICES` subset **if that 
 
 Measured 2026-11-30 on two production external-cluster workers: every GPU node reported `total_vram_mb: 0` with a real `total_gpu_memory` beside it — 3 x NVIDIA A40-16C at 17179869184 bytes each, and 4 x Tesla T4 at 16106127360 bytes each. The cluster aggregate read `0` as well. (The SLURM row above is read from the source; it has not been measured on a live SLURM job.)
 
-So **`0` here means "no node advertised `VRAM_MB`", not "no GPU memory"**, and a `0` is indistinguishable from an unknown. To size anything in MB, divide `total_gpu_memory` (bytes) yourself; to ask whether a replica can be *packed by memory*, `total_vram_mb` is the right field, because it is what Ray will actually schedule against.
+So **`0` here means "no node advertised `VRAM_MB`", not "no GPU memory"**, and a `0` is indistinguishable from an unknown. To size anything in MB, note that `total_gpu_memory` is summed over **every GPU on the node**, so it is a node total and not a card: divide it by `total_gpu` for a per-card figure, and treat that as an *average* when the node's cards are not all the same model; to ask whether a replica can be *packed by memory*, `total_vram_mb` is the right field, because it is what Ray will actually schedule against.
 
-**Use `gpu_device_name`, not `accelerator_type`, for anything a person reads.** The two fields are not two spellings of the same thing. `accelerator_type` is the *schedulable* label — the exact string `@ray.remote(accelerator_type=...)` matches on — and Ray derives it from the device name by keeping only uppercase letters and digits, so a GeForce card legitimately reports `"G"` and nothing is wrong. `gpu_device_name` carries the full name (`"NVIDIA GeForce RTX 3090"`) and exists for display only. Showing the label instead is the single most common cause of "the GPU type is wrong" reports.
+**Use `gpu_device_name`, not `accelerator_type`, for anything a person reads.** The two fields are not two spellings of the same thing. `accelerator_type` is the *schedulable* label — the exact string `@ray.remote(accelerator_type=...)` matches on — and Ray derives it from the device name with the regex `\w+\s+([A-Z0-9]+)`: it skips the first word and keeps the **leading run of capitals and digits of the second**. So `"NVIDIA A40-16C"` becomes `"A40"`, `"Tesla T4"` becomes `"T4"`, and `"NVIDIA GeForce RTX 3090"` legitimately becomes `"G"` — nothing is wrong. (Measured on Ray 2.55.1, the version the deployed workers run; this derivation has changed between Ray releases, so check it against the Ray your worker actually runs.) `gpu_device_name` carries the full name (`"NVIDIA GeForce RTX 3090"`) and exists for display only. Showing the label instead is the single most common cause of "the GPU type is wrong" reports.
 
 Both fields read `"NA"` on a CPU-only node. `gpu_device_name` is absent or `null` on workers older than **0.16.11**, which is when it was added — so if it is missing on a GPU node, check `bioengine_version` before looking for a bug. `total_gpu_memory` and `used_gpu_memory` are bytes, or the string `"NA"` when the Ray dashboard cannot be reached. `slurm_job_id` is `null` outside SLURM mode.
 
