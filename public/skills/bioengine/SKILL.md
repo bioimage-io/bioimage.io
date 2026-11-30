@@ -498,13 +498,16 @@ A committed artifact version is **immutable** and its content is exactly what a 
 
 To iterate without inflating the release history, use pre-releases: upload `X.Y.Z-dev1`, `-dev2`, … (each a real, deployable, strictly-increasing pre-release), then delete the `-dev*` pre-releases and publish the verified bundle **once** as `X.Y.Z`. Hypha supports `delete(artifact_id, version=…)`; pre-releases have no consumers so deleting them is safe — **never delete a *released* version** (it breaks `list_apps().artifact_versions` consumers).
 
-**Order matters: delete the pre-releases BEFORE uploading the release, and delete them newest-first.** Deleting a version re-points every later version at the preceding slot's payload, so deleting afterwards leaves `X.Y.Z` silently serving a dev bundle — it still resolves and still deploys, it just returns the wrong files. Deleting first is safe because the pre-releases are the newest versions at that point, so nothing follows them to shift; within them, working backwards keeps that true for every single delete. `worker.delete_app_version` enforces this from BioEngine 0.16.53 — it refuses any version that has a later committed version, naming the ones at risk. The helper does exactly this:
+**Order matters: delete the pre-releases BEFORE uploading the release, and delete them newest-first.** Deleting a version re-points every later version at the preceding slot's payload, so deleting afterwards leaves `X.Y.Z` silently serving a dev bundle — it still resolves and still deploys, it just returns the wrong files. Deleting first is safe because the pre-releases are the newest versions at that point, so nothing follows them to shift; within them, working backwards keeps that true for every single delete. `worker.delete_app_version` enforces this from BioEngine 0.16.53 — it refuses any version that has a later committed version, naming the ones at risk.
+
+**Stop `<app>-dev` before deleting its pre-releases.** `delete_app_version` also refuses a version that is *currently deployed* (`Version 'X' of 'Y' is currently deployed as application 'Z'. Stop it first with stop_app().`), and a `--dev` run always leaves `<app>-dev` running on the newest pre-release. So the full order is: `stop_app('<app>-dev')`, then delete the pre-releases newest-first, then upload the release. Deleting by hand without the stop fails on the first pre-release. The helper does exactly this:
 
 ```bash
 # iterate — uploads <version>-devN (auto), deploys <app>-dev; test, fix, repeat
 python scripts/upload_app.py ./my-app --worker <worker_service_id> --dev [--disable-gpu]
 
-# publish — deletes the -dev* pre-releases, THEN uploads the SAME folder as the clean release <version>
+# publish — stops <app>-dev, deletes the -dev* pre-releases, THEN uploads the SAME folder
+#           as the clean release <version>
 python scripts/upload_app.py ./my-app --worker <worker_service_id> --release
 ```
 

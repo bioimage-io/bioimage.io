@@ -227,6 +227,33 @@ async def main() -> None:
     else:  # --release
         if base in existing:
             sys.exit(f"ERROR: {base} already exists — bump manifest.yaml version for the next release.")
+        # Stop the pre-release deployment FIRST, before deleting its versions.
+        # `--dev` always leaves `<app_id>-dev` running at the newest pre-release,
+        # and the worker refuses to delete a version that is deployed:
+        #
+        #     Version '0.1.2-dev1' of '<ws>/<app>' is currently deployed as
+        #     application '<app>-dev'. Stop it first with stop_app().
+        #
+        # so a --release that deleted first aborted every single time it followed
+        # a --dev run. It failed safe (nothing was published), but it also never
+        # succeeded, which made the documented dev-then-release workflow a dead
+        # end.
+        #
+        # Unconditional and tolerant. There may be no such deployment at all -- a
+        # --release with no --dev before it, or one already stopped by hand -- and
+        # that is an ordinary first release, not an error. A stop that fails for a
+        # reason that MATTERS comes back below as the worker's own delete refusal,
+        # with its message, so swallowing it here loses nothing.
+        dev_app_id = f"{app_id}-dev"
+        dev_stopped = False
+        try:
+            await worker.stop_app(application_id=dev_app_id)
+            dev_stopped = True
+            print(f"  stopped {dev_app_id} before deleting its pre-releases")
+        except Exception as e:  # noqa: BLE001 - see above; the delete below is the real gate
+            print(f"  note: stop_app({dev_app_id}) did not run: {e!r}")
+            print(f"        Expected when there is no -dev deployment. If one IS deployed, "
+                  f"the pre-release delete below refuses and names it.")
         # Drop the throwaway pre-releases BEFORE publishing. Deleting a version
         # re-points every later version at the preceding slot's payload, so
         # deleting afterwards makes the release silently serve the dev bundle.
@@ -279,6 +306,13 @@ async def main() -> None:
             stopped_at, err = failed
             print(f"\nERROR: refusing to publish the release: pre-release {stopped_at} "
                   f"could not be deleted.\n  {err}", file=sys.stderr)
+            # Say what DID change. Nothing was published, but the dev deployment
+            # was taken down a few lines up, so "nothing was published" on its own
+            # would read as "nothing happened" and leave the reader wondering why
+            # their -dev app is gone.
+            if dev_stopped:
+                print(f"  note: {dev_app_id} was stopped before this failure and is still down; "
+                      f"re-deploy it with --dev if you want it back.", file=sys.stderr)
             sys.exit("Nothing was published. Fix the cause above and re-run --release; "
                      "the deletes are only safe while these are still the newest versions.")
         returned = await worker.upload_app(files=_set_files_version(files, base))
@@ -290,11 +324,11 @@ async def main() -> None:
                             f"the pre-release cleanup ran against {artifact_id!r}, and the "
                             f"release {base} was then uploaded to {returned!r}.")
         print(f"published release {artifact_id}@{base}")
-        try:
-            await worker.stop_app(application_id=f"{app_id}-dev")
-            print(f"  stopped {app_id}-dev")
-        except Exception:
-            pass
+        # No stop_app here any more: it moved above the deletes, which is the only
+        # place it can run and still let them succeed. Reaching this line means
+        # every pre-release delete went through, and the worker's guard would have
+        # refused each one had `<app_id>-dev` still been deployed on it, so there
+        # is nothing left to stop.
         print(f"deploy the release:  worker.deploy_app('{artifact_id}', application_id='{app_id}', version='{base}')")
 
 
