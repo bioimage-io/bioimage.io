@@ -79,7 +79,7 @@ it at deploy time via `deploy_app(scaling={...})`.
 > than truth — read `nvidia-smi` on the node when it matters.
 >
 > **A GPU over-request may hang or may be refused, and which one depends on the CLUSTER.**
-> CPU and RAM over-requests reach `DEPLOY_FAILED` in about 9 seconds. For VRAM, `builder.py`
+> A CPU or RAM over-request fails fast, and only where the worker gates on it. On single-machine the deploy call itself raises `ValueError: Insufficient resources` within seconds and no app status is ever created, so there is no `DEPLOY_FAILED` to poll for; on SLURM it may instead pend until a worker that could satisfy it joins; on an external cluster it never raises at all. See the per-mode table in [SKILL.md](../SKILL.md). For VRAM, `builder.py`
 > branches on whether the cluster advertises a `VRAM_MB` resource. If it does, your
 > `gpu_memory_mb` becomes a `VRAM_MB` request with **no deploy-time check**, and an
 > over-request pends — that is the 10.8-minute `DEPLOYING` hang recorded here, still

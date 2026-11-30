@@ -514,27 +514,38 @@ def normalize_percentile(img, pmin=1.0, pmax=99.8):
 - [ ] Step 10: Generate HTML report
 ```
 
-### Three model pairs that look like duplicates and are not
+### Three model pairs that are one model packaged twice
 
-`search_models` returns these as six models with near-identical descriptions, and they are commonly
-taken for one model exposed twice through a 3-channel and a 1-channel entry point. **Measured
-2026-11-30 from the artifacts: that is wrong. The checkpoints differ.**
+`search_models` returns these as six models with near-identical descriptions. They are **three
+pairs, each one set of upstream weights packaged twice: once for 3-channel input and once for
+single-channel input.** The manifests say so themselves.
 
-| 3-channel | 1-channel | declared `input_shape` | checkpoint sha (first 8) |
+| 3-channel | 1-channel | upstream weights (per the manifests) | `input_shape` |
 |---|---|---|---|
-| `playful-scorpion` | `passionate-rhino` | `[256, 256, 3]` / `[256, 256, 1]` | `8f0d799a` / `2930a62b` |
-| `powerful-sloth` | `nice-flamingo` | `[384, 384, 3]` / `[384, 384, 1]` | `6b8acebc` / `1a3f5aa2` |
-| `forceful-squid` | `upbeat-angelfish` | `[384, 384, 3]` / `[384, 384, 1]` | `8c9c9ac2` / `8cb09fe5` |
+| `playful-scorpion` | `passionate-rhino` | Cellpose-SAM, `cpsam_v2` | `[256,256,3]` / `[256,256,1]` |
+| `powerful-sloth` | `nice-flamingo` | Cellpose-DINO ViT-B, `cpdino-vitb` | `[384,384,3]` / `[384,384,1]` |
+| `forceful-squid` | `upbeat-angelfish` | Cellpose-DINO ViT-L, `cpdino` | `[384,384,3]` / `[384,384,1]` |
 
-All six share one architecture file (`2b00ca9c…`), which is what makes them look like duplicates and
-is the trap: **one architecture trained twice, once per input-channel convention, is not one model
-listed twice.** The two members of a pair can score differently, so dropping one as a duplicate
-discards a candidate that might be the better one for your channel count. Keep both in the pool and
-let the scoring separate them; pick by your image's channel count, not by which name appeared first.
+**Screen ONE member per pair, chosen by your image's channel count.** Measured on the
+`playful-scorpion` / `passionate-rhino` pair: a synthetic 256x256 grayscale image `g` sent as
+`[g, 0, 0]` to the 3-channel member and as `g` to the 1-channel member gives **bit-identical
+outputs**, `max|diff| = 0.0` on all three output channels, mask agreement 1.0. The 3-channel
+member's own description says a grayscale image goes in the first channel with the other two set to
+zero, which is exactly that. Screening both spends twice the queue to rank the same function twice.
+For a genuine 2- or 3-channel image only the 3-channel member applies.
 
-If you write a dedup step, compare the weight entry's own `sha256`, not every `sha256` under
-`weights:`. The architecture file is shared, so an intersection over all of them reports every pair
-as identical. That is exactly how the "same weights" claim arose.
+**The two Cellpose-DINO pairs are NOT measured.** They carry the same packaging pattern and the same
+self-description, so the same thing is very likely true of them, but only the Cellpose-SAM pair was
+run. Treat them as probably-equivalent and confirm before relying on it, rather than reading the row
+above as three measurements.
+
+> **A hash comparison cannot detect this kind of duplicate, so do not build your dedup on one.** The
+> two members' checkpoint files have DIFFERENT sha256 (`8f0d799a` vs `2930a62b` for the Cellpose-SAM
+> pair), while the function they compute is the same. Different bytes are not different training:
+> the weights are repackaged per input shape. The opposite trap is also real, so neither direction
+> works alone: all six share one architecture file (`2b00ca9c`), so intersecting every `sha256` under
+> `weights:` reports every pair as identical for the wrong reason. **Pair them by upstream weights
+> named in the description and by `input_shape`, not by file hashes.**
 
 ### Candidate pool — two sources
 
@@ -787,7 +798,7 @@ Use this when the user has unlabelled images and wants to rank candidate models 
 **Use only with ≥ 5 images.** Per-model CMR on a single image is dominated by which model has the smoothest decision surface, not which is most accurate. The paper aggregates as median across the dataset; respect that.
 
 ```text
-- [ ] Step 1: Clarify task type. **CMR as written scores semantic-segmentation outputs. It is not that Eq. 2 cannot take an instance model, it is that the published loop's threshold cannot, and that the score would answer a different question.** Eq. 2 is IoU over the union of foreground pixels, so a label map binarised with `labels > 0` feeds it perfectly well. What breaks is the `threshold=0.5` rule in `per_image_cmr`: instance ids `0..N` put every labelled pixel above 0.5, so the score stops depending on the labels at all, which is why label channels are skipped rather than scored. If you binarise with `> 0` yourself you get a valid number, but it measures **foreground** consistency only: two models can agree on every foreground pixel and split the instances completely differently, so it will not rank instance quality. Use it that way only if foreground agreement is what you want to rank, and say so in the report
+- [ ] Step 1: Clarify task type. **CMR as written scores semantic-segmentation outputs. It is not that Eq. 2 cannot take an instance model, it is that the published loop's threshold cannot, and that the score would answer a different question.** Eq. 2 is IoU over the union of foreground pixels, so a label map binarised with `labels > 0` feeds it perfectly well. What breaks is the `threshold=0.5` rule in `per_image_cmr`: instance ids `0..N` put every labelled pixel above 0.5, so the score stops depending on the labels at all, which is why label channels are skipped **when they hold more than one object**. A label map with a single object is `0..1`, which IS in [0, 1], so it is scored rather than skipped, and the driver then drops the model when the scorable set changes between images. If you binarise with `> 0` yourself you get a valid number, but it measures **foreground** consistency only: two models can agree on every foreground pixel and split the instances completely differently, so it will not rank instance quality. Use it that way only if foreground agreement is what you want to rank, and say so in the report
 - [ ] Step 2: Gather candidates from search_models(ignore_checks=False) (or test-reports score ≥ 3); see § Candidate pool
 - [ ] Step 3: For each candidate — call get_model_documentation to read the README, exclude domain mismatches
 - [ ] Step 4: Run all suitable models on each image, both clean and perturbed — 2·K·N infer() calls
