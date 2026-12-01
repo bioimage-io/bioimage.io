@@ -492,7 +492,7 @@ And do not use GPU utilisation to answer this. NVML averages over roughly a **1 
 
 **Treat the reported GPU numbers as unreliable.** On a working GPU app, `application_resources.num_gpus` read `0`, and `bioengine cluster status` reported `used_gpu: 0.01`. `used_gpu_memory` was wrong in both directions in the same session: **466 MiB with nothing deployed**, and **1624 MiB after everything had stopped**, against 15 MiB actually on the card. These fields are for rough capacity planning. For "is my app on the GPU", use the tensor assertions above, and for "what is really on the card", read `nvidia-smi` on the node.
 
-**Stopping an app does not free its GPU immediately.** `bioengine apps stop` returns before the resources are back: a redeploy issued 5 seconds later failed with `Insufficient resources`. Poll `bioengine cluster status` until the VRAM is actually released rather than sleeping a fixed amount.
+**Stopping an app does not free its GPU immediately, and waiting for the stop is not the same as waiting for the resources.** From worker **0.16.158** `bioengine apps stop` waits by default until the worker no longer has the application, so it no longer returns while the undeployment is merely scheduled. That is a statement about the *application*, not about its memory: the command polls `get_app_status` for `NOT_RUNNING` or an absent entry, and nothing in that check looks at VRAM. A redeploy issued 5 seconds after an old-style stop failed with `Insufficient resources`, and whether the resources are back by the time the new wait returns is **not measured**. So keep polling `bioengine cluster status` until the VRAM is actually released rather than sleeping a fixed amount, or trusting the stop's exit.
 
 For VRAM sizing procedure, release-between-calls patterns and per-strategy examples, **load [references/model_serving.md](references/model_serving.md#gpu-allocation-strategies)**.
 
@@ -987,7 +987,26 @@ From worker `0.16.108` the status payload answers this directly, in `resource_sh
 
 ### Cleaning up a test deployment
 
-`bioengine apps stop` halts the running app (frees compute) but leaves its Hypha artifact in place. To fully remove a test deployment (so it doesn't clutter the artifact list):
+`bioengine apps stop` halts the running app (frees compute) but leaves its Hypha artifact in place.
+
+> **`apps stop` waits, and its exit code means something, from worker 0.16.158.** Before that it
+> printed `Application '<id>' stopped.` and exited `0` unconditionally, which was a claim it never
+> checked: the underlying call returns as soon as the undeployment is *scheduled*.
+>
+> | flag | default | behaviour |
+> |---|---|---|
+> | `--wait` / `--no-wait` | `--wait` | poll until the worker no longer has the application |
+> | `--timeout <float>` | `180` | the worker's own teardown budget, imported from it rather than copied, so the two cannot drift |
+>
+> * **settles within the timeout** → `Application '<id>' stopped.`, exit `0`
+> * **does not settle** → says the stop was *accepted*, names the status still seen, states explicitly that it is **not** reporting the app as stopped, exit **`1`**
+> * **`--no-wait`** → returns at once, promises nothing, exit `0`
+>
+> Two things follow. **A script that treated a zero exit as "it is gone" is now correct, and one
+> that assumed the exit was always `0` may start seeing `1`** on a slow cluster. And **do not
+> re-run `apps stop` to extend the wait**: it either schedules a second undeployment of an
+> application already shutting down, or is refused once the worker no longer has it. The command
+> says so itself and points at `bioengine apps status <app-id>`, which answers in both cases. To fully remove a test deployment (so it doesn't clutter the artifact list):
 
 ```bash
 # 1. Stop the running instance:
@@ -1100,7 +1119,7 @@ When working with a specific deployed app, load its dedicated subskill for the m
 | `Insufficient resources` printing the whole request dict | It does not name which resource was short. Change one of `num_cpus` / `memory_mb` / `gpu_memory_mb` at a time and re-read `bioengine cluster status` |
 | GPU utilisation reads 0% during a call that clearly ran | NVML averages over ~1 s, so a sub-second call is invisible. Assert on `tensor.device.type == "cuda"` instead of on utilisation |
 | First request far slower than steady state with weights already loaded | CUDA context + kernel autotuning, not model loading. Run one throwaway forward pass at a realistic shape in `async_init` |
-| `bioengine apps stop` then immediately redeploy → `Insufficient resources` | Stop does not release resources synchronously. Observed still held 5 s later. Poll `bioengine cluster status` until the resource is back before redeploying |
+| `bioengine apps stop` then immediately redeploy → `Insufficient resources` | Stop does not release resources synchronously, and from 0.16.158 the default wait does not change that: it waits for the worker to stop having the application, not for its VRAM. Observed still held 5 s later. Poll `bioengine cluster status` until the resource is back before redeploying |
 | `apps deploy` printed no `Uploading…` line | It still uploaded. The line is not emitted on every path, so its absence is not evidence that the artifact was unchanged. Verify with the artifact version, not the console output |
 | `nvml_compute_processes` PIDs match nothing you can see | They are **host** PIDs. Inside the container `os.getpid()` is in a different namespace (7167 against an NVML pid of 2846561), so matching them is not a valid way to find your own process |
 | A user cannot delete/see their own records after minting a new API token | You keyed ownership on `context["user"]["id"]`, which is per-token, not per-human. Match against the key set `{email, parent, id}` and write `email`-or-`parent` going forward |
