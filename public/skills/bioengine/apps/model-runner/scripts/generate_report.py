@@ -327,6 +327,17 @@ def main():
     figure_images = {}
     illustration_order = [
         ("illustration1_barplot.png",  "Illustration 1 — Ranked metric barplot"),
+        # The page's OWN two names for illustration 1, one per workflow: the
+        # supervised comparison writes `illustration1_f1_vs_iou.png` and the
+        # unsupervised CMR variant writes `illustration1_cmr_ranking.png`.
+        # Neither was on this list, so both fell through to the glob below and
+        # rendered under a derived title -- measured, "Illustration1 f1 vs iou"
+        # beside illustration 2's curated "Illustration 2 — Input /
+        # predictions montage". Nothing was dropped; the headings were just
+        # wrong in a way that reads as a script that does not know its own
+        # figures. Carried here with the titles the page gives them.
+        ("illustration1_f1_vs_iou.png",    "Illustration 1 — F1 vs IoU threshold curves"),
+        ("illustration1_cmr_ranking.png",  "Illustration 1 — CMR-NHD ranking barplot"),
         ("illustration2_montage.png",  "Illustration 2 — Input / predictions montage"),
         ("illustration3_counts.png",   "Illustration 3 — Object count comparison"),
         # legacy names

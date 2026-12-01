@@ -615,9 +615,17 @@ server = await connect_to_server(server_url="https://hypha.aicell.io")
 doc = await mr.get_model_documentation(model_id="affable-shark")
 # Returns: the documentation text, or None. None covers three cases, not just a
 # missing file: the RDF has no `documentation` field, the referenced file 404s,
-# or the download fails. Measured 2026-11-30 over all 52 models in the
-# collection: every one returned a non-empty string, so the None branch is real
-# in the service but unexercised by anything currently published.
+# or the download fails. HANDLE None FIRST -- it is the commonest non-text
+# outcome, not a theoretical branch. Measured 2026-12-01 over every model
+# search_models(limit=500) returns, which is 168 that pass the inference checks
+# (185 with ignore_checks=True):
+#     131  model-specific text
+#      24  None            <- including stupendous-sheep
+#      13  the generic bioimage.io SPEC readme, not this model's (see below)
+#       0  the empty string
+# So `if doc == "":` guards nothing today, and `if doc is None:` is the branch
+# that actually fires. An earlier note here said all 52 models returned a
+# non-empty string; both the count and the conclusion were wrong.
 ```
 
 **HTTP (requests)**:
@@ -634,7 +642,19 @@ doc = r.json()  # Markdown string or null
 - Model trained on H&E/brightfield → skip if input is fluorescence (and vice versa)
 - Model requires 3+ channels → skip if only 1 channel is available (unless you can provide all required channels). Note this limitation in `comparison_summary.json` under `"notes"` — do NOT annotate this in the figures themselves; it belongs in the HTML report.
 - Model trained on whole-slide-imaging at 40× → skip if your image is at a very different magnification
-- If documentation is None or returns the bioimage.io spec README (not model-specific) → fall back to RDF `tags`, `description`, and test tensor inspection (see domain mismatch section below). **Known server bug**: `get_model_documentation` returns the same model's README for multiple different models (e.g. fearless-crab's README is returned for fearless-crab, conscientious-seashell, loyal-parrot, and chatty-frog). Detect this by checking if the returned content is identical across models or contains "bioimage.io specification" / starts with "# BioImage.IO". When detected, fall back to RDF tags.
+- If documentation is None or returns the bioimage.io spec README (not model-specific) → fall back to RDF `tags`, `description`, and test tensor inspection (see domain mismatch section below).
+
+  **Known server bug: 13 models are served the generic bioimage.io SPECIFICATION readme instead of their own.** It is not one model's README leaking to the others: the body is the `spec-bioimage-io` repository's own README, so every affected model is a victim and none is the source. Measured 2026-12-01 over the 168 models `search_models` returns: `beautiful-sheep`, `chatty-frog`, `conscientious-seashell`, `creative-panda`, `fearless-crab`, `funny-butterfly`, `humorous-owl`, `loyal-parrot`, `nice-peacock`, `non-judgemental-eagle`, `organized-cricket`, `placid-llama`, `polite-pig`.
+
+  **Detect it on the first markdown heading, which is `# Specifications for bioimage.io`.** That is the one test measured to catch all 13. Three plausible alternatives do not work, and two of them were published here:
+
+  | test | why it fails |
+  |---|---|
+  | contains `"bioimage.io specification"` | never matches. The heading reads "Specifications for bioimage.io", the other word order |
+  | starts with `"# BioImage.IO"` | never matches. The body opens with shields.io badge images, so no heading is first |
+  | content identical across models | wrong in both directions. 12 of the 13 share one body but `funny-butterfly` carries a different, shorter snapshot of the same upstream readme, so identity misses it. And three pairs share a genuinely model-specific readme (`dazzling-crab`/`hiding-blowfish`, `hiding-tiger`/`joyful-pig`, `plucky-koala`/`zestful-bug`), so identity would discard real documentation |
+
+  Do not match on a byte count or a hash either: the upstream readme changes, and it already differs between the affected models. When detected, fall back to RDF tags.
 
 Also check the RDF `tags` and `description` fields from `get_model_rdf` as a secondary signal.
 
@@ -1430,7 +1450,8 @@ Two traps in that corner of the zoo, both measured 2026-11-26:
   mitochondria *instance* model, so it is the obvious first pick for a counting task, and
   `search_models` returns it. Inference fails after ~12 s with
   `ModuleNotFoundError: No module named 'empanada'` from the inference child: the runner's
-  environment lacks the package. `get_model_documentation` also returns an empty string for it,
+  environment lacks the package. `get_model_documentation` also returns `None` for it (measured
+  2026-12-01; it is one of 24 that do, and nothing in the collection returns an empty string),
   while returning full READMEs for the BiaPy models beside it.
 - **The `shallow2deep` models are not standalone segmenters.** `hiding-blowfish`,
   `dazzling-crab` and `independent-shrimp` are prediction *enhancers*, and their
@@ -1708,6 +1729,22 @@ flows = await run_infer(
 ```
 
 In practice the Cellpose-3 zoo models declare no processing ops at all, so there is nothing to override for them.
+
+#### What the raw Cellpose output actually contains
+
+Dropping the op gives you three channels, and **the probability head is the LAST one, not the first**. The RDF will not tell you this: it declares one output (`labels` for Cellpose-SAM, `masks` for the Cellpose-3 models) describing the post-processed result, so once you drop the op the declared descriptor no longer matches what you get back.
+
+Measured 2026-12-01 against `idealistic-eagle` on the live KTH worker, one job, a single centred Gaussian blob on a 256x256x3 input. The output is `(1, 3, 256, 256)` float32:
+
+| channel | what it is | measured range | how it was identified |
+|---|---|---|---|
+| 0 | flow along **y** (vertical gradient) | -1.14 to 1.39, mean 0.003 | its top and bottom half-means differ (0.011 vs -0.005) while its left and right are equal to three decimals |
+| 1 | flow along **x** (horizontal gradient) | -1.37 to 1.30, mean 0.002 | the mirror image: left and right differ (0.010 vs -0.006), top and bottom are equal |
+| 2 | **cell probability**, as logits | -11.24 to 1.40, mean -9.41 | symmetric along both axes, and the only channel not centred on zero |
+
+Two things follow for anyone consuming it. **Channel 2 is a logit, not a probability**, so threshold it at `0.0` and not at `0.5`. That is also why the `cellprob_threshold` default in the table above is `0.0`. And if you slice channel 0 expecting a mask, you get a signed flow field whose mean is approximately zero, which thresholds to roughly half the image and looks like a catastrophically bad segmentation rather than like the wrong channel.
+
+The blob was used so the answer does not rest on reading value ranges: each flow channel is antisymmetric along its own axis and flat along the other, which separates the two gradients from each other and from the probability head without appeal to what the numbers "look like".
 
 ## Deploying and updating the model-runner app
 
