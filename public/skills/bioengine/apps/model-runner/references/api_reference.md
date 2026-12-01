@@ -79,9 +79,11 @@ So a screening loop built on `.get()` prints a tidy column of `None` for every h
 > | RPC | works | works |
 >
 > **The comma is an intersection, not a union.** Measured 2026-12-01 on 2.11.23 with `limit=500`:
-> `nuclei` 36 models, `segmentation` 130, `nuclei,segmentation` **31**, unfiltered 168. Adding a
-> keyword narrows the pool. A reader expecting OR sees 31 where they wanted 166 and concludes the
-> filter is broken, which it is not.
+> `nuclei` 36 models, `segmentation` 130, `nuclei,segmentation` **31**, unfiltered 168. The comma
+> result is not merely smaller, it is exactly the set intersection of the two single-keyword results,
+> compared as sets rather than counted. So adding a keyword narrows the pool. A reader expecting OR
+> sees 31 where they wanted **135**, the union of the two sets, and concludes the filter is broken,
+> which it is not.
 >
 > **Avoid the repeated form whichever version you are on.** Before 2.11.23 it hands you everything;
 > from 2.11.23 it keeps only the last value, measured as 130 models for
