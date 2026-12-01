@@ -1758,7 +1758,10 @@ Here the probability is channel 2 and it is a **logit, not a probability**, so t
 
 The blob was used so that neither group's identification rests on reading value ranges: each flow channel is antisymmetric along its own axis and flat along the other, which separates the two flows from each other and from the probability head.
 
-Note that the Cellpose-3 zoo models are in neither group. They declare no ops, so there is nothing to drop, and they return `masks` directly.
+**The Cellpose-3 zoo models are in neither group, and they do not all return the same thing.** They declare no ops, so there is nothing to drop, and what you get back is whatever their RDF names. Measured live 2026-12-01:
+
+- `famous-fish`, `happy-elephant`, `merry-gorilla` and `thoughtful-chipmunk` declare a single `masks` output, so for these there is nothing to slice.
+- **`philosophical-panda` is a third raw-maps case and belongs to neither group above.** It declares `flow` with `channel_names: ["flow1", "flow2", "flow3"]`, plus a 256-feature `style` output and `downsampled_0` to `downsampled_3`. It has **no `masks` output at all**, so it hands you the raw Cellpose head and leaves the flow-dynamics step to you, which [cellpose3-runner.md](../cellpose3-runner.md) also says. **What `flow1`, `flow2` and `flow3` mean in that order is NOT measured**, here or anywhere else in this skill. Do not assume it matches either group above: the two groups are already opposites of each other, so a third naming scheme is as likely to be a third order. Measure it before you rely on it.
 
 ## Deploying and updating the model-runner app
 
