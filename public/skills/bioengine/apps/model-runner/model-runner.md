@@ -444,7 +444,9 @@ each one:
   is the state that used to be invisible, and the one a backlog shows up in.
 - `waiting_for_gpu` — for `infer`, a replica has it but has not started computing, which
   also covers building the alternate venv per the note above. For `test`, it is any running
-  job that has not stamped its start, with no replica involved.
+  job whose start the service has not yet recorded. That is recorded only when someone
+  polls `get_test_status`, so an unpolled running test shows here rather than under
+  `running_on_gpu`.
 - `running_on_gpu` — computing now.
 - `unfinished` — the total, i.e. the sum of the other six.
 
