@@ -61,21 +61,47 @@ So a screening loop built on `.get()` prints a tidy column of `None` for every h
 
 ### HTTP Usage
 
+> ⛔ **`keywords` IS SILENTLY IGNORED OVER HTTP. Use RPC when you need to filter.** The call answers
+> `200` with a well-formed list, so there is nothing in the response to tell you the filter was
+> dropped. You get the unfiltered head of the collection, and the models you asked for are simply
+> absent.
+>
+> Measured 2026-12-01 against the live service, `limit=5` on every call:
+>
+> | request | result |
+> |---|---|
+> | `?limit=5` | affable-shark, impartial-shrimp, hiding-blowfish, humorous-owl, hiding-tiger |
+> | `?keywords=nuclei,segmentation&limit=5` | **identical to the above** |
+> | `?keywords=mitochondria&limit=5` | **identical** |
+> | `?keywords=zzzznotatag&limit=5` | **identical** |
+> | `?keywords=nuclei&keywords=segmentation&limit=5` | **identical** (repeated params do not help either) |
+>
+> The nonsense keyword is the one that settles it: a filter that is running returns nothing for
+> `zzzznotatag`. Over RPC it does exactly that (`[]`), and the real keywords return different,
+> relevant sets. So this is the transport, not the filter.
+>
+> `limit` is unaffected and works over HTTP: every call above returned 5.
+
 ```bash
-# Simple keyword search
-curl "https://hypha.aicell.io/bioimage-io/services/model-runner/search_models?keywords=nuclei,segmentation&limit=5"
-
-# Multiple keywords (comma-separated in HTTP)
-curl "https://hypha.aicell.io/bioimage-io/services/model-runner/search_models?keywords=cell,membrane,segmentation&limit=10"
-
-# Get all runnable models (no keyword filter)
+# Get runnable models. NOTE: there is no working keyword filter on this transport,
+# so this is the only honest HTTP form -- fetch a page and filter client-side.
 curl "https://hypha.aicell.io/bioimage-io/services/model-runner/search_models?limit=50"
 ```
+
+To narrow by keyword from a shell, go through the RPC surface instead (`bioengine call ... --args`),
+or fetch a larger `limit` over HTTP and match on the returned `description` yourself, remembering
+that a search hit carries only `model_id` and `description`.
 
 ### Hypha RPC Usage
 
 ```python
+# Over RPC the filter works. Measured the same day, limit=5:
 results = await mr.search_models(keywords=["nuclei", "segmentation"], limit=5)
+# -> affable-shark, chatty-frog, organized-badger, fearless-crab, conscientious-seashell
+await mr.search_models(keywords=["mitochondria"], limit=5)
+# -> hiding-blowfish, kind-seashell, shivering-raccoon, independent-shrimp, polite-pig
+await mr.search_models(keywords=["zzzznotatag"], limit=5)
+# -> []   the control: a keyword matching nothing returns nothing
 ```
 
 ---
