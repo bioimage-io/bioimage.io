@@ -1730,21 +1730,35 @@ flows = await run_infer(
 
 In practice the Cellpose-3 zoo models declare no processing ops at all, so there is nothing to override for them.
 
-#### What the raw Cellpose output actually contains
+#### Three-channel Cellpose outputs, and why the channel order depends on the model
 
-Dropping the op gives you three channels, and **the probability head is the LAST one, not the first**. The RDF will not tell you this: it declares one output (`labels` for Cellpose-SAM, `masks` for the Cellpose-3 models) describing the post-processed result, so once you drop the op the declared descriptor no longer matches what you get back.
+Some Cellpose models hand you Cellpose's raw maps rather than instance masks, as three channels. **The order is not the same for all of them, so read the RDF before you slice.** Two disjoint groups, measured 2026-12-01 across all 168 models `search_models` returns:
 
-Measured 2026-12-01 against `idealistic-eagle` on the live KTH worker, one job, a single centred Gaussian blob on a 256x256x3 input. The output is `(1, 3, 256, 256)` float32:
+**Group 1, the six BiaPy re-implementations: the probability is channel 0, and the RDF says so.** `passionate-rhino`, `nice-flamingo`, `upbeat-angelfish` (single-channel) and `playful-scorpion`, `powerful-sloth`, `forceful-squid` (up to 3 channels) declare `channel_names: ["F", "Gv", "Gh"]` on their output channel axis, with `representation: F+Gv+Gh`. Their RDF description spells out the meaning: *"'F' (cell probability, after a sigmoid), 'Gv' and 'Gh' (vertical and horizontal flows, x5)"*.
+
+| channel | name | what it is | threshold |
+|---|---|---|---|
+| 0 | `F` | cell probability, **already through a sigmoid**, so in `[0, 1]` | `0.5` |
+| 1 | `Gv` | vertical flow, scaled **x5** | not a mask |
+| 2 | `Gh` | horizontal flow, scaled **x5** | not a mask |
+
+These need no `postprocessing` override at all. Raw maps are simply what they return, and Cellpose's flow-following post-processing is what turns them into instances, as BiaPy does when consuming them.
+
+**Group 2, the four models that declare a `cellpose_flow_dynamics` op: dropping the op puts the probability LAST.** Only `idealistic-eagle`, `famous-sheep`, `passionate-bug` and `sneaky-panda` declare that op, so they are the only models the override in the table above applies to. Measured against `idealistic-eagle`, one job, a single centred Gaussian blob on a 256x256x3 input, output `(1, 3, 256, 256)` float32:
 
 | channel | what it is | measured range | how it was identified |
 |---|---|---|---|
-| 0 | flow along **y** (vertical gradient) | -1.14 to 1.39, mean 0.003 | its top and bottom half-means differ (0.011 vs -0.005) while its left and right are equal to three decimals |
-| 1 | flow along **x** (horizontal gradient) | -1.37 to 1.30, mean 0.002 | the mirror image: left and right differ (0.010 vs -0.006), top and bottom are equal |
-| 2 | **cell probability**, as logits | -11.24 to 1.40, mean -9.41 | symmetric along both axes, and the only channel not centred on zero |
+| 0 | flow along **y** | -1.14 to 1.39, mean 0.003 | top and bottom half-means differ (0.011 vs -0.005), left and right equal to three decimals |
+| 1 | flow along **x** | -1.37 to 1.30, mean 0.002 | the mirror image: left and right differ (0.010 vs -0.006), top and bottom equal |
+| 2 | **cell probability**, as **logits** | -11.24 to 1.40, mean -9.41 | symmetric along both axes, and the only channel not centred on zero |
 
-Two things follow for anyone consuming it. **Channel 2 is a logit, not a probability**, so threshold it at `0.0` and not at `0.5`. That is also why the `cellprob_threshold` default in the table above is `0.0`. And if you slice channel 0 expecting a mask, you get a signed flow field whose mean is approximately zero, which thresholds to roughly half the image and looks like a catastrophically bad segmentation rather than like the wrong channel.
+Here the probability is channel 2 and it is a **logit, not a probability**, so threshold it at `0.0` and not at `0.5`. That is also why `cellprob_threshold` defaults to `0.0`. Only `idealistic-eagle` was run; the other three are grouped with it because they declare the same op, which is not the same as having been measured.
 
-The blob was used so the answer does not rest on reading value ranges: each flow channel is antisymmetric along its own axis and flat along the other, which separates the two gradients from each other and from the probability head without appeal to what the numbers "look like".
+**So the two groups are opposites, and guessing is how you get a bad mask.** Slice channel 0 on a group-2 model, or channel 2 on a group-1 model, and you get a signed flow field with mean near zero, which thresholds to roughly half the image and reads as a catastrophically bad segmentation rather than as the wrong channel. Read `rdf["outputs"][0]["axes"]` first: a `channel_names` of `["F","Gv","Gh"]` is group 1, and the F-first order is then declared rather than inferred.
+
+The blob was used so that neither group's identification rests on reading value ranges: each flow channel is antisymmetric along its own axis and flat along the other, which separates the two flows from each other and from the probability head.
+
+Note that the Cellpose-3 zoo models are in neither group. They declare no ops, so there is nothing to drop, and they return `masks` directly.
 
 ## Deploying and updating the model-runner app
 
