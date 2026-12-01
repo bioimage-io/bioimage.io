@@ -156,6 +156,48 @@ test 24 h), but they are not equally durable, so do not reason about them togeth
 Either way, poll a job through to completion rather than stashing its id for later: once the TTL
 sweeps the record, both getters raise `KeyError`.
 
+### `get_status()["queue"]` — how busy the service is, without polling every job
+
+`stages` above tells you what ONE job is waiting on. `get_status()` carries a `queue` key that
+tells you the same thing for the whole service, as seven integers:
+
+```python
+status = await mr.get_status()
+status["queue"]
+# {'queued': 0, 'downloading_model': 0, 'building_env': 0, 'waiting_to_route': 0,
+#  'waiting_for_gpu': 0, 'running_on_gpu': 0, 'unfinished': 0}
+```
+
+Every value is a count of unfinished work at that phase, service-wide and not per job;
+`unfinished` is the total. This is the cheap way to tell "the service is saturated" from "my
+request is stuck", which previously needed a poll per job id. It is additive: nothing was removed
+or renamed, so existing `get_status()` callers are unaffected.
+
+`waiting_to_route` is the one worth knowing about. It counts requests that have been accepted but
+have not yet reached an inference replica, which is the state that used to be invisible.
+
+**A request the service cannot place is now REFUSED, not retried for ever.** When the inference
+tier is saturated, `infer` raises instead of queueing behind an unbounded retry:
+
+```
+Runtime busy, retry later: request '<id>' waited <N>s for a free inference replica and never
+reached one, so no inference was attempted. The model and the input were not at fault. Retry
+when the service is less busy; get_status() reports the current queue depth.
+```
+
+Treat that as an expected outcome under load, not a fault: **retry later rather than surfacing it
+as a failure**, and do not re-submit immediately, because an immediate retry is what saturation
+looks like from the service's side. The wording says "no inference was attempted" because nothing
+ran, so there is no partial result to clean up. Before the bound existed, such a request was
+retried indefinitely while its own `state` still read `running`, so a backlog became a retry storm
+that kept throughput near zero after demand had already dropped.
+
+What is measured here and what is not, since this page labels the difference: the `queue` shape
+above was read from the live public instance, and the refusal wording is the exact string the
+shipped runner raises. The refusal path itself was NOT exercised against the public instance — it
+needs more concurrent inference requests than the shared GPU replica admits, which is a load test
+on other people's capacity.
+
 Two blocking helpers used throughout this skill. `mr` is the resolved model-runner handle (see [Service ID](#service-id--discover-before-calling)):
 
 ⚠️ **Poll every 10 seconds or slower, and do not shorten it.** Measured on the live KTH app, 20
