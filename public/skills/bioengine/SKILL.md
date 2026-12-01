@@ -997,8 +997,16 @@ From worker `0.16.108` the status payload answers this directly, in `resource_sh
 > the `bioengine` package you `pip install`, so check it with `bioengine --version`. A CLI older than
 > 0.16.158 talking to a 0.16.158 worker still prints `stopped.` and exits `0` unconditionally, and
 > `get_status()["bioengine_version"]` will report the worker's version and tell you nothing about it.
-> **Reading the worker's version here re-creates exactly the false claim this wait removed.** The
-> converse is harmless: a current CLI waits correctly against an older worker.
+> **Reading the worker's version here re-creates exactly the false claim this wait removed.**
+>
+> ⚠️ **There is a second floor, on the worker, and it is 0.16.137.** The CLI decides "gone" from
+> `get_app_status` reporting `NOT_RUNNING`, which the worker returns once the application is no
+> longer in its tracking map. **Workers before 0.16.137 removed that entry BEFORE calling
+> `serve.delete`**, so the very first poll sees `NOT_RUNNING` and the CLI prints `stopped.` and exits
+> `0` while Ray Serve is still deleting, which has been measured at about a minute. Against a worker
+> below that floor, **`exit 0` means the teardown STARTED**, not that it finished. Both floors are
+> real and independent: the CLI gives you the wait, the worker makes the wait truthful. This skill
+> still names worker tags well below 0.16.137 elsewhere, so the pairing is not hypothetical.
 >
 > | flag | default | behaviour |
 > |---|---|---|
