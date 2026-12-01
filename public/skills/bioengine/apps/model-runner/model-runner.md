@@ -462,7 +462,7 @@ In Python, the `run_infer` helper above wraps this submit-and-poll loop.
 
 Submit-and-poll `infer()` is the API — use the `run_infer` helper from [§ Async job API](#async-job-api--infer-and-test-return-job-ids). Write the small amount of tensor-prep glue yourself: import `numpy` / `httpx` / `tifffile` etc. and do it in your own script.
 
-> There used to be a `scripts/utils.py` beside this page offering ready-made inference and tensor-prep helpers. It was removed on 2026-11-30 because four of its nine functions were measurably wrong, including both inference entry points: `infer_http` read the submit-and-poll `request_id` string as a dict of output URLs, so it raised on its first call after enqueueing a GPU job it then had no id to cancel. If you have a copy, delete it.
+> There used to be a `scripts/utils.py` beside this page offering ready-made inference and tensor-prep helpers. It was removed on 2026-11-30 because four of its nine functions were measurably wrong, including both of its inference entry points. `infer_http` read the submit-and-poll `request_id` string as a dict of output URLs, so it raised on its first call *after* enqueueing a GPU job it then had no id to cancel. `infer_with_retry` was the second: it wrapped `infer_http`, so it inherited that, and its retry loop was dead for exactly this failure — it retried only on four OOM keywords, and the raise is an `AttributeError` about a `str` having no `values`, which matches none of them. So either entry point abandons one queued job and then reports a Python error that reads like a bug in your own code rather than a GPU job you now own. If you have a copy, delete it, and check `get_load` for what a past run left behind.
 
 ```python
 from hypha_rpc import connect_to_server
