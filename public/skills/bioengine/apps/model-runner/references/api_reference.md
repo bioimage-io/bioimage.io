@@ -10,6 +10,7 @@
 - `get_infer_status`
 - `test`
 - `get_test_status`
+- `cancel_request`
 - `validate`
 - `get_upload_url` — Supported File Formats
 
@@ -61,38 +62,29 @@ So a screening loop built on `.get()` prints a tidy column of `None` for every h
 
 ### HTTP Usage
 
-> ⛔ **`keywords` IS SILENTLY IGNORED IN A GET QUERY STRING. Send it in a JSON body instead.** The
-> call answers `200` with a well-formed list, so there is nothing in the response to tell you the
-> filter was dropped. You get the unfiltered head of the collection, and the models you asked for are
-> simply absent.
+> ⛔ **A GET query string handles `keywords` differently depending on the service version, and one
+> form is wrong in both.** The call always answers `200` with a well-formed list, so nothing in the
+> response tells you the filter was dropped or silently narrowed.
 >
-> **This is not an HTTP limitation.** A `POST` with a JSON body filters correctly over the same
-> endpoint, so you do not need `hypha-rpc` to narrow a search. It is the query-string parsing that
-> fails to turn `keywords` into a list.
+> | how you send it | before the fix | after it |
+> |---|---|---|
+> | `?keywords=nuclei,segmentation` (comma form) | **ignored entirely** — you get the unfiltered head of the collection | **works**, split on commas into real tags |
+> | `?keywords=nuclei&keywords=segmentation` (repeated) | ignored entirely | **silently filtered by ONE tag**, because only one value ever reaches the method |
+> | a JSON body via `POST` | works | works |
+> | RPC | works | works |
 >
-> Measured 2026-12-01 against the live service, `limit=5` on every call:
+> **Avoid the repeated form whichever version you are on.** Before the fix it hands you everything;
+> after it, it hands you a *narrower* pool than you asked for, filtered by a single tag. That is
+> harder to notice than getting everything back, because the result looks plausibly filtered. Use the
+> comma form, or a JSON body, or RPC.
 >
-> | request | result |
-> |---|---|
-> | `?limit=5` | affable-shark, impartial-shrimp, hiding-blowfish, humorous-owl, hiding-tiger |
-> | `?keywords=nuclei,segmentation&limit=5` | **identical to the above** |
-> | `?keywords=mitochondria&limit=5` | **identical** |
-> | `?keywords=zzzznotatag&limit=5` | **identical** |
-> | `?keywords=nuclei&keywords=segmentation&limit=5` | **identical** (repeated params do not help either) |
+> Measured against the live service while it ran **2.11.20**, `limit=5` throughout: the unfiltered
+> call, `keywords=mitochondria` and the nonsense `keywords=zzzznotatag` all returned the same five
+> models, so the filter was not running at all. The nonsense keyword is what settles it — a filter
+> that runs returns nothing for a tag matching nothing, which is what a `POST` body does (`[]`) and
+> what RPC does.
 >
-> The nonsense keyword is the one that settles it: a filter that is running returns nothing for
-> `zzzznotatag`. Measured the same day, the identical requests as a **`POST` with a JSON body**:
->
-> | request body | result |
-> |---|---|
-> | `{"limit": 5}` | affable-shark, impartial-shrimp, hiding-blowfish, humorous-owl, hiding-tiger |
-> | `{"keywords": ["mitochondria"], "limit": 5}` | hiding-blowfish, kind-seashell, shivering-raccoon, independent-shrimp, polite-pig |
-> | `{"keywords": ["zzzznotatag"], "limit": 5}` | `[]` |
->
-> So the filter works, and the `POST` results match RPC's for the same keywords. The split is
-> **query-string versus JSON body**, not HTTP versus RPC.
->
-> `limit` is unaffected and works either way: every call above returned 5.
+> `limit` is unaffected and works on every route: every call above returned 5.
 
 ```bash
 # No keyword filter: a GET query string is fine when you want the unfiltered head.
@@ -562,6 +554,41 @@ Poll for a `test` job's progress and result. Same shape as [`get_infer_status`](
 | Name | Type | Required | Description |
 |------|------|----------|-------------|
 | `test_run_id` | `str` | **Yes** | The id returned by `test`. |
+
+---
+
+## `cancel_request`
+
+Cancel a queued or running `test` or `infer` request.
+
+### Parameters
+
+| Name | Type | Required | Default | Description |
+|------|------|----------|---------|-------------|
+| `request_id` | `str` | Yes | — | The id returned by `test()` (`tj-…`) or `infer()` (`ij-…`) |
+
+### Response
+
+```json
+{"request_id": "ij-9ecba50d5775", "state": "cancelled", "cancelled": true}
+```
+
+**Three things about it that surprise people, all from the service's own description.**
+
+**Routing is by the id prefix**, `tj-` for a test and `ij-` for an infer, so you pass the request id
+back exactly as you received it rather than saying which kind it was.
+
+**An already-finished request is a no-op, not an error**: you get `cancelled: false` and the state it
+had. So a `false` here does not mean the cancel failed, it usually means you were too late. An
+unknown id is the case that raises.
+
+**It frees the queue, not the device.** A GPU call already dispatched to the runtime is not
+force-killed, so cancelling a job that has reached the GPU stops anything behind it from waiting on
+your slot but does not stop the computation you started. A cancelled request becomes terminal with
+`result={"error": "cancelled"}`.
+
+Use it rather than abandoning a timed-out request: an abandoned job keeps its place in the shared
+queue and computes a result nobody will read.
 
 ---
 
