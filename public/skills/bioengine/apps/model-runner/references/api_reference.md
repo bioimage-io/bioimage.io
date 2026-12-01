@@ -62,38 +62,57 @@ So a screening loop built on `.get()` prints a tidy column of `None` for every h
 
 ### HTTP Usage
 
-> ⛔ **A GET query string handles `keywords` differently depending on the service version, and one
-> form is wrong in both.** The call always answers `200` with a well-formed list, so nothing in the
-> response tells you the filter was dropped or silently narrowed.
+> ⛔ **A GET query string handles `keywords` differently before and from model-runner 2.11.23, and
+> one form is wrong on both.** The call always answers `200` with a well-formed list, so nothing in
+> the response tells you the filter was dropped or silently narrowed.
 >
-> | how you send it | before the fix | after it |
+> **Find your version first**, because the two columns below disagree: read the app's
+> `running_version` from the worker's `get_app_status()["model-runner"]["running_version"]`. The
+> public service was on 2.11.20 earlier on 2026-12-01 and is on 2.11.23 now, so both columns are
+> live behaviour somebody has met, not history.
+>
+> | how you send it | before 2.11.23 | from 2.11.23 |
 > |---|---|---|
-> | `?keywords=nuclei,segmentation` (comma form) | **ignored entirely** — you get the unfiltered head of the collection | **works**, split on commas into real tags |
-> | `?keywords=nuclei&keywords=segmentation` (repeated) | ignored entirely | **silently filtered by ONE tag**, because only one value ever reaches the method |
+> | `?keywords=nuclei,segmentation` (comma form) | **ignored entirely** — you get the unfiltered head of the collection | **works, and the comma means AND** |
+> | `?keywords=nuclei&keywords=segmentation` (repeated) | ignored entirely | **only the LAST value is kept**, so you silently get `segmentation` alone |
 > | a JSON body via `POST` | works | works |
 > | RPC | works | works |
 >
-> **Avoid the repeated form whichever version you are on.** Before the fix it hands you everything;
-> after it, it hands you a *narrower* pool than you asked for, filtered by a single tag. That is
-> harder to notice than getting everything back, because the result looks plausibly filtered. Use the
-> comma form, or a JSON body, or RPC.
+> **The comma is an intersection, not a union.** Measured 2026-12-01 on 2.11.23 with `limit=500`:
+> `nuclei` 36 models, `segmentation` 130, `nuclei,segmentation` **31**, unfiltered 168. Adding a
+> keyword narrows the pool. A reader expecting OR sees 31 where they wanted 166 and concludes the
+> filter is broken, which it is not.
 >
-> Measured against the live service while it ran **2.11.20**, `limit=5` throughout: the unfiltered
-> call, `keywords=mitochondria` and the nonsense `keywords=zzzznotatag` all returned the same five
-> models, so the filter was not running at all. The nonsense keyword is what settles it — a filter
-> that runs returns nothing for a tag matching nothing, which is what a `POST` body does (`[]`) and
-> what RPC does.
+> **Avoid the repeated form whichever version you are on.** Before 2.11.23 it hands you everything;
+> from 2.11.23 it keeps only the last value, measured as 130 models for
+> `?keywords=nuclei&keywords=segmentation`, identical to `segmentation` alone. A silently narrower
+> pool is harder to notice than an unfiltered one, because it looks plausibly filtered.
 >
-> `limit` is unaffected and works on every route: every call above returned 5.
+> **The `before` column is measured too**, 2026-12-01 against the service while it ran 2.11.20, all
+> four GET forms with `limit=5`: the unfiltered call, `keywords=nuclei,segmentation`,
+> `keywords=zzzznotatag` and the repeated form all returned the same five models
+> (`affable-shark`, `impartial-shrimp`, `hiding-blowfish`, `humorous-owl`, `hiding-tiger`), so the
+> filter was not running at all. The nonsense keyword is what settles it: a filter that runs returns
+> nothing for a tag matching nothing, which is what a `POST` body does (`[]`) and what RPC does.
+>
+> ⚠️ **A `POST` needs `Content-Type: application/json`.** Measured the same day: with the header you
+> get `200` and a filtered list; **without it the service answers HTTP 500**, with no hint that a
+> header is the problem.
+>
+> `limit` is unaffected and works on every route: every call above honoured it.
 
 ```bash
 # No keyword filter: a GET query string is fine when you want the unfiltered head.
 curl "https://hypha.aicell.io/bioimage-io/services/model-runner/search_models?limit=50"
 
-# WITH a keyword filter: POST a JSON body. This is the form that works over HTTP.
+# WITH a keyword filter, on EVERY version: POST a JSON body. The Content-Type
+# header is required; without it the service answers HTTP 500.
 curl -X POST "https://hypha.aicell.io/bioimage-io/services/model-runner/search_models" \
      -H 'Content-Type: application/json' \
      -d '{"keywords": ["nuclei", "segmentation"], "limit": 5}'
+
+# From 2.11.23 the comma form works as a GET too, and the comma means AND.
+curl "https://hypha.aicell.io/bioimage-io/services/model-runner/search_models?keywords=nuclei,segmentation&limit=5"
 ```
 
 Do **not** fall back to fetching a large `limit` and matching on `description` yourself. That costs a
