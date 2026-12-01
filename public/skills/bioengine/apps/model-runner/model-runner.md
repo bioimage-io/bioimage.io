@@ -442,8 +442,9 @@ each one:
   here; it counts under `waiting_for_gpu`.
 - `waiting_to_route` — dispatched to the inference tier, no replica has taken it yet. This
   is the state that used to be invisible, and the one a backlog shows up in.
-- `waiting_for_gpu` — a replica has it but has not started computing. For `infer` this also
-  covers building the alternate venv, per the note above.
+- `waiting_for_gpu` — for `infer`, a replica has it but has not started computing, which
+  also covers building the alternate venv per the note above. For `test`, it is any running
+  job that has not stamped its start, with no replica involved.
 - `running_on_gpu` — computing now.
 - `unfinished` — the total, i.e. the sum of the other six.
 
@@ -484,10 +485,7 @@ What is measured here and what is not, since this page labels the difference: th
 shape above was read from the live public instance, and the quoted refusal is the exact
 string the shipped runner raises. NOT measured — the refusal path was never exercised
 against the public instance, because it needs more concurrent inference requests than the
-shared GPU replica admits, which is a load test on other people's capacity. The claim that
-an unbounded retry previously kept throughput near zero after demand dropped is INFERRED
-from the runner's own account of the bug it fixed, not measured by this page.
-
+shared GPU replica admits, which is a load test on other people's capacity.
 
 ## Default operating mode
 
