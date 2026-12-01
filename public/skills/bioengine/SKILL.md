@@ -1020,8 +1020,9 @@ From worker `0.16.108` the status payload answers this directly, in `resource_sh
 > Two things follow. **A script that treated a zero exit as "it is gone" is now correct under the
 > default `--wait`, and one that assumed the exit was always `0` may start seeing `1`** on a slow
 > cluster. Under `--no-wait` a zero exit still means nothing. And **do not
-> re-run `apps stop` to extend the wait**: it either schedules a second undeployment of an
-> application already shutting down, or is refused once the worker no longer has it. The command
+> re-run `apps stop` to extend the wait**: a second stop is a **no-op inside the worker's own
+> undeploy path**, which returns as soon as it sees `stopping`, and once the worker no longer has
+> the application it is refused outright. The command
 > says so itself and points at `bioengine apps status <app-id>`, which answers in both cases.
 
 To fully remove a test deployment (so it doesn't clutter the artifact list):

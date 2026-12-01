@@ -241,10 +241,19 @@ Clients **before 0.16.45** printed empty per-deployment sections here while the 
 
 ```
 Usage: bioengine apps stop [OPTIONS] APP_ID
-Options: -y/--yes (skip confirmation)
+Options: -y/--yes            (skip confirmation)
+         --wait/--no-wait    (default: --wait) wait until the worker no longer has the app
+         --timeout FLOAT     (default: 180.0) seconds to wait before giving up
 ```
 
 **Note:** `stop` removes the running deployment; does NOT delete the artifact from storage.
+
+**`--wait` is the default from CLI 0.16.158, and the exit code carries the result.** It settles to
+exit `0` with `Application '<id>' stopped.`, or exit **`1`** saying the stop was accepted but not
+observed to finish. `--no-wait` returns at once and its exit `0` means nothing. The wait is only
+truthful against a worker at 0.16.137 or newer, and it says nothing about when the VRAM comes back.
+See [SKILL.md § Cleaning up a test deployment](../SKILL.md#cleaning-up-a-test-deployment) for both version
+floors and the resource caveat.
 
 ---
 
