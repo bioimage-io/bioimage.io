@@ -61,10 +61,14 @@ So a screening loop built on `.get()` prints a tidy column of `None` for every h
 
 ### HTTP Usage
 
-> ⛔ **`keywords` IS SILENTLY IGNORED OVER HTTP. Use RPC when you need to filter.** The call answers
-> `200` with a well-formed list, so there is nothing in the response to tell you the filter was
-> dropped. You get the unfiltered head of the collection, and the models you asked for are simply
-> absent.
+> ⛔ **`keywords` IS SILENTLY IGNORED IN A GET QUERY STRING. Send it in a JSON body instead.** The
+> call answers `200` with a well-formed list, so there is nothing in the response to tell you the
+> filter was dropped. You get the unfiltered head of the collection, and the models you asked for are
+> simply absent.
+>
+> **This is not an HTTP limitation.** A `POST` with a JSON body filters correctly over the same
+> endpoint, so you do not need `hypha-rpc` to narrow a search. It is the query-string parsing that
+> fails to turn `keywords` into a list.
 >
 > Measured 2026-12-01 against the live service, `limit=5` on every call:
 >
@@ -77,20 +81,32 @@ So a screening loop built on `.get()` prints a tidy column of `None` for every h
 > | `?keywords=nuclei&keywords=segmentation&limit=5` | **identical** (repeated params do not help either) |
 >
 > The nonsense keyword is the one that settles it: a filter that is running returns nothing for
-> `zzzznotatag`. Over RPC it does exactly that (`[]`), and the real keywords return different,
-> relevant sets. So this is the transport, not the filter.
+> `zzzznotatag`. Measured the same day, the identical requests as a **`POST` with a JSON body**:
 >
-> `limit` is unaffected and works over HTTP: every call above returned 5.
+> | request body | result |
+> |---|---|
+> | `{"limit": 5}` | affable-shark, impartial-shrimp, hiding-blowfish, humorous-owl, hiding-tiger |
+> | `{"keywords": ["mitochondria"], "limit": 5}` | hiding-blowfish, kind-seashell, shivering-raccoon, independent-shrimp, polite-pig |
+> | `{"keywords": ["zzzznotatag"], "limit": 5}` | `[]` |
+>
+> So the filter works, and the `POST` results match RPC's for the same keywords. The split is
+> **query-string versus JSON body**, not HTTP versus RPC.
+>
+> `limit` is unaffected and works either way: every call above returned 5.
 
 ```bash
-# Get runnable models. NOTE: there is no working keyword filter on this transport,
-# so this is the only honest HTTP form -- fetch a page and filter client-side.
+# No keyword filter: a GET query string is fine when you want the unfiltered head.
 curl "https://hypha.aicell.io/bioimage-io/services/model-runner/search_models?limit=50"
+
+# WITH a keyword filter: POST a JSON body. This is the form that works over HTTP.
+curl -X POST "https://hypha.aicell.io/bioimage-io/services/model-runner/search_models" \
+     -H 'Content-Type: application/json' \
+     -d '{"keywords": ["nuclei", "segmentation"], "limit": 5}'
 ```
 
-To narrow by keyword from a shell, go through the RPC surface instead (`bioengine call ... --args`),
-or fetch a larger `limit` over HTTP and match on the returned `description` yourself, remembering
-that a search hit carries only `model_id` and `description`.
+Do **not** fall back to fetching a large `limit` and matching on `description` yourself. That costs a
+bigger response, it only ever sees the head of the collection rather than every match, and a search
+hit carries only `model_id` and `description` to match against.
 
 ### Hypha RPC Usage
 
