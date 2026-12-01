@@ -492,7 +492,7 @@ And do not use GPU utilisation to answer this. NVML averages over roughly a **1 
 
 **Treat the reported GPU numbers as unreliable.** On a working GPU app, `application_resources.num_gpus` read `0`, and `bioengine cluster status` reported `used_gpu: 0.01`. `used_gpu_memory` was wrong in both directions in the same session: **466 MiB with nothing deployed**, and **1624 MiB after everything had stopped**, against 15 MiB actually on the card. These fields are for rough capacity planning. For "is my app on the GPU", use the tensor assertions above, and for "what is really on the card", read `nvidia-smi` on the node.
 
-**Stopping an app does not free its GPU immediately, and waiting for the stop is not the same as waiting for the resources.** From worker **0.16.158** `bioengine apps stop` waits by default until the worker no longer has the application, so it no longer returns while the undeployment is merely scheduled. That is a statement about the *application*, not about its memory: the command polls `get_app_status` for `NOT_RUNNING` or an absent entry, and nothing in that check looks at VRAM. A redeploy issued 5 seconds after an old-style stop failed with `Insufficient resources`, and whether the resources are back by the time the new wait returns is **not measured**. So keep polling `bioengine cluster status` until the VRAM is actually released rather than sleeping a fixed amount, or trusting the stop's exit.
+**Stopping an app does not free its GPU immediately, and waiting for the stop is not the same as waiting for the resources.** From **`bioengine` CLI 0.16.158** (`bioengine --version`, not the worker's) `bioengine apps stop` waits by default until the worker no longer has the application, so it no longer returns while the undeployment is merely scheduled. That is a statement about the *application*, not about its memory: the command polls `get_app_status` for `NOT_RUNNING` or an absent entry, and nothing in that check looks at VRAM. A redeploy issued 5 seconds after an old-style stop failed with `Insufficient resources`, and whether the resources are back by the time the new wait returns is **not measured**. So keep polling `bioengine cluster status` until the VRAM is actually released rather than sleeping a fixed amount, or trusting the stop's exit.
 
 For VRAM sizing procedure, release-between-calls patterns and per-strategy examples, **load [references/model_serving.md](references/model_serving.md#gpu-allocation-strategies)**.
 
@@ -987,11 +987,18 @@ From worker `0.16.108` the status payload answers this directly, in `resource_sh
 
 ### Cleaning up a test deployment
 
-`bioengine apps stop` halts the running app (frees compute) but leaves its Hypha artifact in place.
+`bioengine apps stop` halts the running app (releases compute asynchronously, see above) but leaves its Hypha artifact in place.
 
-> **`apps stop` waits, and its exit code means something, from worker 0.16.158.** Before that it
-> printed `Application '<id>' stopped.` and exited `0` unconditionally, which was a claim it never
-> checked: the underlying call returns as soon as the undeployment is *scheduled*.
+> **`apps stop` waits, and its exit code means something, from `bioengine` CLI 0.16.158.** Before
+> that it printed `Application '<id>' stopped.` and exited `0` unconditionally, which was a claim it
+> never checked: the underlying call returns as soon as the undeployment is *scheduled*.
+>
+> ⚠️ **The version that matters is your LOCAL CLI's, not the worker's.** This wait lives entirely in
+> the `bioengine` package you `pip install`, so check it with `bioengine --version`. A CLI older than
+> 0.16.158 talking to a 0.16.158 worker still prints `stopped.` and exits `0` unconditionally, and
+> `get_status()["bioengine_version"]` will report the worker's version and tell you nothing about it.
+> **Reading the worker's version here re-creates exactly the false claim this wait removed.** The
+> converse is harmless: a current CLI waits correctly against an older worker.
 >
 > | flag | default | behaviour |
 > |---|---|---|
@@ -1002,11 +1009,14 @@ From worker `0.16.108` the status payload answers this directly, in `resource_sh
 > * **does not settle** → says the stop was *accepted*, names the status still seen, states explicitly that it is **not** reporting the app as stopped, exit **`1`**
 > * **`--no-wait`** → returns at once, promises nothing, exit `0`
 >
-> Two things follow. **A script that treated a zero exit as "it is gone" is now correct, and one
-> that assumed the exit was always `0` may start seeing `1`** on a slow cluster. And **do not
+> Two things follow. **A script that treated a zero exit as "it is gone" is now correct under the
+> default `--wait`, and one that assumed the exit was always `0` may start seeing `1`** on a slow
+> cluster. Under `--no-wait` a zero exit still means nothing. And **do not
 > re-run `apps stop` to extend the wait**: it either schedules a second undeployment of an
 > application already shutting down, or is refused once the worker no longer has it. The command
-> says so itself and points at `bioengine apps status <app-id>`, which answers in both cases. To fully remove a test deployment (so it doesn't clutter the artifact list):
+> says so itself and points at `bioengine apps status <app-id>`, which answers in both cases.
+
+To fully remove a test deployment (so it doesn't clutter the artifact list):
 
 ```bash
 # 1. Stop the running instance:
