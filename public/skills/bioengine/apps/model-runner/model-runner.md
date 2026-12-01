@@ -316,7 +316,13 @@ async def run_infer(mr, model_id, inputs, *, poll=10.0, timeout=300,
 
 async def run_test(mr, model_id, *, poll=10.0, timeout=600, **kwargs):
     """Submit a test job and block until the report is ready.
-    Extra kwargs: stage, cache, custom_environment."""
+    Extra kwargs: stage, cache, custom_environment.
+
+    `stage=True` is ONLY for a model the user owns: it tests the author's
+    unpublished draft and files the report in the `staged/` slot against
+    their model. Leave it at the default for anyone else's model, so the
+    report describes the published version. See SKILL.md, "Never read a
+    staged model that is not the user's own."""
     test_run_id = await mr.test(model_id=model_id, **kwargs)
     deadline = time.monotonic() + timeout
     while True:
@@ -504,6 +510,7 @@ def normalize_percentile(img, pmin=1.0, pmax=99.8):
 ```text
 - [ ] Step 1: Clarify task type (segmentation / denoising / restoration / detection)
 - [ ] Step 2: Gather candidates from search_models (keywords from assets/search_keywords.yaml); see § Candidate pool
+- [ ] Step 2b: **Group the candidates by admissible input size before running any of them.** Read each candidate's `rdf["inputs"][0]` and bucket by what it accepts: a `min`/`step` grid, or a FIXED size. One input array cannot serve both buckets, and a fixed-size model will refuse or silently mis-answer anything else, so decide per bucket how you will feed it (pad onto the grid, or tile client-side and assemble) before spending queue time. Also read the OUTPUT extent here, not later: see the refusal below
 - [ ] Step 3: For each candidate — call get_model_documentation to read the README
 - [ ] Step 4: Filter candidates — discard domain mismatches based on documentation
 - [ ] Step 5: Run all suitable models on the same input — loop `await run_infer(mr, model_id, <url>)` (submit+poll wrapper; see § Async job API)
@@ -1588,6 +1595,32 @@ cannot interpolate `$FP`.
 
 
 **Why this path rather than passing the array.** `infer()` resolves URL and uploaded-path inputs and spills them to disk under `$HOME/.model-runner-inference/<request_id>/input/`, so a large image does not occupy RAM during the queue-and-download wait. An `np.ndarray` sent over RPC is instead held decoded in the ProxyDeployment actor for the lifetime of the call, and that actor admits a bounded number of concurrent requests precisely because a queued caller keeps its payload resident. Under concurrency the array path is what turns a busy app into a memory problem; the upload path is not. If you are writing a client that many people will run at once, use the upload path.
+
+**A model whose OUTPUT extent is fixed is refused BEFORE queueing, from model-runner 2.11.16.** This
+one is worth reading even if you never hit it, because of what it replaced. A model may declare a
+fixed output spatial extent, and such a model cannot return more than that extent however large the
+input. Before 2.11.16 the server tiled the input, predicted every block, and then wrote them all into
+an output canvas sized from the declared output, so **all but one tile was discarded and the call
+reported success**: a silently cropped result that looks like a complete one. From 2.11.16 the call is
+declined up front instead, with the remedy in the message:
+
+```
+⛔ Refusing inference for '<model>' before queueing: This model's output '<id>' is declared at a
+fixed <axis>=<cap>, so it cannot return more than <cap> along that axis — but the input supplies
+<got>. The server would predict the whole image in tiles and then return only one <cap>-wide piece
+of it, reporting success. Submit tiles of <declared input size> — the model's own declared input
+size — and assemble the results yourself, so they cover what you sent.
+```
+
+Two things follow. **Do what the message says**: tile to the model's declared input size and assemble
+client-side, rather than sending the whole image and trusting the output. And if the pre-check cannot
+read the RDF it says so rather than silently skipping, with `⚠️ Could not read the RDF for '<model>'
+before queueing, so the output extent was not pre-checked`; on that path you are back to the old
+behaviour and should tile anyway.
+
+Read from the app source (the commit that introduced it also bumped the manifest 2.11.15 to 2.11.16),
+not reproduced: triggering it means a GPU job on a fixed-output model, and the shared-queue capacity
+granted for this row was spent on the documented-call-surface run.
 
 **Shape is not negotiable, and a wrong shape does not fail cleanly.** A model declaring a fixed input size accepts that size only — there is no resize anywhere in the runner. Measured against Cellpose-SAM (`idealistic-eagle`), whose RDF declares `[batch, channel(3), y=256, x=256]`: a 256x256 RGB input completes in ~5 s against a warm replica and ~30 s when the model still has to download; 192x192 is rejected server-side; 512x512 and 640x480 neither complete nor return an error within several minutes. Read `rdf["inputs"][0]["axes"]` and conform to it before sending, and treat "no response" as a probable shape mismatch rather than a slow model.
 
