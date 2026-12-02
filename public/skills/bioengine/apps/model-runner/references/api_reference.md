@@ -37,20 +37,51 @@ Search for runnable deep learning models in the BioImage.IO collection.
 
 ### Response
 
+From model-runner 2.11.25 each hit carries five fields — the two it always had, plus a GPU-memory measurement and whether the model fits on the GPUs of the worker you are talking to:
+
 ```json
 [
     {
         "model_id": "affable-shark",
-        "description": "Nucleus segmentation for fluorescence microscopy"
+        "description": "Nucleus segmentation for fluorescence microscopy",
+        "gpu_memory": {
+            "mode": "cuda",
+            "peak_mb": 698.2,
+            "device_name": "NVIDIA A40-16C",
+            "device_total_mb": 16180.2,
+            "measured_at": "2026-12-02T11:42:43Z",
+            "framework": "pytorch_state_dict,torchscript",
+            "method": "device-delta",
+            "sample_interval_ms": 250,
+            "exclusive": null,
+            "upper_bound": true
+        },
+        "fits_here": true,
+        "fits_here_reason": "needs about 698 MB and the largest single GPU here has about 15404 MB free"
     },
     {
         "model_id": "chatty-frog",
-        "description": "StarDist - Object Detection with Star-convex Shapes"
+        "description": "StarDist - Object Detection with Star-convex Shapes",
+        "gpu_memory": null,
+        "fits_here": null,
+        "fits_here_reason": "no GPU memory has been measured for this model yet"
     }
 ]
 ```
 
-**Those two fields are all there is, and HOW you ask for a missing one decides what you get.** Each result is an `ObjectProxy`, the same type `get_model_rdf` returns. Measured on the live service, 5 hits for `keywords=["nuclei", "segmentation"]`: `type(results[0]).__name__` is `ObjectProxy` and `sorted(dict(results[0]))` is exactly `['description', 'model_id']`, with real values (`affable-shark`, `chatty-frog`, `organized-badger`, `fearless-crab`, `conscientious-seashell`). For a key that is NOT there, the same hit gives:
+⚠️ **Expect `null`, not a number — the fields are present on every hit, but the measurement exists only for models that have been measured.** It comes from the model's BioEngine test report, so it appears as those reports are produced rather than for the whole collection at once. Measured on the live service the day the feature shipped: of 37 hits, **36 had `gpu_memory: null`**, and only `affable-shark` carried a measurement.
+
+So treat the three new fields as a tri-state, and never as a filter you can rely on:
+
+| `fits_here` | meaning |
+|---|---|
+| `true` | measured, and it fits on a single GPU of the worker you asked |
+| `false` | measured, and it does not — `fits_here_reason` says by how much |
+| `null` | **not measured.** Says nothing about whether it fits. Do not read it as "no" |
+
+`fits_here` is answered by the worker you are talking to, so the same model can be `true` on one deployment and `false` on another. `upper_bound: true` means `peak_mb` is a ceiling rather than a tight figure, and `exclusive: null` means it is not known whether the card was idle while measuring — so do not treat `peak_mb` as a precise requirement.
+
+**For a key that is not in the record at all**, how you ask still decides what you get. Each result is an `ObjectProxy`, the same type `get_model_rdf` returns:
 
 | how you ask | what happens |
 |---|---|
@@ -59,6 +90,8 @@ Search for runnable deep learning models in the BioImage.IO collection.
 | `hit.get("name")` | returns `None` |
 
 So a screening loop built on `.get()` prints a tidy column of `None` for every hit and reads like an empty result set rather than a missing field, which is how this is usually met; one built on attributes or subscripts crashes instead. Neither means "this model has no name": `name`, `tags` and `nickname` are simply not in a search hit. Fetch them with [`get_model_rdf`](#get_model_rdf).
+
+⚠️ **From 2.11.25 a `None` out of `.get()` is ambiguous, so do not treat the two cases alike.** `hit.get("gpu_memory")` returns `None` because the field IS there and holds `null` — not measured yet. `hit.get("tags")` returns `None` because there is no such key at all. Only the subscript form tells them apart: `hit["gpu_memory"]` yields `None`, while `hit["tags"]` raises `KeyError`. If you need the distinction, test membership (`"gpu_memory" in dict(hit)`) rather than truthiness.
 
 ### HTTP Usage
 
@@ -391,19 +424,31 @@ Run inference on a bioimage.io model.
 
 **Asynchronous.** `infer` enqueues a job and returns a `request_id` string immediately. Poll `get_infer_status(request_id=...)` until `completed_at` is set; its `result` is the output dict (or `{"error": "..."}` on failure). See [`get_infer_status`](#get_infer_status) below.
 
-**`result`'s value type is decided by `return_download_url`, and the default is the one that can break the status read.** With `return_download_url=True` each output is a presigned URL **string** you then fetch. With the default `false` each output is the array itself, marshalled back inside the status payload, and that payload is what fails. **How it fails depends on the transport, not on the size of the array.**
+**`result`'s value type is either an array or a presigned URL string, and from app version 2.11.25 the runner decides for you when it has to.** With `return_download_url=True` every output is a URL. With the default `false` an output comes back as the array itself **when the whole status payload still fits in one transport message**, and is converted to a URL automatically when it does not. So a large result no longer breaks the status read — it arrives as a URL you fetch.
 
-**Over HTTP, every inline array output fails, at any size.** The call answers
+The threshold is a property of the transport, not of the model: a single Hypha RPC message carries at most 263,168 bytes, and the runner reserves a little of that for the message frame, leaving **262,656 bytes** for the outputs. Compare against the outputs' raw size (`sum(a.nbytes)`), which is the bound that matters because encoding never shrinks an array.
 
+Measured on the live app at 2.11.25, `affable-shark`, **no `return_download_url` passed on either call**:
+
+| input | output | `result` value |
+|---|---|---|
+| `(1,1,176,176)` | `(1,2,176,176)` f32 = 247,808 B | the array, inline — completed in 10.1 s |
+| `(1,1,288,288)` | `(1,2,288,288)` f32 = 663,552 B | a presigned URL (361 chars), fetched back to the full array — completed in 10.4 s |
+
+**What this means for you as a caller.** You no longer have to pass `return_download_url=True` to avoid a hang, and the two historical failures below are fixed. But you must **branch on the value's type**, because the default path can hand you either:
+
+```python
+value = result[output_key]
+if isinstance(value, str):          # a presigned URL
+    with urllib.request.urlopen(value) as fh:
+        array = np.load(io.BytesIO(fh.read()), allow_pickle=False)
+else:                               # already the array
+    array = value
 ```
-500 {"detail":"TypeError: Object of type bytes is not JSON serializable"}
-```
 
-because an ndarray is encoded as raw bytes before the service-call route JSON-encodes the response, and bytes have no JSON encoding whatever their length. A small native-size output gets this too, so do not read it as "my array was too big". `get_status` on the same route answers 200 in the same second, so the service is up and only this payload is unserialisable.
+Pass `return_download_url=True` when you want **one** shape unconditionally — that is still the simplest thing to write, and it is unchanged. A reader who documents one shape as "the" shape of `result` is wrong for the other call.
 
-**Over Hypha RPC it is size-dependent instead.** A large or server-tiled result fails to marshal and the `get_infer_status` call never returns, while a small native-size one can come back normally; see [model-runner.md § the inline-result table](../model-runner.md) for the measured sizes.
-
-Two consequences for a caller: **pass `return_download_url=True` unless you have a reason not to**, which avoids both failure modes, and if you are reading `result` programmatically, know which variant you asked for, because one gives you strings to fetch and the other gives you arrays. A reader who documents one shape as "the" shape of `result` is wrong for the other call.
+> **Before 2.11.25** the default path failed instead of converting, and the two failures looked nothing alike. Over HTTP *every* inline array output answered `500 {"detail":"TypeError: Object of type bytes is not JSON serializable"}` at any size, because an ndarray is encoded as raw bytes before the route JSON-encodes the response. Over Hypha RPC it was size-dependent: a large or server-tiled result failed to marshal and `get_infer_status` never returned. If you are talking to an older deployment, pass `return_download_url=True`.
 
 ### Parameters
 

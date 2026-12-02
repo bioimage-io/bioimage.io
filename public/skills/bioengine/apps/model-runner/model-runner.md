@@ -264,23 +264,30 @@ if prob.shape[-2:] != image.shape[-2:]:
 and when the RDF declares a FIXED input size, tile client-side rather than relying on the server
 to do it. A failed assertion costs one run; a silently cropped measurement is wrong and looks fine.
 
-⚠️ **Ask for `return_download_url=True`, and bound every status call.** When an oversized input IS
-tiled server-side, the assembled multi-tile array **fails to marshal back to the caller** — the
-`get_infer_status` call then never returns, so a client without a per-call timeout waits for ever
-rather than seeing an error. Asking for a download URL avoids the marshalling entirely. Measured on
-the live KTH app with Cellpose-SAM, same model and upload path:
+✅ **From app version 2.11.25 the runner converts an oversized result to a presigned URL by itself,
+so the hang below is fixed** — but **still bound every status call**, because a per-call timeout is
+what turns any future stall into an error instead of a wait for ever.
 
-| input | inline result | `return_download_url=True` |
-|---|---|---|
-| 256x256 (native) | completed ~3 s | completed 4.6 s |
-| 320x320 | never returns | **completed 4.3 s** |
-| 512x512 | never returns | **completed 5.0 s** |
-| 640x480 | never returns | **completed 4.6 s** |
-| 192x192 | server-side failure | server-side failure (smaller than one tile; a separate defect) |
+A result is sent inline while the outputs' raw size fits the transport's single-message budget of
+**262,656 bytes**, and is converted to a URL above it. Measured on the live KTH app at 2.11.25 with
+`affable-shark`, **no `return_download_url` passed**:
 
-In a 100-client run with mixed sizes, 27 of 100 completed on the inline path; with the download URL
-the same shapes complete, which is why the helper below asks for it by default and fetches the array
-for you.
+| input | output raw size | `result` value | wall clock |
+|---|---|---|---|
+| 176x176 | 247,808 B (under budget) | the array, inline | completed 10.1 s |
+| 288x288 | 663,552 B (over budget) | a presigned URL, fetched back to the full array | completed 10.4 s |
+
+So the default path no longer hangs on a large or server-tiled result. The cost is that `result`'s
+value type is **no longer predictable from the flag alone** — branch on `isinstance(value, str)`, or
+pass `return_download_url=True` to get one shape unconditionally. The helper below does the latter
+and fetches the array for you, which is still the simplest thing to write.
+
+> **Before 2.11.25**, with Cellpose-SAM on the same upload path: 256x256 (native) completed ~3 s
+> inline, while 320x320, 512x512 and 640x480 **never returned** inline and completed in 4.3-5.0 s
+> with `return_download_url=True`; 192x192 failed server-side either way (smaller than one tile, a
+> separate defect). In a 100-client run with mixed sizes only 27 of 100 completed on the inline path.
+> Those figures are why the flag used to be mandatory. If you are talking to an older deployment,
+> pass it.
 
 ```python
 import asyncio, io, random, time, urllib.request
