@@ -803,7 +803,7 @@ So on an external cluster an unplaceable CPU or RAM request does not fail at all
 
 **What `unschedulable` actually reports is narrower than "cannot be placed right now".** The comparison is against each node's **total** capacity, not its free capacity — a replica has to fit on one node, so the question asked is whether *any single node could ever* satisfy the requirement, however idle the cluster. Two consequences a reader has to have:
 
-* **Contention never shows up.** A requirement that fits a node but is temporarily held by a sibling leaves `unschedulable: false` and an empty `placement_shortfall`. Measured: 16000 MB against a 24000 MB node reports `{"unschedulable": false, "placement_shortfall": {}}`. That is the measurement, taken from the projection in isolation; the inference is the part that matters — **if** a replica is pending in that state, the reason is contention, because a sibling holds the node. **So `false` does not mean "not a placement problem".**
+* **Contention never shows up.** A requirement that fits a node but is temporarily held by a sibling leaves `unschedulable: false` and an empty `placement_shortfall`. Measured: 16000 MB against a 24000 MB node reports `{"unschedulable": false, "placement_shortfall": {}}`. That is the measurement, taken from the projection in isolation; the inference is the part that matters — **if** a replica is pending in that state, the reason is contention, because a sibling holds the node. **So `false` does not mean "not a placement problem".** That inference is only safe from **0.16.159**, where the resources are ANDed per node. On an older worker the same reading had a second cause it could not distinguish: a requirement split across two nodes — the CPUs on one, the GPU on another — also reported `false` with an empty shortfall, and no amount of waiting would place it.
 * **A growing cluster is a false positive.** On a cluster that could add a larger node than it currently has, a replica the autoscaler would eventually place is reported as a shortfall. The worker leaves that in deliberately, because the alternative is reporting nothing.
 
 What it does catch is the permanent case: a requirement no node in the cluster can hold — a node lost, or a request larger than the biggest machine. Since 0.16.121 `get_app_status` names that directly: see [unschedulable and placement_shortfall](#unschedulable-and-placement_shortfall). Every wait loop still needs a wall-clock deadline of its own — see [GPU apps](#gpu-apps).
@@ -818,12 +818,41 @@ Per deployment in `get_app_status`, from worker 0.16.121:
     "status": "UPSCALING",          // identical for a stuck deployment and one waking up
     "replica_states": {},           // also identical — so neither field separates them
     "unschedulable": true,
-    "placement_shortfall": { "VRAM_MB": { "required": 80000.0, "largest_node": 24000.0 } }
+    "placement_shortfall": { "VRAM_MB": { "required": 80000.0, "largest_node": 24000.0 } },
+
+    // from worker 0.16.159 — absent on anything older
+    "required":         { "CPU": 5.0, "GPU": 1.0 },
+    "capacity_by_node": {
+      "<node id>": {
+        // keyed by RESOURCE name, not by the node-status field name
+        "total": { "CPU": 8.0, "GPU": 1.0, "memory": 34359738368.0, "VRAM_MB": 24000.0 },
+        "used":  { "CPU": 5.0, "GPU": 1.0 }   // memory and VRAM_MB absent: not reported
+      }
+    },
+    "capacity_note": "total is what each node could ever hold; used is what the cluster status ..."
   }
 }
 ```
 
-Both keys are always present, so you never have to tell an absent key from a `false` one.
+All five keys are always present, so you never have to tell an absent key from a `false` or empty
+one. When no requirement could be read out of the status message, `required` and `capacity_by_node`
+are empty dicts and `capacity_note` is the empty string.
+
+**`used` may already include the lease of the replica you are asking about.** Ray charges a granted
+lease to a node while the replica is still pending, so a node that looks short by about one
+replica's worth may be the node this replica is already being placed on. Compute `total - used` and
+render "no room" and you will say that about a healthy cold start. `capacity_note` carries this
+warning in the payload itself, in prose, for exactly that reason — if you show the numbers, show the
+note beside them.
+
+Two more things that will bite a naive consumer:
+
+- `used` is passed through **unclamped**. A cluster status reporting more used than total shows up
+  as it is, so `total - used` can be negative. Guard the subtraction. `unschedulable` never reads
+  `used`, so a skewed figure there never skews the boolean.
+- A resource whose figure could not be read is **omitted** from its inner dict rather than reported
+  as `0` — reporting zero would assert "idle" about a node nothing is known about. Treat both inner
+  dicts as partial and index them with `.get()`.
 
 **Why it exists.** A deployment whose replicas cannot be placed and one waking from
 `min_replicas: 0` are *both* `UPSCALING` at zero `RUNNING` replicas, with identical
@@ -840,6 +869,20 @@ Both keys are always present, so you never have to tell an absent key from a `fa
 
 `placement_shortfall` compares against the largest **single** node, because a replica is one
 actor and has to fit on one node: two 24 GB cards on two nodes do not serve one 40 GB replica.
+
+**From 0.16.159 `unschedulable` ANDs the resources per node, and that fixes a case it used to miss
+silently.** Before, each resource was maximised across the cluster independently, so a requirement
+of 4 CPUs and 1 GPU was judged placeable when *some* node had the CPUs and *some other* node had
+the GPU. Nothing could place it, the deploy pended with no terminal state, and the report pointed
+elsewhere: `unschedulable: false` with an **empty** `placement_shortfall`, which reads as "no
+placement problem". Now the question asked is whether one node's totals satisfy every comparable
+resource at once, so that case reports `true`.
+
+Two properties of that comparison are worth knowing before you act on it. It is against each node's
+**total** capacity, never its bookings, so the answer does not move when a node gets busy — what is
+booked right now is `capacity_by_node.used`, for you to judge. And a requirement nothing could be
+compared against on any node is still reported as no finding rather than as a shortfall, which is
+the same "we could not look is not a verdict" rule as everywhere else here.
 
 
 **`NOT_STARTED` can be terminal too, and the status alone never says so.** On an external cluster a deploy that no *single* node has room for is not rejected: the worker proceeds on the assumption that autoscaling will add a bigger node. When none arrives the app stays at `NOT_STARTED` with no `DEPLOY_FAILED`, no registered service and no app logs, because no replica ever started. It will not leave that state on its own, so a poll loop waiting for `RUNNING` waits forever: it needs a smaller request or a node that fits.
