@@ -150,3 +150,44 @@ describe('the TTL expires', () => {
     expect(calls).toBeGreaterThan(after);
   });
 });
+
+// The default model listing orders through this corpus instead of asking the server for a page
+// of reports, so the report's grid-ready covers have to survive the trip.
+describe('report covers are carried alongside the scores', () => {
+  test('a cover named by the report is exposed under the MODEL alias', async () => {
+    const reports = [{
+      alias: 'test-report-affable-shark',
+      manifest: { score: 7, covers: ['cover.thumbnail.jpg'] },
+    }];
+    const { loader } = loaderWith([(url: string) =>
+      okBody(url.includes('reports') ? reports : MODELS)]);
+    const corpus = await loader.get();
+    // keyed by the model alias, not the report alias, or the card cannot find it
+    expect(corpus.reportCovers).toEqual({ 'affable-shark': ['cover.thumbnail.jpg'] });
+    expect(corpus.scores).toEqual({ 'affable-shark': 7 });
+  });
+
+  test('a report with no covers contributes no entry, so the model manifest is used as is', async () => {
+    const { loader } = loaderWith([(url: string) =>
+      okBody(url.includes('reports') ? REPORTS : MODELS)]);
+    const corpus = await loader.get();
+    expect(corpus.reportCovers).toEqual({});
+  });
+
+  test('an empty covers array is not an entry either', async () => {
+    const reports = [{ alias: 'test-report-affable-shark', manifest: { score: 7, covers: [] } }];
+    const { loader } = loaderWith([(url: string) =>
+      okBody(url.includes('reports') ? reports : MODELS)]);
+    expect((await loader.get()).reportCovers).toEqual({});
+  });
+
+  // The degradation has to match `scores`: a listing that cannot read the reports still works
+  // and simply uses whatever the model's own manifest names.
+  test('a failed report fetch leaves covers empty rather than undefined', async () => {
+    const { loader } = loaderWith([(url: string) =>
+      url.includes('reports') ? failBody() : okBody(MODELS)]);
+    const corpus = await loader.get();
+    expect(corpus.reportCovers).toEqual({});
+    expect(corpus.models).toHaveLength(1);
+  });
+});

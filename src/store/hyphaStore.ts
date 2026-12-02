@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { searchModels, reportAliasToModelAlias } from '../utils/modelSearch';
 import { createCorpusLoader } from '../utils/corpusCache';
+import { buildDefaultListingPage } from '../utils/defaultListingOrder';
 import { hyphaWebsocketClient } from 'hypha-rpc';
 // import { hRPC } from 'hypha';
 import { ArtifactInfo } from '../types/artifact';
@@ -472,38 +473,64 @@ export const useHyphaStore = create<HyphaState>((set, get) => ({
         filterOptions?.manifest
       );
 
-      // BROWSE MODE — the public models grid is sourced from the test-reports
-      // collection: only tested models appear, ordered by the report's `score`
-      // (with `metadata_completeness` as a deterministic tiebreaker). Each card
-      // resolves its cover from the MODEL collection by id, loading the exact
-      // `covers` path the model-runner stored (an existing thumbnail when one is
-      // available), identical to search and detail.
+      // BROWSE MODE — the public models grid is sourced from the MODEL collection and ranked by
+      // the same corpus and the same ordering the search path uses below, with each model's
+      // `score` read from the test-reports collection. A card renders the report's grid-ready
+      // `covers` path when the report names one, and the model's own manifest otherwise.
       //
-      // Only reports for PUBLISHED models carry artifact `type: "published-model"`
-      // (set by the model-runner when it writes the report, and flipped
-      // immediately on accept — see ReviewArtifacts.handleAccept). Filtering on
-      // that top-level `type` lets the server return the exact set with a correct
-      // total and pagination — no client-side heuristics. (manifest.* fields are
-      // NOT filterable on the backend, but `type` is.) Staged-model reports
-      // (`type: "staged-model"`) and the consolidated `inference-report`
-      // (`generic`) are naturally excluded.
+      // THE INCLUSION RULE CHANGED HERE, deliberately, and it is invisible today. This used to
+      // ask the reports collection and filter on the artifact `type: "published-model"` that
+      // the model-runner sets when it writes a report (flipped on accept — see
+      // ReviewArtifacts.handleAccept), so appearing in the grid REQUIRED that report to exist.
+      // Membership is now every non-hidden model of type `model`, which is what search has
+      // always shown. The two sets are identical as measured: 185 visible models and 185
+      // published-model reports, the same 185. Where they can differ is a model accepted before
+      // its report lands. It now appears, at score 0, rather than being missing from the grid
+      // until the model-runner catches up, and that is the intended behaviour.
+      //
+      // The ordering and the slice are in utils/defaultListingOrder, so that both can be tested
+      // without a store and a server.
       if (resourceType === 'model' && !hasQuery && !hasFilters) {
-        const reportUrl = `${HYPHA_SERVER_URL}/bioimage-io/artifacts/test-reports/children?pagination=true&offset=${offset}&limit=${get().itemsPerPage}&filters=${encodeURIComponent(JSON.stringify({ type: 'published-model' }))}&order_by=${encodeURIComponent('manifest.score>,manifest.metadata_completeness>')}`;
-        const reportResp = await fetch(reportUrl);
-        const reportData = await reportResp.json();
-        const resources = (reportData.items || []).map((report: any) => {
-          const m = report.manifest || {};
-          // The model's COLLECTION alias is the report alias minus the
-          // `test-report-` prefix (e.g. test-report-ambitious-ant -> ambitious-ant).
-          // Do NOT use manifest.id: for Zenodo-deposited models that is the DOI
-          // (e.g. 10.5281/zenodo.../...), which is not the collection alias and
-          // would break cover/detail resolution. The alias is what covers, links
-          // and the detail page resolve against in bioimage-io/bioimage.io.
-          const modelId = (report.id?.split('/').pop() || '').replace(/^test-report-/, '');
-          return { id: `bioimage-io/${modelId}`, type: 'model', manifest: m };
-        });
+        // ONE CORPUS AND ONE ORDERING, the same ones the search path uses below.
+        //
+        // This used to ask the reports collection for a page, server-ordered by
+        // `manifest.score>,manifest.metadata_completeness>`, and build each card from the
+        // REPORT's manifest. That worked, and the order it produced was already score-first:
+        // the premise that this path asked for newest-first was wrong, measured on the live
+        // collection before this change. What was real is that the ordering existed twice and
+        // the two could drift, which is what this removes.
+        //
+        // AND IT FIXES A REAL DEFECT, which is the part worth keeping. Ties are resolved per
+        // REQUEST, so offset paging over the server's order is not a stable enumeration of the
+        // collection. Walking all 16 pages of 12 as the old code did, measured today:
+        //
+        //     3 models came back TWICE     venomous-swan, resourceful-otter,
+        //                                  self-disciplined-honeybee
+        //     3 models never came back     calm-otter, serious-lobster, stupendous-blowfish
+        //
+        // So three published models could not be reached by browsing at all. Ranking the whole
+        // corpus once and slicing it cannot do that, because the slice comes out of one list.
+        //
+        // WHAT ELSE CHANGES VISIBLY, measured over all 185 rather than assumed. The first page
+        // holds the same 12 models, and their order differs only inside an exact tie: three
+        // models share score 7.75 AND metadata completeness 0.75, and two of them swap. Across
+        // the whole listing 73 of 185 positions differ, with a largest shift of 11, because the
+        // two orders agree on score and disagree after it (the server used metadata
+        // completeness, searchModels uses downloads then name). The sequence of SCORES is
+        // byte-identical in both orders, so nothing crosses a score boundary: every move is
+        // inside a tie group, of which there are 104 distinct scores across 185 models.
+        //
+        // COST: one request of 12 items becomes the whole corpus, 185 models plus 185 reports,
+        // and is then free for the rest of the session because the corpus is cached.
+        //
+        // Only the no-query listing applies the report's covers, which is deliberate: the
+        // search results page already uses the model's own covers today, and making it match
+        // is a real improvement but a change of its own. The asymmetry is recorded here so the
+        // next reader knows it is a scope boundary and not an oversight.
+        const corpus = await corpusLoader.get();
+        const { page, totalItems } = buildDefaultListingPage(corpus, offset, get().itemsPerPage);
         if (isStale()) return; // a newer query has started; this reply is history
-        set({ resources, totalItems: reportData.total || 0, isLoading: false });
+        set({ resources: page, totalItems, isLoading: false });
         return;
       }
 

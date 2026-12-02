@@ -17,6 +17,20 @@
 export interface Corpus {
   models: any[];
   scores: Record<string, number>;
+  /**
+   * Grid-ready cover paths from the test report, by model alias.
+   *
+   * WHY THESE ARE CARRIED SEPARATELY. A model's own manifest names its full-size cover
+   * (`cover.png`); the report names the thumbnail the model-runner produced for a grid
+   * (`cover.thumbnail.jpg`). Measured across all 185 published models: the two agree on
+   * description, id_emoji and tags, and differ on covers for 66, always in that one shape.
+   * The card renders the path verbatim rather than guessing a `.thumbnail` variant, so a listing
+   * built from the model's manifest alone would quietly load 66 full-size images.
+   *
+   * Empty when the reports could not be read, which is the same degradation as `scores`: the
+   * listing still works and simply uses whatever the model's manifest names.
+   */
+  reportCovers: Record<string, string[]>;
 }
 
 export const CORPUS_TTL_MS = 5 * 60 * 1000;
@@ -63,6 +77,7 @@ export function createCorpusLoader(opts: {
     // and must not empty the page. It is still not cached as a success, so the next load
     // retries it.
     let scores: Record<string, number> = {};
+    let reportCovers: Record<string, string[]> = {};
     let scoresOk = false;
     if (scoresRes.status === 'fulfilled' && scoresRes.value.ok) {
       try {
@@ -70,10 +85,15 @@ export function createCorpusLoader(opts: {
           const alias = opts.reportAliasToModelAlias(r.alias || (r.id || '').split('/').pop() || '');
           const sc = Number(r.manifest?.score);
           if (alias && !Number.isNaN(sc)) scores[alias] = sc;
+          // Read from the same response rather than a second request: this loop already has
+          // every report manifest in hand, and the covers are one field away from the score.
+          const covers = r.manifest?.covers;
+          if (alias && Array.isArray(covers) && covers.length) reportCovers[alias] = covers;
         }
         scoresOk = true;
       } catch {
         scores = {};
+        reportCovers = {};
       }
     }
     if (!scoresOk) {
@@ -81,7 +101,7 @@ export function createCorpusLoader(opts: {
       console.warn('model search: compatibility scores unavailable, ranking without them');
     }
 
-    const corpus: Corpus = { models, scores };
+    const corpus: Corpus = { models, scores, reportCovers };
     // Only a FULLY good load is remembered. A partial one is returned but not cached, so the
     // next query tries again instead of being stuck with a degraded ranking for five minutes.
     if (scoresOk) cached = { at: now(), corpus };
