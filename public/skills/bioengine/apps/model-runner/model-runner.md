@@ -198,6 +198,16 @@ The shared status shape (same for infer and test):
     "run":            {"start": float | None, "end": float | None,
                        "queue_position": int | None},   # shared test+infer GPU queue
   },
+
+  # OPTIONAL, infer only, from model-runner 2.11.26. ABSENT unless the pre-check
+  # RDF read failed both attempts — test for presence, never for value.
+  "checks_skipped": {
+    "checks":   ["input_fit", "output_extent"],
+    "reason":   "rdf_unreadable",
+    "error":    str,     # the exception CLASS, never its message
+    "attempts": int,
+    "seconds":  float,
+  },
 }
 ```
 
@@ -205,6 +215,17 @@ The shared status shape (same for infer and test):
 `queue_position`, `model_download`, `env_setup` or `running`: a loop that reads those gets `None`
 or a `KeyError`. Terminal is `completed_at is not None`, or equivalently `state` in
 `{completed, failed, cancelled}`.
+
+**`checks_skipped` says your job was queued WITHOUT its pre-checks.** `infer` checks that the input
+fits the model and that the model can return a result for an input that size, and both read one
+RDF. That read fails open, so when it fails the job is queued anyway; from **2.11.26** the read is
+retried once (5.0 s, then 1.5 s) and, if both attempts fail, this field says so instead of the
+server staying silent. It is not an error — the job runs normally — but the result is unvalidated
+on shape, so apply the model's declared sizes yourself. It is at the **top level**, never inside
+`result`, and it is written into `job.json` too, so a replica replaced between queueing and your
+first poll still reports it. Its **absence means the RDF was read**, not that both checks ran: each
+pre-check also declines by design on shapes it cannot judge. Full field reference in
+[references/api_reference.md § get_infer_status](references/api_reference.md#get_infer_status).
 
 **Job records: an infer request survives a replica replacement, a test run does not.** Both
 registries live in memory on the single Entry replica and both expire after completion (infer 1 h,
@@ -1878,12 +1899,22 @@ reached on the blocked path, meaning a Cellpose RDF or a call that sets
 **Do what the message says**: tile to the model's declared input size and assemble client-side,
 rather than sending the whole image and trusting the output.
 
-> ⚠️ **When the pre-check cannot read the RDF, you are told NOTHING.** The server logs
-> `⚠️ Could not read the RDF for '<model>' … so the output extent was not pre-checked` to its own
-> log, sets its RDF to `None`, and **queues your job exactly as before**. From your side the check is
-> silently skipped: there is no field, no warning and no error to detect it by. So whenever a model's
+> ⚠️ **When the pre-check cannot read the RDF, the job is queued UNCHECKED — and from
+> model-runner 2.11.26 you are told so.** Both pre-checks (the input FIT check and the output
+> extent check above) read one RDF, and that read fails **open** by design: a pre-check that
+> refused on a guess would reject work the model would have accepted. The job is queued exactly
+> as before. What changed in 2.11.26 is the **silence** — the read is now retried once (5.0 s,
+> then 1.5 s; worst case about 6.5 s), and if *both* attempts fail, `get_infer_status` carries a
+> top-level **`checks_skipped`**. See [`get_infer_status`](references/api_reference.md#get_infer_status)
+> for the field. Before 2.11.26 there was no field, no warning and no error to detect it by.
+>
+> **An ABSENT `checks_skipped` means the RDF was READ. It does not mean both checks ran.** Each
+> pre-check also declines, quietly and by design, on shapes it cannot judge: the input-fit check
+> is not run when the request routes through blocked prediction (an explicit
+> `default_blocksize_parameter`, or a Cellpose model), and the output-extent check passes any
+> model that does not have exactly one input. So the rule above still stands: whenever a model's
 > output extent is fixed, tile to the declared input size **regardless of whether a refusal
-> arrives** — an absent refusal is not evidence that the check ran.
+> arrives**.
 
 **Shape is not negotiable, and a wrong shape does not fail cleanly.** A model declaring a fixed input size accepts that size only — there is no resize anywhere in the runner. Measured against Cellpose-SAM (`idealistic-eagle`), whose RDF declares `[batch, channel(3), y=256, x=256]`: a 256x256 RGB input completes in ~5 s against a warm replica and ~30 s when the model still has to download; 192x192 is rejected server-side; 512x512 and 640x480 neither complete nor return an error within several minutes. Read `rdf["inputs"][0]["axes"]` and conform to it before sending, and treat "no response" as a probable shape mismatch rather than a slow model.
 
