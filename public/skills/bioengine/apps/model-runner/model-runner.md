@@ -40,7 +40,19 @@ pip install "bioengine[cli] @ git+https://github.com/aicell-lab/bioengine.git"
 
 ## Service ID — discover before calling
 
-The model-runner is deployed on one or more BioEngine workers in the `bioimage-io` workspace. **Don't try to call `bioimage-io/model-runner` directly** — that short form is the WebRTC offer proxy and exposes only `{offer}`, not the model-runner methods. The callable service ID is the per-worker per-replica form:
+The model-runner is deployed on one or more BioEngine workers in the `bioimage-io` workspace.
+
+**`bioimage-io/model-runner` is callable.** On app 2.11.25 the short id exposes all 15 service methods (`infer`, `get_infer_status`, `search_models`, `get_model_rdf`, `get_status`, …) over Hypha RPC, over `bioengine call`, and as the HTTP base `https://hypha.aicell.io/bioimage-io/services/model-runner/…`. There is **no** `offer` key on it, and every example in these pages uses the short id.
+
+Use the per-worker per-replica form when you need to pin **one specific replica** — reading one replica's logs, or keeping a multi-call session on the same warm child:
+
+```
+bioimage-io/bioengine-worker-<site>-<hash>-<replica>:model-runner
+```
+
+Check either form for yourself with `bioengine call <id> --list-methods`.
+
+The per-replica form is:
 
 ```
 bioimage-io/bioengine-worker-<site>-<hash>-<replica>:model-runner
@@ -48,11 +60,14 @@ bioimage-io/bioengine-worker-<site>-<hash>-<replica>:model-runner
 
 Find the concrete ID via the worker:
 
+**No credential is needed for any of this.** Every model-runner call on this page — `search_models`, `get_model_rdf`, `get_model_documentation`, `infer`, `get_infer_status`, `get_status` — works **anonymously** on app 2.11.25. Connect with no `token` key at all; a *stale* token is worse than none, because it fails with `Authentication error: Signature verification failed` and a hint pointing at the service rather than at your shell. (A token is needed to *deploy* an app or write to a workspace, not to call this one.)
+
 ```python
 from hypha_rpc import connect_to_server
-# NO "workspace" key. A token minted without `&workspace=` is bound to your own
-# workspace and connecting as bioimage-io is refused; reach its services by exact id.
-s = await connect_to_server({"server_url": "https://hypha.aicell.io", "token": token})
+# No "token": these calls are anonymous. And NO "workspace" key either — a token
+# minted without `&workspace=` is bound to your own workspace and connecting as
+# bioimage-io is refused; reach its services by exact id.
+s = await connect_to_server({"server_url": "https://hypha.aicell.io"})
 
 # 1. Pick a worker. model-runner runs on the KTH worker; the deNBI one does NOT
 #    have it (measured 2026-11-30: deNBI reported 16 applications, none of them
@@ -299,7 +314,7 @@ array was too big".
 > inline, while 320x320, 512x512 and 640x480 **never returned** inline and completed in 4.3-5.0 s
 > with `return_download_url=True`; 192x192 failed server-side either way (smaller than one tile, a
 > separate defect). In a 100-client run with mixed sizes only 27 of 100 completed on the inline path.
-> Those figures are why the flag used to be mandatory. If you are talking to an older deployment,
+> Those figures are why the flag was mandatory before 2.11.25. If you are talking to an older deployment,
 > pass it.
 
 ```python
@@ -613,8 +628,9 @@ from hypha_rpc import connect_to_server
 import asyncio, time, httpx, numpy as np, io
 
 # 1. Resolve the concrete model-runner service ID (see "Service ID — discover before calling" above)
-# NO "workspace" key, for the same reason as above.
-s = await connect_to_server({"server_url": "https://hypha.aicell.io", "token": token})
+# No "token" — model-runner calls are anonymous. NO "workspace" key either, for
+# the same reason as above.
+s = await connect_to_server({"server_url": "https://hypha.aicell.io"})
 # worker_service_id() resolves over HTTP instead of enumerating by RPC, because
 # `list_services` hangs against a busy workspace — see references/service_ids.md.
 worker = await s.get_service(worker_service_id("bioimage-io", "bioengine-worker-kth"))
@@ -718,23 +734,62 @@ The screening pool is the **union** of two model sources; gather both before sco
 > every single call. Driving all images for one model, then moving to the next, pays it once per
 > model. The loop below is written that way.
 
+**Three things in this loop are not optional**, and each was measured failing without them: `np.save` does **not** create its directory; a result value may be a **URL string** rather than an array, and `np.asarray` of a URL is a silent 0-d array; and a screening pool will contain a model that **rejects your input**, which must skip rather than end the pass.
+
 ```python
 # Run multiple models and save all outputs.
 # Assumes `mr` is the resolved model-runner handle (see "Direct Python — the actual API" above)
 # and `test_url` is an HTTPS URL the worker can fetch.
+import io, os, urllib.request
 import numpy as np
+
+os.makedirs("comparison_results", exist_ok=True)  # np.save will NOT create it
+
+def as_array(value):
+    """A result value is EITHER an ndarray OR a presigned URL string — the runner
+    converts an oversized result by itself. np.asarray on the URL would give a
+    0-d array of the string and save a file that looks fine and is not."""
+    if isinstance(value, str):
+        with urllib.request.urlopen(value) as fh:
+            return np.load(io.BytesIO(fh.read()), allow_pickle=False)
+    return np.asarray(value)
 
 model_ids = ["affable-shark", "ambitious-ant", "chatty-frog"]
 image_urls = [test_url]                           # however many you have
-results = {}
+results, skipped = {}, {}
 for model_id in model_ids:                        # models OUTSIDE: one eviction each
     rdf = await mr.get_model_rdf(model_id=model_id)
     out_key = rdf["outputs"][0].get("id") or rdf["outputs"][0].get("name")
     for i, url in enumerate(image_urls):          # images INSIDE: the child stays warm
-        r = await run_infer(mr, model_id, url)    # submit + poll; see § Async job API
-        results[(model_id, i)] = np.asarray(r[out_key])
+        try:
+            r = await run_infer(mr, model_id, url)  # submit + poll; see § Async job API
+        except Exception as e:                      # an incompatible model is normal
+            skipped[(model_id, i)] = str(e).strip().splitlines()[-1]
+            continue
+        results[(model_id, i)] = as_array(r[out_key] if out_key in r
+                                          else next(iter(r.values())))
         np.save(f"comparison_results/{model_id}_{i}_output.npy", results[(model_id, i)])
+
+for key, why in skipped.items():                  # report them; do not hide them
+    print("skipped", key, why)
 ```
+
+Measured verbatim against production on app 2.11.25, with `test_url` = `affable-shark`'s own
+`test_input_0.npy` — **2 scored, 1 skipped**, and the saved files hold real masks:
+
+```
+ok   affable-shark: output0 (1, 2, 256, 256) saved
+ok   ambitious-ant: output0 (1, 1, 512, 512) saved
+SKIP chatty-frog: ValueError: Input 'input' axis 'y' is 1, which is not on the model's
+                  grid (min 208, step 16). Nearest valid size: 208.
+```
+
+`chatty-frog` is not a broken model here — it is a brightfield/H&E StarDist model being handed a
+single-channel fluorescence image, which the page warns about further down. Both scored outputs came
+back **as URLs**, not arrays, so without `as_array` both `.npy` files would have held a 361-character
+string at shape `()`. `fearless-crab` and `conscientious-seashell` reject this same input too
+(`axis 'y' is 1`, and `axis 'c' is 1 but the model declares a fixed 3`), so pick the pool from the
+RDF's declared axes, not by name.
 
 ### Step 3: Read model documentation before running
 
@@ -772,14 +827,15 @@ doc = await mr.get_model_documentation(model_id="affable-shark")
 # non-empty string; both the count and the conclusion were wrong.
 ```
 
-**HTTP (requests)**:
+**HTTP (standard library only — `requests` is NOT part of the documented install)**:
 ```python
-import requests
-r = requests.get(
-    "https://hypha.aicell.io/bioimage-io/services/model-runner/get_model_documentation",
-    params={"model_id": "affable-shark"}
-)
-doc = r.json()  # Markdown string or null
+import json, urllib.parse, urllib.request
+
+qs = urllib.parse.urlencode({"model_id": "affable-shark"})
+url = ("https://hypha.aicell.io/bioimage-io/services/model-runner/"
+       f"get_model_documentation?{qs}")
+with urllib.request.urlopen(url) as fh:
+    doc = json.load(fh)        # Markdown string or null
 ```
 
 **Decision rules after reading documentation**:
@@ -1707,24 +1763,48 @@ Verified end to end against the live KTH app. `jq` is not present in the worker 
 extraction below uses `sed` and needs nothing installed:
 
 ```bash
-MR='bioimage-io/bioengine-worker-<host>-<hash>-<replica>:model-runner'   # see § Service ID
+MR='bioimage-io/model-runner'     # the short id is callable; see § Service ID for
+                                  # the per-replica form, which pins ONE replica
 
-SLOT=$(bioengine call "$MR" get_upload_url --args '{"file_type": ".png"}' --json)
+# A real input, so this block runs as it stands: the model's own test tensor.
+# Note the file is test_input.npy here — NOT the test_input_0.npy some models use.
+curl -fsSL -o cell.npy \
+  "https://hypha.aicell.io/bioimage-io/artifacts/idealistic-eagle/files/test_input.npy"
+
+SLOT=$(bioengine call "$MR" get_upload_url --args '{"file_type": ".npy"}' --json)
 URL=$(printf '%s' "$SLOT" | sed -n 's/.*"upload_url": "\([^"]*\)".*/\1/p')
 FP=$(printf  '%s' "$SLOT" | sed -n 's/.*"file_path": "\([^"]*\)".*/\1/p')
 
-curl -X PUT --data-binary @cell.png "$URL"          # the worker does not fetch it for you
+curl -fsS -X PUT --data-binary @cell.npy "$URL"     # the worker does not fetch it for you
 
 RID=$(bioengine call "$MR" infer \
         --args "{\"model_id\": \"idealistic-eagle\", \"inputs\": \"$FP\",
-                 \"return_download_url\": true}" --json | tr -d '" ')
+                 \"return_download_url\": true}" --json | tr -d '"[] ')
 
-ST=$(bioengine call "$MR" get_infer_status --args "{\"request_id\": \"$RID\"}" --json)
+# POLL. `infer` is asynchronous and the CLI does not poll for you, so a single
+# read lands on `model_download`, leaves $RES empty, and the curl below then
+# fails with exit 3 and a `--compressed` hint that has nothing to do with it.
+for i in $(seq 1 60); do
+  ST=$(bioengine call "$MR" get_infer_status --args "{\"request_id\": \"$RID\"}" --json)
+  STATE=$(printf '%s' "$ST" | sed -n 's/.*"state": *"\([a-z_]*\)".*/\1/p')
+  echo "poll $i: $STATE"
+  case "$STATE" in completed|failed|cancelled) break;; esac
+  sleep 5
+done
 
 # the result is a presigned .npy URL; --compressed is REQUIRED (see below)
-RES=$(printf '%s' "$ST" | sed -n 's/.*"labels": "\([^"]*\)".*/\1/p')
+RES=$(printf '%s' "$ST" | sed -n 's/.*"labels": *"\([^"]*\)".*/\1/p')
 curl -s --compressed -o result.npy "$RES"
 ```
+
+Measured verbatim against production on app 2.11.25, **with no token** — 7 polls,
+`model_download → running → completed`, `result.npy` at `(1, 1, 256, 256)` float32.
+
+⚠ **An expired token in your environment breaks this and does not look like it.** With a stale
+`HYPHA_TOKEN` exported, every `bioengine call` above fails with `Authentication error: Signature
+verification failed` and the hint `Check the service ID and make sure the service is running` —
+which points at the service rather than at your shell. These calls need no credential at all, so
+if you see that error, `unset HYPHA_TOKEN` first.
 
 **Two things here will cost you an hour if you skip them.** Quote `"$RES"` — a presigned URL is
 full of `&`, and an unquoted one is split by the shell into a truncated URL that S3 answers with a

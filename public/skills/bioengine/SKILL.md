@@ -142,7 +142,9 @@ annotation dataset, a fine-tuning draft, a worker dashboard are the user's by co
 
 ### Getting a token
 
-Every call in this skill authenticates as the **user**. Before asking them for anything, **look for a token you already have, in this order** — asking for one they already handed you is the most irritating way to open a session:
+Most calls in this skill authenticate as the **user** — but **not all of them need to**. Reading and running public models through `bioimage-io/model-runner` (`search_models`, `get_model_rdf`, `get_model_documentation`, `infer`, `get_infer_status`, `get_status`) works **anonymously** on app 2.11.25 — no credential at all. A token is for *deploying* apps, writing to a workspace, or anything workspace-scoped. So if the task is "run a model", do not ask for a token — and if you have a **stale** one in the environment, unset it, because it fails with `Authentication error: Signature verification failed` and a hint that blames the service.
+
+When you do need one, **look for a token you already have, in this order** — asking for one they already handed you is the most irritating way to open a session:
 
 1. **The prompt and the conversation so far** — scan for a `HYPHA_TOKEN=…` line, or a bare token the user pasted without naming it.
 2. **The environment** — `printenv HYPHA_TOKEN`. When confirming a hit, print at most the first few characters; never echo a whole token back into the transcript.
@@ -169,7 +171,7 @@ For the programmatic browser-login flow, creating a dedicated workspace, minting
 
 ### Service IDs — how to discover them (read carefully)
 
-Calling an app requires the concrete per-worker per-replica service ID, and `<workspace>/<app-id>` alone (e.g. `bioimage-io/model-runner`) does **not** reach the app methods — it returns only `{offer}`. Before any Task 3 (deploy) or Task 4 (call) work, **load [references/service_ids.md](references/service_ids.md)** for the worker-vs-app ID layers, the `list_services` type table, and the ready-to-paste discovery recipe that resolves a callable `websocket_service_id` via `worker.get_app_status(None)`.
+Whether `<workspace>/<app-id>` alone reaches the app methods **depends on the app, so check rather than assume** — `bioengine call <id> --list-methods` answers it in one call. For `bioimage-io/model-runner` the short id **is** callable (on app 2.11.25: all 15 methods, no `offer` key), and the model-runner pages use it throughout. The concrete per-worker per-replica service ID is what you need to pin **one replica**. Before any Task 3 (deploy) or Task 4 (call) work, **load [references/service_ids.md](references/service_ids.md)** for the worker-vs-app ID layers, the `list_services` type table, and the ready-to-paste discovery recipe that resolves a callable `websocket_service_id` via `worker.get_app_status(None)`.
 
 > **Exception — an app's own frontend does not resolve service IDs.** The discovery recipe is for external callers (CLI, Python client, another service). A `frontend_entry` page served from the app's `static_site_url` is handed the fully-resolved `ws_service_id` as a URL query parameter by BioEngine itself, so it must **not** run `get_app_status` discovery. See [references/app_templates.md § Frontend UI template](references/app_templates.md#frontend-ui-template).
 

@@ -14,7 +14,7 @@ BioEngine service IDs follow `<workspace>/<client_id>:<service_name>`. There are
   ```
   e.g. `bioimage-io/bioengine-worker-kth-<hash>-<replica>:model-runner`, and it is the KTH worker in that example because that is the one running model-runner (measured 2026-11-30: the deNBI worker reported 16 applications, none of them model-runner). The `<replica_id>` is appended to the worker's `client_id` so each app replica is its own Hypha client.
 
-> ⚠️ **`<workspace>/<app-id>` alone (e.g. `bioimage-io/model-runner`) is NOT the callable app service.** That short form exists as a WebRTC offer endpoint registered by the proxy, and calling it returns only `{offer}`, not the app methods. **Always use the per-worker per-replica form above when calling an app.**
+> **Whether `<workspace>/<app-id>` alone is callable depends on the app — check, do not assume.** For `bioimage-io/model-runner` the short form **is** callable on app 2.11.25: it exposes all 15 methods over RPC, over `bioengine call` and as an HTTP base, with no `offer` key. That has not been verified for every other app, so check each one. Resolve the per-worker per-replica form above when you need to pin **one replica**, or when `bioengine call <short-id> --list-methods` shows the methods are not there.
 
 **Service types.** These are the `type` values Hypha registers. `list_services({"type": ...})` is
 fine for *interactive* exploration, where a hang costs you a Ctrl-C — **never in a script**, where it

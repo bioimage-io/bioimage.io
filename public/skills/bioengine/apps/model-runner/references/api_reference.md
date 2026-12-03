@@ -486,9 +486,17 @@ Pass `return_download_url=True` when you want **one** shape unconditionally — 
 
 ### Input Types
 
-> **Warning**: Passing a numpy array directly via Hypha RPC (`inputs=numpy_array`) hangs indefinitely and does not return. Use the file-path workflow (types 2–4) for all inference calls.
+1. **Numpy array** (Hypha RPC only): `inputs=array`, or `inputs={"<input_id>": array}` for a multi-input model. **This works.** Measured against production on app 2.11.25, anonymously, `affable-shark`:
 
-1. ~~**Numpy array** (Hypha RPC only)~~: **Do not use** — RPC direct numpy transfer hangs with no error or timeout. Use file path instead.
+   | form | raw size | result |
+   |---|---|---|
+   | bare `ndarray` `(1,1,256,256)` f32 | 262,144 B | completed in 10.0 s |
+   | `{"input0": <the same array>}` | 262,144 B | completed in 10.6 s |
+   | bare `ndarray` `(1,1,1024,1024)` f32 | 4,194,304 B | completed in 4.5 s |
+
+   Still **bound every call** (`asyncio.wait_for`): a bounded call turns any future stall into an error rather than a wait for ever. That is a reason to set a timeout, not a reason to avoid arrays.
+
+   Use the file-path workflow instead when the input is already a file, or when you are calling over **HTTP**, where an array cannot be sent at all.
 
 Each `infer` call returns a `request_id`; the examples below then resolve it via `get_infer_status`.
 
@@ -513,24 +521,46 @@ Each `infer` call returns a `request_id`; the examples below then resolve it via
 ```json
 {"output0": "https://hypha.aicell.io/s3/.../temp/uuid.npy?X-Amz-..."}
 ```
-Without it, each value is the raw numpy array instead of a URL.
+Without it, each value is **either** the numpy array **or** a URL — the runner converts a result that will not fit in one transport message, so you cannot tell which from the flag alone. Branch on `isinstance(value, str)`; see the `infer` section above.
 
 > **Output keys vary by model** — do not assume `"output0"`. Always read the output key from the model RDF: `rdf["outputs"][0]["id"]` (0.5.x) or `rdf["outputs"][0]["name"]` (0.4.x). Common examples: `"output0"` (affable-shark), `"prediction"` (dazzling-spider). Use `next(iter(result.values()))` as a fallback when key is unknown.
 
 ### HTTP POST Usage
 
-The POST returns a `request_id`; poll the `get_infer_status` endpoint until the result is ready.
+⚠ **Two things make the obvious version of this fail.** The POST returns the `request_id` as a **JSON string, quotes included** — pass it on unstripped and the poll answers `404 Unknown request_id '"ij-…"'. Requests expire 60 minutes after completion`, which blames expiry for what is really a quoting bug. And `infer` is asynchronous, so the **first** poll is normally still `model_download`: a single read is never enough.
 
 ```bash
-REQ=$(curl -s -X POST "https://hypha.aicell.io/bioimage-io/services/model-runner/infer" \
+BASE="https://hypha.aicell.io/bioimage-io/services/model-runner"
+# affable-shark's own test input, so this block runs exactly as it stands
+IN="https://hypha.aicell.io/bioimage-io/artifacts/affable-shark/files/test_input_0.npy"
+
+REQ=$(curl -s -X POST "$BASE/infer" \
   -H "Content-Type: application/json" \
-  -d '{
-    "model_id": "affable-shark",
-    "inputs": "temp/c8058bf8-a43a-47c0-9b56-b315005c9503.npy",
-    "return_download_url": true
-  }')
-# then poll:
-curl -s "https://hypha.aicell.io/bioimage-io/services/model-runner/get_infer_status?request_id=$REQ"
+  -d "{\"model_id\": \"affable-shark\", \"inputs\": \"$IN\", \"return_download_url\": true}" \
+  | tr -d '"[] ')          # strip the JSON punctuation — `jq -r .` does the same,
+                           # but jq is not installed in the worker image
+
+for i in $(seq 1 60); do   # poll to a TERMINAL state, never once
+  ST=$(curl -s "$BASE/get_infer_status?request_id=$REQ")
+  STATE=$(printf '%s' "$ST" | sed -n 's/.*"state": *"\([a-z_]*\)".*/\1/p')
+  echo "poll $i: $STATE"
+  case "$STATE" in completed|failed|cancelled) break;; esac
+  sleep 5
+done
+
+# with return_download_url=true each output is a presigned URL; --compressed is REQUIRED
+RES=$(printf '%s' "$ST" | sed -n 's/.*"output0": *"\([^"]*\)".*/\1/p')
+curl -fsSL --compressed -o result.npy "$RES"
+head -c6 result.npy | grep -q NUMPY || echo "not an npy — did you forget --compressed?"
+```
+
+Measured verbatim against production on app 2.11.25 (`affable-shark`, anonymous):
+
+```
+raw POST body        "ij-784788028c6a"        <- the quotes are in the body
+polled unstripped    404 Unknown request_id '"ij-784788028c6a"'. Requests expire 60 minutes…
+REQ=ij-784788028c6a  poll 1 model_download -> poll 2 running -> poll 3 completed
+result.npy           524,416 bytes, NUMPY magic OK
 ```
 
 ### Download Results
@@ -623,7 +653,10 @@ while True:
     status = await mr.get_test_status(test_run_id=test_run_id)
     if status["completed_at"] is not None:
         break
-    await asyncio.sleep(2)
+    await asyncio.sleep(10)   # NOT 2 — see the polling-interval measurements in
+                              # model-runner.md: at a 3-second interval 36-40% of
+                              # calls were rejected under load, and the service is
+                              # shared. A tight loop costs you throughput, not speed.
 report = status["result"]
 print(report["status"])   # "passed", "valid-format", or "failed"
 
