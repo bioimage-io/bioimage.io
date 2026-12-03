@@ -435,7 +435,17 @@ Measured on the live app at 2.11.25, `affable-shark`, **no `return_download_url`
 | `(1,1,176,176)` | `(1,2,176,176)` f32 = 247,808 B | the array, inline — completed in 10.1 s |
 | `(1,1,288,288)` | `(1,2,288,288)` f32 = 663,552 B | a presigned URL (361 chars), fetched back to the full array — completed in 10.4 s |
 
-**What this means for you as a caller.** You no longer have to pass `return_download_url=True` to avoid a hang, and the two historical failures below are fixed. But you must **branch on the value's type**, because the default path can hand you either:
+⛔ **Over HTTP this is only half fixed, and the half that remains is the small-result one.** An output that stays inline is still an ndarray encoded as raw bytes, and bytes have no JSON encoding at any length — so `get_infer_status` over the HTTP route still answers
+
+```
+500 {"detail":"TypeError: Object of type bytes is not JSON serializable"}
+```
+
+for a result **under** the budget, while the same job read over Hypha RPC returns normally. Measured anonymously on the live app at 2.11.25: `ambitious-ant`'s 262,144-byte output (512 bytes under the budget) gave HTTP `500` and RPC `completed`; `affable-shark`'s 663,552-byte output, which converts to a URL, gave HTTP `200 completed`. Note the shape of the trap — **the bigger result is the one HTTP can read.**
+
+**So over HTTP, keep passing `return_download_url=True`.** It is only on Hypha RPC that the flag became optional.
+
+**What this means for you as a caller.** On Hypha RPC you no longer have to pass `return_download_url=True` to avoid a hang. But you must **branch on the value's type**, because the default path can hand you either:
 
 ```python
 value = result[output_key]
@@ -448,7 +458,9 @@ else:                               # already the array
 
 Pass `return_download_url=True` when you want **one** shape unconditionally — that is still the simplest thing to write, and it is unchanged. A reader who documents one shape as "the" shape of `result` is wrong for the other call.
 
-> **Before 2.11.25** the default path failed instead of converting, and the two failures looked nothing alike. Over HTTP *every* inline array output answered `500 {"detail":"TypeError: Object of type bytes is not JSON serializable"}` at any size, because an ndarray is encoded as raw bytes before the route JSON-encodes the response. Over Hypha RPC it was size-dependent: a large or server-tiled result failed to marshal and `get_infer_status` never returned. If you are talking to an older deployment, pass `return_download_url=True`.
+> **Before 2.11.25** the default path never converted, so both routes failed and the two failures looked nothing alike. Over HTTP *every* inline array output answered `500 {"detail":"TypeError: Object of type bytes is not JSON serializable"}` at any size. Over Hypha RPC it was size-dependent: a large or server-tiled result failed to marshal and `get_infer_status` never returned.
+>
+> What 2.11.25 changed is the **RPC** half, by converting an over-budget result to a URL. The HTTP half changed only as a side effect: a converted result is a string, so it serialises. An under-budget result is still bytes and still `500`s over HTTP, which is why the warning above tells HTTP callers to keep passing the flag. If you are talking to an older deployment, pass it on either route.
 
 ### Parameters
 
