@@ -624,6 +624,53 @@ can precede `run.start`, by however long the GPU queue was.
 
 `result` holds the output dict on success or `{"error": "..."}` on failure. A request expires 60 minutes after completion, and an unknown or expired id raises `KeyError` naming that window.
 
+### `checks_skipped` — present only when the pre-checks could not run
+
+From model-runner **2.11.26**. `infer` pre-checks two things before queueing — that the input fits
+the model, and that the model can return a result for an input that size — and both read one RDF.
+That read fails **open**: when it fails the job is queued anyway. `checks_skipped` is how you find
+out that it did.
+
+```json
+{
+  "state": "completed",
+  "submitted_at": 1735689590.0,
+  "completed_at": 1735689645.0,
+  "result": {"output0": "https://…/temp/uuid.npy?X-Amz-…"},
+  "stages": { "…": "…" },
+  "checks_skipped": {
+    "checks":   ["input_fit", "output_extent"],
+    "reason":   "rdf_unreadable",
+    "error":    "TimeoutError",
+    "attempts": 2,
+    "seconds":  6.51
+  }
+}
+```
+
+- **Test for PRESENCE, not value.** On the normal path the key is **absent** — not present and
+  empty — so the common payload is unchanged and `if "checks_skipped" in status:` is the whole
+  test.
+- **Top level, never inside `result`.** `result` is the model's own output keyed by output-tensor
+  name; a caller unpacking it must not meet a field describing the request.
+- **`error` is the exception CLASS only**, never its message: a message can carry a URL and this
+  field is public.
+- **The read is retried once** (5.0 s, then 1.5 s — worst case about 6.5 s). A transient the retry
+  survives leaves nothing behind, because the checks then ran.
+- **It is not a failure — but ASSERT THE RETURNED SHAPE when it is present.** The job ran
+  normally; what you lost is the pre-check. Measured on a fixed-output model, an unchecked
+  oversized `(1, 1, 768, 768)` input came back silently cropped to `(1, 2, 256, 256)` and reported
+  success. Apply the model's own declared sizes yourself, and compare the output extent against
+  what you sent.
+- It is persisted with the job, so a replica replaced between queueing and your first poll still
+  reports it.
+
+**What its ABSENCE means, stated narrowly: the RDF was READ.** It does *not* mean both checks ran.
+Each pre-check also declines by design on shapes it cannot judge — the input-fit check is not run
+when the request routes through blocked prediction (an explicit `default_blocksize_parameter`, or a
+Cellpose model), and the output-extent check passes any model that does not have exactly one input.
+Those deliberate skips are **not** reported by this field.
+
 ---
 
 ## `test`
