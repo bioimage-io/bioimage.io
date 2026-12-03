@@ -171,7 +171,7 @@ For the programmatic browser-login flow, creating a dedicated workspace, minting
 
 ### Service IDs — how to discover them (read carefully)
 
-Whether `<workspace>/<app-id>` alone reaches the app methods **depends on the app, so check rather than assume** — `bioengine call <id> --list-methods` answers it in one call. For `bioimage-io/model-runner` the short id **is** callable (on app 2.11.25: all 15 methods, no `offer` key), and the model-runner pages use it throughout. The concrete per-worker per-replica service ID is what you need to pin **one replica**. Before any Task 3 (deploy) or Task 4 (call) work, **load [references/service_ids.md](references/service_ids.md)** for the worker-vs-app ID layers, the `list_services` type table, and the ready-to-paste discovery recipe that resolves a callable `websocket_service_id` via `worker.get_app_status(None)`.
+Whether `<workspace>/<app-id>` alone reaches the app methods **depends on the app, so check rather than assume** — `bioengine call <id> --list-methods` answers it in one call. For `bioimage-io/model-runner` the short id **is** callable (on app 2.11.25: all 15 methods, no `offer` key), and the model-runner pages use it throughout. The concrete per-worker per-replica service ID names **one worker's registration** of the app; it does not pin a compute replica. Before any Task 3 (deploy) or Task 4 (call) work, **load [references/service_ids.md](references/service_ids.md)** for the worker-vs-app ID layers, the `list_services` type table, and the ready-to-paste discovery recipe that resolves a callable `websocket_service_id` via `worker.get_app_status(None)`.
 
 > **Exception — an app's own frontend does not resolve service IDs.** The discovery recipe is for external callers (CLI, Python client, another service). A `frontend_entry` page served from the app's `static_site_url` is handed the fully-resolved `ws_service_id` as a URL query parameter by BioEngine itself, so it must **not** run `get_app_status` discovery. See [references/app_templates.md § Frontend UI template](references/app_templates.md#frontend-ui-template).
 
@@ -531,7 +531,7 @@ bioengine apps status my-app --logs 50
 
 # 3. Call — try <workspace>/my-app first and check it with `--list-methods`; whether the
 #    short id carries the methods depends on the app (see "Service IDs" above). Resolve the
-#    concrete per-replica service ID when it does not, or to pin one replica.
+#    concrete per-replica service ID when it does not, or to name one worker's app.
 bioengine apps status my-app --json
 #   → find result["my-app"]["service_ids"]["websocket_service_id"]
 #   → the same payload carries "static_site_url", the app's frontend URL
@@ -1122,7 +1122,7 @@ For the full CLI flag reference: [references/cli_reference.md](references/cli_re
 
 ## 4. Call an app
 
-Once an app is running you call its methods over Hypha RPC. Two equally good ways. **First read [§ Service IDs — how to discover them](#service-ids--how-to-discover-them-read-carefully) above.** Whether `<workspace>/<app-id>` alone reaches the app methods depends on the app and on how many instances of it are registered — for `bioimage-io/model-runner` on app 2.11.25 it does, and `--list-methods` tells you in one call. The per-worker per-replica form like `<workspace>/<worker_client_id>-<replica_id>:<app-id>`, which you get from `worker.get_app_status(None)`, always works and pins one replica.
+Once an app is running you call its methods over Hypha RPC. Two equally good ways. **First read [§ Service IDs — how to discover them](#service-ids--how-to-discover-them-read-carefully) above.** Whether `<workspace>/<app-id>` alone reaches the app methods depends on the app and on how many instances of it are registered — for `bioimage-io/model-runner` on app 2.11.25 it does, and `--list-methods` tells you in one call. The per-worker per-replica form like `<workspace>/<worker_client_id>-<replica_id>:<app-id>`, which you get from `worker.get_app_status(None)`, always works and names one worker's registration of the app. It does **not** pin a compute replica — measured on model-runner 2.11.25, it is the app's single proxy registration and requests are load-balanced behind it.
 
 ### CLI
 

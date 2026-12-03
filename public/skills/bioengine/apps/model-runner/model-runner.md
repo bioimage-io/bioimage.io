@@ -48,7 +48,9 @@ The model-runner is deployed on one or more BioEngine workers in the `bioimage-i
 
 **No credential is needed for any of this.** Every model-runner call on this page — `search_models`, `get_model_rdf`, `get_model_documentation`, `infer`, `get_infer_status`, `get_status` — works **anonymously** on app 2.11.25. Connect with no `token` key at all; a *stale* token is worse than none, because it fails with `Authentication error: Signature verification failed` and a hint pointing at the service rather than at your shell. (A token is needed to *deploy* an app or write to a workspace, not to call this one.)
 
-**The per-worker per-replica form pins ONE replica**, which is what you want for reading a single replica's logs or keeping a multi-call session on the same warm child. Several examples below use it for that reason — it is a choice, not a requirement:
+**The per-worker per-replica form names ONE worker's registration of the app.** Use it to be explicit about *which deployment* you are calling when a workspace has more than one, and as the fallback when the short form cannot resolve.
+
+⚠ **It does not pin a GPU replica and it does not keep you on a warm child.** Measured on app 2.11.25: that id is the app's single **proxy** registration, byte-identical to what the short form resolves to, and calls through it are load-balanced across all 3 runtime replicas. Both ids reach the same place. Nothing a caller can pass selects a runtime replica, so do not choose this form expecting model-warmth or affinity — for that, order your work so one model's images run together (see § Loop models OUTSIDE, images INSIDE).
 
 ```
 bioimage-io/bioengine-worker-<site>-<hash>-<replica>:model-runner
@@ -1767,7 +1769,7 @@ extraction below uses `sed` and needs nothing installed:
 
 ```bash
 MR='bioimage-io/model-runner'     # the short id is callable; see § Service ID for
-                                  # the per-replica form, which pins ONE replica
+                                  # the per-replica form: one worker's registration
 
 # A real input, so this block runs as it stands: the model's own test tensor.
 # Note the file is test_input.npy here — NOT the test_input_0.npy some models use.
