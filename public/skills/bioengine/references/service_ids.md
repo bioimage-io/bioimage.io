@@ -45,7 +45,7 @@ hangs with no upper bound. Scripts resolve over HTTP (see below):
 ```python
 from hypha_rpc import connect_to_server
 # No "workspace" key: connect in YOUR workspace, then reach bioimage-io services by exact id.
-s = await connect_to_server({"server_url": "https://hypha.aicell.io", "token": token})
+s = await connect_to_server({"server_url": "https://hypha.aicell.io"})  # no token needed
 
 # 1. Resolve a worker. Use the HTTP helper `worker_service_id()` defined in the next
 #    section of this file -- NOT `list_services`, which hangs against a busy workspace

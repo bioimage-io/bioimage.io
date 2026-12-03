@@ -529,8 +529,9 @@ bioengine apps deploy ./my-app/ --app-id my-app --hypha-token $HYPHA_TOKEN
 # 2. Monitor (wait for all deployments to reach HEALTHY)
 bioengine apps status my-app --logs 50
 
-# 3. Call — resolve the concrete per-replica service ID first (see "Service IDs" above),
-#    then call it. Calling <workspace>/my-app directly returns only {offer}, not the methods.
+# 3. Call — try <workspace>/my-app first and check it with `--list-methods`; whether the
+#    short id carries the methods depends on the app (see "Service IDs" above). Resolve the
+#    concrete per-replica service ID when it does not, or to pin one replica.
 bioengine apps status my-app --json
 #   → find result["my-app"]["service_ids"]["websocket_service_id"]
 #   → the same payload carries "static_site_url", the app's frontend URL
@@ -1145,9 +1146,11 @@ bioengine call '<workspace>/<worker_client_id>-<replica_id>:<app-id>' <method> \
 ```python
 from hypha_rpc import connect_to_server
 
-# NO "workspace" key: a user token is bound to its own workspace and asking for
-# bioimage-io is refused. Cross-workspace get_service by exact id works anyway.
-server = await connect_to_server({"server_url": "https://hypha.aicell.io", "token": token})
+# No "token": resolving and calling model-runner works anonymously, worker
+# get_app_status included. And NO "workspace" key: a user token is bound to its
+# own workspace and asking for bioimage-io is refused, while cross-workspace
+# get_service by exact id works anyway.
+server = await connect_to_server({"server_url": "https://hypha.aicell.io"})
 
 # Resolve the concrete service ID via the worker:
 worker  = await server.get_service("bioimage-io/bioengine-worker-kth-<hash>:bioengine-worker")

@@ -42,9 +42,11 @@ pip install "bioengine[cli] @ git+https://github.com/aicell-lab/bioengine.git"
 
 The model-runner is deployed on one or more BioEngine workers in the `bioimage-io` workspace.
 
-**`bioimage-io/model-runner` is callable.** On app 2.11.25 the short id exposes all 15 service methods (`infer`, `get_infer_status`, `search_models`, `get_model_rdf`, `get_status`, …) over Hypha RPC, over `bioengine call`, and as the HTTP base `https://hypha.aicell.io/bioimage-io/services/model-runner/…`. There is **no** `offer` key on it, and every example in these pages uses the short id.
+**`bioimage-io/model-runner` is callable.** On app 2.11.25 the short id exposes all 15 service methods (`infer`, `get_infer_status`, `search_models`, `get_model_rdf`, `get_status`, …) over Hypha RPC, over `bioengine call`, and as the HTTP base `https://hypha.aicell.io/bioimage-io/services/model-runner/…`. There is **no** `offer` key on it. Use it for any method, from Python, from `bioengine call`, or over HTTP.
 
-Use the per-worker per-replica form when you need to pin **one specific replica** — reading one replica's logs, or keeping a multi-call session on the same warm child:
+**No credential is needed for any of this.** Every model-runner call on this page — `search_models`, `get_model_rdf`, `get_model_documentation`, `infer`, `get_infer_status`, `get_status` — works **anonymously** on app 2.11.25. Connect with no `token` key at all; a *stale* token is worse than none, because it fails with `Authentication error: Signature verification failed` and a hint pointing at the service rather than at your shell. (A token is needed to *deploy* an app or write to a workspace, not to call this one.)
+
+**The per-worker per-replica form pins ONE replica**, which is what you want for reading a single replica's logs or keeping a multi-call session on the same warm child. Several examples below use it for that reason — it is a choice, not a requirement:
 
 ```
 bioimage-io/bioengine-worker-<site>-<hash>-<replica>:model-runner
@@ -52,15 +54,7 @@ bioimage-io/bioengine-worker-<site>-<hash>-<replica>:model-runner
 
 Check either form for yourself with `bioengine call <id> --list-methods`.
 
-The per-replica form is:
-
-```
-bioimage-io/bioengine-worker-<site>-<hash>-<replica>:model-runner
-```
-
 Find the concrete ID via the worker:
-
-**No credential is needed for any of this.** Every model-runner call on this page — `search_models`, `get_model_rdf`, `get_model_documentation`, `infer`, `get_infer_status`, `get_status` — works **anonymously** on app 2.11.25. Connect with no `token` key at all; a *stale* token is worse than none, because it fails with `Authentication error: Signature verification failed` and a hint pointing at the service rather than at your shell. (A token is needed to *deploy* an app or write to a workspace, not to call this one.)
 
 ```python
 from hypha_rpc import connect_to_server
@@ -92,7 +86,7 @@ mr_sid = status["model-runner"]["service_ids"]["websocket_service_id"]
 mr = await s.get_service(mr_sid)
 ```
 
-Throughout this skill, references to the **CLI form `bioengine call bioimage-io/model-runner <method>`** are shorthand for the resolved concrete ID. In practice you need to first set `BIOENGINE_WORKER_SERVICE_ID=<concrete-worker-id>` and pass the per-replica service ID to `bioengine call`. The Python `mr` handle above is the more direct path.
+The **CLI form `bioengine call bioimage-io/model-runner <method>`** works as written — the short id needs no resolution and no `BIOENGINE_WORKER_SERVICE_ID`. Set that variable, or pass a per-replica id, only when you want a specific replica.
 
 If the user has their own worker, the same recipe applies — substitute their workspace and worker client_id.
 
@@ -785,9 +779,16 @@ SKIP chatty-frog: ValueError: Input 'input' axis 'y' is 1, which is not on the m
 ```
 
 `chatty-frog` is not a broken model here — it is a brightfield/H&E StarDist model being handed a
-single-channel fluorescence image, which the page warns about further down. Both scored outputs came
-back **as URLs**, not arrays, so without `as_array` both `.npy` files would have held a 361-character
-string at shape `()`. `fearless-crab` and `conscientious-seashell` reject this same input too
+single-channel fluorescence image, which the page warns about further down.
+
+`as_array` is a guard, not a formality. The `run_infer` above passes `return_download_url=True` and
+fetches the arrays for you, so on that path the values are already arrays and `as_array` simply
+passes them through. Call `infer` yourself without the flag — or swap in a helper that does not
+fetch — and a result over the size budget arrives as a presigned URL **string**: measured on this
+same pair, both outputs came back as URLs, and `np.asarray` on one writes a `.npy` holding a
+361-character string at shape `()`. That file looks fine until something reads it.
+
+`fearless-crab` and `conscientious-seashell` reject this same input too
 (`axis 'y' is 1`, and `axis 'c' is 1 but the model declares a fixed 3`), so pick the pool from the
 RDF's declared axes, not by name.
 
@@ -808,9 +809,9 @@ GET https://hypha.aicell.io/bioimage-io/services/model-runner/get_model_document
 ```python
 from hypha_rpc import connect_to_server
 server = await connect_to_server(server_url="https://hypha.aicell.io")
-# `mr` is the handle resolved in the "Service ID" section above. Passing
-# "bioimage-io/model-runner" to get_service here is the mistake that section
-# exists to prevent.
+# `mr` is the handle from the "Service ID" section above. Either id works here:
+# get_service("bioimage-io/model-runner") is fine, and a per-replica id pins one
+# replica.
 doc = await mr.get_model_documentation(model_id="affable-shark")
 # Returns: the documentation text, or None. None covers three cases, not just a
 # missing file: the RDF has no `documentation` field, the referenced file 404s,
