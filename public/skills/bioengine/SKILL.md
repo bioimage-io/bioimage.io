@@ -1122,7 +1122,7 @@ For the full CLI flag reference: [references/cli_reference.md](references/cli_re
 
 ## 4. Call an app
 
-Once an app is running you call its methods over Hypha RPC. Two equally good ways. **First read [§ Service IDs — how to discover them](#service-ids--how-to-discover-them-read-carefully) above** — calling `<workspace>/<app-id>` alone (e.g. `bioimage-io/model-runner`) does **not** reach the app methods. You always need the per-worker per-replica form like `<workspace>/<worker_client_id>-<replica_id>:<app-id>`, which you get from `worker.get_app_status(None)`.
+Once an app is running you call its methods over Hypha RPC. Two equally good ways. **First read [§ Service IDs — how to discover them](#service-ids--how-to-discover-them-read-carefully) above.** Whether `<workspace>/<app-id>` alone reaches the app methods depends on the app and on how many instances of it are registered — for `bioimage-io/model-runner` on app 2.11.25 it does, and `--list-methods` tells you in one call. The per-worker per-replica form like `<workspace>/<worker_client_id>-<replica_id>:<app-id>`, which you get from `worker.get_app_status(None)`, always works and pins one replica.
 
 ### CLI
 
