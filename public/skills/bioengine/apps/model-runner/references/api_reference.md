@@ -426,7 +426,14 @@ Run inference on a bioimage.io model.
 
 **`result`'s value type is either an array or a presigned URL string, and from app version 2.11.25 the runner decides for you when it has to.** With `return_download_url=True` every output is a URL. With the default `false` an output comes back as the array itself **when the whole status payload still fits in one transport message**, and is converted to a URL automatically when it does not. So a large result no longer breaks the status read — it arrives as a URL you fetch.
 
-The threshold is a property of the transport, not of the model: a single Hypha RPC message carries at most 263,168 bytes, and the runner reserves a little of that for the message frame, leaving **262,656 bytes** for the outputs. Compare against the outputs' raw size (`sum(a.nbytes)`), which is the bound that matters because encoding never shrinks an array.
+The threshold is a property of the transport, not of the model: a single Hypha RPC message is sent in one piece only up to 263,168 bytes, and the runner reserves a little of that for the message frame, leaving a **262,656-byte** budget.
+
+**That budget applies to the encoded status payload, not to the arrays alone** — it counts the outputs' bytes *plus* each array's header *plus* the surrounding status envelope. So the outputs' raw size (`sum(a.nbytes)`) settles only one side of the question:
+
+- raw size **above** 262,656 bytes — always converted to a URL;
+- raw size **at or below** it — the runner encodes the payload and measures it, so a result sitting just under the line can still convert once headers and envelope are counted.
+
+**Do not predict the value's type from the output size. Branch on the type** (see below). Size tells you only that a big result will certainly be a URL.
 
 Measured on the live app at 2.11.25, `affable-shark`, **no `return_download_url` passed on either call**:
 
@@ -441,13 +448,16 @@ Measured on the live app at 2.11.25, `affable-shark`, **no `return_download_url`
 500 {"detail":"TypeError: Object of type bytes is not JSON serializable"}
 ```
 
-for a result **under** the budget, while the same job read over Hypha RPC returns normally. Measured anonymously on the live app at 2.11.25: `ambitious-ant`'s 262,144-byte output (512 bytes under the budget) gave HTTP `500` and RPC `completed`; `affable-shark`'s 663,552-byte output, which converts to a URL, gave HTTP `200 completed`. Note the shape of the trap — **the bigger result is the one HTTP can read.**
+for any result that stays inline, while the same job read over Hypha RPC returns normally. Measured anonymously on the live app at 2.11.25: `ambitious-ant`'s 262,144-byte output, which stays inline, gave HTTP `500` and RPC `completed`; `affable-shark`'s 663,552-byte output, which converts to a URL, gave HTTP `200 completed`. Note the shape of the trap — **the bigger result is the one HTTP can read.**
 
 **So over HTTP, keep passing `return_download_url=True`.** It is only on Hypha RPC that the flag became optional.
 
 **What this means for you as a caller.** On Hypha RPC you no longer have to pass `return_download_url=True` to avoid a hang. But you must **branch on the value's type**, because the default path can hand you either:
 
 ```python
+import io, urllib.request
+import numpy as np
+
 value = result[output_key]
 if isinstance(value, str):          # a presigned URL
     with urllib.request.urlopen(value) as fh:

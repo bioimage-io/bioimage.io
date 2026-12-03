@@ -268,9 +268,12 @@ to do it. A failed assertion costs one run; a silently cropped measurement is wr
 so the hang below is fixed** — but **still bound every status call**, because a per-call timeout is
 what turns any future stall into an error instead of a wait for ever.
 
-A result is sent inline while the outputs' raw size fits the transport's single-message budget of
-**262,656 bytes**, and is converted to a URL above it. Measured on the live KTH app at 2.11.25 with
-`affable-shark`, **no `return_download_url` passed**:
+A result is sent inline while the **encoded status payload** fits the transport's single-message
+budget of **262,656 bytes**, and is converted to a URL when it does not. That payload is the
+outputs' bytes plus each array's header plus the status envelope — so the outputs' raw size is not
+the test. Raw size above 262,656 bytes always converts; raw size just below it may convert too,
+once headers and envelope are counted. **Never predict the type from the size — branch on it.**
+Measured on the live KTH app at 2.11.25 with `affable-shark`, **no `return_download_url` passed**:
 
 | input | output raw size | `result` value | wall clock |
 |---|---|---|---|
@@ -287,7 +290,7 @@ write.
 is raw bytes, which have no JSON encoding at any length, so `get_infer_status` over HTTP still
 answers `500 {"detail":"TypeError: Object of type bytes is not JSON serializable"}` — while the same
 job read over RPC returns normally. Measured anonymously at 2.11.25, polling the same job on both
-routes: `ambitious-ant`'s 262,144-byte output (512 bytes under the budget, so inline) gave HTTP
+routes: `ambitious-ant`'s 262,144-byte output, which stays inline, gave HTTP
 `500` and RPC `completed`, while the 663,552-byte case above, which converts to a URL, gave HTTP
 `200 completed`. The **bigger** result is the one HTTP can read, so do not diagnose this as "my
 array was too big".
