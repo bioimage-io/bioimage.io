@@ -37,20 +37,51 @@ Search for runnable deep learning models in the BioImage.IO collection.
 
 ### Response
 
+From model-runner 2.11.25 each hit carries five fields — the two it always had, plus a GPU-memory measurement and whether the model fits on the GPUs of the worker you are talking to:
+
 ```json
 [
     {
         "model_id": "affable-shark",
-        "description": "Nucleus segmentation for fluorescence microscopy"
+        "description": "Nucleus segmentation for fluorescence microscopy",
+        "gpu_memory": {
+            "mode": "cuda",
+            "peak_mb": 698.2,
+            "device_name": "NVIDIA A40-16C",
+            "device_total_mb": 16180.2,
+            "measured_at": "2026-12-02T11:42:43Z",
+            "framework": "pytorch_state_dict,torchscript",
+            "method": "device-delta",
+            "sample_interval_ms": 250,
+            "exclusive": null,
+            "upper_bound": true
+        },
+        "fits_here": true,
+        "fits_here_reason": "needs about 698 MB and the largest single GPU here has about 15404 MB free"
     },
     {
         "model_id": "chatty-frog",
-        "description": "StarDist - Object Detection with Star-convex Shapes"
+        "description": "StarDist - Object Detection with Star-convex Shapes",
+        "gpu_memory": null,
+        "fits_here": null,
+        "fits_here_reason": "no GPU memory has been measured for this model yet"
     }
 ]
 ```
 
-**Those two fields are all there is, and HOW you ask for a missing one decides what you get.** Each result is an `ObjectProxy`, the same type `get_model_rdf` returns. Measured on the live service, 5 hits for `keywords=["nuclei", "segmentation"]`: `type(results[0]).__name__` is `ObjectProxy` and `sorted(dict(results[0]))` is exactly `['description', 'model_id']`, with real values (`affable-shark`, `chatty-frog`, `organized-badger`, `fearless-crab`, `conscientious-seashell`). For a key that is NOT there, the same hit gives:
+⚠️ **Expect `null`, not a number — the fields are present on every hit, but the measurement exists only for models that have been measured.** It comes from the model's BioEngine test report, so it appears as those reports are produced rather than for the whole collection at once. Measured on the live service the day the feature shipped: of 37 hits, **36 had `gpu_memory: null`**, and only `affable-shark` carried a measurement.
+
+So treat the three new fields as a tri-state, and never as a filter you can rely on:
+
+| `fits_here` | meaning |
+|---|---|
+| `true` | measured, and it fits on a single GPU of the worker you asked |
+| `false` | measured, and it does not — `fits_here_reason` says by how much |
+| `null` | **not measured.** Says nothing about whether it fits. Do not read it as "no" |
+
+`fits_here` is answered by the worker you are talking to, so the same model can be `true` on one deployment and `false` on another. `upper_bound: true` means `peak_mb` is a ceiling rather than a tight figure, and `exclusive: null` means it is not known whether the card was idle while measuring — so do not treat `peak_mb` as a precise requirement.
+
+**For a key that is not in the record at all**, how you ask still decides what you get. Each result is an `ObjectProxy`, the same type `get_model_rdf` returns:
 
 | how you ask | what happens |
 |---|---|
@@ -59,6 +90,8 @@ Search for runnable deep learning models in the BioImage.IO collection.
 | `hit.get("name")` | returns `None` |
 
 So a screening loop built on `.get()` prints a tidy column of `None` for every hit and reads like an empty result set rather than a missing field, which is how this is usually met; one built on attributes or subscripts crashes instead. Neither means "this model has no name": `name`, `tags` and `nickname` are simply not in a search hit. Fetch them with [`get_model_rdf`](#get_model_rdf).
+
+⚠️ **From 2.11.25 a `None` out of `.get()` is ambiguous, so do not treat the two cases alike.** `hit.get("gpu_memory")` returns `None` because the field IS there and holds `null` — not measured yet. `hit.get("tags")` returns `None` because there is no such key at all. Only the subscript form tells them apart: `hit["gpu_memory"]` yields `None`, while `hit["tags"]` raises `KeyError`. If you need the distinction, test membership (`"gpu_memory" in dict(hit)`) rather than truthiness.
 
 ### HTTP Usage
 
@@ -391,19 +424,53 @@ Run inference on a bioimage.io model.
 
 **Asynchronous.** `infer` enqueues a job and returns a `request_id` string immediately. Poll `get_infer_status(request_id=...)` until `completed_at` is set; its `result` is the output dict (or `{"error": "..."}` on failure). See [`get_infer_status`](#get_infer_status) below.
 
-**`result`'s value type is decided by `return_download_url`, and the default is the one that can break the status read.** With `return_download_url=True` each output is a presigned URL **string** you then fetch. With the default `false` each output is the array itself, marshalled back inside the status payload, and that payload is what fails. **How it fails depends on the transport, not on the size of the array.**
+**`result`'s value type is either an array or a presigned URL string, and from app version 2.11.25 the runner decides for you when it has to.** With `return_download_url=True` every output is a URL. With the default `false` an output comes back as the array itself **when the whole status payload still fits in one transport message**, and is converted to a URL automatically when it does not. So a large result no longer breaks the status read — it arrives as a URL you fetch.
 
-**Over HTTP, every inline array output fails, at any size.** The call answers
+The threshold is a property of the transport, not of the model: a single Hypha RPC message is sent in one piece only up to 263,168 bytes, and the runner reserves a little of that for the message frame, leaving a **262,656-byte** budget.
+
+**That budget applies to the encoded status payload, not to the arrays alone** — it counts the outputs' bytes *plus* each array's header *plus* the surrounding status envelope. So the outputs' raw size (`sum(a.nbytes)`) settles only one side of the question:
+
+- raw size **above** 262,656 bytes — always converted to a URL;
+- raw size **at or below** it — the runner encodes the payload and measures it, so a result sitting just under the line can still convert once headers and envelope are counted.
+
+**Do not predict the value's type from the output size. Branch on the type** (see below). Size tells you only that a big result will certainly be a URL.
+
+Measured on the live app at 2.11.25, `affable-shark`, **no `return_download_url` passed on either call**:
+
+| input | output | `result` value |
+|---|---|---|
+| `(1,1,176,176)` | `(1,2,176,176)` f32 = 247,808 B | the array, inline — completed in 10.1 s |
+| `(1,1,288,288)` | `(1,2,288,288)` f32 = 663,552 B | a presigned URL (361 chars), fetched back to the full array — completed in 10.4 s |
+
+⛔ **Over HTTP this is only half fixed, and the half that remains is the small-result one.** An output that stays inline is still an ndarray encoded as raw bytes, and bytes have no JSON encoding at any length — so `get_infer_status` over the HTTP route still answers
 
 ```
 500 {"detail":"TypeError: Object of type bytes is not JSON serializable"}
 ```
 
-because an ndarray is encoded as raw bytes before the service-call route JSON-encodes the response, and bytes have no JSON encoding whatever their length. A small native-size output gets this too, so do not read it as "my array was too big". `get_status` on the same route answers 200 in the same second, so the service is up and only this payload is unserialisable.
+for any result that stays inline, while the same job read over Hypha RPC returns normally. Measured anonymously on the live app at 2.11.25: `ambitious-ant`'s 262,144-byte output, which stays inline, gave HTTP `500` and RPC `completed`; `affable-shark`'s 663,552-byte output, which converts to a URL, gave HTTP `200 completed`. Note the shape of the trap — **the bigger result is the one HTTP can read.**
 
-**Over Hypha RPC it is size-dependent instead.** A large or server-tiled result fails to marshal and the `get_infer_status` call never returns, while a small native-size one can come back normally; see [model-runner.md § the inline-result table](../model-runner.md) for the measured sizes.
+**So over HTTP, keep passing `return_download_url=True`.** It is only on Hypha RPC that the flag became optional.
 
-Two consequences for a caller: **pass `return_download_url=True` unless you have a reason not to**, which avoids both failure modes, and if you are reading `result` programmatically, know which variant you asked for, because one gives you strings to fetch and the other gives you arrays. A reader who documents one shape as "the" shape of `result` is wrong for the other call.
+**What this means for you as a caller.** On Hypha RPC you no longer have to pass `return_download_url=True` to avoid a hang. But you must **branch on the value's type**, because the default path can hand you either:
+
+```python
+import io, urllib.request
+import numpy as np
+
+value = result[output_key]
+if isinstance(value, str):          # a presigned URL
+    with urllib.request.urlopen(value) as fh:
+        array = np.load(io.BytesIO(fh.read()), allow_pickle=False)
+else:                               # already the array
+    array = value
+```
+
+Pass `return_download_url=True` when you want **one** shape unconditionally — that is still the simplest thing to write, and it is unchanged. A reader who documents one shape as "the" shape of `result` is wrong for the other call.
+
+> **Before 2.11.25** the default path never converted, so both routes failed and the two failures looked nothing alike. Over HTTP *every* inline array output answered `500 {"detail":"TypeError: Object of type bytes is not JSON serializable"}` at any size. Over Hypha RPC it was size-dependent: a large or server-tiled result failed to marshal and `get_infer_status` never returned.
+>
+> What 2.11.25 changed is the **RPC** half, by converting an over-budget result to a URL. The HTTP half changed only as a side effect: a converted result is a string, so it serialises. An under-budget result is still bytes and still `500`s over HTTP, which is why the warning above tells HTTP callers to keep passing the flag. If you are talking to an older deployment, pass it on either route.
 
 ### Parameters
 
@@ -419,9 +486,17 @@ Two consequences for a caller: **pass `return_download_url=True` unless you have
 
 ### Input Types
 
-> **Warning**: Passing a numpy array directly via Hypha RPC (`inputs=numpy_array`) hangs indefinitely and does not return. Use the file-path workflow (types 2–4) for all inference calls.
+1. **Numpy array** (Hypha RPC only): `inputs=array`, or `inputs={"<input_id>": array}` for a multi-input model. **This works.** Measured against production on app 2.11.25, anonymously, `affable-shark`:
 
-1. ~~**Numpy array** (Hypha RPC only)~~: **Do not use** — RPC direct numpy transfer hangs with no error or timeout. Use file path instead.
+   | form | raw size | result |
+   |---|---|---|
+   | bare `ndarray` `(1,1,256,256)` f32 | 262,144 B | completed in 10.0 s |
+   | `{"input0": <the same array>}` | 262,144 B | completed in 10.6 s |
+   | bare `ndarray` `(1,1,1024,1024)` f32 | 4,194,304 B | completed in 4.5 s |
+
+   Still **bound every call** (`asyncio.wait_for`): a bounded call turns any future stall into an error rather than a wait for ever. That is a reason to set a timeout, not a reason to avoid arrays.
+
+   Use the file-path workflow instead when the input is already a file, or when you are calling over **HTTP**, where an array cannot be sent at all.
 
 Each `infer` call returns a `request_id`; the examples below then resolve it via `get_infer_status`.
 
@@ -446,24 +521,46 @@ Each `infer` call returns a `request_id`; the examples below then resolve it via
 ```json
 {"output0": "https://hypha.aicell.io/s3/.../temp/uuid.npy?X-Amz-..."}
 ```
-Without it, each value is the raw numpy array instead of a URL.
+Without it, each value is **either** the numpy array **or** a URL — the runner converts a result that will not fit in one transport message, so you cannot tell which from the flag alone. Branch on `isinstance(value, str)`; see the `infer` section above.
 
 > **Output keys vary by model** — do not assume `"output0"`. Always read the output key from the model RDF: `rdf["outputs"][0]["id"]` (0.5.x) or `rdf["outputs"][0]["name"]` (0.4.x). Common examples: `"output0"` (affable-shark), `"prediction"` (dazzling-spider). Use `next(iter(result.values()))` as a fallback when key is unknown.
 
 ### HTTP POST Usage
 
-The POST returns a `request_id`; poll the `get_infer_status` endpoint until the result is ready.
+⚠ **Two things make the obvious version of this fail.** The POST returns the `request_id` as a **JSON string, quotes included** — pass it on unstripped and the poll answers `404 Unknown request_id '"ij-…"'. Requests expire 60 minutes after completion`, which blames expiry for what is really a quoting bug. And `infer` is asynchronous, so the **first** poll is normally still `model_download`: a single read is never enough.
 
 ```bash
-REQ=$(curl -s -X POST "https://hypha.aicell.io/bioimage-io/services/model-runner/infer" \
+BASE="https://hypha.aicell.io/bioimage-io/services/model-runner"
+# affable-shark's own test input, so this block runs exactly as it stands
+IN="https://hypha.aicell.io/bioimage-io/artifacts/affable-shark/files/test_input_0.npy"
+
+REQ=$(curl -s -X POST "$BASE/infer" \
   -H "Content-Type: application/json" \
-  -d '{
-    "model_id": "affable-shark",
-    "inputs": "temp/c8058bf8-a43a-47c0-9b56-b315005c9503.npy",
-    "return_download_url": true
-  }')
-# then poll:
-curl -s "https://hypha.aicell.io/bioimage-io/services/model-runner/get_infer_status?request_id=$REQ"
+  -d "{\"model_id\": \"affable-shark\", \"inputs\": \"$IN\", \"return_download_url\": true}" \
+  | tr -d '"[] ')          # strip the JSON punctuation — `jq -r .` does the same,
+                           # but jq is not installed in the worker image
+
+for i in $(seq 1 60); do   # poll to a TERMINAL state, never once
+  ST=$(curl -s "$BASE/get_infer_status?request_id=$REQ")
+  STATE=$(printf '%s' "$ST" | sed -n 's/.*"state": *"\([a-z_]*\)".*/\1/p')
+  echo "poll $i: $STATE"
+  case "$STATE" in completed|failed|cancelled) break;; esac
+  sleep 5
+done
+
+# with return_download_url=true each output is a presigned URL; --compressed is REQUIRED
+RES=$(printf '%s' "$ST" | sed -n 's/.*"output0": *"\([^"]*\)".*/\1/p')
+curl -fsSL --compressed -o result.npy "$RES"
+head -c6 result.npy | grep -q NUMPY || echo "not an npy — did you forget --compressed?"
+```
+
+Measured verbatim against production on app 2.11.25 (`affable-shark`, anonymous):
+
+```
+raw POST body        "ij-784788028c6a"        <- the quotes are in the body
+polled unstripped    404 Unknown request_id '"ij-784788028c6a"'. Requests expire 60 minutes…
+REQ=ij-784788028c6a  poll 1 model_download -> poll 2 running -> poll 3 completed
+result.npy           524,416 bytes, NUMPY magic OK
 ```
 
 ### Download Results
@@ -556,7 +653,10 @@ while True:
     status = await mr.get_test_status(test_run_id=test_run_id)
     if status["completed_at"] is not None:
         break
-    await asyncio.sleep(2)
+    await asyncio.sleep(10)   # NOT 2 — see the polling-interval measurements in
+                              # model-runner.md: at a 3-second interval 36-40% of
+                              # calls were rejected under load, and the service is
+                              # shared. A tight loop costs you throughput, not speed.
 report = status["result"]
 print(report["status"])   # "passed", "valid-format", or "failed"
 

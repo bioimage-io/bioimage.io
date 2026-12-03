@@ -12,9 +12,13 @@ BioEngine service IDs follow `<workspace>/<client_id>:<service_name>`. There are
   ```
   <workspace>/<worker_client_id>-<replica_id>:<application_id>
   ```
-  e.g. `bioimage-io/bioengine-worker-kth-<hash>-<replica>:model-runner`, and it is the KTH worker in that example because that is the one running model-runner (measured 2026-11-30: the deNBI worker reported 16 applications, none of them model-runner). The `<replica_id>` is appended to the worker's `client_id` so each app replica is its own Hypha client.
+  e.g. `bioimage-io/bioengine-worker-kth-<hash>-<replica>:model-runner`, and it is the KTH worker in that example because that is the one running model-runner (as of 2026-11-30 the deNBI worker reported 16 applications, none of them model-runner). The `<replica_id>` is appended to the worker's `client_id`.
 
-> ⚠️ **`<workspace>/<app-id>` alone (e.g. `bioimage-io/model-runner`) is NOT the callable app service.** That short form exists as a WebRTC offer endpoint registered by the proxy, and calling it returns only `{offer}`, not the app methods. **Always use the per-worker per-replica form above when calling an app.**
+  ⚠ **A per-replica id does not give you one compute replica.** Measured on model-runner 2.11.25, an app running 3 Ray Serve runtime replicas had exactly **one** such registration — the app's proxy — and requests through it are load-balanced across all three. Read this id as "this worker's registration of this app", not as a handle on a particular replica.
+
+> **Whether `<workspace>/<app-id>` alone is callable depends on the app — check, do not assume.** For `bioimage-io/model-runner` the short form **is** callable on app 2.11.25: it exposes all 15 methods over RPC, over `bioengine call` and as an HTTP base, with no `offer` key. That has not been verified for every other app, so check each one. Resolve the per-worker per-replica form above to name **one worker's registration** of the app, or when `bioengine call <short-id> --list-methods` shows the methods are not there.
+>
+> ⚠ **A short form resolves only while exactly ONE instance of that app is registered.** It asks for `<workspace>/*:<app-id>` (see [§ `Multiple services found`](#multiple-services-found-what-the-short-form-actually-asks-for) below), so a second registration turns it into an `AssertionError`. **Scaling does not create one:** measured on model-runner 2.11.25, **3 Ray Serve replicas were serving behind exactly 1 Hypha registration**, because the app registers once and Ray load-balances behind it. A second *worker* running the app, or a second deployment under another `application_id`, is what adds a registration. So treat a working short form as convenient, not guaranteed, and fall back to the recipe below.
 
 **Service types.** These are the `type` values Hypha registers. `list_services({"type": ...})` is
 fine for *interactive* exploration, where a hang costs you a Ctrl-C — **never in a script**, where it
@@ -45,7 +49,7 @@ hangs with no upper bound. Scripts resolve over HTTP (see below):
 ```python
 from hypha_rpc import connect_to_server
 # No "workspace" key: connect in YOUR workspace, then reach bioimage-io services by exact id.
-s = await connect_to_server({"server_url": "https://hypha.aicell.io", "token": token})
+s = await connect_to_server({"server_url": "https://hypha.aicell.io"})  # no token needed
 
 # 1. Resolve a worker. Use the HTTP helper `worker_service_id()` defined in the next
 #    section of this file -- NOT `list_services`, which hangs against a busy workspace
@@ -62,11 +66,17 @@ status = await worker.get_app_status(None)            # None / no args = all run
 #   ALWAYS a dict keyed by app id, even when one app is queried (the
 #   docstring's "single app returns directly" claim is stale — treat the
 #   return as a dict in every case).
-for app_id, info in status.items():
+for app_id, info in status.items():                   # print what is running
     if info.get("status") == "RUNNING":
-        ws_sid  = info["service_ids"]["websocket_service_id"]   # concrete; this is what you call
-        rtc_sid = info["service_ids"]["webrtc_service_id"]
-        print(app_id, "→", ws_sid)
+        print(app_id, "→", info["service_ids"]["websocket_service_id"])
+
+# Pick the app you want BY NAME. Do not reuse the loop variable: it holds
+# whichever RUNNING app came last, so `infer` below would go to that one —
+# omezarr-view, say — purely because of dict order.
+WANT = "model-runner"
+info    = status[WANT]                                # KeyError if it is not running: say so loudly
+ws_sid  = info["service_ids"]["websocket_service_id"]  # concrete; this is what you call
+rtc_sid = info["service_ids"]["webrtc_service_id"]
 
 # 3. Call the app:
 app = await s.get_service(ws_sid)                     # e.g. "...-kth-<hash>-<replica>:model-runner"

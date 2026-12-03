@@ -38,16 +38,17 @@ Options:
   --token TOKEN        Auth token (or HYPHA_TOKEN env var)
 ```
 
-**Examples:**
+**Examples:** (`get_status` and `search_models` are real model-runner methods. There is no `ping` and no `search` — both exit 1 with `Method '…' not found`. `--list-methods` is the authority.)
+
 ```bash
 # Discover methods
 bioengine call bioimage-io/model-runner --list-methods
 
 # Call with no arguments
-bioengine call bioimage-io/model-runner ping --json
+bioengine call bioimage-io/model-runner get_status --json
 
 # Call with JSON arguments (recommended for AI agents)
-bioengine call bioimage-io/model-runner search --args '{"keywords": ["nucleus"], "limit": 5}' --json
+bioengine call bioimage-io/model-runner search_models --args '{"keywords": ["nucleus"], "limit": 5}' --json
 
 # Call with individual --arg flags (auto-typed)
 bioengine call bioimage-io/my-app process --arg text=hello --arg max_length=100 --json

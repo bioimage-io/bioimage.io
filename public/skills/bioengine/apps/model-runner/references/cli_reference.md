@@ -14,7 +14,7 @@ pip install "bioengine[cli] @ git+https://github.com/aicell-lab/bioengine.git"
 
 ## Resolving `<SERVICE_ID>`
 
-`bioimage-io/model-runner` alone is the WebRTC offer proxy and does **not** expose the methods. Resolve the concrete per-worker per-replica id first (see the "Service ID — discover before calling" section in `model-runner.md`), then either pass it directly or set it once:
+**`bioimage-io/model-runner` works as `<svc>` everywhere below** — on app 2.11.25 the short id exposes all 15 methods, which `--list-methods` confirms. Resolve the concrete per-worker per-replica id to name **one worker's registration** of the app — it does not pin a compute replica — then either pass it directly or set it once:
 
 ```bash
 export BIOENGINE_WORKER_SERVICE_ID=bioimage-io/bioengine-worker-<site>-<hash>:bioengine-worker
