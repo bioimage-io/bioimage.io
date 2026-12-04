@@ -52,11 +52,11 @@ source ~/.venvs/bioengine/bin/activate
 pip install "bioengine[cli] @ git+https://github.com/aicell-lab/bioengine.git"
 ```
 
-**Both prerequisites are real, and neither failure mentions the package you are missing.** This
-is a `git+https` install, so without `git` pip stops with
+**Both prerequisites are real, and each failure names what is missing — read the error, it is the
+fix.** This is a `git+https` install, so without `git` pip stops with
 `ERROR: Cannot find command 'git' - do you have 'git' installed and in your PATH?`; without
-`python3-venv`, `python3 -m venv` stops with an `ensurepip is not available` message. Stock
-Debian and Ubuntu images ship neither.
+`python3-venv`, `python3 -m venv` stops with `ensurepip is not available … you need to install
+the python3-venv package`. Stock Debian and Ubuntu images ship neither.
 
 If your system Python is older than 3.11 — Ubuntu 22.04 ships 3.10 — a venv built from it does
 not help: the install fails with `requires a different Python`. Get a 3.11+ interpreter first;
