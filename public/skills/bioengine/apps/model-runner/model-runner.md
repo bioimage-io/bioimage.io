@@ -114,7 +114,7 @@ All commands accept `--json` for machine-parseable output.
 
 > **`infer()` and `test()` are asynchronous.** Each returns a **job id** immediately, not a result. Poll `get_infer_status(request_id=...)` / `get_test_status(test_run_id=...)` until the job is terminal (`completed_at` set, or `state` in `{completed, failed, cancelled}`); the `result` field then holds the inference dict / test report, or `{"error": "..."}` on failure. The `bioengine call` CLI does **not** poll for you — do it in a loop, or use the Python helpers in [§ Async job API](#async-job-api--infer-and-test-return-job-ids) below.
 >
-> ⚠ **But `infer` validates BEFORE it queues, so it can raise instead of returning an id — and then there is no job to poll.** Asynchronous describes what happens *once it returns*. A refused input never becomes a `state: failed` job, because no job was ever created, so `try`/`except` around the **submit call** is not optional and polling will never show you the error. Measured on app 2.11.26 against `affable-shark` (grid `min 64, step 16`), both raising from `infer` itself:
+> ⚠ **But `infer` validates BEFORE it queues, so it can raise instead of returning an id — and then there is no job to poll.** Asynchronous describes what happens *once it returns*. An input refused this way never becomes a `state: failed` job, because no job was ever created, so `try`/`except` around the **submit call** is not optional. Measured on app 2.11.26 against `affable-shark` (grid `min 64, step 16`), both raising from `infer` itself:
 >
 > ```
 > inputs={"input0": <250x250>}  ValueError: Input 'input0' axis 'y' is 250, which is not on the
@@ -123,7 +123,9 @@ All commands accept `--json` for machine-parseable output.
 >                               model's grid (min 64, step 16). Nearest valid size: 64.
 > ```
 >
-> Note the first one is **larger than the minimum** and still refused: on a parameterised model the size must be `min + n*step`, not merely `>= min`, and an off-grid array is rejected rather than padded onto the grid for you. The message names the nearest valid size(s) — use it instead of guessing. A value that is not a numpy array is refused at the same point (`Input 'input0' did not resolve to a numpy array (got list)`), which is what you get from the natural-looking `arr.tolist()`.
+> Note the first one is **larger than the minimum** and still refused: on a parameterised model the size must be `min + n*step`, not merely `>= min`. The message names the nearest valid size(s) — use it instead of guessing. A value that is not a numpy array is refused too (`Input 'input0' did not resolve to a numpy array (got list)`), which is what you get from the natural-looking `arr.tolist()`.
+>
+> **Handle BOTH, because the grid check does not always run.** It is skipped — and the array queued instead of refused — when you pass `default_blocksize_parameter`, when the model is Cellpose (both tile, so an off-grid whole image is fine there), or when the pre-check's RDF read failed, which is the `checks_skipped` case further down. In that last case the same off-grid array becomes a job that fails *inside the runtime*, and you see it only by polling. So wrap the submit **and** check the polled state; neither alone catches every bad input. Full conditions in [references/api_reference.md](references/api_reference.md#infer).
 
 ## Input size — upload to a URL, and keep inline arrays small
 

@@ -246,21 +246,34 @@ free.
 **`size: {"min": 64, "step": 16}` is a grid, not a minimum.** The sizes this input declares are
 `min + k*step` for a whole number `k`, so 64, 80, 96, 112 and so on. 100 is not one of them.
 
-**The service does not check the grid for you.** Nothing validates an off-grid size on a
-parameterized axis: the array is handed to the model, and what happens then is the model's
-business, so it either fails inside the network or comes back a shape you did not expect. Do not
-rely on getting an error. Crop or pad onto the grid before calling. (The service does refuse one
-related thing, which is a different case: an input SMALLER than a FIXED declared extent gets an
-explicit error naming the required size, because a too-small input cannot be tiled up.)
+**From app 2.11.17 the service checks the grid before queueing — but not on every path, so still
+crop or pad onto the grid yourself.** When the check runs, an off-grid size raises out of `infer`
+with a message naming the nearest valid sizes, and no job is created (see
+[`infer`](#infer)). The check is **skipped**, and the array queued anyway, in three cases:
 
-**Both halves of that were measured on the live service** (`affable-shark`, 2026-11-30, whose `y`
-and `x` really are `{"min": 64, "step": 16}`), at two scales rather than one. On-grid
-`(1, 1, 80, 80)` (that is `min + 1*step`, and not the test tensor's size) **completed** and returned
-`output0`; so did on-grid `(1, 1, 528, 704)`. Off-grid `(1, 1, 74, 74)` and off-grid
-`(1, 1, 520, 696)` were both **accepted and then failed inside the runtime**, with
-`Runtime call failed for request 'ij-...': ray::ServeReplica:model-runner:RuntimeDeployment...`,
-not with a message about the size. So the grid is a real constraint, it bites at a tiled scale as
-well as a tiny one, and nothing in front of the model tells you that you missed it.
+| when | what happens to an off-grid array |
+|---|---|
+| you passed `default_blocksize_parameter` | queued and **tiled** — off-grid is fine here, and refusing it would be the bug |
+| the model is Cellpose | same: these route through blocked prediction, which builds its own on-grid blocks |
+| the pre-check's RDF read failed (both attempts) | queued **unchecked** — this is the `checks_skipped` case, and the off-grid size then fails *inside the runtime* as a `failed` job you see only by polling |
+
+So "it raised" and "it was accepted" are both possible for the same array, and which you get
+depends on the call and the model rather than on the size alone. Padding onto the grid before
+calling is still the only thing that behaves the same way everywhere.
+
+A too-small input against a **FIXED** declared extent is a different check with a different
+message, and it is older than this one: a too-small input cannot be tiled up, so it is named
+explicitly.
+
+> **On a worker older than app 2.11.17 there is no grid check at all.** Workers are pinned and roll
+> independently, so check the deployed version before relying on the refusal. Measured on the live
+> service before that version shipped (`affable-shark`, 2026-11-30, whose `y` and `x` really are
+> `{"min": 64, "step": 16}`): on-grid `(1, 1, 80, 80)` and `(1, 1, 528, 704)` **completed** and
+> returned `output0`, while off-grid `(1, 1, 74, 74)` and `(1, 1, 520, 696)` were **accepted and
+> then failed inside the runtime**, with
+> `Runtime call failed for request 'ij-...': ray::ServeReplica:model-runner:RuntimeDeployment...`
+> and no message about the size. That is still exactly what the `checks_skipped` row above gets you
+> on a current worker — the grid is a real constraint at a tiled scale as well as a tiny one.
 
 **And the crop below is the right crop, which is a separate fact worth measuring.** Running the
 snippet as written on a real `(1, 1, 520, 696)` image: the pad gave `(1, 1, 528, 704)`, and the
@@ -424,7 +437,7 @@ Run inference on a bioimage.io model.
 
 **Asynchronous.** `infer` enqueues a job and returns a `request_id` string immediately. Poll `get_infer_status(request_id=...)` until `completed_at` is set; its `result` is the output dict (or `{"error": "..."}` on failure). See [`get_infer_status`](#get_infer_status) below.
 
-⚠ **Asynchronous describes what happens once it returns. `infer` validates first and RAISES on a bad input, instead of returning an id.** A rejected input does not become a `failed` job — no job is created at all — so it can never be observed by polling, and the `try`/`except` has to go around the **submit call**. This is the same pre-check pass described under [`checks_skipped`](#checks_skipped--present-only-when-the-pre-checks-could-not-run): when the RDF read succeeds and a check *fails*, you get this synchronous raise; when the RDF read itself fails, the check is skipped and the job is queued unchecked. Measured on app 2.11.26 against `affable-shark`, whose input grid is `min 64, step 16`:
+⚠ **Asynchronous describes what happens once it returns. `infer` validates first and can RAISE instead of returning an id.** A rejected input does not become a `failed` job — no job is created at all — so that error can never be observed by polling, and the `try`/`except` has to go around the **submit call**. Measured on app 2.11.26 against `affable-shark`, whose input grid is `min 64, step 16`:
 
 | call | raised by `infer` |
 |---|---|
@@ -432,7 +445,23 @@ Run inference on a bioimage.io model.
 | `inputs={"input0": <48x48 ndarray>}` | `ValueError: Input 'input0' axis 'y' is 48, which is not on the model's grid (min 64, step 16). Nearest valid size: 64.` |
 | `inputs={"input0": arr.tolist()}` | `ValueError: Input 'input0' did not resolve to a numpy array (got list).` |
 
-Two things the first row is worth reading twice for. 250 is **well above** the minimum of 64 and is still refused: on a parameterised axis the admissible sizes are `min + n*step`, so `>= min` is not the test, and an off-grid array is **rejected, not padded onto the grid** on your behalf. And the message names the nearest valid size(s) in both directions — parse it rather than searching for a size yourself.
+250 is **well above** the minimum of 64 and is still refused: on a parameterised axis the admissible sizes are `min + n*step`, so `>= min` is not the test. The message names the nearest valid size(s) in both directions — parse it rather than searching for a size yourself.
+
+**The two grid rows are conditional; the third is not.** The type check runs before the RDF is read, so a non-array value is always refused. The grid check is the input-FIT pre-check, and it is **skipped** — leaving the array queued rather than refused — when you passed `default_blocksize_parameter`, when the model is Cellpose (both of those tile, so an off-grid whole-image size is legitimate and refusing it would be the bug), or when the pre-check's RDF read failed, which is the [`checks_skipped`](#checks_skipped--present-only-when-the-pre-checks-could-not-run) case. The separate output-extent pre-check carries no such exemption — it runs whenever the RDF was read at all.
+
+The same array, same model, same app version, differing only by that one kwarg:
+
+```python
+await mr.infer(model_id="affable-shark", inputs={"input0": arr_250x250})
+# ValueError: Input 'input0' axis 'y' is 250, which is not on the model's
+#             grid (min 64, step 16). Nearest valid size: 240 or 256.
+
+await mr.infer(model_id="affable-shark", inputs={"input0": arr_250x250},
+               default_blocksize_parameter=128)
+# 'ij-f9a78c9a130e'   <- accepted, queued, tiled
+```
+
+So do not write a caller that *depends* on getting the raise, and do not read one successful off-grid call as proof the grid does not apply. The table under **`size` is a grid, not a minimum** above says what each case does instead.
 
 Over RPC these surface as the raised `ValueError` wrapped in the transport's remote-exception type, with the original message as the final line of the traceback; the HTTP path was not measured here.
 
