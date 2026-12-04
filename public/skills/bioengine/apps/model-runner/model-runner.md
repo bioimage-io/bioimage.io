@@ -113,6 +113,17 @@ The `bioengine call` command is the generic interface for calling any service me
 All commands accept `--json` for machine-parseable output.
 
 > **`infer()` and `test()` are asynchronous.** Each returns a **job id** immediately, not a result. Poll `get_infer_status(request_id=...)` / `get_test_status(test_run_id=...)` until the job is terminal (`completed_at` set, or `state` in `{completed, failed, cancelled}`); the `result` field then holds the inference dict / test report, or `{"error": "..."}` on failure. The `bioengine call` CLI does **not** poll for you — do it in a loop, or use the Python helpers in [§ Async job API](#async-job-api--infer-and-test-return-job-ids) below.
+>
+> ⚠ **But `infer` validates BEFORE it queues, so it can raise instead of returning an id — and then there is no job to poll.** Asynchronous describes what happens *once it returns*. A refused input never becomes a `state: failed` job, because no job was ever created, so `try`/`except` around the **submit call** is not optional and polling will never show you the error. Measured on app 2.11.26 against `affable-shark` (grid `min 64, step 16`), both raising from `infer` itself:
+>
+> ```
+> inputs={"input0": <250x250>}  ValueError: Input 'input0' axis 'y' is 250, which is not on the
+>                               model's grid (min 64, step 16). Nearest valid size: 240 or 256.
+> inputs={"input0": <48x48>}    ValueError: Input 'input0' axis 'y' is 48, which is not on the
+>                               model's grid (min 64, step 16). Nearest valid size: 64.
+> ```
+>
+> Note the first one is **larger than the minimum** and still refused: on a parameterised model the size must be `min + n*step`, not merely `>= min`, and an off-grid array is rejected rather than padded onto the grid for you. The message names the nearest valid size(s) — use it instead of guessing. A value that is not a numpy array is refused at the same point (`Input 'input0' did not resolve to a numpy array (got list)`), which is what you get from the natural-looking `arr.tolist()`.
 
 ## Input size — upload to a URL, and keep inline arrays small
 
