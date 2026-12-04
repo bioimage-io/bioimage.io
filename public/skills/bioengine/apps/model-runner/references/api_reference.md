@@ -263,9 +263,14 @@ calling is still the only thing that behaves the same way everywhere.
 
 A too-small input against a **FIXED** declared extent gets a different message — a too-small
 input cannot be tiled up, so the required size is named explicitly — but it is **not** a separate
-check: it is the same pre-check, with the same three skip conditions. There is an older refusal
-for this case down in the runtime, and that one is not skippable; it is what you hit when the
-pre-check was skipped.
+check: it is the same pre-check, with the same three skip conditions.
+
+There is an older refusal for this case down in the runtime, and it backs the pre-check up in
+**one** of those three cases only: the RDF read failed, the model is not Cellpose, and you passed
+no `default_blocksize_parameter`. On the other two paths nothing checks the size — with
+`default_blocksize_parameter`, or on a Cellpose model, a too-small fixed input goes straight to
+blocked prediction and fails inside the prediction library with no message about the size. Do not
+count on being told.
 
 > **On a worker older than app 2.11.17 there is no grid check at all.** Workers are pinned and roll
 > independently, so check the deployed version before relying on the refusal. Measured on the live
