@@ -653,9 +653,14 @@ if hit["fits_here"] is False:
     skip(hit["model_id"], hit["fits_here_reason"])   # the only confident "no"
 elif hit["fits_here"] is None:
     note(hit["fits_here_reason"])        # UNDECIDED — never treat as "no"
+    if gm is not None and isinstance(gm["peak_mb"], (int, float)):
+        # undecided, but measured: decide it yourself against a GPU you know
+        consider(hit["model_id"], needs_mb=gm["peak_mb"])
 ```
 
-⚠ **`fits_here: null` does not mean "not measured yet".** There are five ways to reach it and in three of them the model *has* been measured — the model's last test ran on CPU, the report is incomplete, or it is **this worker** whose free GPU memory could not be read. Only `fits_here_reason` distinguishes them, and the last two carry a real `peak_mb` you can compare against a GPU you know about yourself. Branching on `fits_here` alone and telling a user to "wait for the model to be tested" is wrong advice for most of the `null`s. The five reason strings are tabulated in [references/api_reference.md § search_models](references/api_reference.md#search_models).
+⚠ **`fits_here: null` does not mean "not measured yet".** There are five ways to reach it and only the first is "no measurement". In the other **four** the model has been tested: its last test ran on CPU, so it records no GPU figure; the report is incomplete; some GPU here reports an unknown size or occupancy; or it is **this worker** whose free GPU memory could not be read. Only `fits_here_reason` distinguishes them. Of those four, the **last two** carry a real `peak_mb` you can compare against a GPU you know about yourself — the incomplete case does not, because that is the reason returned precisely when `peak_mb` is not a number.
+
+Be careful which way you read that, because the two halves point opposite ways. By **kind**, four of the five are not fixed by re-testing. By **frequency**, the `null`s you will actually meet today are overwhelmingly the first kind — on 2026-12-04 all **167** of them were "no GPU memory has been measured for this model yet", and for those re-testing is exactly the right advice. So do not tell a user to wait for a test without reading the reason, and do not assume the reason is one of the rare four. The five strings are tabulated in [references/api_reference.md § search_models](references/api_reference.md#search_models).
 
 ⚠ **`peak_mb` errs in opposite directions on two different axes.** It is an **upper bound in space** — the reader is device-wide, so anything else on the card during the run is inside the number, and `exclusive` is always `null` because the replica holds a CUDA context and cannot establish an idle card from inside. That is the safe direction for a fit check: it can hide a model that would have fitted, never recommend one that will not. It is a **lower bound in time** — a spike shorter than `sample_interval_ms` is never sampled. And it measures the model running its **own declared test input**, so it answers "can this load and run its test case here", not "can it run MY image". Size your own run with headroom.
 
