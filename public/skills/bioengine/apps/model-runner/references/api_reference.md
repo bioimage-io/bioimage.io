@@ -42,26 +42,26 @@ From model-runner 2.11.25 each hit carries five fields — the two it always had
 ```json
 [
     {
-        "model_id": "affable-shark",
-        "description": "Nucleus segmentation for fluorescence microscopy",
+        "model_id": "faithful-chicken",
+        "description": "Finetuned Segment Anything Model for Microscopy",
         "gpu_memory": {
             "mode": "cuda",
-            "peak_mb": 698.2,
+            "peak_mb": 756.6,
             "device_name": "NVIDIA A40-16C",
             "device_total_mb": 16180.2,
-            "measured_at": "2026-12-02T11:42:43Z",
-            "framework": "pytorch_state_dict,torchscript",
+            "measured_at": "2026-12-02T13:58:23Z",
+            "framework": "pytorch_state_dict",
             "method": "device-delta",
             "sample_interval_ms": 250,
             "exclusive": null,
             "upper_bound": true
         },
         "fits_here": true,
-        "fits_here_reason": "needs about 698 MB and the largest single GPU here has about 15404 MB free"
+        "fits_here_reason": "needs about 757 MB and the largest single GPU here has about 15866 MB free"
     },
     {
-        "model_id": "chatty-frog",
-        "description": "StarDist - Object Detection with Star-convex Shapes",
+        "model_id": "affable-shark",
+        "description": "Nucleus segmentation for fluorescence microscopy",
         "gpu_memory": null,
         "fits_here": null,
         "fits_here_reason": "no GPU memory has been measured for this model yet"
@@ -79,7 +79,7 @@ So treat the three new fields as a tri-state, and never as a filter you can rely
 | `false` | measured, and it does not — `fits_here_reason` says by how much |
 | `null` | **undecided.** Says nothing about whether it fits. Do not read it as "no" — and do not read it as "not measured either", see below |
 
-⚠️ **`null` is NOT a synonym for "no measurement yet".** There are five ways to get it and in three of them the model *has* been measured, so "re-run the test and it will resolve" is wrong advice for most of them. `fits_here_reason` is what tells them apart — read it rather than branching on `fits_here` alone:
+⚠️ **`null` is NOT a synonym for "no measurement yet".** There are five ways to get it, and only the first is "no measurement" — in the other **four** the model *has* been tested, so "re-run the test and it will resolve" is wrong for four of the five **kinds**. It is not wrong for most of the `null`s you will actually meet: on the live service on 2026-12-04 all **167** of them were the not-yet-measured kind. The other four are rare, not hypothetical, and nothing but `fits_here_reason` tells them apart — read it rather than branching on `fits_here` alone:
 
 | `fits_here_reason` | what it means | will re-testing help? |
 |---|---|---|
