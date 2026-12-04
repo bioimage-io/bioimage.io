@@ -261,9 +261,11 @@ So "it raised" and "it was accepted" are both possible for the same array, and w
 depends on the call and the model rather than on the size alone. Padding onto the grid before
 calling is still the only thing that behaves the same way everywhere.
 
-A too-small input against a **FIXED** declared extent is a different check with a different
-message, and it is older than this one: a too-small input cannot be tiled up, so it is named
-explicitly.
+A too-small input against a **FIXED** declared extent gets a different message — a too-small
+input cannot be tiled up, so the required size is named explicitly — but it is **not** a separate
+check: it is the same pre-check, with the same three skip conditions. There is an older refusal
+for this case down in the runtime, and that one is not skippable; it is what you hit when the
+pre-check was skipped.
 
 > **On a worker older than app 2.11.17 there is no grid check at all.** Workers are pinned and roll
 > independently, so check the deployed version before relying on the refusal. Measured on the live
@@ -447,7 +449,7 @@ Run inference on a bioimage.io model.
 
 250 is **well above** the minimum of 64 and is still refused: on a parameterised axis the admissible sizes are `min + n*step`, so `>= min` is not the test. The message names the nearest valid size(s) in both directions — parse it rather than searching for a size yourself.
 
-**The two grid rows are conditional; the third is not.** The type check runs before the RDF is read, so a non-array value is always refused. The grid check is the input-FIT pre-check, and it is **skipped** — leaving the array queued rather than refused — when you passed `default_blocksize_parameter`, when the model is Cellpose (both of those tile, so an off-grid whole-image size is legitimate and refusing it would be the bug), or when the pre-check's RDF read failed, which is the [`checks_skipped`](#checks_skipped--present-only-when-the-pre-checks-could-not-run) case. The separate output-extent pre-check carries no such exemption — it runs whenever the RDF was read at all.
+**The two grid rows are conditional; the third is not.** The type check runs before the RDF is read, so a non-array value is always refused. The grid check is the input-FIT pre-check, and it is **skipped** — leaving the array queued rather than refused — when you passed `default_blocksize_parameter`, when the model is Cellpose (both of those tile, so an off-grid whole-image size is legitimate and refusing it would be the bug), or when the pre-check's RDF read failed, which is the [`checks_skipped`](#checks_skipped--present-only-when-the-pre-checks-could-not-run) case. The separate output-extent pre-check carries no such exemption — it runs whenever the RDF was read — but it has a narrower reach of its own: it passes any model that does not declare exactly one input.
 
 The same array, same model, same app version, differing only by that one kwarg:
 
