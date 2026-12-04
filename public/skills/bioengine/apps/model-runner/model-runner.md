@@ -45,22 +45,32 @@ Measured on `ubuntu:24.04`, whose `python3` is **3.12.3** — so this hits you e
 version requirement below is satisfied. The version is not the problem; the *environment* is.
 
 ```bash
-python3 --version                       # need ≥ 3.11
-python3 -m venv ~/.venvs/bioengine      # apt install python3-venv if this fails
+sudo apt install -y git python3-venv     # neither is on a stock Debian/Ubuntu
+python3 --version                        # need ≥ 3.11
+python3 -m venv ~/.venvs/bioengine
 source ~/.venvs/bioengine/bin/activate
 pip install "bioengine[cli] @ git+https://github.com/aicell-lab/bioengine.git"
 ```
 
-Ask the user which environment manager they want rather than assuming `venv` — conda, mamba and
-`uv` each have a one-liner, and `uv` has a trap worth reading, in
+**Both prerequisites are real, and neither failure mentions the package you are missing.** This
+is a `git+https` install, so without `git` pip stops with
+`ERROR: Cannot find command 'git' - do you have 'git' installed and in your PATH?`; without
+`python3-venv`, `python3 -m venv` stops with an `ensurepip is not available` message. Stock
+Debian and Ubuntu images ship neither.
+
+If your system Python is older than 3.11 — Ubuntu 22.04 ships 3.10 — a venv built from it does
+not help: the install fails with `requires a different Python`. Get a 3.11+ interpreter first;
+the conda, mamba, `venv` and `uv` one-liners, and a `uv` trap worth reading, are in
 [SKILL.md § Server, install, and conventions](../../SKILL.md#server-install-and-conventions-read-once).
+Ask the user which of those they want rather than assuming `venv`.
 
 If you only need to *read* the zoo — search, RDFs, documentation — you can skip the CLI entirely
 and call the service from Python with `hypha_rpc`, as the next section does.
 
 ## Quick start — search the zoo in ten lines
 
-Every call on this page is **anonymous**: no `token` key, and no `workspace` key either. This
+Every **model-runner** call is **anonymous**: no `token` key, and no `workspace` key either.
+(Deploying an app is the exception — see § Deploying and updating the model-runner app.) This
 script runs as written.
 
 ```python
