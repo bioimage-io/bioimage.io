@@ -6,11 +6,20 @@ There is **no `bioengine runner` command group**. The CLI exposes exactly three 
 bioengine call <SERVICE_ID> <METHOD> --args '<json>' [--json]
 ```
 
-Install (Python ≥ 3.11):
+Install (Python ≥ 3.11) — **into an environment, not the system Python**:
 
 ```bash
+python3 --version                       # need ≥ 3.11
+python3 -m venv ~/.venvs/bioengine      # apt install python3-venv if this fails
+source ~/.venvs/bioengine/bin/activate
 pip install "bioengine[cli] @ git+https://github.com/aicell-lab/bioengine.git"
 ```
+
+On Debian and Ubuntu, installing into the system Python instead fails with
+`error: externally-managed-environment` ([PEP 668](https://peps.python.org/pep-0668/)) — measured
+on `ubuntu:24.04`, whose `python3` is 3.12.3, so the version requirement being met does not save
+you. For conda, mamba or `uv` instead of `venv`, see
+[SKILL.md § Server, install, and conventions](https://bioimage.io/skills/bioengine/SKILL.md).
 
 ## Resolving `<SERVICE_ID>`
 
