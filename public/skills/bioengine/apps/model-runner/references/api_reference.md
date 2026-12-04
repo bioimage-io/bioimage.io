@@ -424,6 +424,18 @@ Run inference on a bioimage.io model.
 
 **Asynchronous.** `infer` enqueues a job and returns a `request_id` string immediately. Poll `get_infer_status(request_id=...)` until `completed_at` is set; its `result` is the output dict (or `{"error": "..."}` on failure). See [`get_infer_status`](#get_infer_status) below.
 
+⚠ **Asynchronous describes what happens once it returns. `infer` validates first and RAISES on a bad input, instead of returning an id.** A rejected input does not become a `failed` job — no job is created at all — so it can never be observed by polling, and the `try`/`except` has to go around the **submit call**. This is the same pre-check pass described under [`checks_skipped`](#checks_skipped--present-only-when-the-pre-checks-could-not-run): when the RDF read succeeds and a check *fails*, you get this synchronous raise; when the RDF read itself fails, the check is skipped and the job is queued unchecked. Measured on app 2.11.26 against `affable-shark`, whose input grid is `min 64, step 16`:
+
+| call | raised by `infer` |
+|---|---|
+| `inputs={"input0": <250x250 ndarray>}` | `ValueError: Input 'input0' axis 'y' is 250, which is not on the model's grid (min 64, step 16). Nearest valid size: 240 or 256.` |
+| `inputs={"input0": <48x48 ndarray>}` | `ValueError: Input 'input0' axis 'y' is 48, which is not on the model's grid (min 64, step 16). Nearest valid size: 64.` |
+| `inputs={"input0": arr.tolist()}` | `ValueError: Input 'input0' did not resolve to a numpy array (got list).` |
+
+Two things the first row is worth reading twice for. 250 is **well above** the minimum of 64 and is still refused: on a parameterised axis the admissible sizes are `min + n*step`, so `>= min` is not the test, and an off-grid array is **rejected, not padded onto the grid** on your behalf. And the message names the nearest valid size(s) in both directions — parse it rather than searching for a size yourself.
+
+Over RPC these surface as the raised `ValueError` wrapped in the transport's remote-exception type, with the original message as the final line of the traceback; the HTTP path was not measured here.
+
 **`result`'s value type is either an array or a presigned URL string, and from app version 2.11.25 the runner decides for you when it has to.** With `return_download_url=True` every output is a URL. With the default `false` an output comes back as the array itself **when the whole status payload still fits in one transport message**, and is converted to a URL automatically when it does not. So a large result no longer breaks the status read — it arrives as a URL you fetch.
 
 The threshold is a property of the transport, not of the model: a single Hypha RPC message is sent in one piece only up to 263,168 bytes, and the runner reserves a little of that for the message frame, leaving a **262,656-byte** budget.
