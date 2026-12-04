@@ -69,7 +69,7 @@ From model-runner 2.11.25 each hit carries five fields — the two it always had
 ]
 ```
 
-⚠️ **Expect `null`, not a number — the fields are present on every hit, but the measurement exists only for models that have been measured.** It comes from the model's BioEngine test report, so it appears as those reports are produced rather than for the whole collection at once. Measured on the live service the day the feature shipped: of 37 hits, **36 had `gpu_memory: null`**, and only `affable-shark` carried a measurement.
+⚠️ **Expect `null`, not a number — the fields are present on every hit, but the measurement exists only for models that have been measured.** It comes from the model's BioEngine test report, so it appears as those reports are produced rather than for the whole collection at once. Re-measured on the live service on 2026-12-04, app 2.11.26: of **169 hits, 167 had `gpu_memory: null`**; the two carrying a measurement were `faithful-chicken` (756.6 MB) and `greedy-whale` (716.6 MB), both `NVIDIA A40-16C`, `pytorch_state_dict`, `method: device-delta`. Write code for the `null` case first — it is the overwhelming majority, not the exception.
 
 So treat the three new fields as a tri-state, and never as a filter you can rely on:
 
@@ -77,9 +77,25 @@ So treat the three new fields as a tri-state, and never as a filter you can rely
 |---|---|
 | `true` | measured, and it fits on a single GPU of the worker you asked |
 | `false` | measured, and it does not — `fits_here_reason` says by how much |
-| `null` | **not measured.** Says nothing about whether it fits. Do not read it as "no" |
+| `null` | **undecided.** Says nothing about whether it fits. Do not read it as "no" — and do not read it as "not measured either", see below |
 
-`fits_here` is answered by the worker you are talking to, so the same model can be `true` on one deployment and `false` on another. `upper_bound: true` means `peak_mb` is a ceiling rather than a tight figure, and `exclusive: null` means it is not known whether the card was idle while measuring — so do not treat `peak_mb` as a precise requirement.
+⚠️ **`null` is NOT a synonym for "no measurement yet".** There are five ways to get it and in three of them the model *has* been measured, so "re-run the test and it will resolve" is wrong advice for most of them. `fits_here_reason` is what tells them apart — read it rather than branching on `fits_here` alone:
+
+| `fits_here_reason` | what it means | will re-testing help? |
+|---|---|---|
+| `no GPU memory has been measured for this model yet` | no report yet | yes |
+| `this model's last test ran on CPU, so it records no GPU requirement` | measured, on a replica with no GPU assigned (`mode: "cpu"`, `peak_mb: null` — never `0`) | only on a GPU worker |
+| `this model's GPU measurement is incomplete` | a report exists but `peak_mb` is not a number | maybe |
+| `needs about N MB; some GPUs here report an unknown size or occupancy, so this cannot be decided` | the MODEL is measured; this WORKER could not be | no — it is the worker |
+| `needs about N MB; this worker's free GPU memory could not be read` | likewise | no — it is the worker |
+
+The last two carry a real `peak_mb`, so you can compare it against a GPU you know about yourself.
+
+`fits_here` is answered by the worker you are talking to, so the same model can be `true` on one deployment and `false` on another.
+
+**Which way `peak_mb` is wrong depends on the axis, and the two go in opposite directions.** It is an **upper bound in space**: the reader is device-wide, so anything else on the card during the run is inside the figure, and because the replica always holds a CUDA context an idle card cannot be established from inside — hence `exclusive: null`, always. That direction is deliberate, because it is the safe one for "does it fit?": it can hide a model that would have fitted, but it will not recommend one that will not. It is simultaneously a **lower bound in time**: a spike shorter than `sample_interval_ms` is never sampled, which is why that interval travels with the number. So `peak_mb` is not a precise requirement in either direction — treat it as a sizing hint, not a specification.
+
+A `mode: "cpu"` record means no GPU was assigned to the replica that ran the test. It is not the same as "measured as needing nothing": a model that ran on a GPU never used zero bytes, so a missed measurement is written as an absent field, never as `0`.
 
 **For a key that is not in the record at all**, how you ask still decides what you get. Each result is an `ObjectProxy`, the same type `get_model_rdf` returns:
 
