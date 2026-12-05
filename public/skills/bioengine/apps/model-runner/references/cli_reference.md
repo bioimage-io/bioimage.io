@@ -19,9 +19,10 @@ pip install "bioengine[cli] @ git+https://github.com/aicell-lab/bioengine.git"
 On Debian and Ubuntu, installing into the system Python instead fails with
 `error: externally-managed-environment` ([PEP 668](https://peps.python.org/pep-0668/)) — measured
 on `ubuntu:24.04`, whose `python3` is 3.12.3, so the version requirement being met does not save
-you. The two `apt` packages are both required and neither failure names itself clearly: this is a
-`git+https` install, so without `git` pip stops with `Cannot find command 'git'`, and without
-`python3-venv` the `venv` step stops with an `ensurepip is not available` message. For conda,
+you. The two `apt` packages are both required, and each failure names what is missing — read the
+error, it is the fix: this is a `git+https` install, so without `git` pip stops with
+`Cannot find command 'git'`, and without `python3-venv` the `venv` step stops with
+`ensurepip is not available … you need to install the python3-venv package`. For conda,
 mamba or `uv` instead of `venv`, or a system Python older than 3.11, see
 [SKILL.md § Server, install, and conventions](https://bioimage.io/skills/bioengine/SKILL.md#server-install-and-conventions-read-once).
 
