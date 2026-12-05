@@ -9,8 +9,9 @@ bioengine call <SERVICE_ID> <METHOD> --args '<json>' [--json]
 Install (Python ≥ 3.11) — **into an environment, not the system Python**:
 
 ```bash
-python3 --version                       # need ≥ 3.11
-python3 -m venv ~/.venvs/bioengine      # apt install python3-venv if this fails
+sudo apt install -y git python3-venv     # neither is on a stock Debian/Ubuntu
+python3 --version                        # need ≥ 3.11
+python3 -m venv ~/.venvs/bioengine
 source ~/.venvs/bioengine/bin/activate
 pip install "bioengine[cli] @ git+https://github.com/aicell-lab/bioengine.git"
 ```
@@ -18,8 +19,11 @@ pip install "bioengine[cli] @ git+https://github.com/aicell-lab/bioengine.git"
 On Debian and Ubuntu, installing into the system Python instead fails with
 `error: externally-managed-environment` ([PEP 668](https://peps.python.org/pep-0668/)) — measured
 on `ubuntu:24.04`, whose `python3` is 3.12.3, so the version requirement being met does not save
-you. For conda, mamba or `uv` instead of `venv`, see
-[SKILL.md § Server, install, and conventions](https://bioimage.io/skills/bioengine/SKILL.md).
+you. The two `apt` packages are both required and neither failure names itself clearly: this is a
+`git+https` install, so without `git` pip stops with `Cannot find command 'git'`, and without
+`python3-venv` the `venv` step stops with an `ensurepip is not available` message. For conda,
+mamba or `uv` instead of `venv`, or a system Python older than 3.11, see
+[SKILL.md § Server, install, and conventions](https://bioimage.io/skills/bioengine/SKILL.md#server-install-and-conventions-read-once).
 
 ## Resolving `<SERVICE_ID>`
 
