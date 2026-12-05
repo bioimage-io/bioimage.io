@@ -32,11 +32,87 @@ This skill is for **calling** an already-deployed model-runner to run existing B
 
 ## Setup
 
-Install the CLI (Python ≥ 3.11):
+**Create an environment first — on Debian or Ubuntu a bare `pip install` is refused.** Their
+system Python ships [PEP 668](https://peps.python.org/pep-0668/)'s `EXTERNALLY-MANAGED` marker,
+so installing into it fails with:
+
+```
+error: externally-managed-environment
+× This environment is externally managed
+```
+
+Measured on `ubuntu:24.04`, whose `python3` is **3.12.3** — so this hits you even though the
+version requirement below is satisfied. The version is not the problem; the *environment* is.
 
 ```bash
+python3 --version                       # need ≥ 3.11
+python3 -m venv ~/.venvs/bioengine      # apt install python3-venv if this fails
+source ~/.venvs/bioengine/bin/activate
 pip install "bioengine[cli] @ git+https://github.com/aicell-lab/bioengine.git"
 ```
+
+Ask the user which environment manager they want rather than assuming `venv` — conda, mamba and
+`uv` each have a one-liner, and `uv` has a trap worth reading, in
+[SKILL.md § Server, install, and conventions](../../SKILL.md#server-install-and-conventions-read-once).
+
+If you only need to *read* the zoo — search, RDFs, documentation — you can skip the CLI entirely
+and call the service from Python with `hypha_rpc`, as the next section does.
+
+## Quick start — search the zoo in ten lines
+
+Every call on this page is **anonymous**: no `token` key, and no `workspace` key either. This
+script runs as written.
+
+```python
+import asyncio
+from hypha_rpc import connect_to_server
+
+
+async def main():
+    server = await connect_to_server({"server_url": "https://hypha.aicell.io"})
+    mr = await server.get_service("bioimage-io/model-runner")
+
+    hits = await mr.search_models(keywords=["nuclei segmentation"], limit=5)
+
+    for h in hits:
+        fit = h.get("fits_here")
+        fit_text = {True: "fits", False: "too big"}.get(fit, h.get("fits_here_reason"))
+        print(f"{h.get('model_id'):26s} {str(h.get('description'))[:44]:44s} {fit_text}")
+
+
+asyncio.run(main())
+```
+
+Measured output, run verbatim against production on 2026-12-04:
+
+```
+chatty-frog                StarDist - Object Detection with Star-convex no GPU memory has been measured for this model yet
+fearless-crab              StarDist - Object Detection with Star-convex no GPU memory has been measured for this model yet
+conscientious-seashell     Nuclei segmentation model for segmenting ima no GPU memory has been measured for this model yet
+happy-elephant             Segmentation of Epithelial Cells             no GPU memory has been measured for this model yet
+merry-gorilla              Segmentation of nuclei in cultured cells ove no GPU memory has been measured for this model yet
+```
+
+⚠ **The keys are `model_id`, `description`, `gpu_memory`, `fits_here`, `fits_here_reason` — there
+is no `id` and no `name`.** A hit is an `ObjectProxy`, so `h.get("id")` returns `None` instead of
+raising: guess those names and you get one blank line per hit, which reads as "search is broken"
+rather than "wrong key". Measured on the five keys above; `dict(h)` prints what is really there.
+
+⚠ **`fits_here` is `null` for almost every model, and that is not an error.** Measured
+2026-12-04 over all **169** hits: 3 carry a `gpu_memory` measurement, 2 answer `fits_here: true`,
+and **167 answer `null`** — the overwhelming majority because no GPU memory has been measured for
+that model yet. Print `fits_here_reason` alongside it, as above, or your fit column is a column of
+`None`. Full semantics in [§ Will it fit your GPU?](#will-it-fit-your-gpu-gpu_memory-and-fits_here-on-a-search-hit).
+
+⚠ **Poll every 10 seconds or slower.** `infer()` and `test()` return a job id, not a result, so you
+poll — and the interval is load-bearing, not a style choice. Measured on the live app with 20
+concurrent clients for 240 s: at a 3-second interval **36–40% of calls were rejected**; at 10
+seconds, **none were**, the same number of jobs completed (395 against 374), and end-to-end p50
+barely moved (10.9 s → 12.0 s). Polling harder does not get your result sooner — it starts your
+next job sooner and crowds out someone else's. At 50 clients, 26% were rejected even at 10
+seconds, so treat 10 s as a floor rather than a target. The full numbers, why a submit costs two
+orders of magnitude more than a poll, and the back-off advice are in
+[§ Async job API](#async-job-api--infer-and-test-return-job-ids).
 
 ## Service ID — discover before calling
 
