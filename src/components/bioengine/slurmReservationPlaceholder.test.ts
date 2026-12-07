@@ -125,17 +125,23 @@ const walk = (dir: string): string[] =>
   });
 
 /**
- * A fence line, of either marker and any length.
+ * A fence line: three or more backticks or tildes, captured so the marker that
+ * OPENED a block can be compared with the one that tries to close it.
  *
- * KNOWN LIMITATION, stated rather than discovered later: this toggles on any
- * fence marker without matching it to the one that opened the block, so a
- * ``` line inside a ~~~ block, or a three-backtick line inside a four-backtick
- * block, flips the state early. The consequence is bounded — a continuation
- * inside such a block is not joined, which is the pre-fix behaviour and so can
- * only fail to catch, never invent a hit. These pages do not nest fences; if
- * they start to, this wants the opening marker remembered.
+ * WHY THE MARKER IS REMEMBERED, and why the earlier `/^\s*(```|~~~)/` that
+ * merely toggled was wrong. An unmatched toggle flips the state early, and the
+ * cost is NOT bounded to missing a join: a review probe measured it inventing
+ * one. Input — `~~~`, then a ``` line, then `~~~`, then two PROSE lines, the
+ * first ending in a backslash. The ``` closes the tilde block early, so the
+ * following `~~~` re-OPENS a phantom fence over the prose, the two sentences
+ * are joined, and the co-occurrence arm reports 1 hit. The same two lines with
+ * no fences around them give 0. So a mis-toggle can produce a false RED on
+ * prose — exactly the failure the "code blocks only" rule below exists to
+ * prevent, and the failure an earlier round of this guard was refused for.
+ * A closing fence must therefore use the same character and be at least as
+ * long as the opening one, which is also what CommonMark requires.
  */
-const FENCE = /^\s*(```|~~~)/;
+const FENCE = /^\s*(`{3,}|~{3,})/;
 const CONTINUED = /\\\s*$/;
 
 /**
@@ -165,7 +171,8 @@ const CONTINUED = /\\\s*$/;
  */
 const logicalLines = (text: string): string[] => {
   const out: string[] = [];
-  let inFence = false;
+  // The marker that opened the block we are in, or null outside a block.
+  let fence: string | null = null;
   let buf: string | null = null;
   const flush = () => {
     if (buf !== null) out.push(buf);
@@ -173,13 +180,21 @@ const logicalLines = (text: string): string[] => {
   };
 
   for (const raw of text.split('\n')) {
-    if (FENCE.test(raw)) {
+    const marker = raw.match(FENCE)?.[1];
+    // Outside a block any marker opens one. Inside, only the same character at
+    // the same length or longer closes it; anything else is block CONTENT.
+    const closes =
+      marker !== undefined &&
+      fence !== null &&
+      marker[0] === fence[0] &&
+      marker.length >= fence.length;
+    if (marker !== undefined && (fence === null || closes)) {
       flush();
-      inFence = !inFence;
+      fence = closes ? null : marker;
       out.push(raw);
       continue;
     }
-    const continues = inFence && CONTINUED.test(raw);
+    const continues = fence !== null && CONTINUED.test(raw);
     const body = continues ? raw.replace(CONTINUED, '') : raw;
     if (buf !== null) {
       // One space at each seam: the indentation of a continued line is layout,
@@ -557,17 +572,29 @@ describe('the published skill does not teach one site\'s reservation name as a g
    * name written where a sentence capitalises it.
    */
   it('a capitalised bare value is seen by both patterns', () => {
-    // Through the WALKING arm, which is the one that reads the tree. Review set
-    // its flags to `'g'` alone and the suite stayed green at 19 of 19, because
-    // the only assertions were on `bareValueRe`'s default — a flag set the arm
-    // did not use. A line with no reservation word on it, so the co-occurrence
-    // arm cannot be the thing covering this.
-    expect(bareValueHitsIn('SKILL.md', 'On NSC set the value to `Safe`.')).toHaveLength(1);
-    expect(bareValueHitsIn('SKILL.md', 'pass `--further-slurm-args=--reservation=SAFE`')).toHaveLength(
-      1,
-    );
+    // Driven through `bareValueHits` — the TREE ARM the tree-wide case calls —
+    // and not through the per-file helper under it. Round 1 was refused because
+    // the only assertions were on `bareValueRe`'s default flags, which the arm
+    // did not use. Round 2 was refused again because the assertions moved only
+    // as far as `bareValueHitsIn`: replacing the ARM with its pre-fix loop
+    // (physical lines, a case-sensitive regex) left the suite green at 19 of
+    // 19, with a capitalised value planted in the real SKILL.md.
+    //
+    // Every line below carries NO reservation word, so the co-occurrence arm
+    // cannot be what is covering it.
+    const asSkill = (text: string) => bareValueHits([path.join(SKILL_ROOT, 'SKILL.md')], () => text);
+    expect(asSkill('On NSC set the value to `Safe`.')).toHaveLength(1);
+    expect(asSkill('pass `--further-slurm-args=--reservation=SAFE`')).toHaveLength(1);
     // Its control, same arm: an ordinary sentence is not a hit, or the arm has
     // become "contains the letters".
+    expect(asSkill('the queue keeps your job memory-safely bounded')).toEqual([]);
+    // And the arm on its REAL defaults is still the clean statement, so the
+    // injected tree above has not quietly replaced what this suite asserts.
+    expect(bareValueHits()).toEqual([]);
+
+    // The per-file helper too, so a divergence between the two is attributable
+    // to one of them rather than reported as a single failure.
+    expect(bareValueHitsIn('SKILL.md', 'On NSC set the value to `Safe`.')).toHaveLength(1);
     expect(bareValueHitsIn('SKILL.md', 'the queue keeps your job memory-safely bounded')).toEqual([]);
 
     // And the predicates the other arms use, for the space form the clause
@@ -624,13 +651,23 @@ describe('the published skill does not teach one site\'s reservation name as a g
       '```',
     ].join('\n');
 
-    const hits = reservationPairHitsIn('references/worker_onboarding.md', block);
+    // Driven through `reservationPairHits` — the TREE ARM — for the same reason
+    // as (b) above: round 2 was refused because replacing this arm with its
+    // pre-fix loop (physical lines) left the suite green at 19 of 19 with the
+    // continuation offender planted in the real worker_onboarding.md.
+    const hits = reservationPairHits([path.join(SKILL_ROOT, ALLOWED_FILE)], () => block);
     expect(hits).toHaveLength(1);
     // The joined text is what gets reported, so the message names the whole
     // offending command rather than the fragment one physical line holds.
     expect(hits[0].text).toBe(
       'bioengine worker start --mode slurm --further-slurm-args=--reservation safe',
     );
+    // The arm on its real defaults stays clean, so the injection above is an
+    // addition to what this suite asserts and not a replacement for it.
+    expect(reservationPairHits()).toEqual([]);
+
+    // The per-file helper too, so the two are separately attributable.
+    expect(reservationPairHitsIn(ALLOWED_FILE, block)).toHaveLength(1);
   });
 
   it('the join is code blocks only, so a wrapped sentence is not fused with the next', () => {
@@ -646,6 +683,42 @@ describe('the published skill does not teach one site\'s reservation name as a g
     // measuring the fence state and not some other reason to miss them.
     const fenced = ['```', 'srun --reservation \\', '  safe', '```'].join('\n');
     expect(reservationPairHitsIn('references/worker_onboarding.md', fenced)).toHaveLength(1);
+  });
+
+  /**
+   * (c, continued) A fence of one marker does not get closed by the other, so
+   * the block state cannot invent a hit in prose.
+   *
+   * Measured by this row's review, against the earlier `/^\s*(```|~~~)/` that
+   * merely toggled: a ``` line inside a ~~~ block closed it early, the next
+   * `~~~` re-opened a phantom fence over the PROSE below, and two wrapped
+   * sentences were joined into one hit. The comment on that version claimed a
+   * mis-toggle "can only fail to catch, never invent a hit"; it was false, and
+   * a false RED on prose is the failure mode an earlier round of this guard was
+   * already refused for.
+   */
+  it('a fence is closed only by its own marker, so prose below it is never joined', () => {
+    const probe = [
+      '~~~',
+      '```',
+      '~~~',
+      'The reservation is chosen by the site \\',
+      'safe defaults apply otherwise.',
+    ].join('\n');
+    expect(reservationPairHitsIn(ALLOWED_FILE, probe)).toHaveLength(0);
+    // The two prose lines stay two lines, which is the reason there is no hit.
+    expect(logicalLines(probe).slice(-2)).toEqual([
+      'The reservation is chosen by the site \\',
+      'safe defaults apply otherwise.',
+    ]);
+    // The control, so this is not passing because joining stopped working: the
+    // same two lines inside a correctly matched fence DO join and DO hit.
+    const matched = ['~~~', 'The reservation is chosen by the site \\', 'safe', '~~~'].join('\n');
+    expect(reservationPairHitsIn(ALLOWED_FILE, matched)).toHaveLength(1);
+    // Length matters too: a shorter run of the same character is content, not a
+    // close, so the block continues and the continuation inside it still joins.
+    const longer = ['````', '```', 'srun --reservation \\', '  safe', '````'].join('\n');
+    expect(reservationPairHitsIn(ALLOWED_FILE, longer)).toHaveLength(1);
   });
 
   it('an unterminated continuation does not swallow the rest of the file', () => {
