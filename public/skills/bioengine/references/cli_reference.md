@@ -17,6 +17,25 @@ export BIOENGINE_WORKER_SERVICE_ID=bioimage-io/bioengine-worker  # for apps + cl
 export BIOENGINE_SERVER_URL=https://hypha.aicell.io               # optional, this is the default
 ```
 
+## How to read the command blocks below
+
+**They are condensed summaries, not captured `--help` output.** Run `bioengine <command> --help`
+when you want the exact text. Each block deliberately differs from what click prints, in the same
+three ways throughout:
+
+- it adds an **`Arguments:`** section, which click does not print as a section at all — the
+  argument names appear only inside the `Usage:` line;
+- it omits click's own `--help  Show this message and exit.`, which every command has;
+- it compresses option help onto one line each, and sometimes says what a value *means* rather
+  than quoting click's wording.
+
+**Every `apps` and `cluster` command also takes `--worker SERVICE_ID` and `--token TOKEN`**, or
+their `BIOENGINE_WORKER_SERVICE_ID` and `HYPHA_TOKEN` environment variables above. The blocks
+below do not repeat them.
+
+Measured against CLI **0.16.172**: with those three conventions and the two shared options
+accounted for, no block names a flag the CLI does not declare.
+
 ---
 
 ## `bioengine call` — call any service method
@@ -79,12 +98,22 @@ Runs the v0.6.0 manifest validator locally — checks for required fields,
 rejects legacy `deployments:` lists with a migration hint, and verifies
 that `entry:` matches `package.module:ClassName`.
 
+Offline: it opens no connection, so it cannot tell you whether `id` is
+already taken in the workspace you upload to. The success output says so.
+
 Arguments:
   APP_DIR   Directory with manifest.yaml and deployment .py file(s)
 
 Options:
-  (none — no --worker, no --token; this command opens no connection)
+  (none — this is the one command that takes neither --worker nor --token,
+   because it opens no connection)
 ```
+
+⚠ **`validate` passing does NOT mean `upload` will.** It is the only command here that is
+entirely local, so the one question it cannot answer is the one most likely to stop you: whether
+the `id` in your `manifest.yaml` is free in the workspace you are about to upload to. The success
+output below spells that out, including what happens when something that is not an application
+holds the id.
 
 ```bash
 bioengine apps validate ./my-app/
@@ -265,6 +294,16 @@ are still listed, with their timestamps and any death cause, and only the log
 text is dropped. ⚠ **On workers before 0.16.164, `0` did the opposite** — it fell
 through to the log agent's own default and returned **a thousand lines per
 stream**, so a caller asking for nothing got more than the default asks for.
+
+**Anything below `-1` is not a third special value, and which worker you ask
+decides what you are told.** `-1` and `0` are the only negatives with a meaning.
+**From worker 0.16.172 a value below `-1` is refused**, with a message naming
+what is accepted; the same holds for the per-dead-replica count. **A worker at or
+below 0.16.171 does not refuse it**: the value reaches Ray's log agent as a line
+count below `-1`, which returns no bytes and then fails the HTTP response with a
+500, so you get a transport error rather than anything about your argument. So
+`--tail -5` is a client-side typo on a current worker and an opaque 500 on an
+older one. Neither is a way to ask for more than `-1` gives you.
 
 ⚠ **`-1` does not return the whole log. It returns roughly the FIRST 64 KiB —
 the OLDEST part — and stops.** Measured with Ray 2.55.1's `get_log` on a local
