@@ -83,6 +83,26 @@ export interface DatasetOverviewProps {
   // separate header row above (colab-rework-plan.md #14 item 7).
   kernelStatus?: 'idle' | 'busy' | 'starting' | 'error';
   onOpenGuide?: () => void;
+  /**
+   * Render as the CONFIGURATION view for this label, rather than as the
+   * dataset page: the header is suppressed because the host page draws its
+   * own, and Back leaves for the dataset instead of closing a panel.
+   *
+   * NOTHING IN THIS REPOSITORY PASSES IT YET, and that is the point rather
+   * than dead code. It is the seam the TRAINING PAGE mounts this component
+   * through, from `src/components/training/Finetune.tsx`, which lands after
+   * this. That page passes `finetuneLabel={pendingLabel}` and a guard in its
+   * own tree asserts the line, so the seam going away would turn their suite
+   * red rather than quietly cost their page its configuration view.
+   *
+   * Why that page mounts this component instead of reimplementing it: the
+   * configuration view needs this file's image list, label stats and split
+   * state. Training configuration used to be a toggle in here with no URL of
+   * its own, which a review called out against the clause asking for
+   * configuration to be its own page; what changes is HOW it is reached, not
+   * what it is.
+   */
+  finetuneLabel?: string | null;
 }
 
 // The preview panel is ~360 px tall and at most a few hundred wide, so a
@@ -158,6 +178,7 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   initialFolderHandle,
   kernelStatus,
   onOpenGuide,
+  finetuneLabel,
 }) => {
   const navigate = useNavigate();
   const { executeCode, mountDirectory, requestKernel } = useSharedKernel();
@@ -235,7 +256,7 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   const [waitingForKernel, setWaitingForKernel] = useState(false);
 
   const [labels, setLabels] = useState<DatasetLabelRef[] | null>(null);
-  const [selectedLabel, setSelectedLabel] = useState('');
+  const [selectedLabel, setSelectedLabel] = useState(finetuneLabel ?? '');
   // Round 35: lets the images-loading effect below read the current label
   // without depending on it directly, so a label switch alone doesn't
   // re-trigger a full image-list refetch.
@@ -289,7 +310,23 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   // existing annotatedStems effect (keyed on selectedLabel) doubles as the
   // "images with annotations for this label" filter with no new fetching.
   const [showFinetuneLabelDialog, setShowFinetuneLabelDialog] = useState(false);
-  const [finetuneViewOpen, setFinetuneViewOpen] = useState(false);
+  /** True when this component IS the configuration page rather than the dataset page. */
+  const configuring = !!finetuneLabel;
+
+  // Open from the FIRST render, not after an effect: the split and stats
+  // effects key off `finetuneViewOpen` and `selectedLabel`, so a frame
+  // mounted with the view shut would start the dataset-mode reads and then
+  // immediately start the other ones.
+  const [finetuneViewOpen, setFinetuneViewOpen] = useState(!!finetuneLabel);
+
+  // FOLLOW THE PROP. The host page takes the label from its URL, so a link
+  // straight to another label, or the back button between two of them, has
+  // to move the view rather than leaving it on whatever was first mounted.
+  useEffect(() => {
+    if (!finetuneLabel) return;
+    setSelectedLabel(finetuneLabel);
+    setFinetuneViewOpen(true);
+  }, [finetuneLabel]);
 
   // Only offer expand/collapse when the (collapsed, single-line) description
   // actually overflows — re-measure whenever the text or view changes.
@@ -1833,11 +1870,25 @@ print("Service registered successfully", end='')
         </div>
       )}
 
+      {/* THE HOST PAGE OWNS THE HEADER in configuration mode: it draws
+          its own breadcrumb and title, and a second Back button with a
+          second heading under them reads as two pages stacked. */}
+      {!configuring && (
+      <>
       {/* Header */}
       <div className="flex items-center justify-between mb-5 gap-4">
         <div className="flex items-center min-w-0">
           <button
-            onClick={() => (finetuneViewOpen ? setFinetuneViewOpen(false) : navigate('/colab'))}
+            onClick={() => {
+              // On the configuration ROUTE there is no local flag to clear:
+              // the view IS the page, so Back is navigation. Closing the
+              // panel instead would leave the host page's URL saying
+              // /finetune while showing a dataset, a state no reload
+              // reproduces.
+              if (configuring) navigate(`/colab/${toAlias(artifactId)}`);
+              else if (finetuneViewOpen) setFinetuneViewOpen(false);
+              else navigate('/colab');
+            }}
             className="flex items-center text-blue-600 hover:text-blue-800 transition-colors duration-200 mr-4 shrink-0"
             title={finetuneViewOpen ? 'Back to dataset overview' : 'Back to Colab'}
           >
@@ -1907,6 +1958,8 @@ print("Service registered successfully", end='')
           </div>
         )}
       </div>
+      </>
+      )}
 
       {/* Action bar */}
       <div className="flex flex-wrap items-center gap-2 mb-4">
