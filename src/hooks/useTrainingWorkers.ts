@@ -91,11 +91,17 @@ export function activeTrainingWorker(
  * Every replica serving each site, by site id, in the shape the resolution
  * compares a pin against.
  *
- * EXPORTED AND PURE so this can be tested at all. The hook around it cannot be
- * mounted without a Hypha discovery round-trip, so while this was an inline
- * `reduce` the only thing any test could say about it was that a call to
- * `publishTrainingWorkers` appeared in the file, which is true of the version
- * that published one replica per site as well.
+ * EXPORTED AND PURE so the grouping can be stated directly, one call and one
+ * assertion, without a mocked discovery module in the way.
+ *
+ * THAT IS A CONVENIENCE AND NOT THE COVERAGE. An earlier version of this
+ * comment claimed the hook "cannot be mounted without a Hypha discovery
+ * round-trip", and a review disproved it: `useTrainingWorkers.publishing.test.tsx`
+ * mounts the hook with `workerDiscovery` mocked and measures the pin that
+ * survives. That matters, because a test of this function alone says nothing
+ * about the line that calls it. A mutant putting first-wins back AT THE CALL
+ * SITE, publishing one-element lists so even the shape still matches, passed
+ * every other case in the suite.
  *
  * ONE ENTRY PER REPLICA, not per site. The inline version kept first-wins, with
  * a comment claiming the sort in the hook made two replicas of one site resolve
