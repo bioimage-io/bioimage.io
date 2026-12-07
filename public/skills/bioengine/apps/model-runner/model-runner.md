@@ -269,7 +269,9 @@ tile, a thumbnail, a quick shape check — and never as the way you move a datas
 
 ## Async job API — `infer()` and `test()` return job ids
 
-Both `infer()` and `test()` are **submit-and-poll**. Calling them enqueues a background job on the worker and returns a short id string right away; you then poll a status method until the job is terminal and read its `result`. This keeps the GPU free while requests queue and lets large downloads happen off the RPC call.
+Both `infer()` and `test()` are **submit-and-poll**. Calling them enqueues a background job on the worker and returns a short id string right away; you then poll a status method until the job is terminal and read its `result`. That keeps the GPU free while requests queue.
+
+**What goes into the background job is the model download, the environment setup and the GPU work**, which is exactly what the `state` values below enumerate (`model_download`, `env_setup`, `running`). **Your input is not one of them.** A URL or an uploaded `file_path` is fetched and decoded *inside* your `infer` call, before it queues anything, which is why the input table above bounds that path by the entry replica's memory rather than by the queue. The one thing you get for it: a broken or expired URL raises on the submit instead of surfacing much later as a failed job.
 
 **And it is not a style choice: a blocking call could not do this job.** model-runner is a BioEngine
 app, so every call to it goes through its own `ProxyDeployment`, which from BioEngine 0.16.116 wraps
