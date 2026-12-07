@@ -94,6 +94,12 @@ const world = ({ images, labels, collaborators, annotated }: World) => {
   mockLabelTotals.mockResolvedValue({
     annotatedStems: new Set(annotated),
     totalAnnotations: annotated.length,
+    // REQUIRED on LabelTotals, and always constructed by getLabelTotals
+    // (datasetApi.ts: built at 661, returned at 696, typed without a `?`).
+    // Omitting it here made labelStats undefined and the finetune view threw
+    // on render, which looks exactly like a page-blanking production crash
+    // and is not one. A fixture that cannot occur is not evidence.
+    perStemCounts: Object.fromEntries(annotated.map((stem: string) => [stem, 1])),
   });
   mockAnnotatedStems.mockResolvedValue(new Set(annotated));
   mockListSplits.mockResolvedValue([]);
@@ -315,14 +321,37 @@ describe('the page header', () => {
  * on a thing that was always on the page.
  */
 describe('pressing the step does what the step says', () => {
-  it('opens the label chooser when the step is to train', async () => {
+  it('opens the label chooser when the step is to train, and then TRAINS', async () => {
+    // The heading alone cannot grade this. Annotate and train open the SAME
+    // component with the SAME heading, so a train handler wired to the
+    // annotate dialog produces an identical first screen. Choosing a label is
+    // where the two part: annotate navigates away, train opens the finetune
+    // view in place.
     world({ images: ['a', 'b'], labels: ['cells'], collaborators: 1, annotated: ['a'] });
-    mountIt();
+    render(
+      <MemoryRouter>
+        <LocationProbe />
+        <DatasetOverview artifactId={ARTIFACT} server={{}} user={OWNER} artifactManager={{}} />
+      </MemoryRouter>,
+    );
     await screen.findByTestId('dataset-next-step-train');
     expect(screen.queryByRole('heading', { name: /choose a label/i })).toBeNull();
 
     await userEvent.click(screen.getByTestId('dataset-next-step-train'));
     expect(await screen.findByRole('heading', { name: /choose a label/i })).toBeInTheDocument();
+
+    // Scoped to the dialog. The page's own label list exposes a role=button
+    // with the same name, so an unscoped query matches two elements and the
+    // case fails for a reason that has nothing to do with the handler.
+    const heading = await screen.findByRole('heading', { name: /choose a label/i });
+    const dialog = heading.closest('div.fixed') as HTMLElement;
+    await userEvent.click(within(dialog).getByRole('button', { name: /cells/i }));
+
+    // The positive half, and the one that does the work: only the finetune
+    // view renders a split builder. Asserting just "did not navigate" would
+    // pass for a handler that does nothing at all.
+    expect(await screen.findByTestId('split-count-train')).toBeInTheDocument();
+    expect(screen.getByTestId('where').textContent).not.toMatch(/\/colab\/annotate/);
   });
 
   it('goes to the annotator when the step is to annotate', async () => {
