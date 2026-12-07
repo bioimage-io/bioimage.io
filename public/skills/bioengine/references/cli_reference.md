@@ -235,9 +235,11 @@ Options: -n/--tail N [default: 100] (0 for none; -1 documented as "all" — read
 **The two special values. `0` does what it says; `-1` does not, and neither does
 a big `N`.** Both commands take them, and both reach the same `logs_tail`
 parameter on the worker's `get_app_status` (whose own default is `30`, not either
-CLI default). Everything below is about worker **0.16.164 and earlier** — check
-which you are talking to with `bioengine_version` from `get_status`, not with
-your client's version, because the two are released separately.
+CLI default). **`-1` changed meaning in worker 0.16.166**, so read the version
+boundary before the behaviour: the four warnings below hold for **0.16.165 and
+earlier**, and what `-1` does from 0.16.166 is the separate block after them.
+Check which worker you are talking to with `bioengine_version` from `get_status`,
+not with your client's version, because the two are released separately.
 
 `0` means **no log lines at all**. Reach for it to shrink a reply: the replicas
 are still listed, with their timestamps and any death cause, and only the log
@@ -273,6 +275,47 @@ is replaced by an empty `stdout`, one error line in `stderr`, and **no**
 can't decode` beside an empty `stdout` does **not** mean the replica printed
 nothing on stdout — it means both streams were discarded. Read it as this, not as
 a broken replica.
+
+#### From worker 0.16.166, `-1` really is the whole stream
+
+**Every one of the four warnings above stops applying at 0.16.166.** The worker no
+longer keeps only the first chunk: it reads the stream to the end, joins the raw
+bytes and decodes **once**. So a multi-byte character split across a 64 KiB
+boundary is reconstructed intact instead of raising, and a large finite `N` keeps
+the recent end of the window you asked for.
+
+⚠ **`-1` is now an expensive request rather than a wrong one.** It READS the whole
+log file off the replica's node. Ray rotates a worker log at 512 MiB, so that read
+can be hundreds of megabytes, and all of it crosses the wire even though at most
+**4 MiB per stream** is returned to you. You pay it per stream, per replica, per
+deployment — `get_app_status` with `-1` on a long-lived app is the slow shape to
+avoid. A finite tail is now read correctly, so a few hundred lines is both cheap
+and accurate, and is what to reach for when you want the recent end.
+
+**A truncated stream always admits it, in its own first line.** Past 4 MiB the
+**OLDEST** bytes are dropped — you keep the newest output — the stream restarts at
+a whole line, and a notice is inserted as line one:
+
+```
+[4201984 earlier bytes of this stream were omitted: over the 4194304 byte per-stream limit. The newest output is below.]
+```
+
+**A read that breaks partway keeps what already arrived**, with a notice appended
+as the last line instead of the whole stream being lost:
+
+```
+[Reading this stream stopped early after 1048576 bytes and the rest could not be read: ConnectionError: Connection broken. The output above did arrive.]
+```
+
+⚠ **Both notices are the worker's text, not your application's.** They appear in
+the same `stdout`/`stderr` line lists as the replica's own output, so a parser that
+treats every line as program output will attribute them to your app. Match the
+leading `[` and the trailing `]` if you need to strip them.
+
+**One failing stream no longer costs the other.** A stream that could not be
+retrieved carries a single error line in **that** stream only; the other stream,
+`creation_timestamp`, `timezone` and any `death_cause` still come back. The
+"both streams were discarded" reading above is specific to 0.16.165 and earlier.
 
 **Use this, not `apps status`, after a crash.** Only `apps logs` requests a dead replica's logs (`n_previous_replica=1`); `apps status` fetches live replicas only, because every dead replica adds a GCS lookup to a command meant for polling. Measured on a live worker: per deployment `apps logs` returned 2 replicas, `apps status --logs N --json` returned 1.
 
