@@ -100,7 +100,20 @@ const PLACEHOLDER = '--reservation=<name>';
  * rather than described.
  */
 const BARE_VALUE_SOURCE = '(=|`)safe\\b';
-const bareValueRe = (flags = 'i') => new RegExp(BARE_VALUE_SOURCE, flags);
+
+/**
+ * The flags are a CONSTANT, and the caller may only ADD to them.
+ *
+ * Not a default argument, which is what this replaces and which review broke
+ * in one character: the walking arm asked for `'gi'` and the cases asked for
+ * the default, so the two were separate statements of the same intent. Setting
+ * the arm's flags to `'g'` left the whole suite green while the tree-wide
+ * clause arm went back to being case-blind. Now there is one place the `i`
+ * lives, the arm says `bareValueRe('g')`, and removing the insensitivity
+ * changes what every caller gets.
+ */
+const BARE_VALUE_FLAGS = 'i';
+const bareValueRe = (extra = '') => new RegExp(BARE_VALUE_SOURCE, BARE_VALUE_FLAGS + extra);
 
 /** The standalone word, for the co-occurrence arm. Case-insensitive for the same reason. */
 const SAFE_WORD = /\bsafe\b/i;
@@ -111,6 +124,17 @@ const walk = (dir: string): string[] =>
     return entry.isDirectory() ? walk(full) : [full];
   });
 
+/**
+ * A fence line, of either marker and any length.
+ *
+ * KNOWN LIMITATION, stated rather than discovered later: this toggles on any
+ * fence marker without matching it to the one that opened the block, so a
+ * ``` line inside a ~~~ block, or a three-backtick line inside a four-backtick
+ * block, flips the state early. The consequence is bounded — a continuation
+ * inside such a block is not joined, which is the pre-fix behaviour and so can
+ * only fail to catch, never invent a hit. These pages do not nest fences; if
+ * they start to, this wants the opening marker remembered.
+ */
 const FENCE = /^\s*(```|~~~)/;
 const CONTINUED = /\\\s*$/;
 
@@ -253,10 +277,18 @@ const describeHit = (hit: Hit): string => `${hit.file}: ${hit.text.trim()}`;
  */
 const bareValueHitsIn = (rel: string, text: string): Hit[] => {
   const hits: Hit[] = [];
+  // The join is INERT here today, and saying so is better than leaving a reader
+  // to assume it does work. `logicalLines` puts one space at each seam, and
+  // this pattern wants an `=` or a backtick IMMEDIATELY before the value, so a
+  // continuation can never produce a match it would otherwise miss — review
+  // measured that, replacing it with a plain split leaves every case green.
+  // It stays so both arms scan the same unit of text: if BARE_VALUE_SOURCE ever
+  // widens to accept whitespace, this arm starts seeing continuations without
+  // anyone having to remember that it was reading a different thing.
   logicalLines(text).forEach((line) => {
     // A fresh regex per line: a shared /g regex carries lastIndex between
     // calls and silently skips matches.
-    const re = bareValueRe('gi');
+    const re = bareValueRe('g');
     const rest = scannable(rel, line);
     let m = re.exec(rest);
     while (m) {
@@ -267,10 +299,27 @@ const bareValueHitsIn = (rel: string, text: string): Hit[] => {
   return hits;
 };
 
-const bareValueHits = (): Hit[] =>
-  walk(SKILL_ROOT).flatMap((file) =>
-    bareValueHitsIn(path.relative(SKILL_ROOT, file), read(file)),
-  );
+/**
+ * The tree arms take their file list and their reader as arguments.
+ *
+ * WHY, because it looks like indirection for its own sake and is not. A case
+ * that drives the per-file helper says nothing about the arm that walks the
+ * tree: review reverted `attributedOccurrences` to its old body, leaving the
+ * helper correct and uncalled, and this suite stayed green at 19 of 19. It
+ * could not do otherwise — the real tree has one attributed occurrence on one
+ * line, so counting lines and counting occurrences agree on it, and the only
+ * input that separates them is a tree this suite is not allowed to create by
+ * writing to a published page.
+ *
+ * With the list and the reader injected, a case hands the ARM the document
+ * that separates them. The defaults are the real tree, so every existing
+ * caller is unchanged and the production path is the one the other arms use.
+ */
+type Files = string[];
+type Reader = (file: string) => string;
+
+const bareValueHits = (files: Files = walk(SKILL_ROOT), reader: Reader = read): Hit[] =>
+  files.flatMap((file) => bareValueHitsIn(path.relative(SKILL_ROOT, file), reader(file)));
 
 /**
  * The co-occurrence hits in one file's text: a logical line that talks about a
@@ -292,10 +341,8 @@ const reservationPairHitsIn = (rel: string, text: string): Hit[] => {
   return hits;
 };
 
-const reservationPairHits = (): Hit[] =>
-  walk(SKILL_ROOT).flatMap((file) =>
-    reservationPairHitsIn(path.relative(SKILL_ROOT, file), read(file)),
-  );
+const reservationPairHits = (files: Files = walk(SKILL_ROOT), reader: Reader = read): Hit[] =>
+  files.flatMap((file) => reservationPairHitsIn(path.relative(SKILL_ROOT, file), reader(file)));
 
 /**
  * How many times the attributed text occurs in a document.
@@ -311,11 +358,24 @@ const reservationPairHits = (): Hit[] =>
 const attributedCountIn = (text: string): number =>
   text.split('\n').reduce((n, line) => n + line.split(ATTRIBUTED).length - 1, 0);
 
+/**
+ * One `file` entry per OCCURRENCE in one document — the per-file half of the
+ * tree arm, in the same shape as `bareValueHitsIn` and `reservationPairHitsIn`.
+ *
+ * This exists so the arm's own body is what a case exercises. Review made the
+ * point by reverting `attributedOccurrences` — not the counter — back to its
+ * `e24f57e8` body, which filters the lines containing the text, and the whole
+ * suite stayed green at 19 of 19: the case called the counter directly and
+ * nothing obliged the arm to use it. A helper that is correct and unused is
+ * indistinguishable from a fix, which is the shape of false green this row
+ * exists to remove.
+ */
+const attributedOccurrencesIn = (rel: string, text: string): string[] =>
+  Array(attributedCountIn(text)).fill(rel);
+
 /** Every occurrence of the attributed text in the tree, as `file` entries. */
-const attributedOccurrences = (): string[] =>
-  walk(SKILL_ROOT).flatMap((file) =>
-    Array(attributedCountIn(read(file))).fill(path.relative(SKILL_ROOT, file)),
-  );
+const attributedOccurrences = (files: Files = walk(SKILL_ROOT), reader: Reader = read): string[] =>
+  files.flatMap((file) => attributedOccurrencesIn(path.relative(SKILL_ROOT, file), reader(file)));
 
 describe('the published skill does not teach one site\'s reservation name as a generic value', () => {
   // PREMISE FIRST. Every assertion below is about a string being absent, and a
@@ -382,12 +442,14 @@ describe('the published skill does not teach one site\'s reservation name as a g
   });
 
   it.each(PAGES)('%s does not present the bare concrete reservation name', (page) => {
+    // Exact-case on purpose, and deliberately NOT widened to a case-insensitive
+    // match. A capitalised copy is forbidden tree-wide by the clause arm, whose
+    // own case asserts it through the walking function; adding a second,
+    // narrower statement of the same rule here only puts an assertion in the
+    // file that no case pins, which review was right to point at. This arm
+    // keeps the one job it had: naming the retired literal so a grep for it
+    // lands on an explanation.
     expect(readRef(page)).not.toContain(BARE);
-    // Case-insensitively too, for the same reason the tree-wide patterns are:
-    // `toContain` is exact, so this narrower per-page arm would otherwise pass
-    // a capitalised copy that the tree-wide arm catches. Two arms disagreeing
-    // about what they forbid is how one of them ends up trusted wrongly.
-    expect(readRef(page)).not.toMatch(new RegExp(BARE.replace(/[-=]/g, '\\$&'), 'i'));
   });
 
   it.each(PAGES)('%s still makes the tokenisation point with a flag-shaped value', (page) => {
@@ -462,13 +524,28 @@ describe('the published skill does not teach one site\'s reservation name as a g
    */
   it('a second copy of the attributed text on ONE line is counted as two, not collapsed', () => {
     const line = lineContaining(readRef('worker_onboarding.md'), ATTRIBUTED);
-    // The control: the real page's own line is one occurrence, so this case
-    // cannot be passing because the counter over-counts everything.
-    expect(attributedCountIn(line)).toBe(1);
-    expect(attributedCountIn(`${line} and again: ${ATTRIBUTED}`)).toBe(2);
-    // Two on one line, two on two lines: the count is of the text, not of the
-    // layout.
-    expect(attributedCountIn(`${line}\n${line}`)).toBe(2);
+
+    // Driven through `attributedOccurrences` — the ARM, with a one-file tree
+    // and a reader that returns the document. Asserting on the helper is not
+    // enough and that is measured, not cautious: review reverted the arm's body
+    // alone, leaving the helper correct and uncalled, and the suite stayed
+    // green at 19 of 19. The real tree cannot separate the two bodies, because
+    // one occurrence on one line counts the same either way.
+    const onlyFile = [path.join(SKILL_ROOT, ALLOWED_FILE)];
+    const asIf = (text: string) => attributedOccurrences(onlyFile, () => text);
+
+    // Two copies on ONE line: two occurrences, which is the whole claim.
+    expect(asIf(`${line} and again: ${ATTRIBUTED}`)).toEqual([ALLOWED_FILE, ALLOWED_FILE]);
+    // Two copies on two lines: the same answer, so the count is of the text and
+    // not of the layout.
+    expect(asIf(`${line}\n${line}`)).toEqual([ALLOWED_FILE, ALLOWED_FILE]);
+    // The control, same arm: the real page's own line is ONE, so this case
+    // cannot be passing because the arm over-counts everything it is given.
+    expect(asIf(line)).toEqual([ALLOWED_FILE]);
+
+    // And the default arguments really are the published tree, or everything
+    // above is a statement about a fake.
+    expect(attributedOccurrences()).toEqual([ALLOWED_FILE]);
   });
 
   /**
@@ -480,12 +557,23 @@ describe('the published skill does not teach one site\'s reservation name as a g
    * name written where a sentence capitalises it.
    */
   it('a capitalised bare value is seen by both patterns', () => {
+    // Through the WALKING arm, which is the one that reads the tree. Review set
+    // its flags to `'g'` alone and the suite stayed green at 19 of 19, because
+    // the only assertions were on `bareValueRe`'s default — a flag set the arm
+    // did not use. A line with no reservation word on it, so the co-occurrence
+    // arm cannot be the thing covering this.
+    expect(bareValueHitsIn('SKILL.md', 'On NSC set the value to `Safe`.')).toHaveLength(1);
+    expect(bareValueHitsIn('SKILL.md', 'pass `--further-slurm-args=--reservation=SAFE`')).toHaveLength(
+      1,
+    );
+    // Its control, same arm: an ordinary sentence is not a hit, or the arm has
+    // become "contains the letters".
+    expect(bareValueHitsIn('SKILL.md', 'the queue keeps your job memory-safely bounded')).toEqual([]);
+
+    // And the predicates the other arms use, for the space form the clause
+    // pattern cannot match at all.
     expect(bareValueRe().test('`--reservation=Safe`')).toBe(true);
     expect(SAFE_WORD.test('For example `--reservation Safe`.')).toBe(true);
-    // Mixed case too, so this is a flag and not a second spelling.
-    expect(bareValueRe().test('use `--further-slurm-args=--reservation=SAFE`')).toBe(true);
-    // The control: an unrelated word is still not the value, or the pattern
-    // has simply become "contains the letters".
     expect(SAFE_WORD.test('the reservation keeps your job memory-safely bounded')).toBe(false);
   });
 
