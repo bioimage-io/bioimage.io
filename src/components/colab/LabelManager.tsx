@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useState, useRef } from 'react';
 import Tooltip from '@mui/material/Tooltip';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import { DatasetLabelRef, LabelTotals } from './datasetApi';
@@ -56,10 +56,21 @@ const LabelManager: React.FC<LabelManagerProps> = ({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Deliberately NOT `[openNewLabelForm > 0]`: the host asks more than once,
-  // and an effect keyed on a boolean would fire only on the first ask.
+  // Opens on an INCREASE, which is what the prop documents, and not merely on
+  // a positive value.
+  //
+  // `> 0` looked equivalent and was not. This component is unmounted whenever
+  // the host opens its finetune view, so the sequence "open the form, cancel
+  // it, go to training, come back" remounted it with the counter still at its
+  // old value and the effect reopened an empty form the user had dismissed.
+  // That repeated for the life of the page, on every round trip.
+  //
+  // The ref is seeded with the CURRENT value rather than 0, so a mount is not
+  // an increase. Seeding it at 0 would reproduce the bug exactly.
+  const lastOpenRequest = useRef(openNewLabelForm);
   useEffect(() => {
-    if (openNewLabelForm > 0) setShowForm(true);
+    if (openNewLabelForm > lastOpenRequest.current) setShowForm(true);
+    lastOpenRequest.current = openNewLabelForm;
   }, [openNewLabelForm]);
 
   const fieldId = useId();
