@@ -86,14 +86,92 @@ const PLACEHOLDER = '--reservation=<name>';
  * in backticks. Deliberately NOT the narrower `reservation=safe`, which cannot
  * match the attributed form and so cannot see a reintroduction written any
  * other way.
+ *
+ * CASE-INSENSITIVE, and the asymmetry with the attribution below is the point.
+ * Measured before this flag existed: `--reservation Safe` and
+ * `--reservation=Safe` passed every arm in this file. A reservation name is
+ * case-sensitive to SLURM, so a capitalised copy is not a different
+ * reservation that happens to be fine — it is the same site's name written at
+ * the start of a sentence, which is where a sentence puts it.
+ *
+ * The attributed text is NOT matched case-insensitively (see `scannable`), so
+ * the two do not cancel: a differently-cased copy of the attribution is not
+ * subtracted, and its value is then caught by these patterns. That is asserted
+ * rather than described.
  */
 const BARE_VALUE_SOURCE = '(=|`)safe\\b';
+const bareValueRe = (flags = 'i') => new RegExp(BARE_VALUE_SOURCE, flags);
+
+/** The standalone word, for the co-occurrence arm. Case-insensitive for the same reason. */
+const SAFE_WORD = /\bsafe\b/i;
 
 const walk = (dir: string): string[] =>
   fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const full = path.join(dir, entry.name);
     return entry.isDirectory() ? walk(full) : [full];
   });
+
+const FENCE = /^\s*(```|~~~)/;
+const CONTINUED = /\\\s*$/;
+
+/**
+ * The lines the scanning arms see: physical lines, except that a backslash
+ * continuation INSIDE a fenced code block is joined to what follows it.
+ *
+ * WHY. Every arm below reads one line at a time, and a shell command split
+ * across a continuation is one command written on several lines. Measured
+ * before this existed: `--reservation \` on one line with the bare value
+ * indented on the next passed the co-occurrence arm, because neither physical
+ * line contains both words. That is not an exotic shape — it is how every
+ * multi-flag example in these pages is already written.
+ *
+ * CODE BLOCKS ONLY. Prose wraps, and a sentence that happens to end in a
+ * backslash is not a continuation; joining there would fuse unrelated
+ * sentences and invent co-occurrences that are not in the document. The fence
+ * state is tracked rather than guessed, and a fence line always flushes a
+ * pending join, so an unterminated continuation cannot leak past the block it
+ * is in.
+ *
+ * WHAT THIS DOES TO THE LINE NUMBERS IN A FAILURE MESSAGE: nothing, because
+ * none are printed. Hits are reported as `file: text` — see `describeHit`, and
+ * the long comment on ATTRIBUTED for why a line NUMBER was removed from these
+ * arms after it failed an unrelated docs edit. A joined hit therefore prints
+ * the collapsed command, which names more of the offending text than a number
+ * would, and no printed number can be made wrong by the join.
+ */
+const logicalLines = (text: string): string[] => {
+  const out: string[] = [];
+  let inFence = false;
+  let buf: string | null = null;
+  const flush = () => {
+    if (buf !== null) out.push(buf);
+    buf = null;
+  };
+
+  for (const raw of text.split('\n')) {
+    if (FENCE.test(raw)) {
+      flush();
+      inFence = !inFence;
+      out.push(raw);
+      continue;
+    }
+    const continues = inFence && CONTINUED.test(raw);
+    const body = continues ? raw.replace(CONTINUED, '') : raw;
+    if (buf !== null) {
+      // One space at each seam: the indentation of a continued line is layout,
+      // and leaving it in makes the reported text harder to read than the
+      // document it came from.
+      buf = `${buf.trimEnd()} ${body.trim()}`;
+      if (!continues) flush();
+    } else if (continues) {
+      buf = body;
+    } else {
+      out.push(raw);
+    }
+  }
+  flush();
+  return out;
+};
 
 /**
  * The one occurrence the whole-tree arms are allowed to find, named by its
@@ -165,32 +243,78 @@ interface Hit { file: string; text: string; match: string }
  */
 const describeHit = (hit: Hit): string => `${hit.file}: ${hit.text.trim()}`;
 
-const bareValueHits = (): Hit[] => {
+/**
+ * The clause-pattern hits in one file's text.
+ *
+ * Split out from the tree walk so the cases below can hand it a crafted
+ * document. An arm that can only be exercised by editing the real published
+ * page can only be tested by a mutation harness, and the three holes this
+ * round closes were all found by reading rather than by running.
+ */
+const bareValueHitsIn = (rel: string, text: string): Hit[] => {
   const hits: Hit[] = [];
-  for (const file of walk(SKILL_ROOT)) {
-    const rel = path.relative(SKILL_ROOT, file);
-    read(file).split('\n').forEach((line) => {
-      // A fresh regex per line: a shared /g regex carries lastIndex between
-      // calls and silently skips matches.
-      const re = new RegExp(BARE_VALUE_SOURCE, 'g');
-      const rest = scannable(rel, line);
-      let m = re.exec(rest);
-      while (m) {
-        hits.push({ file: rel, text: rest, match: m[0] });
-        m = re.exec(rest);
-      }
-    });
-  }
+  logicalLines(text).forEach((line) => {
+    // A fresh regex per line: a shared /g regex carries lastIndex between
+    // calls and silently skips matches.
+    const re = bareValueRe('gi');
+    const rest = scannable(rel, line);
+    let m = re.exec(rest);
+    while (m) {
+      hits.push({ file: rel, text: rest, match: m[0] });
+      m = re.exec(rest);
+    }
+  });
   return hits;
 };
+
+const bareValueHits = (): Hit[] =>
+  walk(SKILL_ROOT).flatMap((file) =>
+    bareValueHitsIn(path.relative(SKILL_ROOT, file), read(file)),
+  );
+
+/**
+ * The co-occurrence hits in one file's text: a logical line that talks about a
+ * reservation and also carries the standalone value, outside the attributed
+ * text.
+ */
+const reservationPairHitsIn = (rel: string, text: string): Hit[] => {
+  const hits: Hit[] = [];
+  logicalLines(text).forEach((line) => {
+    // `reservation` is read from the WHOLE line and the value from the
+    // remainder, deliberately asymmetric. Testing both on the remainder would
+    // exempt a line whose only mention of a reservation sits inside the
+    // attributed text, which is precisely the allowed line: a value appended
+    // after it would then face no co-occurrence test at all.
+    if (/reservation/i.test(line) && SAFE_WORD.test(scannable(rel, line))) {
+      hits.push({ file: rel, text: scannable(rel, line), match: 'safe' });
+    }
+  });
+  return hits;
+};
+
+const reservationPairHits = (): Hit[] =>
+  walk(SKILL_ROOT).flatMap((file) =>
+    reservationPairHitsIn(path.relative(SKILL_ROOT, file), read(file)),
+  );
+
+/**
+ * How many times the attributed text occurs in a document.
+ *
+ * OCCURRENCES, NOT LINES, and the two differ in exactly the case this check
+ * exists to stop. The previous form filtered the lines CONTAINING the text and
+ * counted those, so a second copy pasted onto the same line was one line and
+ * therefore one "occurrence" — and since `scannable` subtracts every copy from
+ * the line before scanning, that second copy was a second standing licence to
+ * write the concrete value anywhere on it. The claim in the case title and the
+ * thing being counted now agree.
+ */
+const attributedCountIn = (text: string): number =>
+  text.split('\n').reduce((n, line) => n + line.split(ATTRIBUTED).length - 1, 0);
 
 /** Every occurrence of the attributed text in the tree, as `file` entries. */
 const attributedOccurrences = (): string[] =>
   walk(SKILL_ROOT).flatMap((file) =>
-    read(file)
-      .split('\n')
-      .filter((line) => line.includes(ATTRIBUTED))
-      .map(() => path.relative(SKILL_ROOT, file)),
+    Array(attributedCountIn(read(file))).fill(path.relative(SKILL_ROOT, file)),
   );
 
 describe('the published skill does not teach one site\'s reservation name as a generic value', () => {
@@ -254,25 +378,16 @@ describe('the published skill does not teach one site\'s reservation name as a g
    * never trips it because those lines say nothing about reservations.
    */
   it('no line anywhere pairs a reservation with the bare site value, outside the attributed text', () => {
-    const offenders: Hit[] = [];
-    for (const file of walk(SKILL_ROOT)) {
-      const rel = path.relative(SKILL_ROOT, file);
-      read(file).split('\n').forEach((line) => {
-        // `reservation` is read from the WHOLE line and `safe` from the
-        // remainder, deliberately asymmetric. Testing both on the remainder
-        // would exempt a line whose only mention of a reservation sits inside
-        // the attributed text, which is precisely the allowed line: a value
-        // appended after it would then face no co-occurrence test at all.
-        if (/reservation/i.test(line) && /\bsafe\b/.test(scannable(rel, line))) {
-          offenders.push({ file: rel, text: scannable(rel, line), match: 'safe' });
-        }
-      });
-    }
-    expect(offenders.map(describeHit)).toEqual([]);
+    expect(reservationPairHits().map(describeHit)).toEqual([]);
   });
 
   it.each(PAGES)('%s does not present the bare concrete reservation name', (page) => {
     expect(readRef(page)).not.toContain(BARE);
+    // Case-insensitively too, for the same reason the tree-wide patterns are:
+    // `toContain` is exact, so this narrower per-page arm would otherwise pass
+    // a capitalised copy that the tree-wide arm catches. Two arms disagreeing
+    // about what they forbid is how one of them ends up trusted wrongly.
+    expect(readRef(page)).not.toMatch(new RegExp(BARE.replace(/[-=]/g, '\\$&'), 'i'));
   });
 
   it.each(PAGES)('%s still makes the tokenisation point with a flag-shaped value', (page) => {
@@ -312,19 +427,146 @@ describe('the published skill does not teach one site\'s reservation name as a g
   it('the attributed line is accepted as it stands, and a value appended to it is not', () => {
     const line = lineContaining(readRef('worker_onboarding.md'), ATTRIBUTED);
     const rest = scannable(ALLOWED_FILE, line);
-    expect(new RegExp(BARE_VALUE_SOURCE).test(rest)).toBe(false);
-    expect(/\bsafe\b/.test(rest)).toBe(false);
+    expect(bareValueRe().test(rest)).toBe(false);
+    expect(SAFE_WORD.test(rest)).toBe(false);
 
     // Review's M7, verbatim: the SPACE form, which the clause pattern cannot
     // match, so it is the co-occurrence predicate that has to see it.
     const spaceForm = `${line} For example \`--reservation safe\`.`;
-    expect(/\bsafe\b/.test(scannable(ALLOWED_FILE, spaceForm))).toBe(true);
+    expect(SAFE_WORD.test(scannable(ALLOWED_FILE, spaceForm))).toBe(true);
 
     // And the `=` form on the same line, so the new check has not swapped one
     // pattern for the other.
     const equalsForm = `${line} For example \`--reservation=safe\`.`;
-    expect(new RegExp(BARE_VALUE_SOURCE).test(scannable(ALLOWED_FILE, equalsForm))).toBe(true);
-    expect(/\bsafe\b/.test(scannable(ALLOWED_FILE, equalsForm))).toBe(true);
+    expect(bareValueRe().test(scannable(ALLOWED_FILE, equalsForm))).toBe(true);
+    expect(SAFE_WORD.test(scannable(ALLOWED_FILE, equalsForm))).toBe(true);
+  });
+
+  // ----------------------------------------------------------------------
+  // The three holes measured by the previous round's reviewer, each closed
+  // here with the case that fails without the fix. Every one of them was GREEN
+  // on the guard as it stood, so none is a regression and none would have been
+  // found by running the suite.
+  // ----------------------------------------------------------------------
+
+  /**
+   * (a) The exactly-once claim counts OCCURRENCES.
+   *
+   * The case above asserts the attributed text occurs exactly once in the one
+   * allowed file. It counted the LINES containing it, so a second copy on the
+   * same line was one line and passed. That is the precise case the claim is
+   * load-bearing for: `scannable` subtracts EVERY copy from a line before
+   * scanning it, so a second copy is a second licence to write the concrete
+   * value on that line, and the safety argument for the subtraction is that
+   * there is only ever one.
+   */
+  it('a second copy of the attributed text on ONE line is counted as two, not collapsed', () => {
+    const line = lineContaining(readRef('worker_onboarding.md'), ATTRIBUTED);
+    // The control: the real page's own line is one occurrence, so this case
+    // cannot be passing because the counter over-counts everything.
+    expect(attributedCountIn(line)).toBe(1);
+    expect(attributedCountIn(`${line} and again: ${ATTRIBUTED}`)).toBe(2);
+    // Two on one line, two on two lines: the count is of the text, not of the
+    // layout.
+    expect(attributedCountIn(`${line}\n${line}`)).toBe(2);
+  });
+
+  /**
+   * (b) A capitalised value is the same reservation.
+   *
+   * `--reservation Safe` and `--reservation=Safe` passed every arm. A
+   * reservation name is case-sensitive to SLURM, so a capitalised copy is not
+   * a different reservation that happens to be acceptable — it is this site's
+   * name written where a sentence capitalises it.
+   */
+  it('a capitalised bare value is seen by both patterns', () => {
+    expect(bareValueRe().test('`--reservation=Safe`')).toBe(true);
+    expect(SAFE_WORD.test('For example `--reservation Safe`.')).toBe(true);
+    // Mixed case too, so this is a flag and not a second spelling.
+    expect(bareValueRe().test('use `--further-slurm-args=--reservation=SAFE`')).toBe(true);
+    // The control: an unrelated word is still not the value, or the pattern
+    // has simply become "contains the letters".
+    expect(SAFE_WORD.test('the reservation keeps your job memory-safely bounded')).toBe(false);
+  });
+
+  /**
+   * (b, continued) The ALLOWANCE stays case-exact, which is the half that
+   * could have gone wrong.
+   *
+   * The fix above widens what counts as the value. If it had also widened what
+   * counts as the attribution, a differently-cased copy of the attributed text
+   * would be subtracted wherever it appeared, and a capitalised paste of that
+   * line into any file would carry its own licence with it.
+   */
+  it('a differently-cased copy of the attributed text is NOT subtracted, so its value is a hit', () => {
+    const foreign = 'reservation=<name>` (on BERZELIUS, `Safe`)';
+    // Nothing is cancelled: the remainder is the whole line.
+    expect(scannable(ALLOWED_FILE, foreign)).toBe(foreign);
+    // So the value in it is caught, in the allowed file and anywhere else.
+    expect(reservationPairHitsIn(ALLOWED_FILE, foreign)).toHaveLength(1);
+    expect(reservationPairHitsIn('SKILL.md', foreign)).toHaveLength(1);
+    // The control: the exact attributed text IS still cancelled, so this case
+    // is not passing because the subtraction stopped working altogether.
+    const exact = lineContaining(readRef('worker_onboarding.md'), ATTRIBUTED);
+    expect(reservationPairHitsIn(ALLOWED_FILE, exact)).toHaveLength(0);
+  });
+
+  /**
+   * (c) A backslash continuation is one command.
+   *
+   * Every arm reads a line at a time, so a command split across a continuation
+   * had its flag on one line and its value on another, and the co-occurrence
+   * arm — the one that catches the space form the clause pattern cannot — saw
+   * neither. These pages write every multi-flag example that way already.
+   *
+   * The value is deliberately written in the SPACE form and indented, so the
+   * clause pattern cannot match it either: `(=|`)safe` wants an `=` or a
+   * backtick immediately before the value, and what precedes this one is
+   * whitespace. The co-occurrence arm is the only thing that can see it, which
+   * is what makes this a test of the join rather than of the patterns.
+   */
+  it('a backslash continuation inside a code block is scanned as one line', () => {
+    const block = [
+      'Start the worker:',
+      '',
+      '```bash',
+      'bioengine worker start --mode slurm \\',
+      '  --further-slurm-args=--reservation \\',
+      '  safe',
+      '```',
+    ].join('\n');
+
+    const hits = reservationPairHitsIn('references/worker_onboarding.md', block);
+    expect(hits).toHaveLength(1);
+    // The joined text is what gets reported, so the message names the whole
+    // offending command rather than the fragment one physical line holds.
+    expect(hits[0].text).toBe(
+      'bioengine worker start --mode slurm --further-slurm-args=--reservation safe',
+    );
+  });
+
+  it('the join is code blocks only, so a wrapped sentence is not fused with the next', () => {
+    // A backslash at the end of a prose line is not a continuation. Joining
+    // here would invent a co-occurrence that is in no single sentence of the
+    // document, which is a false RED on an unrelated docs edit — the failure
+    // mode an earlier round of this guard was refused for.
+    const prose = ['The reservation is chosen by the site \\', 'safe defaults apply otherwise.'].join(
+      '\n',
+    );
+    expect(reservationPairHitsIn('references/worker_onboarding.md', prose)).toHaveLength(0);
+    // And the same two lines INSIDE a fence do join, so the line above is
+    // measuring the fence state and not some other reason to miss them.
+    const fenced = ['```', 'srun --reservation \\', '  safe', '```'].join('\n');
+    expect(reservationPairHitsIn('references/worker_onboarding.md', fenced)).toHaveLength(1);
+  });
+
+  it('an unterminated continuation does not swallow the rest of the file', () => {
+    // A fence line flushes a pending join. Without that, one stray trailing
+    // backslash would glue every following line into a single logical line,
+    // and the arms would report one enormous hit or none at all.
+    const text = ['```', 'srun --reservation \\', '```', 'safe harbour'].join('\n');
+    expect(reservationPairHitsIn('references/worker_onboarding.md', text)).toHaveLength(0);
+    expect(logicalLines(text)).toHaveLength(4);
   });
 
   it('the absence above is not the word having been deleted everywhere', () => {
