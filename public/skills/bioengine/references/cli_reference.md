@@ -306,16 +306,26 @@ inserted as line one:
 [4201984 earlier bytes of this stream were omitted: over the 4194304 byte per-stream limit. The newest output is below.]
 ```
 
-⚠ **The line after that notice is usually a whole line, but not always.** The
-worker trims to a line boundary only when the retained bytes come out *over* the
-limit, and dropping whole chunks can leave them exactly *at* it — in which case
-the trim is skipped. So a stream that is both truncated **and** stopped early (the
-next paragraph) can come back with a **fragment** as its second line, possibly
-opening with one or more U+FFFD replacement characters. Measured on 0.16.166 with
-a 15,200,000 byte stream in 64 KiB chunks broken at chunk 100: line one is the
-omitted-bytes notice and line two is a fragment carrying 3 U+FFFD, where the same
-stream read to the end gives a whole line and none. Do not rely on the first
-output line of a truncated stream being parseable.
+⚠ **The line after that notice is a whole line, with one exception: a single log
+line longer than the retained window.** There is no line break inside the window
+to resume at, so the output opens part-way through that one line however the trim
+is written, possibly on a U+FFFD replacement character where the cut split a
+multi-byte sequence. Discarding the fragment would be worse than showing it, so
+the fragment is kept.
+
+That is the whole of the exception. It is about the **shape of your log**, not
+about which worker you are on, so do not read it as a version caveat — write log
+lines shorter than 4 MiB and the first line after the notice is always whole. If
+you emit a single enormous line, no release will give you a parseable first line.
+
+Probed against 0.16.169's code with simulated streams, not against a live worker:
+
+- 76,000 ordinary 200-byte lines (15.2 MB) in 64 KiB chunks, broken at chunk 100,
+  so the stream is truncated **and** stopped early at once — the case this used to
+  warn about: line one is the omitted-bytes notice and line two is an intact
+  199-character line carrying **0** U+FFFD.
+- One 8,388,606-byte line with no newline in it: two lines come back, and line two
+  is a 1,398,102-character fragment opening with **1** U+FFFD.
 
 **A read that breaks partway keeps what already arrived**, with a notice appended
 as the last line instead of the whole stream being lost:
@@ -326,9 +336,15 @@ as the last line instead of the whole stream being lost:
 
 ⚠ **That byte count is what was KEPT, not what arrived.** It counts the bytes
 still held after the 4 MiB per-stream cap, so a read that pulled 6,553,600 bytes
-off the node before breaking reports `after 4194304 bytes` — measured on
-0.16.166. When both notices are present, add the `omitted` figure to this one to
-get what actually crossed the wire; neither number alone is the transfer cost.
+off the node before breaking reports `after 4194304 bytes` — probed against
+0.16.169's code with a simulated stream, not against a live worker. When both
+notices are present, adding the `omitted` figure to this one gets you the
+transfer **to within one chunk**, from above: the whole-line trim's bytes are
+counted in `omitted` and were also counted in the kept figure, so the sum
+double-counts them. Measured on the 6,553,600-byte read above, the sum overstates
+by **104** bytes at 64 KiB chunks, 5,800 at 60,000 and 5,784 at 50,001 — under one
+chunk in every case, and never exactly zero. Neither number alone is the transfer
+cost, and the sum is an upper bound rather than an identity.
 
 ⚠ **Both notices are the worker's text, not your application's.** They appear in
 the same `stdout`/`stderr` line lists as the replica's own output, so a parser that
