@@ -96,6 +96,39 @@ Any string that renders to a user in the website UI (JSX text, `title`/`placehol
 
 These rules apply ONLY to user-visible strings. Code comments, JSDoc, `console.*` logs, commit messages, SKILL.md files, and this CLAUDE.md are exempt (em dashes are fine there).
 
+### The dash rules are checked; the semicolon rule is not
+
+`npm run check-ui-text` parses `src/` with the TypeScript compiler and fails on an em or en dash
+in a user-visible string. It reports how many strings it actually read, and prints `SKIP` rather
+than a green tick when it could not run at all.
+
+**Where it runs:** inside `pnpm test`, because `src/utils/uiTextPunctuation.test.ts` shells out to
+it. No GitHub Actions workflow runs it, and the `pretest` hook is a different check
+(`check-no-agent-environment.js`). So it catches a dash when someone runs the suite, and not
+before that.
+
+**What it reads**, and this list is the whole of it:
+
+| surface | covered |
+|---|---|
+| JSX text between tags | yes |
+| attributes `title`, `placeholder`, `aria-label`, `alt`, `label`, `aria-description`, `aria-placeholder`, `aria-valuetext`, `aria-roledescription` | yes |
+| `alert(...)`, `confirm(...)` and `showToast(...)`, this repository's toast helper | yes |
+| `set…(Error\|Errors\|Message\|Status\|Warning\|Notice\|Info)(...)` state setters, including the bare `setError` / `setStatus` forms | yes |
+| the HTML entity spellings of a dash: `&mdash;`, `&#8212;`, `&#x2014;`, `&ndash;`, `&#8211;`, `&#x2013;`, and zero-padded forms such as `&#08212;` | yes, decoded before the search |
+| anything else that renders copy, including library-style `toast.*` and a string passed through a variable or a helper | **no** |
+| `__tests__` and `__mocks__` directories, and any `*.test.ts`, `*.test.tsx`, `*.spec.ts` or `*.spec.tsx` | excluded on purpose, since a test may hold a banned character to assert its absence |
+
+**What it does not do:** it never looks at semicolons. That rule above is enforced by reading, not
+by tooling. And because the call sites it understands are a fixed list, copy written through
+a library-style `toast.error(...)` or assembled in a variable passes the check whatever punctuation it
+carries. `toast.*` is left out on purpose: the checker reduces a callee to its last name, so
+`toast.error` and `console.error` are indistinguishable to it, and matching that would flag every
+logged string. There are no `toast.*` call sites here today.
+
+So a green check means "no dash reached one of the listed surfaces", not "the punctuation rules
+hold everywhere". Read new user-visible copy as well as running the check.
+
 ## Tech Stack
 
 | Layer | Technology |

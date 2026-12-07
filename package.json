@@ -65,7 +65,8 @@
     "check-prebuilt-images": "node scripts/check-prebuilt-image-tags.js",
     "check-agent-env": "node scripts/check-no-agent-environment.js",
     "check-doc-links": "python3 scripts/check_doc_links.py",
-    "check-doc-links-self-test": "python3 scripts/check_doc_links.py --self-test"
+    "check-doc-links-self-test": "python3 scripts/check_doc_links.py --self-test",
+    "check-ui-text": "node scripts/check-ui-text.js"
   },
   "eslintConfig": {
     "extends": [
