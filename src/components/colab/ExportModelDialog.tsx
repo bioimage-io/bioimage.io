@@ -4,7 +4,7 @@ import { resolvePinnedTrainingService } from '../../utils/trainingServicePin';
 import { exportFailureMessage } from './exportFailureMessage';
 import { buildReviewerPermissions } from '../../utils/roles';
 import { FINETUNE_RESUME_CONFIG_KEY } from '../../utils/finetuneCheckpoints';
-import { Spinner } from './Finetune';
+import { Spinner } from '../training/Finetune';
 
 export interface ExportModelDialogProps {
   open: boolean;

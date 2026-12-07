@@ -49,7 +49,7 @@ import { resolvePinnedTrainingService } from '../../utils/trainingServicePin';
 import { useTrainingCapabilities } from '../../hooks/useTrainingCapabilities';
 import { isSmallImageDims, readImageDimensions, SMALL_IMAGE_WARNING_TEXT } from '../../utils/imageSize';
 import LabelManager from './LabelManager';
-import FinetuneView, { CheckpointSource, ResumableSession } from './FinetuneView';
+import FinetuneView, { CheckpointSource, ResumableSession } from '../training/FinetuneView';
 import {
   canMountLocalFolder,
   describeFolderPickError,

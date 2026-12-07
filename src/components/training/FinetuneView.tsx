@@ -1,5 +1,7 @@
 import React from 'react';
-import { SplitDoc, SplitSummary } from './brokerApi';
+import { SplitDoc, SplitSummary } from '../colab/brokerApi';
+import { splitValueFor } from './splitAssignment';
+import { FINETUNE_PAGE, RUNS_PAGE } from './trainingVocabulary';
 import TrainingServicePicker from './TrainingServicePicker';
 import {
   buildTrainingModelOptions,
@@ -77,6 +79,12 @@ export interface FinetuneViewProps {
   // rather than shown as a control that would fail on use.
   initCheckpointSupported: boolean;
   onContinueToTraining: () => void;
+  /**
+   * Hide the link to the fine-tuning page, for when this panel IS on it.
+   * A link to the page you are standing on is noise at best, and at worst it
+   * reads as somewhere else to go.
+   */
+  hideFinetuneLink?: boolean;
 }
 
 /**
@@ -178,6 +186,7 @@ const FinetuneView: React.FC<FinetuneViewProps> = ({
   onExportedCheckpointIdChange,
   initCheckpointSupported,
   onContinueToTraining,
+  hideFinetuneLink = false,
 }) => {
   const isNewSplit = activeSplitName === null;
 
@@ -185,7 +194,16 @@ const FinetuneView: React.FC<FinetuneViewProps> = ({
   const lockedTestCount = activeSplit?.test.length ?? 0;
   const stagedTrainCount = rows.filter((r) => assignment[r.stem] === 'train').length;
   const stagedTestCount = rows.filter((r) => assignment[r.stem] === 'test').length;
-  const stagedUnusedCount = rows.filter((r) => (assignment[r.stem] ?? 'unused') === 'unused').length;
+  // LOCKED ROWS ARE NOT UNUSED. A row already committed to the split carries
+  // no staged assignment, by design: committed membership lives in
+  // `activeSplit` and is never written into the staging map. Reading the
+  // staging map alone therefore counted every committed row a second time,
+  // here, as unused. Measured on a dataset with six annotated images, this
+  // line said "6 unused" while the list beside it said UNUSED (1), and
+  // nothing told the reader which to believe.
+  const stagedUnusedCount = rows.filter(
+    (r) => splitValueFor(r.stem, activeSplit, assignment) === 'unused',
+  ).length;
   const trainCount = lockedTrainCount + stagedTrainCount;
   const testCount = lockedTestCount + stagedTestCount;
 
@@ -280,11 +298,22 @@ const FinetuneView: React.FC<FinetuneViewProps> = ({
             Assign images from the list on the left, then create a split for "{label}".
           </p>
         </div>
+        {/* Two destinations, because they answer different questions:
+            configuring a run is a decision taken once, and watching runs is
+            something a user comes back to. */}
+        {!hideFinetuneLink && (
+          <a
+            href={`/#/colab/${alias}/finetune`}
+            className="text-xs font-medium text-purple-600 hover:text-purple-700 shrink-0 whitespace-nowrap"
+          >
+            {FINETUNE_PAGE}
+          </a>
+        )}
         <a
-          href={`/#/colab/${alias}/finetune`}
+          href={`/#/colab/${alias}/runs`}
           className="text-xs font-medium text-purple-600 hover:text-purple-700 shrink-0 whitespace-nowrap"
         >
-          Training sessions
+          {RUNS_PAGE}
         </a>
       </div>
 
@@ -340,9 +369,19 @@ const FinetuneView: React.FC<FinetuneViewProps> = ({
       </div>
 
       <div className="mb-3 shrink-0 flex items-center gap-3 text-xs text-gray-500">
-        <span className={`px-2 py-0.5 rounded-full ${badgeClass('train')}`}>{trainCount} train</span>
-        <span className={`px-2 py-0.5 rounded-full ${badgeClass('test')}`}>{testCount} test</span>
-        <span className={`px-2 py-0.5 rounded-full ${badgeClass('unused')}`}>{stagedUnusedCount} unused</span>
+        <span data-testid="split-count-train" className={`px-2 py-0.5 rounded-full ${badgeClass('train')}`}>{trainCount} train</span>
+        {/* VALIDATION, not "test". The wire key is `test`, which is the
+            broker's split vocabulary and stays, but what the trainer does
+            with those images is validate on them: it takes them as
+            `val_images`, reports a validation loss curve from them, and warns
+            `val_reused_train` when it had to fall back to the training ones.
+            This page said both words for one set of images, so a reader could
+            not tell whether anything was held back for a final score. Nothing
+            is: there is no test set here. */}
+        <span data-testid="split-count-validation" className={`px-2 py-0.5 rounded-full ${badgeClass('test')}`}>
+          {testCount} validation
+        </span>
+        <span data-testid="split-count-unused" className={`px-2 py-0.5 rounded-full ${badgeClass('unused')}`}>{stagedUnusedCount} unused</span>
       </div>
 
       {saveError && (

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import Finetune from '../components/colab/Finetune';
+import Finetune from '../components/training/Finetune';
 import { toArtifactId } from '../components/colab/datasetApi';
 import { useHyphaStore } from '../store/hyphaStore';
 

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
-import { buildAnnotateQuery } from './datasetApi';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { buildAnnotateQuery } from '../colab/datasetApi';
 import {
   BrokerAccessError,
   BrokerErrorCode,
@@ -12,8 +12,12 @@ import {
   listSplits,
   setSplitCheckpoint,
   SplitSummary,
-} from './brokerApi';
+} from '../colab/brokerApi';
 import { resolvePinnedTrainingService } from '../../utils/trainingServicePin';
+import { FINETUNE_PAGE, RUNS_PAGE } from './trainingVocabulary';
+import TrainingBreadcrumb from './TrainingBreadcrumb';
+import DatasetOverview from '../colab/DatasetOverview';
+import { useDatasetName } from './useDatasetName';
 import { useTrainingCapabilities } from '../../hooks/useTrainingCapabilities';
 import {
   backendOfModel,
@@ -29,9 +33,9 @@ import { ForegroundProbe, probeTrainForeground } from '../../utils/trainForegrou
 import { createSessionPoller, Poller } from '../../utils/sessionPoller';
 import { buildStartTrainingImages, unresolvableCount } from '../../utils/startTrainingCall';
 import { epochProgressOf, outcomeForStatus } from '../../utils/trainingProgress';
-import EpochProgress from './EpochProgress';
+import EpochProgress from '../colab/EpochProgress';
 import LoginButton from '../LoginButton';
-import ExportModelDialog from './ExportModelDialog';
+import ExportModelDialog from '../colab/ExportModelDialog';
 import TrainingServicePicker from './TrainingServicePicker';
 
 export interface FinetuneProps {
@@ -203,6 +207,9 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
   const navigate = useNavigate();
 
   const [dataset, setDataset] = useState<DatasetWithRole | null>(null);
+  // NOT `dataset.name`: the broker's get_dataset payload has no name field,
+  // so that read fell back to the alias every time, for every dataset.
+  const datasetName = useDatasetName(artifactManager, artifactAlias);
   const [guardError, setGuardError] = useState<string | null>(null);
   const [guardErrorCode, setGuardErrorCode] = useState<BrokerErrorCode | null>(null);
 
@@ -470,8 +477,12 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
         ...(history.length > 0 ? { session_history: history.slice(-50) } : {}),
       });
       // Drop the handover parameters so a reload does not offer to start the
-      // same run a second time.
+      // same run a second time, then GO TO THE PROGRESS PAGE. Configuring is
+      // finished at this point and the run list is no longer on this page,
+      // so staying here would leave the user looking at an empty
+      // configuration form wondering whether anything started.
       setSearchParams({}, { replace: true });
+      navigate(`/colab/${artifactAlias}/runs`);
       await refreshSessions();
       // Polling stops itself once nothing is running, which is the normal state
       // of a page that has been open a while. The run just started is exactly
@@ -682,24 +693,62 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
 
   return (
     <div className="max-w-4xl mx-auto">
-      <div className="flex items-center gap-3 mb-6">
-        <button
-          onClick={() => navigate(`/colab/${artifactAlias}`)}
-          className="px-3 py-1.5 bg-white border border-gray-200 rounded-lg hover:bg-gray-50 text-sm font-medium text-gray-700 transition-colors"
-        >
-          Back
-        </button>
-        <div>
-          <h1 className="text-xl font-semibold text-gray-900">Fine-tune a model</h1>
-          <p className="text-sm text-gray-500">{dataset.name || artifactAlias}</p>
-        </div>
+      {/* The SAME trail as the runs page. One had a breadcrumb and this one a
+          Back button, so two pages in one flow read as two products. */}
+      <TrainingBreadcrumb
+        alias={artifactAlias}
+        datasetName={datasetName}
+        here={FINETUNE_PAGE}
+      />
+      <div className="mb-6">
+        <h1 className="text-xl font-semibold text-gray-900">{FINETUNE_PAGE}</h1>
+        <p className="text-sm text-gray-500">{datasetName || artifactAlias}</p>
       </div>
 
-      {!hasPendingRun && (
-        <p className="text-sm text-gray-500 mb-6">
-          Pick a split and a starting model in the dataset's finetune view to set up a new run. This page
-          tracks progress and lets you use a finished checkpoint for annotation.
-        </p>
+      {/* STEP ONE, ON THIS PAGE. Choosing the images and the starting model
+          used to happen on the dataset page, behind a button, with no URL of
+          its own: it could not be linked, reloaded or returned to. It is the
+          first half of configuring a run, so it belongs on the page that
+          configures runs. The view itself is unchanged and still lives in
+          the dataset component, which owns the image list and the split
+          state; what moved is where it is reached from. */}
+      {!hasPendingRun && pendingLabel && (
+        <DatasetOverview
+          artifactId={artifactId}
+          server={server}
+          user={user}
+          artifactManager={artifactManager}
+          finetuneLabel={pendingLabel}
+        />
+      )}
+
+      {!hasPendingRun && !pendingLabel && (
+        <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-6 mb-6">
+          <h2 className="text-base font-semibold text-gray-900 mb-1">Choose what to train on</h2>
+          <p className="text-sm text-gray-500 mb-4">
+            A run is trained on one annotation label. Pick the one you want to fine-tune a model
+            for.
+          </p>
+          {(dataset.labels ?? []).length === 0 ? (
+            <p className="text-sm text-gray-500">
+              This dataset has no annotation labels yet, so there is nothing to train on. Add one
+              on the dataset page and annotate some images first.
+            </p>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {(dataset.labels ?? []).map((l) => (
+                <button
+                  key={l.name}
+                  type="button"
+                  onClick={() => setSearchParams({ label: l.name })}
+                  className="px-3.5 py-2 rounded-lg border border-gray-200 bg-white text-sm font-medium text-gray-700 hover:border-purple-300 hover:bg-purple-50 transition-colors"
+                >
+                  {l.name}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       )}
 
       {hasPendingRun && (
@@ -819,152 +868,29 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
         </div>
       )}
 
-      {/* Sessions list */}
-      <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-6">
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-base font-semibold text-gray-900">Training sessions</h2>
-          <button
-            type="button"
-            onClick={handleManualRefresh}
-            disabled={sessionsLoading}
-            className="text-sm text-purple-700 hover:text-purple-900 font-medium disabled:opacity-50"
-          >
-            {sessionsLoading ? 'Refreshing...' : 'Refresh'}
-          </button>
-        </div>
-
-        {sessionsError && (
-          <div className="mb-4 px-3.5 py-2.5 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
-            {sessionsError}
-          </div>
-        )}
-
-        {sortedSessions.length === 0 && !sessionsLoading && (
-          <p className="text-sm text-gray-500">No training sessions yet for this dataset.</p>
-        )}
-
-        <div className="space-y-3">
-          {sortedSessions.map((s) => {
-            const annotationLabel = s.label?.startsWith(`${artifactAlias}/`)
-              ? s.label.slice(artifactAlias.length + 1)
-              : s.label;
-            const isRunning = !TERMINAL_STATUSES.includes(s.status);
-            // Only a `measured` basis earns a per-epoch claim. A Cellpose run
-            // reports `floor_if_completed`, which is inferred from the run
-            // having finished rather than observed during it, and an older
-            // replica reports nothing at all. Both come back as `none` and the
-            // card then shows exactly what it showed before.
-            const epochs = epochProgressOf(s);
-            return (
-              <div key={s.session_id} className="border border-gray-200 rounded-lg p-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border ${STATUS_BADGE[s.status] || STATUS_BADGE.UNKNOWN}`}>
-                        {s.status}
-                      </span>
-                      {s.model_type && <span className="text-xs text-gray-500">{s.model_type}</span>}
-                      {annotationLabel && <span className="text-xs text-gray-500">label: {annotationLabel}</span>}
-                      {s.checkpoint_available && (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          Checkpoint ready
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-xs text-gray-500 mt-1 font-mono truncate" title={s.session_id}>
-                      {s.session_id}
-                    </div>
-                    <EpochProgress
-                      progress={epochs}
-                      isRunning={isRunning}
-                      // The mapping is a tested pure function, not an inline
-                      // ternary. Inline, a reviewer hardcoded it to 'completed'
-                      // and the whole suite stayed green, so the original
-                      // defect could return unnoticed.
-                      outcome={outcomeForStatus(s.status)}
-                    />
-                    {s.message && <div className="text-xs text-gray-600 mt-1">{s.message}</div>}
-                    {s.val_reused_train && (
-                      <div className="text-xs text-amber-600 mt-1">Validation reused the training image(s).</div>
-                    )}
-                    <div className="text-xs text-gray-400 mt-1">
-                      {s.created_at ? `Started ${formatUnixTime(s.created_at)}` : ''}
-                      {s.elapsed_s != null ? ` · Elapsed ${formatElapsed(s.elapsed_s)}` : ''}
-                    </div>
-                  </div>
-                  {isRunning && (
-                    <div className="flex-shrink-0">
-                      {confirmStopId === s.session_id ? (
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-xs text-gray-500">Stop this run?</span>
-                          <button
-                            onClick={() => handleStop(s.session_id)}
-                            disabled={stoppingSessionId === s.session_id}
-                            className="px-2.5 py-1 bg-red-600 text-white rounded-md text-xs font-medium hover:bg-red-700 disabled:opacity-50"
-                          >
-                            {stoppingSessionId === s.session_id ? 'Stopping...' : 'Confirm'}
-                          </button>
-                          <button
-                            onClick={() => setConfirmStopId(null)}
-                            className="px-2.5 py-1 text-xs text-gray-500 hover:text-gray-700"
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          onClick={() => setConfirmStopId(s.session_id)}
-                          className="px-2.5 py-1 bg-white border border-gray-200 rounded-md text-xs font-medium text-gray-700 hover:border-red-300 hover:bg-red-50 hover:text-red-600 transition-colors"
-                        >
-                          Stop
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-                {isRunning && (
-                  <p className="text-xs text-gray-400 mt-2">
-                    Stopping requests cancellation. An epoch already in progress may finish first.
-                  </p>
-                )}
-                {s.checkpoint_available && annotationLabel && s.model_type && (
-                  <div className="mt-3 pt-3 border-t border-gray-100 flex items-center gap-2 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        navigate(
-                          `/colab/annotate?${buildAnnotateQuery(artifactId, annotationLabel, undefined, {
-                            sessionId: s.session_id,
-                            modelType: s.model_type as string,
-                          })}`,
-                        )
-                      }
-                      className="px-3 py-1.5 bg-emerald-600 text-white rounded-md text-xs font-medium hover:bg-emerald-700 transition-colors"
-                    >
-                      Use for annotation
-                    </button>
-                    {s.status === 'COMPLETED' && (
-                      <button
-                        type="button"
-                        onClick={() => handleOpenExport(s, annotationLabel)}
-                        disabled={resolvingExportSessionId === s.session_id}
-                        className="px-3 py-1.5 bg-white border border-gray-200 rounded-md text-xs font-medium text-gray-700 hover:border-purple-300 hover:bg-purple-50 hover:text-purple-700 transition-colors disabled:opacity-50"
-                      >
-                        {resolvingExportSessionId === s.session_id ? 'Resolving split...' : 'Export as model'}
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
+      {/* THE RUN LIST LIVES ON THE PROGRESS PAGE, not here. This page
+          configures a run; watching one, and looking at what earlier ones
+          did, is a different question asked at a different time, and a
+          review found this page answering both and reading as the progress
+          page because of it. */}
+      <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-5 flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-gray-600">
+          Runs already started on this dataset, with their progress and loss, are on the
+          training runs page.
+        </p>
+        <Link
+          to={`/colab/${artifactAlias}/runs`}
+          className="px-4 py-2 rounded-xl bg-purple-600 text-white text-sm font-medium shadow-sm hover:bg-purple-700 transition-colors active:scale-[0.98] shrink-0"
+        >
+          {RUNS_PAGE}
+        </Link>
       </div>
+
       {showEmptyTestWarning && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 animate-fadeIn p-4">
           <div className="bg-white rounded-2xl shadow-lg max-w-sm w-full border border-gray-100">
             <div className="p-6">
-              <h3 className="text-base font-semibold text-gray-900 mb-1">Test split is empty</h3>
+              <h3 className="text-base font-semibold text-gray-900 mb-1">No validation images</h3>
               <p className="text-sm text-gray-500">
                 Training will fall back to an internal validation slice instead of your held-out images.
                 Start anyway?

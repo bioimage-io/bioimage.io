@@ -23,12 +23,20 @@ import path from 'path';
  * harness is a piece of work in its own right. Until it exists, this is what
  * makes the round-2 mutation go red.
  */
+/**
+ * THE FILE MOVED, and the guard moved with it. The configuration page used to
+ * carry its own run list, epoch bar and all; that list was retired in favour
+ * of the runs page, which is the only one now. A guard left pointing at
+ * `Finetune.tsx` would have gone green for the wrong reason, by reading a
+ * file that no longer renders the component at all, which is the exact shape
+ * of hole this file was written to close.
+ */
 const SRC = fs.readFileSync(
-  path.join(__dirname, 'Finetune.tsx'),
+  path.join(__dirname, 'TrainingRunsView.tsx'),
   'utf8',
 );
 
-describe('Finetune.tsx is wired to the tested outcome mapping', () => {
+describe('the runs view is wired to the tested outcome mapping', () => {
   it('imports outcomeForStatus', () => {
     expect(SRC).toMatch(/import \{[^}]*outcomeForStatus[^}]*\} from '\.\.\/\.\.\/utils\/trainingProgress'/);
   });
@@ -36,7 +44,7 @@ describe('Finetune.tsx is wired to the tested outcome mapping', () => {
   it('passes the mapping of the session status, not a literal, to EpochProgress', () => {
     // The exact regression this guards: outcome={'completed'} or
     // outcome="completed" at the call site.
-    expect(SRC).toContain('outcome={outcomeForStatus(s.status)}');
+    expect(SRC).toContain('outcome={outcomeForStatus(run.status)}');
     expect(SRC).not.toMatch(/outcome=\{?['"]completed['"]\}?/);
     expect(SRC).not.toMatch(/outcome=\{?['"]unsuccessful['"]\}?/);
   });
