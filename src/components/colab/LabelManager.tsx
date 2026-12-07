@@ -1,4 +1,4 @@
-import React, { useId, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import Tooltip from '@mui/material/Tooltip';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import { DatasetLabelRef, LabelTotals } from './datasetApi';
@@ -18,6 +18,16 @@ export interface LabelManagerProps {
   onLabelsChanged: () => void;
   onAnnotateLabel: (label: string) => void;
   onDeleteLabel: (label: string) => void;
+  /**
+   * Opens the new-label form from outside.
+   *
+   * A counter rather than a boolean, because the host is not a controller
+   * here: it wants to say "open now", and a boolean would need resetting
+   * afterwards or the form could never be closed again by its own Cancel.
+   * Any increase opens it. 0 is the resting value and opens nothing, so a
+   * host that does not pass it behaves exactly as before.
+   */
+  openNewLabelForm?: number;
 }
 
 const rgb = ([r, g, b]: [number, number, number]) => `rgb(${r}, ${g}, ${b})`;
@@ -37,12 +47,20 @@ const LabelManager: React.FC<LabelManagerProps> = ({
   onLabelsChanged,
   onAnnotateLabel,
   onDeleteLabel,
+  openNewLabelForm = 0,
 }) => {
   const [showForm, setShowForm] = useState(false);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Deliberately NOT `[openNewLabelForm > 0]`: the host asks more than once,
+  // and an effect keyed on a boolean would fire only on the first ask.
+  useEffect(() => {
+    if (openNewLabelForm > 0) setShowForm(true);
+  }, [openNewLabelForm]);
+
   const fieldId = useId();
   const nameId = `${fieldId}-label-name`;
   const descriptionId = `${fieldId}-label-description`;

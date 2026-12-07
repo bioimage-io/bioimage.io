@@ -21,6 +21,7 @@ import {
   toAlias,
   withStageRetry,
 } from './datasetApi';
+import { describeNextStep } from './datasetNextStep';
 import {
   BrokerAccessError,
   BrokerErrorCode,
@@ -311,6 +312,9 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   const [showShareModal, setShowShareModal] = useState(false);
   const [showImportRemoteModal, setShowImportRemoteModal] = useState(false);
   const [showDeleteDatasetModal, setShowDeleteDatasetModal] = useState(false);
+  // Bumped to ask LabelManager to open its new-label form. See that prop's
+  // comment for why it is a counter and not a boolean.
+  const [newLabelRequests, setNewLabelRequests] = useState(0);
   const [deleteLabelTarget, setDeleteLabelTarget] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState<{ current: number; total: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -718,6 +722,38 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   // (colab-rework-plan.md §13 item 5), so the labels closest to done float
   // to the top of the Labels box.
   const totalImages = images?.length ?? 0;
+
+  /**
+   * The one thing this dataset needs next, and the reason for it.
+   *
+   * Every input is `null` while its call is still out, NOT 0. `totalImages`
+   * above cannot be reused here for exactly that reason: its `?? 0` is right
+   * for a percentage and wrong for a decision, because it would say "this
+   * dataset has no images" during the first paint of a dataset with 86 of
+   * them, and the primary button would then change under the user's cursor.
+   *
+   * The rule itself is in `datasetNextStep.ts`, deliberately apart from this
+   * file, so the ordering can be read and changed without touching a layout.
+   */
+  const nextStep = useMemo(
+    () =>
+      describeNextStep({
+        role: role ?? 'none',
+        imageCount: images === null ? null : images.length,
+        labelCount: labels === null ? null : labels.length,
+        collaboratorCount: dataset
+          ? (dataset.managers?.length ?? 0) + (dataset.annotators?.length ?? 0)
+          : null,
+        // Scoped to the selected label, like every other count on this page.
+        // Absent until that label's totals have arrived, which is a different
+        // state from "this label has nothing annotated".
+        annotatedCount: selectedLabel
+          ? labelTotals[selectedLabel]?.annotatedStems.size ?? null
+          : null,
+      }),
+    [role, images, labels, dataset, selectedLabel, labelTotals],
+  );
+
   const sortedLabels = useMemo(() => {
     if (!labels) return [];
     const pct = (name: string) => {
@@ -2021,7 +2057,42 @@ print("Service registered successfully", end='')
       </>
       )}
 
-      {/* Action bar */}
+      {/*
+        The one next step, above the rest.
+
+        The review of the live page found eight buttons in one undifferentiated
+        row and nothing saying what to do, so the page read as a toolbox rather
+        than a task. This is the answer to "what now", and the row below it is
+        demoted to the things you may also do.
+
+        It is absent, not disabled, while the page is still loading or when
+        there is nothing to suggest. A disabled primary button is a promise the
+        page cannot keep yet.
+      */}
+      {!finetuneViewOpen && nextStep && (
+        <div
+          className="flex flex-wrap items-center gap-3 mb-3 px-4 py-3 bg-white border border-gray-200 rounded-xl"
+          data-testid="dataset-next-step"
+        >
+          <span className="text-sm text-gray-600 mr-auto">{nextStep.reason}</span>
+          <button
+            onClick={() => {
+              if (nextStep.id === 'add-images') handleUploadClick();
+              else if (nextStep.id === 'define-task') setNewLabelRequests((n) => n + 1);
+              else if (nextStep.id === 'invite') setShowShareModal(true);
+              else if (nextStep.id === 'annotate') navigateToAnnotate(navigate, artifactId, selectedLabel);
+              else if (nextStep.id === 'train') setShowFinetuneLabelDialog(true);
+            }}
+            className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-semibold shadow-sm transition-[transform,background-color] duration-150 active:scale-[0.97]"
+            data-testid={`dataset-next-step-${nextStep.id}`}
+          >
+            {nextStep.label}
+          </button>
+        </div>
+      )}
+
+      {/* Action bar: everything else you may do, at a lower weight than the
+          step above. */}
       <div className="flex flex-wrap items-center gap-2 mb-4">
         {!finetuneViewOpen && (
           <>
@@ -2158,7 +2229,13 @@ print("Service registered successfully", end='')
           {!finetuneViewOpen && (
             <button
               onClick={() => setShowShareModal(true)}
-              className="relative px-3.5 py-2 bg-gradient-to-r from-purple-600 to-pink-600 text-white rounded-lg hover:from-purple-700 hover:to-pink-700 text-sm font-medium shadow-sm transition-all"
+              // Quieted to match the rest of this row. It used to be a
+              // purple-to-pink gradient, which was the brightest thing on the
+              // page and competed with the one primary action above, so the
+              // page still had two things shouting at a reader. The
+              // access-request badge below keeps its colour, because that is
+              // a notification and not a weight.
+              className="relative px-3.5 py-2 bg-white border border-gray-200 rounded-lg hover:border-purple-300 hover:bg-purple-50 text-sm font-medium text-gray-700 transition-colors"
             >
               Share
               {!!dataset?.access_requests?.length && (
@@ -2184,14 +2261,6 @@ print("Service registered successfully", end='')
             >
               Download
             </a>
-          )}
-          {!finetuneViewOpen && role === 'owner' && (
-            <button
-              onClick={() => setShowDeleteDatasetModal(true)}
-              className="px-3.5 py-2 bg-white border border-gray-200 rounded-lg hover:border-red-300 hover:bg-red-50 text-sm font-medium text-gray-900 hover:text-red-600 transition-colors"
-            >
-              Delete
-            </button>
           )}
         </div>
       </div>
@@ -2465,6 +2534,7 @@ print("Service registered successfully", end='')
                 selectedLabel={selectedLabel}
                 onSelectLabel={setSelectedLabel}
                 onLabelsChanged={reloadLabels}
+                openNewLabelForm={newLabelRequests}
                 onAnnotateLabel={(l) => navigateToAnnotate(
                   navigate,
                   artifactId,
@@ -2477,6 +2547,36 @@ print("Service registered successfully", end='')
           </div>
         </div>
       </div>
+
+      {/*
+        Deleting the dataset, at the foot of the page rather than in the row
+        of actions.
+
+        The review of the live page found Delete sitting at the same weight as
+        Download in a flat row of eight buttons, which is a destructive action
+        offered as casually as a download. It keeps the same handler and the
+        same confirmation dialog; what changes is that a person has to go
+        looking for it, and that the page now says what goes with it.
+      */}
+      {!finetuneViewOpen && role === 'owner' && (
+        <div
+          className="mt-6 px-4 py-3.5 border border-red-100 bg-red-50/40 rounded-xl flex flex-wrap items-center justify-between gap-4"
+          data-testid="dataset-danger-zone"
+        >
+          <div>
+            <div className="text-sm font-semibold text-gray-900">Delete this dataset</div>
+            <p className="text-xs text-gray-500 mt-0.5">
+              The images, every annotation and every trained model go with it. This cannot be undone.
+            </p>
+          </div>
+          <button
+            onClick={() => setShowDeleteDatasetModal(true)}
+            className="px-3.5 py-2 bg-white border border-red-200 rounded-lg hover:border-red-400 text-sm font-medium text-red-700 transition-[transform,border-color] duration-150 active:scale-[0.97]"
+          >
+            Delete
+          </button>
+        </div>
+      )}
 
       {showAnnotateDialog && (
         <LabelSelectDialog

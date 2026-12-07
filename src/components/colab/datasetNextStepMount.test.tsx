@@ -1,0 +1,198 @@
+import React from 'react';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import DatasetOverview from './DatasetOverview';
+
+/**
+ * The next-step strip, MOUNTED.
+ *
+ * `datasetNextStep.test.ts` pins the rule. It cannot tell you the page asks
+ * the rule the right question, or that pressing the button does the thing the
+ * button says. Those are the two ways this wiring can be wrong while every
+ * unit case stays green, so they are tested here by rendering the page and
+ * clicking.
+ *
+ * The cost is the mock set below: the page wants a kernel, a router, a broker
+ * and an artifact manager. Every implementation is set in `beforeEach` and
+ * not in the `jest.mock` factories, because react-scripts sets
+ * `resetMocks: true` and a `mockResolvedValue` written in a factory is wiped
+ * before each test, leaving the function returning undefined.
+ */
+
+jest.mock('./KernelContext', () => ({
+  useSharedKernel: () => ({
+    executeCode: jest.fn(),
+    mountDirectory: jest.fn(),
+    requestKernel: jest.fn(),
+  }),
+}));
+
+const mockGetDataset = jest.fn();
+const mockDiscoverLabels = jest.fn();
+const mockListImages = jest.fn();
+const mockLabelTotals = jest.fn();
+const mockAnnotatedStems = jest.fn();
+const mockListSplits = jest.fn();
+const mockGetSplit = jest.fn();
+
+jest.mock('./brokerApi', () => ({
+  ...jest.requireActual('./brokerApi'),
+  getDataset: (...a: unknown[]) => mockGetDataset(...a),
+  listSplits: (...a: unknown[]) => mockListSplits(...a),
+  getSplit: (...a: unknown[]) => mockGetSplit(...a),
+}));
+
+jest.mock('./datasetApi', () => ({
+  ...jest.requireActual('./datasetApi'),
+  discoverLabels: (...a: unknown[]) => mockDiscoverLabels(...a),
+  getLabelTotals: (...a: unknown[]) => mockLabelTotals(...a),
+  getAnnotatedStems: (...a: unknown[]) => mockAnnotatedStems(...a),
+  listImages: (...a: unknown[]) => mockListImages(...a),
+}));
+
+jest.mock('../../hooks/useTrainingCapabilities', () => ({
+  useTrainingCapabilities: () => ({ capabilities: null, loading: false, error: null }),
+}));
+
+/**
+ * jsdom implements no layout, so `scrollIntoView` is simply absent from
+ * Element. The page scrolls the selected image row into view once its list
+ * arrives, so without this the whole tree throws AFTER the first data
+ * arrives and unmounts. The symptom is the worst kind: every assertion fails
+ * with "unable to find", which reads as "the feature is missing" rather than
+ * "the page crashed", and it took a DOM dump to tell those apart.
+ */
+beforeAll(() => {
+  Element.prototype.scrollIntoView = jest.fn();
+});
+
+const OWNER = { id: 'github|1', email: 'owner@example.org' };
+const ARTIFACT = 'bioimage-io/annotation-abc';
+
+interface World {
+  images: string[];
+  labels: string[];
+  collaborators: number;
+  annotated: string[];
+}
+
+/** A dataset in a given state, as the page's own calls would report it. */
+const world = ({ images, labels, collaborators, annotated }: World) => {
+  mockGetDataset.mockResolvedValue({
+    artifact_id: ARTIFACT,
+    owner: OWNER,
+    managers: Array.from({ length: collaborators }, (_, i) => ({ id: `github|m${i}` })),
+    annotators: [],
+    public: false,
+    labels: labels.map((name) => ({ name, description: '' })),
+    role: 'owner',
+    access_requests: [],
+  });
+  mockDiscoverLabels.mockResolvedValue(labels.map((name) => ({ name, description: '' })));
+  mockListImages.mockResolvedValue(images.map((stem) => ({ stem, format: 'tif' })));
+  mockLabelTotals.mockResolvedValue({
+    annotatedStems: new Set(annotated),
+    totalAnnotations: annotated.length,
+  });
+  mockAnnotatedStems.mockResolvedValue(new Set(annotated));
+  mockListSplits.mockResolvedValue([]);
+  mockGetSplit.mockResolvedValue(null);
+};
+
+const mountIt = () =>
+  render(
+    <MemoryRouter>
+      <DatasetOverview artifactId={ARTIFACT} server={{}} user={OWNER} artifactManager={{}} />
+    </MemoryRouter>,
+  );
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  world({ images: ['a', 'b'], labels: ['cells'], collaborators: 1, annotated: ['a'] });
+});
+
+describe('the page asks the rule the right question', () => {
+  it('tells an owner with annotations to train', async () => {
+    mountIt();
+    expect(await screen.findByTestId('dataset-next-step-train')).toBeInTheDocument();
+  });
+
+  it('tells an owner with no labels to define the task', async () => {
+    world({ images: ['a', 'b'], labels: [], collaborators: 1, annotated: [] });
+    mountIt();
+    expect(await screen.findByTestId('dataset-next-step-define-task')).toBeInTheDocument();
+  });
+
+  it('tells an owner with nobody else to invite', async () => {
+    world({ images: ['a', 'b'], labels: ['cells'], collaborators: 0, annotated: ['a'] });
+    mountIt();
+    expect(await screen.findByTestId('dataset-next-step-invite')).toBeInTheDocument();
+  });
+
+  it('tells an owner with a team and no annotations to annotate', async () => {
+    world({ images: ['a', 'b'], labels: ['cells'], collaborators: 1, annotated: [] });
+    mountIt();
+    expect(await screen.findByTestId('dataset-next-step-annotate')).toBeInTheDocument();
+  });
+
+  it('shows the reason beside the button, not only the button', async () => {
+    // The reason is half of what makes this better than a row of eight. A
+    // strip that rendered the label and dropped the sentence would satisfy
+    // every case above.
+    mountIt();
+    const strip = await screen.findByTestId('dataset-next-step');
+    expect(strip).toHaveTextContent(/annotations to train on/i);
+  });
+});
+
+describe('pressing it does what it says', () => {
+  it('opens the sharing dialog when the step is to invite', async () => {
+    world({ images: ['a', 'b'], labels: ['cells'], collaborators: 0, annotated: ['a'] });
+    mountIt();
+    await userEvent.click(await screen.findByTestId('dataset-next-step-invite'));
+    // Asked for by its heading rather than by a test id, so a handler wired
+    // to a DIFFERENT dialog cannot pass: every dialog on this page would
+    // render something, only one of them renders this.
+    expect(await screen.findByRole('heading', { name: /share/i })).toBeInTheDocument();
+  });
+
+  it('opens the new-label form when the step is to define the task', async () => {
+    world({ images: ['a', 'b'], labels: [], collaborators: 1, annotated: [] });
+    mountIt();
+    // The control first: the form is NOT open before the click, so what the
+    // click produces is the form and not something that was always there.
+    await screen.findByTestId('dataset-next-step-define-task');
+    expect(screen.queryByLabelText('Label name')).toBeNull();
+    await userEvent.click(screen.getByTestId('dataset-next-step-define-task'));
+    expect(await screen.findByLabelText('Label name')).toBeInTheDocument();
+  });
+});
+
+describe('what the strip does NOT do', () => {
+  it('stays away until the page knows enough to say something', async () => {
+    // Every call left pending, so every count is absent. The rule answers
+    // `unknown` and the strip must not render at all: a primary action that
+    // guesses, then corrects itself, moves the button under the cursor.
+    const never = new Promise(() => {});
+    mockGetDataset.mockReturnValue(never);
+    mockDiscoverLabels.mockReturnValue(never);
+    mockListImages.mockReturnValue(never);
+    mountIt();
+    // Anchored on the page having rendered SOMETHING, or this asserts the
+    // absence of a strip from an empty document, which would pass on a
+    // component that renders nothing at all.
+    await waitFor(() => expect(mockGetDataset).toHaveBeenCalled());
+    expect(screen.queryByTestId('dataset-next-step')).toBeNull();
+  });
+
+  it('keeps Delete out of the action row and puts it under its own heading', async () => {
+    // The review's finding was Delete at Download's weight in a flat row.
+    // Both halves are asserted: it is in the section, and the section says
+    // what deleting costs.
+    mountIt();
+    const zone = await screen.findByTestId('dataset-danger-zone');
+    expect(zone).toHaveTextContent(/cannot be undone/i);
+    expect(within(zone).getByRole('button', { name: /^delete$/i })).toBeInTheDocument();
+  });
+});
