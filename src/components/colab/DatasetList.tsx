@@ -47,6 +47,25 @@ const DatasetList: React.FC<DatasetListProps> = ({ user, server, artifactManager
   useEffect(() => {
     let active = true;
     const limit = pLimit(4);
+    /**
+     * NEVER await this from inside another `limit(...)` task.
+     *
+     * `pLimit` releases a slot only when a task's promise settles, so a task
+     * that waits for another limited task holds its slot while that one sits
+     * in the queue behind it. Four such tasks hold all four slots and nothing
+     * in the queue ever starts again.
+     *
+     * That is not hypothetical, and it is what this change fixes. Measured on
+     * the live page with 14 owned datasets: four rows resolved, the other ten
+     * pulsed their loading skeleton for 205 seconds without moving, and no
+     * label chip ever showed a count. There is no error, no warning and no
+     * failed request; the page simply never finishes. A standalone
+     * reproduction of this exact limiter puts the threshold at four datasets,
+     * which is the concurrency.
+     *
+     * So every caller schedules it from OUTSIDE a limited task, after that
+     * task has released its slot.
+     */
     const collectLabelCounts = (artifactId: string, labels: Array<{ name: string }>) =>
       Promise.all(
         labels.map((label) =>
@@ -86,9 +105,12 @@ const DatasetList: React.FC<DatasetListProps> = ({ user, server, artifactManager
             } catch {
               // best-effort
             }
-            if (!active) return;
+            if (!active) return [];
             setOwnLabels((prev) => ({ ...prev, [d.artifact_id]: labels }));
-            await collectLabelCounts(d.artifact_id, labels);
+            return labels;
+          }).then((labels) => {
+            // Outside the task above, so its slot is already free.
+            if (active && labels.length) collectLabelCounts(d.artifact_id, labels);
           });
         });
       } catch (err) {
@@ -103,7 +125,9 @@ const DatasetList: React.FC<DatasetListProps> = ({ user, server, artifactManager
         const sharedList = shared.shared || [];
         setSharedDatasets(sharedList);
         sharedList.forEach((d) => {
-          limit(() => collectLabelCounts(d.artifact_id, d.labels));
+          // Not wrapped in `limit`: each read inside it is limited already,
+          // and the wrapper only added a slot held while they queued.
+          collectLabelCounts(d.artifact_id, d.labels);
         });
       } catch (err) {
         if (active) setError((err as Error).message || 'Failed to load shared datasets.');
