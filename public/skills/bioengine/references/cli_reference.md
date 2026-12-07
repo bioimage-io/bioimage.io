@@ -306,8 +306,10 @@ inserted as line one:
 [4201984 earlier bytes of this stream were omitted: over the 4194304 byte per-stream limit. The newest output is below.]
 ```
 
-⚠ **The line after that notice is a whole line, with one exception: a single log
-line longer than the retained window.** There is no line break inside the window
+⚠ **From 0.16.169 the line after that notice is a whole line, with one
+exception: a single log line longer than the retained window.** (On 0.16.166 to
+0.16.168 it can be a fragment whatever your line lengths are — the next
+warning.) There is no line break inside the window
 to resume at, so the output opens part-way through that one line however the trim
 is written, possibly on a U+FFFD replacement character where the cut split a
 multi-byte sequence. Discarding the fragment would be worse than showing it, so
@@ -355,28 +357,58 @@ as the last line instead of the whole stream being lost:
 ⚠ **That byte count is what was KEPT, not what arrived.** It counts the bytes
 still held after the 4 MiB per-stream cap, so a read that pulled 6,553,600 bytes
 off the node before breaking reports `after 4194304 bytes` — probed against
-0.16.169's code with a simulated stream, not against a live worker.
+0.16.169's code with a simulated stream, not against a live worker. It is the
+cap *or a little above it*: whole chunks are dropped, so the figure can overshoot
+by up to one chunk (measured: `after 4200000 bytes` when the stream arrived in
+60,000-byte pieces). That overshoot is the first term in the next note.
 
 ⚠ **Adding the `omitted` figure to it gives you an UPPER BOUND on the transfer,
-and how loose that bound is depends on your line lengths.** The whole-line
-trim's bytes are counted in `omitted` and were also counted in the kept figure,
-so the sum double-counts them — and what is double-counted is the distance from
-the cut to the next newline, which is bounded by **the line the cut fell in**,
-not by the chunk size. The sum is exact when the cut happened to fall on a line
-boundary, because then no trim runs and nothing is double-counted. Probed on
-0.16.169:
+and the overshoot has TWO terms, not one.** Both terms are bytes that `omitted`
+counts and the kept figure counted as well:
 
-| stream | overcount |
-|---|---|
-| 200-byte lines | **104** bytes at 64 KiB chunks (5,800 at 60,000; 5,784 at 50,001) |
-| 1,000,000-byte lines, sweeping the stop point | up to **987,648** bytes — **15.1 chunks** |
-| lines of exactly 65,535 bytes plus a newline, so every cut lands on a boundary | **0** |
+```
+overshoot = (kept figure - 4194304)  +  (bytes the whole-line trim removed)
+            \__ up to one chunk ___/     \__ under the line the cut fell in __/
+```
 
-So neither number alone is the transfer cost, and the sum can overstate it by
-most of a line. If you need the transfer figure to mean something, keep your log
-lines small. On **0.16.166 to 0.16.168** the sum is exact for a different and
-worse reason: the trim is skipped there, so nothing is double-counted and the
-stream opens on a fragment instead — probed at 0 overcount on the same streams.
+The first term exists because whole chunks are dropped, so the retained bytes
+land *at or above* the cap rather than on it. The second is the distance from
+the cut to the next newline. Either can be zero, and the sum is exact — the
+transfer figure, not a bound — when both are: chunks that divide the window
+evenly, and a cut that fell on a line boundary.
+
+Probed on 0.16.169 with 200-byte lines, sweeping the stop point across **every**
+cell that is above the cap, so no figure below is one lucky stop:
+
+| chunks | first term | second term | overshoot |
+|---|---|---|---|
+| 64 KiB (divides the window) | 0 | 0–192 | **0 to 192** bytes, 179 cells |
+| 60,000 | 5,696 | 104 in every cell | **5,800**, 196 cells |
+| 50,001 | 5,780 | 0–199 | **5,780 to 5,979**, 235 cells |
+
+The identity above held in all 610 cells. Two further shapes, each sweeping the
+stop point: with **1,000,000-byte lines** the overshoot reaches **992,256** bytes
+(15.1 chunks at 64 KiB) — so it is bounded by the line, not by the chunk; and
+with lines of exactly 65,535 bytes plus a newline, where every cut lands on a
+boundary, it is **0** at every stop.
+
+So neither number alone is the transfer cost. The second term is the one you
+control: keep log lines small and the overshoot is at most one chunk.
+
+⚠ **Do not treat 64 KiB as "the" chunk size.** It is the size the worker's own
+tests simulate, but `ray.util.state.get_log` streams with
+`iter_content(chunk_size=None)` (measured in Ray 2.55.1), which hands over
+whatever the HTTP transport delivers. The 64 KiB row above is one illustrative
+case that happens to zero the first term; a real stream need not.
+
+On **0.16.166 to 0.16.168** the first term behaves the same way, so the
+overshoot there is **5,800 at 60,000-byte chunks exactly as on 0.16.169** — the
+sum is *not* exact on those releases in general. It is exact only when the
+retained bytes land precisely on the cap, which is also the condition under
+which those releases skip the trim and open the stream on a fragment instead.
+And when their trim does run it can remove a **whole** line rather than part of
+one: the second term reached 200 bytes on 200-byte lines, one more than
+0.16.169's maximum of 199, which is the whole-line regression 0.16.169 fixed.
 
 ⚠ **Both notices are the worker's text, not your application's.** They appear in
 the same `stdout`/`stderr` line lists as the replica's own output, so a parser that
