@@ -351,6 +351,14 @@ describe('which replica a training call actually resolves to', () => {
   it('sends the run to the site the user named, not to a random allow-listed one', () => {
     publishTrainingWorkers({ denbi: DENBI, berzelius: BERZ });
     setTrainingSitePreference('berzelius');
+    // Prime layer 3's remembered draw to the OTHER site, AFTER setting the
+    // preference (which clears it). Without this the case can pass by luck:
+    // if layer 2 were broken, layer 3 would draw at random and roughly half
+    // the runs would remember 'berzelius' and return BERZ for all 50 calls.
+    // Measured, not supposed: a mutant disabling layer 2 was caught on one run
+    // of the mutation harness and not on the next, which is what a vacuous
+    // pass looks like from the outside.
+    window.sessionStorage.setItem('bioimage_training_auto_site', 'denbi');
     for (let i = 0; i < 50; i += 1) expect(getEffectiveTrainingServiceId()).toBe(BERZ);
   });
 
