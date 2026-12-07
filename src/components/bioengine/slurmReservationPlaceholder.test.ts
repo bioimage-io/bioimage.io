@@ -17,16 +17,30 @@
  * with NO site attached, not the mention of the site, so this suite asserts the
  * attributed form is PRESENT as deliberately as it asserts the bare one is gone.
  *
- * Why a guard at all, for a two-line documentation change: the row this comes
- * from exists because a previous pass asserted these pages were "already
- * placeholders" after checking SKILL.md and not the reference pages. An absence
- * nobody re-checks comes back.
+ * WHY THE TREE-WIDE ARM EXISTS, and it is the important one. A first version of
+ * this suite read only the two reference pages and matched only the exact string
+ * `--reservation=safe`. Review mutated the skill in two ways that both SURVIVED
+ * it:
+ *
+ *   - adding "for example `--reservation safe`" to cli_reference.md, the SPACE
+ *     form rather than the `=` form;
+ *   - adding `--further-slurm-args=--reservation=safe` to SKILL.md, a file the
+ *     suite never opened.
+ *
+ * The second is this row's own defect in reverse: the row exists because an
+ * earlier pass checked SKILL.md and not the reference pages, and my guard then
+ * checked the reference pages and not SKILL.md. So the arm below scans the WHOLE
+ * published tree with the pattern the issue's own clause names, and allows
+ * exactly one hit: the site-attributed line.
  */
 import fs from 'fs';
 import path from 'path';
 
-const SKILL_DIR = path.join(__dirname, '../../../public/skills/bioengine/references');
-const read = (name: string) => fs.readFileSync(path.join(SKILL_DIR, name), 'utf8');
+const SKILL_ROOT = path.join(__dirname, '../../../public/skills/bioengine');
+const REFS = path.join(SKILL_ROOT, 'references');
+
+const read = (file: string) => fs.readFileSync(file, 'utf8');
+const readRef = (name: string) => read(path.join(REFS, name));
 
 const PAGES = ['worker_onboarding.md', 'cli_reference.md'] as const;
 
@@ -59,23 +73,104 @@ const lineContaining = (text: string, needle: string): string => {
 const BARE = '--reservation=safe';
 const PLACEHOLDER = '--reservation=<name>';
 
+/**
+ * The issue's clause-4 pattern: the concrete value introduced by `=` or opened
+ * in backticks. Deliberately NOT the narrower `reservation=safe`, which cannot
+ * match the attributed form and so cannot see a reintroduction written any
+ * other way.
+ */
+const BARE_VALUE_SOURCE = '(=|`)safe\\b';
+
+const walk = (dir: string): string[] =>
+  fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    return entry.isDirectory() ? walk(full) : [full];
+  });
+
+interface Hit { file: string; line: number; match: string }
+
+const bareValueHits = (): Hit[] => {
+  const hits: Hit[] = [];
+  for (const file of walk(SKILL_ROOT)) {
+    read(file).split('\n').forEach((line, index) => {
+      // A fresh regex per line: a shared /g regex carries lastIndex between
+      // calls and silently skips matches.
+      const re = new RegExp(BARE_VALUE_SOURCE, 'g');
+      let m = re.exec(line);
+      while (m) {
+        hits.push({ file: path.relative(SKILL_ROOT, file), line: index + 1, match: m[0] });
+        m = re.exec(line);
+      }
+    });
+  }
+  return hits;
+};
+
 describe('the published skill does not teach one site\'s reservation name as a generic value', () => {
   // PREMISE FIRST. Every assertion below is about a string being absent, and a
-  // moved, renamed or truncated file makes all of them pass while measuring
+  // moved, renamed or truncated tree makes all of them pass while measuring
   // nothing. A sibling guard on another row had exactly this hole: its mutant
   // renamed a heading, left the file 162 KB long, and SURVIVED.
-  it.each(PAGES)('%s exists and is substantial, so an absence below means something', (page) => {
-    const text = read(page);
+  it('the published tree is there and has its files, so an absence below means something', () => {
+    expect(fs.existsSync(SKILL_ROOT)).toBe(true);
+    // 22 files at the time of writing. A floor rather than an equality, so
+    // adding a page is not a failure, but an emptied tree is.
+    expect(walk(SKILL_ROOT).length).toBeGreaterThanOrEqual(15);
+  });
+
+  it.each(PAGES)('%s exists and is substantial', (page) => {
+    const text = readRef(page);
     expect(text.length).toBeGreaterThan(5000);
     expect(text).toContain('--further-slurm-args');
   });
 
+  // THE CLAUSE ARM. Whole tree, the issue's own pattern, exactly one allowed
+  // hit. This is what makes the absence an assertion about the skill rather
+  // than about two files and one spelling.
+  it('across the WHOLE published tree, the only bare-value hit is the site-attributed one', () => {
+    const hits = bareValueHits();
+    const where = hits.map((h) => `${h.file}:${h.line} (${h.match})`);
+    expect(where).toEqual(['references/worker_onboarding.md:459 (`safe)']);
+  });
+
+  /**
+   * THE STRONGER ARM, and the reason it exists is worth reading.
+   *
+   * The clause pattern above is `(=|\`)safe\b`: the value must be introduced by
+   * an `=` or opened in backticks. Review's own second mutant was the SPACE
+   * form, "for example \`--reservation safe\`", and that pattern does NOT match
+   * it: the character before `safe` there is a space, so the mutant survives
+   * the clause pattern as well as it survived my first guard. Measured, not
+   * assumed:
+   *
+   *   /(=|`)safe\b/.test("For example `--reservation safe`.")  ->  false
+   *
+   * So satisfying clause 4 literally is necessary and not sufficient. This arm
+   * is the one that actually closes the hole: any LINE that talks about a
+   * reservation and also contains the standalone word `safe` must be the
+   * attributed line. Over the whole published tree that currently has exactly
+   * one hit, so it is specific enough to be an equality rather than a count,
+   * and `safe` as ordinary English ("memory-safe", "failed safe", "is safe")
+   * never trips it because those lines say nothing about reservations.
+   */
+  it('no line anywhere pairs a reservation with the bare site value, except the attributed one', () => {
+    const offenders: string[] = [];
+    for (const file of walk(SKILL_ROOT)) {
+      read(file).split('\n').forEach((line, index) => {
+        if (/reservation/i.test(line) && /\bsafe\b/.test(line)) {
+          offenders.push(`${path.relative(SKILL_ROOT, file)}:${index + 1}`);
+        }
+      });
+    }
+    expect(offenders).toEqual(['references/worker_onboarding.md:459']);
+  });
+
   it.each(PAGES)('%s does not present the bare concrete reservation name', (page) => {
-    expect(read(page)).not.toContain(BARE);
+    expect(readRef(page)).not.toContain(BARE);
   });
 
   it.each(PAGES)('%s still makes the tokenisation point with a flag-shaped value', (page) => {
-    const line = lineContaining(read(page), TOKENISATION_LINE[page]);
+    const line = lineContaining(readRef(page), TOKENISATION_LINE[page]);
     // The point this line exists to make is that a value which merely LOOKS
     // like a flag is a separate token and exits 2. That depends only on the
     // token starting with `--`, so the placeholder carries it unchanged. If
@@ -86,7 +181,7 @@ describe('the published skill does not teach one site\'s reservation name as a g
   });
 
   it('worker_onboarding keeps the site-attributed occurrence, which is the CORRECT form', () => {
-    const text = read('worker_onboarding.md');
+    const text = readRef('worker_onboarding.md');
     // Asserting presence, not just absence: without this the suite would be
     // satisfied by deleting every mention of the site, which is the opposite
     // of what the page needs.
@@ -99,6 +194,6 @@ describe('the published skill does not teach one site\'s reservation name as a g
     // worker_onboarding, because the attributed form uses it. If this goes red
     // alongside a green "does not present the bare name", the fix was a
     // deletion rather than a placeholder.
-    expect(read('worker_onboarding.md')).toContain('`safe`');
+    expect(readRef('worker_onboarding.md')).toContain('`safe`');
   });
 });
