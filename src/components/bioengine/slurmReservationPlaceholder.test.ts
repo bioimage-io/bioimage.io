@@ -30,8 +30,16 @@
  * The second is this row's own defect in reverse: the row exists because an
  * earlier pass checked SKILL.md and not the reference pages, and my guard then
  * checked the reference pages and not SKILL.md. So the arm below scans the WHOLE
- * published tree with the pattern the issue's own clause names, and allows
- * exactly one hit: the site-attributed line.
+ * published tree with the pattern the issue's own clause names.
+ *
+ * WHAT IT ALLOWS, and the shape of the allowance is the part worth reading. Not
+ * a LINE, which is what it used to be: the attributed TEXT, subtracted from the
+ * line it sits on, in the one file allowed to carry it. Allowing the whole line
+ * left a reintroduction appended to that line invisible to both arms, measured
+ * by review as their M7 and green at 11 of 11. The remainder of that line is
+ * now scanned like any other, which matters because it is the one place in the
+ * tree where the concrete name legitimately appears beside a reservation, and
+ * so the place an editor adds "for example" text in good faith.
  */
 import fs from 'fs';
 import path from 'path';
@@ -108,7 +116,42 @@ const walk = (dir: string): string[] =>
  * attributed line LOSING its value empties the array, which also fails it.
  */
 const ATTRIBUTED = 'reservation=<name>` (on Berzelius, `safe`)';
-const ALLOWED = 'references/worker_onboarding.md: the site-attributed line';
+
+/**
+ * The one file allowed to carry the attributed text, by relative path.
+ *
+ * Scoped, not tree-wide, and that is the whole point of naming it. An earlier
+ * version allowed the attributed TEXT wherever it appeared, which review
+ * mutated by pasting that line into SKILL.md: the site-specific policy then
+ * reads as general advice in the top-level document, and the guard was blind
+ * to it. The allowance belongs to a file and a string together.
+ */
+const ALLOWED_FILE = 'references/worker_onboarding.md';
+
+/**
+ * The part of a line the guard scans: everything except the ONE allowed
+ * occurrence, and only in the one file allowed to carry it.
+ *
+ * WHY A REMAINDER RATHER THAN A WHOLE-LINE EXEMPTION, which is what this
+ * replaces. Both whole-tree arms used to allow the attributed LINE outright,
+ * so a bare value appended to that line was invisible to both of them.
+ * Measured by review as their M7: appending "For example `--reservation
+ * safe`." to it left the suite green, 11 of 11.
+ *
+ * Neither arm could have caught it. The clause pattern wants the value
+ * introduced by `=` or a backtick, and the character before `safe` in the
+ * space form is a space. The co-occurrence arm took one entry per LINE, and
+ * that line was the allowed one, so a second value on it had nowhere to be
+ * reported.
+ *
+ * That line is also the likeliest place for this to happen in good faith: it
+ * is the one place in the tree where the concrete name legitimately appears
+ * next to a reservation, so it is where someone adds "for example" text while
+ * editing. "Except on the line we allow" is a hole in exactly the spot an
+ * editor is looking at.
+ */
+const scannable = (relFile: string, line: string): string =>
+  relFile === ALLOWED_FILE ? line.split(ATTRIBUTED).join('') : line;
 
 interface Hit { file: string; text: string; match: string }
 
@@ -120,25 +163,35 @@ interface Hit { file: string; text: string; match: string }
  * the suite declaration. A harness reading only the pass count would have
  * scored thirteen mutants as not-killed and sent me looking at the arms.
  */
-const describeHit = (hit: Hit): string =>
-  `${hit.file}: ${hit.text.includes(ATTRIBUTED) ? 'the site-attributed line' : hit.text.trim()}`;
+const describeHit = (hit: Hit): string => `${hit.file}: ${hit.text.trim()}`;
 
 const bareValueHits = (): Hit[] => {
   const hits: Hit[] = [];
   for (const file of walk(SKILL_ROOT)) {
+    const rel = path.relative(SKILL_ROOT, file);
     read(file).split('\n').forEach((line) => {
       // A fresh regex per line: a shared /g regex carries lastIndex between
       // calls and silently skips matches.
       const re = new RegExp(BARE_VALUE_SOURCE, 'g');
-      let m = re.exec(line);
+      const rest = scannable(rel, line);
+      let m = re.exec(rest);
       while (m) {
-        hits.push({ file: path.relative(SKILL_ROOT, file), text: line, match: m[0] });
-        m = re.exec(line);
+        hits.push({ file: rel, text: rest, match: m[0] });
+        m = re.exec(rest);
       }
     });
   }
   return hits;
 };
+
+/** Every occurrence of the attributed text in the tree, as `file` entries. */
+const attributedOccurrences = (): string[] =>
+  walk(SKILL_ROOT).flatMap((file) =>
+    read(file)
+      .split('\n')
+      .filter((line) => line.includes(ATTRIBUTED))
+      .map(() => path.relative(SKILL_ROOT, file)),
+  );
 
 describe('the published skill does not teach one site\'s reservation name as a generic value', () => {
   // PREMISE FIRST. Every assertion below is about a string being absent, and a
@@ -161,8 +214,23 @@ describe('the published skill does not teach one site\'s reservation name as a g
   // THE CLAUSE ARM. Whole tree, the issue's own pattern, exactly one allowed
   // hit. This is what makes the absence an assertion about the skill rather
   // than about two files and one spelling.
-  it('across the WHOLE published tree, the only bare-value hit is the site-attributed one', () => {
-    expect(bareValueHits().map(describeHit)).toEqual([ALLOWED]);
+  it('across the WHOLE published tree, nothing outside the attributed text carries the bare value', () => {
+    expect(bareValueHits().map(describeHit)).toEqual([]);
+  });
+
+  /**
+   * The allowance is a file plus a string, and it is used EXACTLY ONCE.
+   *
+   * Two things depend on this and neither is obvious. The arms above subtract
+   * the attributed text before scanning, so a second copy of it inside the
+   * allowed file would be a second licence to write the concrete value;
+   * requiring one occurrence means the subtraction can only ever cancel the
+   * one hit it is there for. And if the attributed text ever drifts, this goes
+   * red HERE, with a readable reason, instead of the subtraction silently
+   * becoming a no-op and the arms above passing for the wrong reason.
+   */
+  it('the attributed text occurs exactly once in the tree, in the one file allowed to carry it', () => {
+    expect(attributedOccurrences()).toEqual([ALLOWED_FILE]);
   });
 
   /**
@@ -185,16 +253,22 @@ describe('the published skill does not teach one site\'s reservation name as a g
    * and `safe` as ordinary English ("memory-safe", "failed safe", "is safe")
    * never trips it because those lines say nothing about reservations.
    */
-  it('no line anywhere pairs a reservation with the bare site value, except the attributed one', () => {
+  it('no line anywhere pairs a reservation with the bare site value, outside the attributed text', () => {
     const offenders: Hit[] = [];
     for (const file of walk(SKILL_ROOT)) {
+      const rel = path.relative(SKILL_ROOT, file);
       read(file).split('\n').forEach((line) => {
-        if (/reservation/i.test(line) && /\bsafe\b/.test(line)) {
-          offenders.push({ file: path.relative(SKILL_ROOT, file), text: line, match: 'safe' });
+        // `reservation` is read from the WHOLE line and `safe` from the
+        // remainder, deliberately asymmetric. Testing both on the remainder
+        // would exempt a line whose only mention of a reservation sits inside
+        // the attributed text, which is precisely the allowed line: a value
+        // appended after it would then face no co-occurrence test at all.
+        if (/reservation/i.test(line) && /\bsafe\b/.test(scannable(rel, line))) {
+          offenders.push({ file: rel, text: scannable(rel, line), match: 'safe' });
         }
       });
     }
-    expect(offenders.map(describeHit)).toEqual([ALLOWED]);
+    expect(offenders.map(describeHit)).toEqual([]);
   });
 
   it.each(PAGES)('%s does not present the bare concrete reservation name', (page) => {
@@ -219,6 +293,38 @@ describe('the published skill does not teach one site\'s reservation name as a g
     // of what the page needs.
     expect(text).toContain('reservation=<name>` (on Berzelius, `safe`)');
     expect(text).toContain('Berzelius');
+  });
+
+  /**
+   * The attributed line is ACCEPTED as it stands, and the two reintroductions
+   * appended to THAT line are seen.
+   *
+   * Both halves in one case on purpose. Without the first, the fix could have
+   * been "forbid the value on that line", which would fail the page for
+   * carrying the form it is supposed to carry. Without the second, the arms
+   * above could be passing because the remainder is never scanned at all,
+   * which is the state this row exists to leave.
+   *
+   * This exercises the predicate rather than the file walk, so it stays
+   * readable and fast; the mutation harness does the end-to-end version by
+   * editing the real page.
+   */
+  it('the attributed line is accepted as it stands, and a value appended to it is not', () => {
+    const line = lineContaining(readRef('worker_onboarding.md'), ATTRIBUTED);
+    const rest = scannable(ALLOWED_FILE, line);
+    expect(new RegExp(BARE_VALUE_SOURCE).test(rest)).toBe(false);
+    expect(/\bsafe\b/.test(rest)).toBe(false);
+
+    // Review's M7, verbatim: the SPACE form, which the clause pattern cannot
+    // match, so it is the co-occurrence predicate that has to see it.
+    const spaceForm = `${line} For example \`--reservation safe\`.`;
+    expect(/\bsafe\b/.test(scannable(ALLOWED_FILE, spaceForm))).toBe(true);
+
+    // And the `=` form on the same line, so the new check has not swapped one
+    // pattern for the other.
+    const equalsForm = `${line} For example \`--reservation=safe\`.`;
+    expect(new RegExp(BARE_VALUE_SOURCE).test(scannable(ALLOWED_FILE, equalsForm))).toBe(true);
+    expect(/\bsafe\b/.test(scannable(ALLOWED_FILE, equalsForm))).toBe(true);
   });
 
   it('the absence above is not the word having been deleted everywhere', () => {
