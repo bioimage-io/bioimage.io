@@ -1365,7 +1365,7 @@ A trainer owns a set of `model_type` strings and implements four stages, in this
 |---|---|---|
 | `prepare_data` | `(session_id, train, val, params) -> data` | materialise the image/label pairs |
 | `train` | `(session_id, model_type, params)` | start the fit, and report a terminal status |
-| `evaluate` | `(images, model_type, checkpoint, generate_kwargs) -> masks` | segment with the fine-tuned checkpoint |
+| `evaluate` | `(images, model_type, checkpoint, generate_kwargs) ->` a list with one `{masks: HxW int array}` per image, in order | segment with the fine-tuned checkpoint |
 | `export` | `(session_id, request, checkpoint) -> {zip_bytes}` or `{download_url}` | package the result |
 
 model-finetune reaches a trainer **only** through its trainer registry, by model type (or by the
@@ -1395,25 +1395,47 @@ Two environment variables on the model-finetune deployment. They are read at imp
 be visible to the app when it starts: pass them per deployment as `application_env_vars` on
 `deploy_app`, or bake them into the worker image or container.
 
+⚠ **On an UPDATE, read the running deployment's variables first and pass them back.**
+`deploy_app` inherits the stored `application_env_vars` only when you omit the argument entirely. A
+dict you pass **replaces the whole map**, nothing is merged. So adding a trainer with a two-key dict
+drops whatever else that deployment was carrying, and if it was carrying
+`MODEL_FINETUNE_TRAINING=disabled` your trainer arrives and training quietly turns back on.
+
+⚠ **And `get_app_status` cannot give you a secret back.** It masks any value that was declared
+secret (an `_`-prefixed key) or merely looks like a credential, reporting `*****` and dropping the
+`_` from the key. Passing that straight back writes the literal `*****` into the deployment. So
+check what you read for `*****` before you reuse it, and supply those values, with their `_`
+prefixes, from your own records. For the two variables below this never applies: neither is a
+secret.
+
 ```python
+import json
+
+status = await worker.get_app_status()
+current = status["model-finetune"].get("application_env_vars") or {}
+assert not any("*****" in v for d in current.values() for v in d.values()), \
+    "a masked secret cannot be passed back: supply it from your own records"
+env = dict(current.get("*") or {})
+env.update({
+    "MODEL_FINETUNE_TRAINERS": json.dumps([{
+        "name": "stardist",
+        "service": "my-workspace/stardist-trainer",   # <workspace>/<application_id>
+        "model_types": ["stardist-2d"],
+    }]),
+    "MODEL_FINETUNE_TRAINER_ALLOWLIST": "microsam,microsam-interactive,cellpose,stardist",
+})
+
 await worker.deploy_app(
     artifact_id="bioimage-io/model-finetune",
     application_id="model-finetune",     # the RUNNING id, or you get a new instance
     hypha_token=HYPHA_TOKEN,
-    application_env_vars={"*": {
-        "MODEL_FINETUNE_TRAINERS": json.dumps([{
-            "name": "stardist",
-            "service": "my-workspace/stardist-trainer",   # <workspace>/<application_id>
-            "model_types": ["stardist-2d"],
-        }]),
-        "MODEL_FINETUNE_TRAINER_ALLOWLIST": "microsam,microsam-interactive,cellpose,stardist",
-    }},
+    application_env_vars={**current, "*": env},
 )
 ```
 
-Use `"*"` as the key, as model-finetune's own README does. (The key names a deployment, and these
-two variables are read where the trainer registry is built, so do not scope them to one named
-deployment unless you have checked which one that is.)
+Use `"*"` as the key, as model-finetune's own README does. The key nominally names a deployment
+class, but the worker flattens every key's dict into one environment before the replicas see it, so
+any key reaches every deployment and `"*"` simply says so honestly.
 
 `MODEL_FINETUNE_TRAINERS` is a JSON list of objects. Anything malformed raises at import, so a
 misconfigured deployment fails loudly instead of quietly offering nothing.
@@ -1476,6 +1498,12 @@ it, check this variable first.
 `describe()` may return a `gpu` dict describing the device it has. If it does not, and
 `min_gpu_memory_mb` is `0`, the trainer is treated as fitting anywhere. It should also return
 `head_address` (see above), which is required only once more than one replica answers.
+
+`evaluate` must return **a list, one entry per input image, in the same order**, each entry a dict
+carrying at least `masks`: an `HxW` integer instance label image of that image's size, `0` for
+background and `1..N` for the objects. Other keys are allowed. model-finetune hands the list to
+`infer`'s caller unchanged, so a bare array, or one stacked array for all the images, breaks `infer`
+for every caller rather than failing where you can see it.
 
 `export(session_id, request, checkpoint)` is called with the run's own checkpoint reference and must
 return **either `zip_bytes`** (the package as bytes) **or `download_url`** (fetched with a 600 second
