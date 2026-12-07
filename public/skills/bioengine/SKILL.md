@@ -785,6 +785,15 @@ App states: `NOT_STARTED` → `DEPLOYING` → `RUNNING` / `DEPLOY_FAILED`. Deplo
 
 **That state machine describes a *first* deploy only.** An app you are updating is already `RUNNING`, so a "poll until terminal state" loop exits on the first poll and reports success on whatever replica is live — stale or not. For updates, ignore `status` and confirm behaviourally (see [Live test cycle](#live-test-cycle)).
 
+**`STATUS_UNAVAILABLE` is not a state of your app — it is the worker saying it could not find out.** From worker **@@WORKER_VERSION@@** each application's status is read under its own bound, so one application that never answers no longer costs you the others. The application it could not read comes back as a two-key entry with no `deployments` map:
+
+```json
+{"status": "STATUS_UNAVAILABLE",
+ "message": "The status of application 'x' could not be read (status read timed out after 30s). This says nothing about whether the application is healthy -- only that this worker could not determine it within the bound. Every other application's status in this reply is unaffected."}
+```
+
+Read it as **unknown**, never as a fault — the application may be perfectly healthy, and a read that *raises* rather than hanging reports the same status with its own reason (`status read failed: <Type>: <message>`) instead of "timed out". Three consequences for your code. Do not treat it as terminal in a poll loop, because nothing about the app has been established. Do not treat it as `NOT_RUNNING`, which is a statement about the *app* where this is a statement about the *read* — conflating them reads a running app as stopped. And do not read the other entries in that reply as suspect: they are complete and correct, which is the whole point of the bound. To find out what is actually wrong, re-read that one application on its own, `get_app_status(application_ids=['x'])`, which surfaces the error directly rather than as a bounded-out entry. `message` is the only place the reason and the bound are stated, so read it rather than the status alone. Two existing statuses already return this same two-key shape — `DEPLOYING` while a build is still in flight, and `NOT_RUNNING` for an app that is not deployed — so a consumer that iterates `deployments` already has to `.get` it and needs no change for this one. **Before that worker version an unresponsive application hung the entire call**, so you got nothing: not a partial result, and no indication of which application was stuck.
+
 **And `DEPLOYING` is not guaranteed to be transient.** A replica Ray cannot place is unschedulable rather than invalid, so it queues in `DEPLOYING` with no timeout and no `DEPLOY_FAILED` — measured at 10.8 minutes before manual intervention. **Whether an over-request is refused or queues depends on the cluster, not on the mode**, and every outcome below is live. `builder.py`'s GPU sizing has **four** cases, and only one of them checks anything at deploy time:
 
 * **`VRAM_MB` advertised** — your `gpu_memory_mb` becomes a `VRAM_MB` resource request and there is **no deploy-time check**. An over-request pends in Ray, which is the 10.8-minute `DEPLOYING` hang above: still reachable. A single-GPU head advertises `VRAM_MB` when VRAM detection succeeds, and so do **single-GPU** SLURM workers when `nvidia-smi` detection succeeds on the node. A **multi-GPU** node deliberately does not — a node-level sum would let a replica claim more than any one device has.
@@ -1349,6 +1358,8 @@ ask), and give me the link it prints.
 | `am.get_file(path=...)` raises `unexpected keyword argument 'path'` | The artifact-manager API is `await am.get_file(artifact_id=..., file_path=...)` — kwarg is `file_path`, not `path` |
 | `list_services({"type": "bioengine-apps"})` returns nothing | Service type for apps is singular: `bioengine-app`. Workers use `bioengine-worker` |
 | `get_app_status` returns a dict when you expected a single object | It always returns a dict keyed by app id, regardless of how many IDs you passed. Index it: `status[app_id]` |
+| One app comes back as `STATUS_UNAVAILABLE` | The worker could not read **that** app within its per-app bound (worker @@WORKER_VERSION@@+) — it says nothing about the app's health, and the other apps in the same reply are complete. Read `message` for the reason and the bound, then re-read the one app on its own to see the real error. See [App lifecycle](#app-lifecycle) |
+| The whole `get_app_status` call hangs and returns nothing | A worker older than @@WORKER_VERSION@@ gathers every tracked app with no per-app bound, so one unresponsive app hangs the lot. Pass `application_ids=[...]` to narrow it, or upgrade the worker |
 | App vanishes after a worker restart | Hypha artifacts persist, Ray Serve deployments do not. Either re-deploy with the same `application_id`, or boot the worker with `--startup-applications '{"artifact_id": "...", "application_id": "..."}'` so it auto-deploys on startup |
 
 ---
