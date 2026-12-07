@@ -68,7 +68,8 @@
     "check-doc-links-self-test": "python3 scripts/check_doc_links.py --self-test",
     "check-ui-text": "node scripts/check-ui-text.js",
     "check-skill-examples": "node scripts/check-single-machine-examples.js",
-    "check-skill-examples-self-test": "node scripts/check-single-machine-examples.js --self-test"
+    "check-skill-examples-self-test": "node scripts/check-single-machine-examples.js --self-test",
+    "check-skill-uploader-self-test": "python3 public/skills/bioengine/scripts/upload_app.py --self-test"
   },
   "eslintConfig": {
     "extends": [

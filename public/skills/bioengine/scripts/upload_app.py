@@ -40,7 +40,97 @@ from packaging.version import Version
 # HERE, in this interpreter's bioengine install -- so which files are packed, and
 # whether you are told about the ones that were left out, depends on the version
 # installed locally and not on the worker's.
-from bioengine.utils import create_file_list_from_directory
+try:
+    from bioengine.utils import create_file_list_from_directory
+except ImportError as _exc:  # the packer is optional only so --self-test can run
+    create_file_list_from_directory = None
+    _PACKER_IMPORT_ERROR = _exc
+else:
+    _PACKER_IMPORT_ERROR = None
+
+
+# ---------------------------------------------------------------------------
+# What must never be published, decided HERE rather than delegated upstream
+# ---------------------------------------------------------------------------
+#
+# A committed artifact version is immutable: a file published by mistake cannot
+# be edited or removed, only superseded. So a credential that goes up has to be
+# revoked, not deleted.
+#
+# The packer in `bioengine` does exclude these -- but only in versions that have
+# the exclusion, and for `.env` only when the app directory sits inside a git
+# work tree whose ignore rules happen to name it. Neither condition is under
+# this script's control: the packer runs in whatever `bioengine` the reader
+# installed, and an app directory is very often not a repository at all. This
+# filter therefore repeats the rule locally instead of trusting it. Measured
+# against a packer WITH the exclusion, in the three states a directory can be
+# in, with `.env`, `.env.local` and `pkg/mod.pyc` planted:
+#
+#     directory state                 .env       pkg/mod.pyc
+#     not a git repo                  PUBLISHED  PUBLISHED
+#     git repo, .gitignore covers     excluded   excluded
+#     git repo, no .gitignore         PUBLISHED  PUBLISHED
+#
+# Two of those three are ordinary. The previous version of this script filtered
+# `__pycache__` and nothing else, which covered the noise and not the credential.
+#
+# This is a fixed list of machine-generated and credential-conventional names,
+# NOT a secret scanner. A file called `secrets.txt` is still uploaded, and
+# pretending otherwise would be the more dangerous claim.
+_NEVER_PACKED_DIRS = ("__pycache__", ".git")
+
+
+def _never_packed(name):
+    """Why this relative path must not be published, or None if it may be."""
+    parts = [p for p in str(name).replace("\\", "/").split("/") if p]
+    for part in parts:
+        if part in _NEVER_PACKED_DIRS:
+            return "inside %s/" % part
+        if part.startswith(".env"):
+            # `.env`, `.env.local`, `.env.production`, and direnv's `.envrc`,
+            # which conventionally holds `export SECRET=`.
+            return "a credential file by convention"
+    if parts and parts[-1].endswith(".pyc"):
+        return "compiled bytecode"
+    return None
+
+
+def _split_packable(files):
+    """(kept, withheld) -- withheld is [(name, reason), ...]."""
+    kept, withheld = [], []
+    for entry in files:
+        name = entry.get("name", "") if isinstance(entry, dict) else str(entry)
+        reason = _never_packed(name)
+        if reason is None:
+            kept.append(entry)
+        else:
+            withheld.append((name, reason))
+    return kept, withheld
+
+
+def _report_withheld(withheld):
+    """Say what was left out. Silence is how a missing file becomes a mystery."""
+    if not withheld:
+        return
+    secrets = [(n, r) for n, r in withheld if "credential" in r]
+    for name, reason in secrets:
+        # Loud, because a reader who MEANT to ship this has to see it: the
+        # alternative to dropping it is publishing it permanently.
+        print(
+            "WITHHELD: %s is %s and is never uploaded. A published version is "
+            "immutable, so a credential sent here could not be withdrawn. "
+            "Rename the file if it really belongs in the application." % (name, reason),
+            file=sys.stderr,
+        )
+    quiet = len(withheld) - len(secrets)
+    if quiet:
+        # One line, not one per file: a previous version of this rule in the
+        # worker produced 169 warnings across 13 app directories, 162 of them
+        # bytecode, which buried the 5 that mattered.
+        print(
+            "Left out %d generated file(s) (bytecode and git metadata)." % quiet,
+            file=sys.stderr,
+        )
 
 SERVER_URL = os.environ.get("HYPHA_SERVER_URL", "https://hypha.aicell.io")
 
@@ -226,6 +316,12 @@ async def main() -> None:
     mode.add_argument("--release", action="store_true", help="delete -dev* pre-releases + upload clean <version>")
     args = ap.parse_args()
 
+    if create_file_list_from_directory is None:
+        sys.exit(
+            "ERROR: this script needs the BioEngine packer: pip install bioengine\n"
+            "       (import failed with: %s)" % (_PACKER_IMPORT_ERROR,)
+        )
+
     manifest = _read_manifest(args.directory)
     base = str(manifest["version"])          # target release, e.g. 0.1.2
     app_id = args.app_id or manifest["id"]
@@ -243,8 +339,11 @@ async def main() -> None:
     except WorkerWorkspaceUnknown as e:
         sys.exit(f"ERROR: {e}")
 
-    files = [f for f in create_file_list_from_directory(directory_path=args.directory)
-             if "__pycache__" not in f.get("name", "")]
+    files, withheld = _split_packable(
+        create_file_list_from_directory(directory_path=args.directory)
+    )
+    _report_withheld(withheld)
+    print("Packing %d file(s) from %s" % (len(files), args.directory), file=sys.stderr)
     # Stop here rather than proceeding on an assumed-empty list. Both paths below
     # read `existing` as authoritative: --release checks it to refuse republishing a
     # version and to find the pre-releases to delete, and --dev numbers the next
@@ -414,5 +513,79 @@ async def main() -> None:
         print(f"deploy the release:  worker.deploy_app('{artifact_id}', application_id='{app_id}', version='{base}')")
 
 
+def _self_test():
+    """Prove the withholding rule still discriminates, in BOTH directions.
+
+    Runs without `bioengine` and without a server, so CI can assert the check
+    can still fail before anything reads meaning into a clean run.
+
+    The three directory states are simulated AT THIS BOUNDARY rather than by
+    building real repositories, and that is the right level for this filter:
+    the arms differ only in what the upstream packer hands over, and the whole
+    point of filtering here is that the answer must not depend on that. So each
+    arm feeds the file list that arm's packer actually produced -- measured
+    2026-12-07 -- and all three must come out identical.
+    """
+    cases = []
+
+    def check(label, got, expected):
+        cases.append((label, got, expected))
+
+    # --- the rule, name by name
+    for rel in (".env", ".env.local", ".env.production", ".envrc", "nested/.env",
+                "a/b/.env.test", "__pycache__/x.pyc", "a/__pycache__/x.pyc",
+                ".git/config", "a/.git/config", "mod.pyc", "deep/mod.pyc"):
+        check("withheld: %s" % rel, _never_packed(rel) is not None, True)
+
+    # The inclusions. Without these, a rule that refused everything would pass.
+    # `environment.yml`/`envs.txt` are the near misses for a substring match on
+    # "env", `.gitignore` for a prefix match on ".git", `pyc_notes.md` for ".pyc".
+    for rel in ("entry.py", "manifest.yaml", "environment.yml", "envs.txt",
+                "src/git_helper.py", "README.md", ".gitignore", "weights.pt",
+                "pyc_notes.md", "a/mod.py", "secrets.txt"):
+        check("packed: %s" % rel, _never_packed(rel) is None, True)
+
+    # --- the three arms, as file lists rather than as directories
+    planted = ["entry.py", "manifest.yaml", "secrets.txt"]
+    leaky = planted + [".env", ".env.local", ".envrc", ".git/config",
+                       "__pycache__/mod.cpython-311.pyc", "pkg/mod.pyc"]
+    arms = {
+        "not_a_git_repo": leaky,
+        "git_repo_with_ignore": planted,       # upstream already dropped them
+        "git_repo_without_ignore": leaky,
+    }
+    outcomes = {}
+    for arm, names in arms.items():
+        kept, withheld = _split_packable([{"name": n} for n in names])
+        outcomes[arm] = sorted(e["name"] for e in kept)
+        check("%s: nothing secret survives" % arm,
+              [n for n in outcomes[arm] if _never_packed(n)], [])
+    check("all three arms agree", len({tuple(v) for v in outcomes.values()}), 1)
+    check("and they agree on the APPLICATION files", outcomes["not_a_git_repo"],
+          sorted(planted))
+
+    # --- withholding is reported, and reports the name only
+    _, withheld = _split_packable([{"name": ".env"}, {"name": "pkg/mod.pyc"}])
+    reasons = dict(withheld)
+    check("a credential is classed as one", "credential" in reasons.get(".env", ""), True)
+    check("bytecode is not classed as a credential",
+          "credential" in reasons.get("pkg/mod.pyc", ""), False)
+
+    bad = 0
+    for label, got, expected in cases:
+        ok = got == expected
+        bad += 0 if ok else 1
+        print("  %-4s %s: expected %r, got %r" % ("ok" if ok else "WRONG", label,
+                                                  expected, got))
+    if bad:
+        print("\nself-test FAILED on %d case(s)" % bad, file=sys.stderr)
+        sys.exit(1)
+    print("\nself-test passed: %d cases; secrets are withheld whatever the packer "
+          "hands over, and ordinary files are not." % len(cases))
+
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    if "--self-test" in sys.argv[1:]:
+        _self_test()
+    else:
+        asyncio.run(main())

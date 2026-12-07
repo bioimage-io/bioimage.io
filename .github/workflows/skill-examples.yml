@@ -52,3 +52,17 @@ jobs:
 
       - name: Every single-machine example can start a worker
         run: node scripts/check-single-machine-examples.js
+
+      # The published skill ships its OWN uploader, and the files it packs are
+      # decided in that script rather than in the worker. It withholds `.env*`,
+      # `.git` and bytecode itself instead of trusting the reader's installed
+      # `bioengine`, because for `.env` the library's exclusion holds only
+      # inside a git work tree whose ignore rules name the file -- and an app
+      # directory is very often neither. A published artifact version is
+      # immutable, so a credential that goes up cannot be withdrawn.
+      #
+      # Needs no dependencies: the self-test deliberately runs with `bioengine`
+      # absent, which is also this runner's state, and asserts the rule in both
+      # directions so a rule that withheld everything would not pass.
+      - name: The published uploader still withholds credentials
+        run: python3 public/skills/bioengine/scripts/upload_app.py --self-test
