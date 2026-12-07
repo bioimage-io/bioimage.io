@@ -138,10 +138,10 @@ const INVOCATION = /(?:bioengine\s+worker\s+|python3?\s+-m\s+bioengine\.worker\b
 //
 // So the bound is on MEANING rather than on shape: the only thing that may
 // precede the worker invocation is something that actually LAUNCHES a process.
-// A token must still look like a shell word, AND the first token that is not a
-// `VAR=value` assignment must be a launcher this list names. English words are
-// not launchers, which is what makes the rule hold for prose nobody has
-// thought of yet -- a charset can only exclude the punctuation you remembered.
+// The first token that is not a `VAR=value` assignment must be a launcher this
+// list names. English words are not launchers, which is what makes the rule
+// hold for prose nobody has thought of yet -- a charset can only exclude the
+// punctuation you remembered, and this rule needs no charset at all.
 // THE CHARSET IS GONE, and this is the paragraph above taken at its word.
 //
 // There used to be a `SHELL_WORD` charset here that every prefix token had to
@@ -177,8 +177,9 @@ const LAUNCHER = new Set([
 /**
  * Could `prefix` be the part of a shell line that precedes the worker?
  *
- * Empty qualifies: the command is the whole line. Otherwise every token has to
- * be shell-shaped and the first real one has to launch something.
+ * Empty qualifies: the command is the whole line. Otherwise the first token
+ * that is not a `VAR=value` assignment has to launch something. Token SHAPE is
+ * deliberately not checked -- see the note on the launcher list above.
  */
 function isShellPrefix(prefix) {
   const words = prefix.trim().split(/\s+/).filter(Boolean);
@@ -227,9 +228,17 @@ const QUOTE_MARKER = /^(?:\s*>)+\s?/;
  * published page contains.
  */
 function nextFence(fence, line) {
-  const marker = (line.replace(QUOTE_MARKER, '').match(FENCE) || [])[1];
+  const body = line.replace(QUOTE_MARKER, '');
+  const marker = (body.match(FENCE) || [])[1];
   if (marker === undefined) return { fence, isFenceLine: false };
-  const closes = fence !== null && marker[0] === fence[0] && marker.length >= fence.length;
+  // CommonMark: a CLOSING fence carries nothing after its marker. An opening
+  // one may carry an info string (```bash). Without this, a ```bash line inside
+  // an open ``` block reads as a close, the next ``` re-opens a phantom block,
+  // and everything after it is misclassified -- review measured a command after
+  // such a line going from judged to invisible.
+  const bare = body.slice(body.indexOf(marker) + marker.length).trim() === '';
+  const closes =
+    fence !== null && bare && marker[0] === fence[0] && marker.length >= fence.length;
   // Opening when outside; closing on a matching marker; otherwise this line is
   // block CONTENT that merely looks like a fence, and the state is unchanged.
   return { fence: closes ? null : fence === null ? marker : fence, isFenceLine: true };
@@ -283,7 +292,28 @@ function inInlineCode(line, at) {
  *   - a markdown table row is never a command, whatever it contains;
  *   - everything before the invocation must be a launcher and its arguments,
  *     per `isShellPrefix` -- NOT merely "shell-shaped characters", which is
- *     the weaker rule that let unbackticked prose through. See the note there.
+ *     the weaker rule that let unbackticked prose through. See the note there;
+ *   - and, ONLY when something precedes the invocation, the line must be code.
+ *
+ * ⚠ THE CODE BOUND APPLIES TO A PREFIXED LINE ONLY, and that condition is the
+ * whole of it. Review caught the first version applying it to every line, which
+ * NARROWED real detection: a line that starts with the invocation and has no
+ * prefix was always judged before, and four shapes that the previous guard
+ * caught went silently green -- a 4-space indented code block, a bare line
+ * under a list item, a `<pre>` block, and a command after a ``` info-string
+ * line inside an open fence. `EXPECTED_COMMANDS` cannot catch those: the count
+ * drops when an example DISAPPEARS, not when a newly ADDED one is invisible.
+ * That is this file's own defect class, so reintroducing it to fix shape 2 was
+ * no trade at all. Shape 2 is `docker or podman users run bioengine …`, which
+ * by definition HAS a prefix, so the bound costs nothing where it is not needed.
+ *
+ * KNOWN LIMITATION, declined rather than hidden: "code" here means a fenced
+ * block or an inline-code span. A 4-space indented block is not recognised, so
+ * a command written there WITH a launcher prefix is not judged. Recognising it
+ * would need real markdown block parsing -- a 4-space indent is also how list
+ * continuation prose is written, and treating that as code would reopen shape 2
+ * inside lists. The empty-prefix form, which is how these pages actually write
+ * indented examples, IS judged, per the bound above.
  *
  * Both directions are asserted in `--self-test`.
  */
@@ -295,12 +325,15 @@ function isCommandStart(line, { inCode }) {
   const found = INVOCATION.exec(bare);
   if (!found) return false;
 
-  // Both replacements above only ever strip a PREFIX, so the number of
-  // characters they removed maps an index in `bare` back onto `line` exactly.
-  const at = line.length - bare.length + found.index;
-  if (!inCode && !inInlineCode(line, at)) return false;
+  const prefix = bare.slice(0, found.index);
+  if (prefix.trim() !== '') {
+    // Both replacements above only ever strip a PREFIX, so the number of
+    // characters they removed maps an index in `bare` back onto `line` exactly.
+    const at = line.length - bare.length + found.index;
+    if (!inCode && !inInlineCode(line, at)) return false;
+  }
 
-  return isShellPrefix(bare.slice(0, found.index));
+  return isShellPrefix(prefix);
 }
 
 /**
@@ -597,7 +630,11 @@ function selfTest() {
       isCommandStart(launcherProse, { inCode: false }), false],
     ['shape 2: the SAME text inside a code block IS a command',
       isCommandStart(launcherProse, { inCode: true }), true],
-    ['shape 2: the invocation inside an inline-code span counts as code',
+    // Named for what it actually tests. It is false because `Run` is not a
+    // launcher, NOT because the span was missed — review pointed out the old
+    // title claimed to test code-span acceptance, which the case beneath it is
+    // what really does.
+    ['shape 2: being inside a code span does not make a prose prefix a launcher',
       isCommandStart('Run `bioengine worker start -- --mode single-machine --head-num-cpus 4` now.', { inCode: false }),
       false],
     // Pins the span LOOKUP rather than "the line contains a backtick": this
@@ -620,6 +657,46 @@ function selfTest() {
       judge(['docker run --rm image bash -c "python -m bioengine.worker --mode single-machine --head-num-cpus 4"'], 0),
       'ok'],
 
+    // ── The code bound applies to a PREFIXED line only. Review's round-1
+    // refusal: the first version applied it to every line, so four shapes the
+    // previous guard CAUGHT went green — each of them a line that starts with
+    // the invocation, outside any fence or span. `EXPECTED_COMMANDS` cannot see
+    // a newly added invisible example, only a vanished one, so nothing else
+    // would have caught this. Every case below passes `inCode: false`, which is
+    // what makes them exercise the bound; restore it to empty-prefix lines and
+    // all four go red.
+    ['a 4-space indented example, outside any fence, is still judged',
+      judge(['    bioengine worker start -- --mode single-machine'], 0, false), 'missing-flag'],
+    ['a bare line under a list item is still judged',
+      judge(['bioengine worker start -- --mode single-machine'], 0, false), 'missing-flag'],
+    ['the same line carrying the flag is still ACCEPTED, not merely judged',
+      judge(['bioengine worker start -- --mode single-machine --head-num-cpus 4'], 0, false), 'ok'],
+    ['a blockquoted example with no backticks is still judged',
+      judge(['> python -m bioengine.worker --mode single-machine'], 0, false), 'missing-flag'],
+    // The index that locates the invocation inside an inline-code span is
+    // computed from how much `bare` stripped off the FRONT, and it is now
+    // reachable only on a prefixed line — so it needs a prefixed case or it is
+    // uncovered. MEASURED: after the round-1 fix moved that computation inside
+    // the prefix branch, replacing it with the unshifted `found.index` left all
+    // 54 cases green, where it had previously been killed by the blockquote
+    // case. That case has an empty prefix and no longer reaches the code.
+    //
+    // A shell prompt before a launcher, with the inner command in backticks:
+    // the `$ ` is stripped from `bare` but not from `line`, so the unshifted
+    // index lands one character before the span opens and misses it.
+    ['a prompt-prefixed launcher with the command in a code span is judged',
+      judge(['$ docker run img `python -m bioengine.worker --mode single-machine`'], 0, false),
+      'missing-flag'],
+
+    // And the bound still bites where shape 2 lives: the SAME invocation, now
+    // with a launcher-word prefix in front of it, outside code.
+    ['a launcher-prefixed line outside code is NOT judged, which is shape 2',
+      judge(['docker run --rm img python -m bioengine.worker --mode single-machine'], 0, false),
+      'not-a-command'],
+    ['and inside code that same line IS judged',
+      judge(['docker run --rm img python -m bioengine.worker --mode single-machine'], 0, true),
+      'missing-flag'],
+
     // ── The code bound's own state machine. Driven directly because the input
     // that separates matching a marker from toggling on any of them is a nested
     // fence, and no published page contains one.
@@ -638,6 +715,16 @@ function selfTest() {
     ['a three-character line does not close a four-character block',
       nextFence(nextFence(null, '````').fence, '```').fence, '````'],
     ['an ordinary line is not a fence line', nextFence(null, 'just prose').isFenceLine, false],
+    // CommonMark: an opening fence may carry an info string, a closing one may
+    // not. Review measured the old form reading ```bash inside an open block as
+    // a close, which re-opened a phantom block on the next ``` and hid a command
+    // after it.
+    ['an info string opens a block', nextFence(null, '```bash').fence, '```'],
+    ['an info-string line inside an open block does NOT close it',
+      nextFence('```', '```bash').fence, '```'],
+    ['a bare marker does close it', nextFence('```', '```').fence, null],
+    ['a command after an info-string line inside an open block is still judged',
+      judge(['python -m bioengine.worker --mode single-machine'], 0, true), 'missing-flag'],
   ];
 
   let bad = 0;
