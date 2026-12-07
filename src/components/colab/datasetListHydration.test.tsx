@@ -43,12 +43,14 @@ const mockListMyDatasetsBasic = jest.fn();
 const mockDiscoverLabels = jest.fn();
 const mockGetAnnotatedStems = jest.fn();
 const mockListShared = jest.fn();
+const mockListImages = jest.fn();
 
 jest.mock('./datasetApi', () => ({
   ...jest.requireActual('./datasetApi'),
   listMyDatasetsBasic: (...a: unknown[]) => mockListMyDatasetsBasic(...a),
   discoverLabels: (...a: unknown[]) => mockDiscoverLabels(...a),
   getAnnotatedStems: (...a: unknown[]) => mockGetAnnotatedStems(...a),
+  listImages: (...a: unknown[]) => mockListImages(...a),
 }));
 
 jest.mock('./brokerApi', () => ({
@@ -107,16 +109,29 @@ const mount = () =>
   );
 
 /**
- * Every label chip that has its COUNT, which is the read these cases are
- * about. Deliberately not every chip starting with the label name: a chip
- * renders as soon as the label is discovered and gains ` · n` only when the
- * count lands, so the looser filter let a `waitFor` resolve on the half that
- * was never starved.
+ * Every row that has printed its progress figure, which is the read these
+ * cases are about.
+ *
+ * It used to be the label chip's count, `cells · 3`. The row no longer carries
+ * one: the same number beside "3 of 10 images annotated" was the figure
+ * printed twice, once without a denominator, and on a dataset with eleven
+ * labels it was eleven `· 0`s. See the note in DatasetCard.
+ *
+ * The progress sentence replaces it and keeps the property that matters here.
+ * It is NOT every row, and NOT the label name: a chip renders as soon as the
+ * label is discovered, so an oracle keyed on the name would let a `waitFor`
+ * resolve on the half that was never starved. `datasetProgress` returns a null
+ * sentence until that label's annotated stems have actually ANSWERED, so this
+ * counts rows whose starved read came back, exactly as the chip's count did.
  */
-const chipTexts = () =>
-  [...document.querySelectorAll('span.rounded-full')]
+const progressSentences = () =>
+  [...document.querySelectorAll('[data-testid="dataset-progress"]')]
     .map((el) => (el.textContent || '').trim())
-    .filter((t) => /^cells · \d+$/.test(t));
+    .filter((t) => /^\d+ of \d+ images annotated$/.test(t));
+
+/** What the fixture below makes that sentence: 3 annotated stems of 10 images. */
+const EXPECTED_SENTENCE = '3 of 10 images annotated';
+const IMAGE_COUNT = 10;
 
 const skeletons = () => document.querySelectorAll('.animate-pulse').length;
 
@@ -126,6 +141,7 @@ beforeEach(() => {
   mockDiscoverLabels.mockResolvedValue([{ name: 'cells', description: '' }]);
   mockGetAnnotatedStems.mockResolvedValue(new Set(['a', 'b', 'c']));
   mockListShared.mockResolvedValue({ shared: [] });
+  mockListImages.mockResolvedValue(Array.from({ length: IMAGE_COUNT }, (_, i) => ({ stem: `img${i}` })));
 });
 
 describe('the landing list finishes loading every dataset', () => {
@@ -143,8 +159,8 @@ describe('the landing list finishes loading every dataset', () => {
 
     // Not just the labels: their COUNTS, which is the read that used to be
     // starved. On the old structure this stays at 0 for ever.
-    await waitFor(() => expect(chipTexts()).toHaveLength(COUNT), { timeout: 4000 });
-    for (const text of chipTexts()) expect(text).toBe('cells · 3');
+    await waitFor(() => expect(progressSentences()).toHaveLength(COUNT), { timeout: 4000 });
+    for (const text of progressSentences()) expect(text).toBe(EXPECTED_SENTENCE);
 
     // And no row is left on its loading skeleton. Anchored on the rows above
     // having rendered, so this is an absence from a page with content on it.
@@ -166,8 +182,8 @@ describe('the landing list finishes loading every dataset', () => {
     mount();
 
     await waitFor(() => expect(screen.getAllByText(/^Shared \d+$/)).toHaveLength(COUNT));
-    await waitFor(() => expect(chipTexts()).toHaveLength(COUNT), { timeout: 4000 });
-    for (const text of chipTexts()) expect(text).toBe('cells · 3');
+    await waitFor(() => expect(progressSentences()).toHaveLength(COUNT), { timeout: 4000 });
+    for (const text of progressSentences()) expect(text).toBe(EXPECTED_SENTENCE);
     expect(mockGetAnnotatedStems).toHaveBeenCalledTimes(COUNT);
   });
 
@@ -183,8 +199,8 @@ describe('the landing list finishes loading every dataset', () => {
       })),
     );
     mount();
-    await waitFor(() => expect(chipTexts()).toHaveLength(3), { timeout: 4000 });
-    for (const text of chipTexts()) expect(text).toBe('cells · 3');
+    await waitFor(() => expect(progressSentences()).toHaveLength(3), { timeout: 4000 });
+    for (const text of progressSentences()) expect(text).toBe(EXPECTED_SENTENCE);
   });
 
   it('keeps its reads under a bound AND still finishes every dataset', async () => {
@@ -211,6 +227,11 @@ describe('the landing list finishes loading every dataset', () => {
     };
     mockDiscoverLabels.mockImplementation(() => held([{ name: 'cells', description: '' }]));
     mockGetAnnotatedStems.mockImplementation(() => held(new Set(['a', 'b', 'c'])));
+    // The denominator listing is gated by the SAME limiter, so a probe that
+    // ignored it would under-report how many reads are really in flight.
+    mockListImages.mockImplementation(() =>
+      held(Array.from({ length: IMAGE_COUNT }, (_, i) => ({ stem: `img${i}` }))),
+    );
 
     mockListMyDatasetsBasic.mockResolvedValue(
       Array.from({ length: COUNT }, (_, i) => ({
@@ -223,8 +244,8 @@ describe('the landing list finishes loading every dataset', () => {
 
     // Finishing is half the invariant. Without it a page that made no reads
     // at all would have a peak of 0 and pass.
-    await waitFor(() => expect(chipTexts()).toHaveLength(COUNT), { timeout: 8000 });
-    for (const text of chipTexts()) expect(text).toBe('cells · 3');
+    await waitFor(() => expect(progressSentences()).toHaveLength(COUNT), { timeout: 8000 });
+    for (const text of progressSentences()) expect(text).toBe(EXPECTED_SENTENCE);
     expect(skeletons()).toBe(0);
 
     // The bound.
