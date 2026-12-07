@@ -47,7 +47,15 @@ That middle step is unbounded and entirely outside BioEngine. On a busy partitio
 >
 > SKILL.md tells you to put a 3-minute wall-clock deadline on a GPU deploy loop and to read "still `DEPLOYING` at the deadline" as the diagnosis **over-requested VRAM**. **On a SLURM worker that inference is invalid.** Pending is the designed path here, not a symptom — the builder deliberately keeps a GPU replica pending so the autoscaler can provide a node for it (`builder.py:518-527`: *"An elastic cluster (SLURM) may have no GPU node at deploy time … Requesting VRAM up front keeps the replica pending until the autoscaler provides such a node"*).
 >
-> Distinguish the two before you conclude anything. Over-requested VRAM shows **no SLURM job moving**: `squeue -u $USER -n ray_worker` is empty or unchanged and `bioengine cluster status` shows no new node arriving. A normal cold start shows a `ray_worker` job in `PD` (pending) or `R` (running). Scale your deadline to the partition's queue time, and if you cannot see `squeue`, ask the worker's operator what it typically is rather than guessing 3 minutes.
+> Distinguish the two before you conclude anything. Over-requested VRAM shows **no SLURM job moving**, and a normal cold start shows a Ray worker job in `PD` (pending) or `R` (running). List them with a **prefix** match, not an exact one:
+>
+> ```bash
+> squeue -u "$USER" -o '%i %j %T' | grep ray_worker
+> ```
+>
+> **Do not use `squeue -n ray_worker`.** `-n` matches the job name exactly, and from worker 0.16.163 each worker names its own jobs `ray_worker-<hash>` so that two workers under one account keep disjoint job sets. An exact match on the bare name therefore returns nothing on a current worker — and in this passage an empty result *means* over-requested VRAM, so the wrong command does not merely fail to help: it tells you your request is too large while the job sits in `PD` perfectly healthily. The prefix match above finds both the suffixed names and the bare `ray_worker` that older workers still use.
+>
+> Then read `bioengine cluster status` for whether a new node is arriving. Scale your deadline to the partition's queue time, and if you cannot see `squeue`, ask the worker's operator what it typically is rather than guessing 3 minutes.
 
 Two further scale-up limits worth knowing: submissions are rate-limited to one per `--scale-up-cooldown-seconds` (default 60), and the pool is capped at `--max-workers` (default 4). An app whose autoscaling asks for more replicas than the node cap can supply will sit partly pending indefinitely, which again is not a failure state anything reports as one.
 
