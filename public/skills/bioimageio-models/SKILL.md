@@ -721,14 +721,31 @@ test tensors you provided. Use the `bioimage-io/model-runner` service with `stag
 `bioimage-io/test-reports` collection (the `staged/` slot when `stage=True`) — there is no
 `attach_test_report` parameter, and contributors do not write to that collection themselves.
 
-⚠ **The auto-publish is for models in the Zoo collection. Do not expect it for a draft parked
-elsewhere.** Measured on a staged draft in another collection in the same workspace: the test ran
-and returned `status: "passed"` in about 24 seconds, and no `test-report-<alias>` artifact was
-created at all. The newest artifact in `test-reports` was still two days old. So for a draft
-outside the Zoo the verdict is only what `get_test_status` hands back, and since the score is a
-field on the report artifact's manifest (see Step 6c), **a model tested outside the Zoo has no
-score to read**. Take the verdict from `status["result"]` and do not go looking in the collection
-for it.
+⚠ **Do not expect the auto-publish for a STAGED draft parked outside the Zoo collection.** Measured
+on a staged draft in another collection in the same workspace: the test ran and returned
+`status: "passed"` in about 24 seconds, and no `test-report-<alias>` artifact was created at all.
+The newest artifact in `test-reports` was still two days old. So for such a draft the verdict is
+only what `get_test_status` hands back, and since the score is a field on the report artifact's
+manifest (see Step 6c), **that draft has no score to read**. Take the verdict from
+`status["result"]` and do not go looking in the collection for it.
+
+**What decides it is not the collection, and it is not staged-versus-committed either.** Two runs
+in the same non-Zoo collection, both on a committed model with a public status, both with
+`stage=False`, came out differently:
+
+- one DID get a `test-report-<alias>` artifact, with a `score` on its manifest and a
+  `published/test_report.json` in it and no `staged/` slot.
+- the other returned `report["published"]` false for both callers and created no report artifact
+  at all.
+
+So do not read the limitation above as a rule about which collection a model lives in, and do not
+read it as a rule about staging either. Reading the runner source, the publish is skipped when the
+report is not trustworthy, when the caller holds no write grant on the model artifact or on the
+models collection, or when the app cannot write to `test-reports`. That last part is inference from
+source which may be ahead of what is deployed, not something measured here.
+
+What is reliable is to look: read `bioimage-io/test-report-<alias>` and see whether a report
+exists for what you tested.
 
 ⚠ **Selecting the least loaded replica needs a recent `hypha_rpc`.** The
 `{"mode": "select:min:get_load"}` second argument below is a client feature, and on an older
@@ -992,6 +1009,25 @@ report = asyncio.run(run_bioengine_test_published("bioimage-io/affable-shark", t
 test_run_id = await runner.test(model_id=model_id, stage=False, cache="skip")
 ```
 
+⚠ **`stage=False` needs TWO things, and a committed version is only one of them.** The model must
+also have a **public `status`** in its manifest, which means any value other than the three the
+runner refuses: `draft`, `in-review` and `in-revision`. A curator's accept sets it, so in the
+normal flow you never see this, but if you commit a model yourself the status stays whatever was
+written at create time, which `upload_model.py` sets to `"draft"`.
+
+The run then fails immediately, and there is no report to read: the runner raises and the run is
+marked failed, so what you get back is the error from `get_test_status`, not a report with an
+error inside it. The message names both conditions:
+
+```
+Cannot test '<alias>' as published (stage=False): the model must have a committed version and a
+public status (got versions=True, status='draft'). Use stage=True to test staged edits.
+```
+
+Read `versions=True, status='draft'` carefully: the commit worked. Committing mints the version and
+does not touch the manifest `status`. Measured on a committed artifact with `staging` None and
+`versions: ['v0']`; setting the status to `published` made the identical call run to completion.
+
 > **A re-run REPLACES the previous verdict, and there is no history.** Each slot holds exactly one
 > file, so the report you just produced is the only one that remains. Re-test a model you maintain,
 > and expect its score and its position in the browse list to move. The staged and published slots
@@ -1025,9 +1061,39 @@ covers:
 ```python
 art = await am.read(artifact_id=f"bioimage-io/test-report-{alias}")
 score = art["manifest"]["score"]              # e.g. 7.536585365853659
-completeness = art["manifest"]["metadata_completeness"]
 gpu = art["manifest"].get("gpu_memory")       # peak_mb, device_name, method, ...
+# Completeness does NOT come from this manifest. Its `metadata_completeness` is absent on many
+# reports and disagrees with the score on most of the rest. Read it from the report JSON below.
 ```
+
+⚠ **Do not take the metadata completeness off that manifest.** Its `metadata_completeness` key is
+missing on many reports, and where it is present it is usually a *different number* from the
+completeness the report itself records. Measured over all 198 children of
+`bioimage-io/test-reports`:
+
+- 148 manifests carry both `score` and `metadata_completeness`. Comparing the key against the
+  fractional part of `score` on the same manifest: 29 agree to every digit, 29 agree to within
+  float rounding, and **90 disagree for real**.
+- 41 more carry `score` with no `metadata_completeness` at all, so subscripting it raises KeyError.
+  `test-report-tough-lion` is one: its manifest is the five keys `covers`, `description`, `name`,
+  `score`, `tags` and nothing else.
+- `affable-shark`, the example above, is one of the 90. Its manifest `score` 7.536585365853659 has
+  a fraction of 0.536585365853659, while its manifest `metadata_completeness` reads
+  0.5289256198347108. The report JSON gives 0.5365853658536586.
+
+**Take the completeness from the report JSON, or from the score.** Those two agree. Over the 139
+report JSONs that could be fetched, the file's `metadata_completeness` matched the fraction of
+`score` in **139 of 139**, with no real disagreement.
+
+- `rep["metadata_completeness"]` in the report JSON you fetch below. This is the one to prefer. It
+  was present in all 139 report JSONs fetched, and in 29 of the 29 fetchable reports whose own
+  manifest lacked the key, so the file carries it even where the manifest does not.
+- or the **fractional part of `score`**, which equals it *up to float rounding*. Not to every
+  digit: that held in only 20 of the 139 compared, the other 119 agreeing to within 1e-9. The
+  runner computes the score by float addition, so compare with a tolerance, never with `==`.
+- **and only when the run reached a verdict.** `score` is 0.0 whenever the status is not
+  `valid-format` or `passed`, so its fraction is then 0.0 and says nothing at all about
+  completeness. Every zero-score report measured (5 of them) had status `failed`.
 
 The detailed per-check results are in the file, which you fetch separately:
 
