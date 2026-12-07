@@ -313,19 +313,37 @@ is written, possibly on a U+FFFD replacement character where the cut split a
 multi-byte sequence. Discarding the fragment would be worse than showing it, so
 the fragment is kept.
 
-That is the whole of the exception. It is about the **shape of your log**, not
-about which worker you are on, so do not read it as a version caveat — write log
-lines shorter than 4 MiB and the first line after the notice is always whole. If
-you emit a single enormous line, no release will give you a parseable first line.
+⚠ **On workers 0.16.166 to 0.16.168 the exception is much wider: a truncated
+stream that also stopped early can open on a fragment whatever your line
+lengths are.** Those three releases trim to a line boundary only when the
+retained bytes come out *over* the limit, and dropping whole chunks can leave
+them exactly *at* it, in which case no trim runs. **From 0.16.169** the trim is
+keyed on whether anything was dropped, so only the single-long-line case above
+survives. Read `bioengine_version` from `get_status` to know which you are on.
 
-Probed against 0.16.169's code with simulated streams, not against a live worker:
+Probed against each release's own code with simulated streams, not against a
+live worker. The case is the one this warning used to describe: 76,000 ordinary
+200-byte lines (15.2 MB) in 64 KiB chunks, broken at chunk 100, so the stream is
+truncated **and** stopped early at once.
 
-- 76,000 ordinary 200-byte lines (15.2 MB) in 64 KiB chunks, broken at chunk 100,
-  so the stream is truncated **and** stopped early at once — the case this used to
-  warn about: line one is the omitted-bytes notice and line two is an intact
-  199-character line carrying **0** U+FFFD.
-- One 8,388,606-byte line with no newline in it: two lines come back, and line two
-  is a 1,398,102-character fragment opening with **1** U+FFFD.
+| worker | line two |
+|---|---|
+| 0.16.168 | a **103-character fragment** — ordinary line lengths, still a fragment |
+| 0.16.169 | the intact **199-character** line, **0** U+FFFD |
+
+And the surviving case, on 0.16.169: one 8,388,606-byte line with no newline in
+it returns two lines, the second a 1,398,102-character fragment opening with
+**1** U+FFFD.
+
+⚠ **A progress bar is one line as far as this is concerned.** `tqdm` and friends
+write `\r` and no `\n`, so a long-running bar is a single line by the worker's
+reckoning however many updates it contains — there is no newline in the window
+to resume at, and the single-long-line exception applies. Probed on both
+releases: a 4,199,999-byte `\r`-separated bar opens its output on
+`'71 [00:01<00:02]'`, a fragment. Python's `splitlines()` then splits on `\r`
+and hands you 199,730 lines, so it *looks* like ordinary multi-line output with
+a mangled first line. This is the realistic way to meet the exception — far more
+so than deliberately emitting a 4 MiB line.
 
 **A read that breaks partway keeps what already arrived**, with a notice appended
 as the last line instead of the whole stream being lost:
@@ -337,14 +355,28 @@ as the last line instead of the whole stream being lost:
 ⚠ **That byte count is what was KEPT, not what arrived.** It counts the bytes
 still held after the 4 MiB per-stream cap, so a read that pulled 6,553,600 bytes
 off the node before breaking reports `after 4194304 bytes` — probed against
-0.16.169's code with a simulated stream, not against a live worker. When both
-notices are present, adding the `omitted` figure to this one gets you the
-transfer **to within one chunk**, from above: the whole-line trim's bytes are
-counted in `omitted` and were also counted in the kept figure, so the sum
-double-counts them. Measured on the 6,553,600-byte read above, the sum overstates
-by **104** bytes at 64 KiB chunks, 5,800 at 60,000 and 5,784 at 50,001 — under one
-chunk in every case, and never exactly zero. Neither number alone is the transfer
-cost, and the sum is an upper bound rather than an identity.
+0.16.169's code with a simulated stream, not against a live worker.
+
+⚠ **Adding the `omitted` figure to it gives you an UPPER BOUND on the transfer,
+and how loose that bound is depends on your line lengths.** The whole-line
+trim's bytes are counted in `omitted` and were also counted in the kept figure,
+so the sum double-counts them — and what is double-counted is the distance from
+the cut to the next newline, which is bounded by **the line the cut fell in**,
+not by the chunk size. The sum is exact when the cut happened to fall on a line
+boundary, because then no trim runs and nothing is double-counted. Probed on
+0.16.169:
+
+| stream | overcount |
+|---|---|
+| 200-byte lines | **104** bytes at 64 KiB chunks (5,800 at 60,000; 5,784 at 50,001) |
+| 1,000,000-byte lines, sweeping the stop point | up to **987,648** bytes — **15.1 chunks** |
+| lines of exactly 65,535 bytes plus a newline, so every cut lands on a boundary | **0** |
+
+So neither number alone is the transfer cost, and the sum can overstate it by
+most of a line. If you need the transfer figure to mean something, keep your log
+lines small. On **0.16.166 to 0.16.168** the sum is exact for a different and
+worse reason: the trim is skipped there, so nothing is double-counted and the
+stream opens on a fragment instead — probed at 0 overcount on the same streams.
 
 ⚠ **Both notices are the worker's text, not your application's.** They appear in
 the same `stdout`/`stderr` line lists as the replica's own output, so a parser that
