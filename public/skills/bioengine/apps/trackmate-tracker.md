@@ -25,7 +25,7 @@ Not this skill: segmenting single images (see [model-runner](model-runner/model-
 | `simple_lap` | Simple LAP tracker (linking, gap closing) | no | provisional, see below |
 | `kalman` | Kalman tracker (constant-velocity motion model) | no | final |
 
-Use `kalman` for cells that move steadily in one direction, or when the controller needs ids that never change. Use `lap` when cells divide. `max_link_distance`, `gap_closing_max_distance` and `splitting_max_distance` are in **pixels**. `max_frame_gap` is in frames. A good start for `max_link_distance` is the largest distance a cell moves between two frames, plus about half a cell radius.
+Use `kalman` for cells that move steadily in one direction, or when the controller needs ids that never change. Use `lap` when cells divide. `max_link_distance`, `gap_closing_max_distance` and `splitting_max_distance` are in **pixels**. `max_frame_gap` is TrackMate's "Max frame gap": the largest frame difference a link may span, so 2 bridges one missing frame and 1 disables gap closing. A good start for `max_link_distance` is the largest distance a cell moves between two frames, plus about half a cell radius.
 
 ## Pick the segmentation provider
 
@@ -82,7 +82,7 @@ await tracker.end_session(session_id=sid, export="trackmate_xml")
 
 ### Which track ids are final
 
-With `kalman`, the ids `add_frame` returns are final. With `lap` and `simple_lap` they are **live** ids: the new frame is linked to tracks that ended in the last `max_frame_gap + 1` frames. `get_tracks` and `end_session` then solve the whole sequence globally, as TrackMate does. That solve can bridge a gap the live linker missed, or attach a daughter cell to its mother, and so it can replace a live id. A track keeps the live id of its earliest spot, and every replaced id is listed in `id_changes` (`{live_id: final_id}`). Use the live ids to steer the next acquisition, and use `get_tracks` for anything that is recorded.
+With `kalman`, the ids `add_frame` returns are final. With `lap` and `simple_lap` they are **live** ids: the new frame is linked to tracks that ended in the last `max_frame_gap + 1` frames. `get_tracks` and `end_session` then solve the whole sequence globally, as TrackMate does. That solve can bridge a gap the live linker missed, attach a daughter cell to its mother, or break a live link, which splits one live track in two. A track keeps the live id of its earliest spot unless an earlier track already holds that id, in which case it gets a new id that no live track ever had. Final ids are unique per track. Every live id whose spots did not all keep it is listed in `id_changes` as `{live_id: [final ids]}`. Use the live ids to steer the next acquisition, and use `get_tracks` for anything that is recorded.
 
 ## Batch: a whole stack
 
@@ -118,7 +118,7 @@ Cell Tracking Challenge Fluo-N2DL-HeLa, sequence 01 (92 frames, 700 x 1100, abou
 | | TRA | TRA of TrackMate 8.1.6 on the same masks | edges identical to TrackMate |
 |---|---|---|---|
 | `lap` | 0.9944 | 0.9944 | 99.88% |
-| `kalman` | 0.9924 | 0.9923 | 99.85% |
+| `kalman` | 0.9924 | 0.9923 | 99.86% |
 | `simple_lap` | 0.9927 | | |
 | `lap` with the frames fed in a shuffled order (control) | 0.8159 | | |
 
