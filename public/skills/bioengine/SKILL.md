@@ -1350,9 +1350,9 @@ ask), and give me the link it prints.
 
 ## 6. Add a trainer to model-finetune
 
-`bioimage-io/model-finetune` fine-tunes segmentation models. It ships with micro-SAM and
-Cellpose-SAM built in, and **anything else is added as its own BioEngine app plus two environment
-variables** — you never edit model-finetune to add a trainer.
+`bioimage-io/model-finetune` fine-tunes segmentation models. It ships with **three** trainers built
+in, `microsam`, `cellpose` and `microsam-interactive`, and **anything else is added as its own
+BioEngine app plus two environment variables** — you never edit model-finetune to add a trainer.
 
 Read this section if you are asked to "make model-finetune train X", or if the training page offers
 fewer models than you expected.
@@ -1366,7 +1366,7 @@ A trainer owns a set of `model_type` strings and implements four stages, in this
 | `prepare_data` | `(session_id, train, val, params) -> data` | materialise the image/label pairs |
 | `train` | `(session_id, model_type, params)` | start the fit, and report a terminal status |
 | `evaluate` | `(images, model_type, checkpoint, generate_kwargs) -> masks` | segment with the fine-tuned checkpoint |
-| `export` | `(session_id, request) -> {zip, zip_size, files, package_dir}` | package the result |
+| `export` | `(session_id, request, checkpoint) -> {zip_bytes}` or `{download_url}` | package the result |
 
 model-finetune reaches a trainer **only** through its trainer registry, by model type (or by the
 trainer name a session recorded). Nothing in the app asks "is this cellpose?". What differs between
@@ -1375,25 +1375,45 @@ it honours, where it leaves its checkpoint, and which optional features it offer
 
 ### Two kinds of trainer, one interface
 
-**Built-in: micro-SAM and Cellpose-SAM.** Each runs in its own composed Ray deployment, because
-their dependency sets cannot share a process (micro-sam needs `numpy>=2`, cellpose pins
-`numpy==1.26.4`). The composition graph cannot hold a *variable* set of trainers: a BioEngine
-sub-deployment is wired from one named `__init__` parameter annotated with the concrete app class,
-and that annotation cannot be built over a list. So the built-ins are a fixed set, and **adding a
-built-in means changing model-finetune itself**. That is not what this section is for.
+**Built-in: three of them.** `microsam`, `cellpose` and `microsam-interactive`, in that order.
+Two composed Ray deployments serve them, because micro-SAM's and Cellpose's dependency sets cannot
+share a process (micro-sam needs `numpy>=2`, cellpose pins `numpy==1.26.4`); `microsam-interactive`
+is a third TRAINER on micro-SAM's runtime, fine-tuning only the interactive prompt head, with model
+types that are micro-SAM's plus an `-interactive` suffix. That distinction matters here because the
+allow-list below names trainers, not runtimes. The composition graph cannot hold a *variable* set of
+trainers: a BioEngine sub-deployment is wired from one named `__init__` parameter annotated with the
+concrete app class, and that annotation cannot be built over a list. So the built-ins are a fixed
+set, and **adding a built-in means changing model-finetune itself**. That is not what this section
+is for.
 
 **External: everything else.** Your trainer is its own BioEngine app, reached over Hypha RPC, and
 registered by deployment configuration.
 
 ### Registering an external trainer
 
-Two environment variables on the model-finetune deployment:
+Two environment variables on the model-finetune deployment. They are read at import, so they must
+be visible to the app when it starts: pass them per deployment as `application_env_vars` on
+`deploy_app`, or bake them into the worker image or container.
 
-```sh
-MODEL_FINETUNE_TRAINERS='[{"name": "stardist", "service": "my-ws/stardist-trainer",
-                           "model_types": ["stardist-2d"]}]'
-MODEL_FINETUNE_TRAINER_ALLOWLIST='microsam,cellpose,stardist'
+```python
+await worker.deploy_app(
+    artifact_id="bioimage-io/model-finetune",
+    application_id="model-finetune",     # the RUNNING id, or you get a new instance
+    hypha_token=HYPHA_TOKEN,
+    application_env_vars={"*": {
+        "MODEL_FINETUNE_TRAINERS": json.dumps([{
+            "name": "stardist",
+            "service": "my-workspace/stardist-trainer",   # <workspace>/<application_id>
+            "model_types": ["stardist-2d"],
+        }]),
+        "MODEL_FINETUNE_TRAINER_ALLOWLIST": "microsam,microsam-interactive,cellpose,stardist",
+    }},
+)
 ```
+
+Use `"*"` as the key, as model-finetune's own README does. (The key names a deployment, and these
+two variables are read where the trainer registry is built, so do not scope them to one named
+deployment unless you have checked which one that is.)
 
 `MODEL_FINETUNE_TRAINERS` is a JSON list of objects. Anything malformed raises at import, so a
 misconfigured deployment fails loudly instead of quietly offering nothing.
@@ -1410,9 +1430,19 @@ misconfigured deployment fails loudly instead of quietly offering nothing.
 ⚠ **`service` is an application id, not a service id, and that is deliberate.** A BioEngine service
 id embeds the worker's client id, which on Kubernetes is the pod name, so a stored service id goes
 stale the moment the pod is replaced. model-finetune resolves the service **on every call** instead
-of storing an id, and refuses the one ambiguity that is not harmless: two matching services on two
-different Ray clusters. If you put a full service id here, registration is refused with a message
-saying exactly this.
+of storing an id, by matching `<workspace>/…:<application_id>`. If you put a full service id here,
+registration is refused with a message saying exactly this.
+
+Several matches are normal during a rolling replacement, and they are accepted **only when every
+one reports the same `head_address`** from `describe()`. Two refusals, both `trainer_ambiguous`:
+matches on different Ray clusters, and matches that do not all report a head address at all. So a
+multi-replica trainer that omits `head_address` is refused rather than risking a run split across
+clusters.
+
+`head_address` identifies the Ray cluster, so any value that is the same for every replica on one
+cluster and differs between clusters will do. From inside a BioEngine app that is
+`ray.get_runtime_context().gcs_address`. With a single matching service it is never consulted, which
+is why a single-replica trainer can leave it out and still work.
 
 ### The allow-list, which is the step people miss
 
@@ -1424,15 +1454,34 @@ which ones the training page offers. Serving an already-trained session is not g
 - `*` allows every registered trainer.
 - Otherwise a comma-separated list of trainer names.
 
-A trainer that is not on the list is refused with `trainer_not_allowlisted`, naming the trainer. If
-you have registered a trainer and the page still will not offer it, check this variable first.
+⚠ **It names TRAINERS, not runtimes, and that is how `microsam-interactive` gets switched off by
+accident.** It is its own trainer entry, so a list written before it existed, or copied from an
+older deployment (`microsam,cellpose`), silently stops the interactive-only models being offered
+while micro-SAM's own models keep working. If you set this variable at all, name all three built-ins
+you still want: `microsam,microsam-interactive,cellpose`.
+
+⚠ **A name that is not a registered trainer fails the deployment**, with an error naming the unknown
+entries and listing the registered ones. That is deliberate: a typo would otherwise leave the
+trainer you meant to allow refused with nothing saying why.
+
+A trainer that is registered and not on the list is refused with `trainer_not_allowlisted`, naming
+the trainer, and its models read `trainable: false` with `allowlisted: false` in
+`get_training_capabilities()`. If you have registered a trainer and the page still will not offer
+it, check this variable first.
 
 ### What your trainer's service must expose
 
 `describe`, `prepare_data`, `train`, `status`, `evaluate` and `export`. `stop` is optional.
 
 `describe()` may return a `gpu` dict describing the device it has. If it does not, and
-`min_gpu_memory_mb` is `0`, the trainer is treated as fitting anywhere.
+`min_gpu_memory_mb` is `0`, the trainer is treated as fitting anywhere. It should also return
+`head_address` (see above), which is required only once more than one replica answers.
+
+`export(session_id, request, checkpoint)` is called with the run's own checkpoint reference and must
+return **either `zip_bytes`** (the package as bytes) **or `download_url`** (fetched with a 600 second
+timeout). Returning neither raises, naming both keys. model-finetune unpacks whichever you gave it
+and then stages and pushes the package exactly as it does a built-in's, so the packaging format is
+not yours to choose beyond producing the zip.
 
 ⚠ **Training is start-then-poll, not one held call.** `train` returns as soon as the job has
 started, and model-finetune then polls `status(session_id=...)` every 30 seconds until it answers a
@@ -1527,9 +1576,11 @@ which is why this is declared rather than assumed.
    unknown-session case too: `status` for a session id you never started must answer `UNKNOWN`.
 3. Add it to `MODEL_FINETUNE_TRAINERS` with a `<workspace>/<application_id>` service, model types
    nobody else owns, and the `training_params` your trainer actually honours.
-4. **Add its name to `MODEL_FINETUNE_TRAINER_ALLOWLIST`**, keeping the built-ins you still want.
+4. **Add its name to `MODEL_FINETUNE_TRAINER_ALLOWLIST`**, keeping every built-in you still want,
+   `microsam-interactive` included. Set both variables with one `application_env_vars` entry so
+   they arrive together.
 5. Redeploy model-finetune and call `get_training_capabilities`. Your model types should appear with
-   no `reason_code`. If one has a code, it names the problem.
+   no `reason_code`, and so should the built-ins you kept. If one has a code, it names the problem.
 
 ## Common pitfalls (across all six tasks)
 
