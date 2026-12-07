@@ -43,17 +43,55 @@ const fs = require('fs');
 const path = require('path');
 
 const SKILL_DIR = path.join(__dirname, '..', 'public', 'skills', 'bioengine');
-const MODE = '--mode single-machine';
+// `--mode single-machine` and `--mode=single-machine` are the same instruction
+// to argparse, so they have to be the same instruction to this checker. Matched
+// as a pattern rather than a literal substring for that reason: the `=` form
+// used to be invisible here, which made an example written that way exempt.
+const MODE = /--mode[=\s]+single-machine\b/;
 const FLAG = '--head-num-cpus';
 
 // The examples this guard exists for. Deleting them would make every assertion
 // below vacuously true, so their presence is asserted as well as their content.
-// Each entry is a substring that must appear somewhere under SKILL_DIR.
+//
+// ⚠ EACH ENTRY IS ANCHORED TO ITS OWN FILE, and that is the whole point.
+// These used to be bare substrings tested against the whole corpus with
+// `corpus.includes(s)` -- and they are PREFIXES of the real commands, so an
+// entry could be satisfied by a different file from the one it was guarding.
+// Measured on the landed version: delete the first example from
+// `cli_reference.md` and the guard exits 0 saying "all 3 guarded examples are
+// present", because `worker_onboarding.md` contains a longer command starting
+// with the same text. It did not merely stay quiet; it affirmatively stated the
+// thing that had just stopped being true, which is the exact failure this file
+// exists to prevent, in the file itself.
 const MUST_STILL_EXIST = [
-  'bioengine worker start -- --mode single-machine',
-  'bioengine worker start -d --no-gpus -- --mode single-machine',
-  'bioengine worker start --dry-run -- --mode single-machine',
+  {
+    file: 'references/cli_reference.md',
+    text: 'bioengine worker start -- --mode single-machine',
+  },
+  {
+    file: 'references/cli_reference.md',
+    text: 'bioengine worker start -d --no-gpus -- --mode single-machine',
+  },
+  {
+    file: 'references/cli_reference.md',
+    text: 'bioengine worker start --dry-run -- --mode single-machine',
+  },
 ];
+
+// How many single-machine commands the skill is expected to contain.
+//
+// A per-file anchor catches an example being DELETED; it cannot catch one
+// becoming invisible to the checker, which is how both of the other gaps
+// behaved -- the broken command was simply never examined and the count stayed
+// where it was. So the count is asserted too.
+//
+// ⚠ UPDATE THIS DELIBERATELY when an example is added or removed, and say in
+// the commit message which example and why. A count that is edited to make a
+// red run go green is worse than no count: it converts a real finding into a
+// one-line diff. It is NOT a replacement for the anchors above -- a count alone
+// would not have caught the original defect, where the example was present and
+// wrong rather than missing.
+const EXPECTED_COMMANDS = 9;
 
 function fail(msg) {
   console.error(msg);
@@ -76,16 +114,61 @@ function markdownFiles(dir) {
   return out;
 }
 
+// The invocation itself, wherever on the line it begins.
+const INVOCATION = /(?:bioengine\s+worker\s+|python3?\s+-m\s+bioengine\.worker\b)/;
+
+// What may legitimately come BEFORE the invocation on the same line: a run of
+// shell words. One token is a bare word, a path, an image reference, a flag or
+// a `key=value`. Deliberately NOT in the set: backticks, asterisks, commas,
+// parentheses and quotes -- the punctuation prose is made of. So
+// `docker run --rm ghcr.io/aicell-lab/bioengine-worker:<ver> ` qualifies and
+// ``Use `bioengine worker start` to …`` does not, because its prefix carries a
+// backtick.
+const SHELL_WORD = /[-<>{}~+A-Za-z0-9_][-<>{}~+A-Za-z0-9_.:/@=]*/;
+const SHELL_PREFIX = new RegExp(
+  `^(?:${SHELL_WORD.source}\\s+)+$`
+);
+
 /**
  * Does this line START a worker command?
  *
  * Markdown decoration is stripped first: a blockquote marker, a shell prompt,
  * and inline-code backticks all appear in front of these examples in the skill.
- * Prose that merely mentions the mode never matches, which is the point.
+ *
+ * ⚠ THE INVOCATION NEED NOT BE THE FIRST THING ON THE LINE, and widening that
+ * is why the prefix rule above exists. The landed version anchored at `^`, so a
+ * one-liner reading
+ *
+ *     docker run --rm ghcr.io/aicell-lab/bioengine-worker:<ver> \
+ *         python -m bioengine.worker --mode single-machine
+ *
+ * written on ONE line was not a command at all and exited 0 with no flag.
+ * That shape is not hypothetical: the skill already uses it for `--help` in
+ * both reference pages, so a single-machine copy of it is a plausible next
+ * edit. The multi-line form was already caught, because continuation-following
+ * works through `docker run … \`; only the one-liner escaped.
+ *
+ * Widening the match is also the change most likely to reintroduce the failure
+ * the `^` anchor was there to prevent: a line-scoped version of this checker
+ * reported two failures that NO edit could clear, on prose and on a flag-table
+ * row, and a check that cannot be satisfied gets switched off rather than
+ * obeyed. So the widening is bounded rather than "anywhere on the line":
+ *
+ *   - a markdown table row is never a command, whatever it contains;
+ *   - everything before the invocation must look like shell words.
+ *
+ * Both directions are asserted in `--self-test`.
  */
 function isCommandStart(line) {
-  const bare = line.replace(/^\s*[>|]?\s*/, '').replace(/^[`$]+\s*/, '');
-  return /^(bioengine\s+worker\s+|python3?\s+-m\s+bioengine\.worker\b)/.test(bare);
+  // A table row can hold any amount of flag text and is never a command.
+  if (/^\s*\|/.test(line)) return false;
+
+  const bare = line.replace(/^\s*>?\s*/, '').replace(/^[`$]+\s*/, '');
+  const found = INVOCATION.exec(bare);
+  if (!found) return false;
+
+  const prefix = bare.slice(0, found.index);
+  return prefix === '' || SHELL_PREFIX.test(prefix);
 }
 
 /**
@@ -127,7 +210,7 @@ function check(dir) {
     for (let i = 0; i < lines.length; i += 1) {
       if (!isCommandStart(lines[i])) continue;
       const window = commandWindow(lines, i);
-      if (!window.join('\n').includes(MODE)) continue;
+      if (!MODE.test(window.join('\n'))) continue;
       examined += 1;
       const verdict = carriesUsableFlag(window);
       if (!verdict.ok) {
@@ -140,8 +223,20 @@ function check(dir) {
     }
   }
 
-  const corpus = files.map((f) => fs.readFileSync(f, 'utf8')).join('\n');
-  const vanished = MUST_STILL_EXIST.filter((s) => !corpus.includes(s));
+  // Per FILE, not against the joined corpus. See MUST_STILL_EXIST.
+  const vanished = MUST_STILL_EXIST.filter((entry) => {
+    const full = path.join(dir, entry.file);
+    let text;
+    try {
+      text = fs.readFileSync(full, 'utf8');
+    } catch (err) {
+      // The file the entry names is gone, so the example in it is gone too.
+      // Reported as vanished rather than crashing: a deleted page is exactly
+      // the case this assertion is for.
+      return true;
+    }
+    return !text.includes(entry.text);
+  });
 
   return { examined, misses, vanished, files: files.length };
 }
@@ -159,6 +254,29 @@ function selfTest() {
     'python -m bioengine.worker \\',
     '    --mode single-machine \\',
     '    --head-num-cpus 4',
+  ];
+
+  // The two shapes that used to exit 0. `judge` answers the question the
+  // checker actually asks of a line: is this a single-machine command, and if
+  // so does it carry a usable flag? A shape the checker cannot SEE returns
+  // 'not-a-command', which is how both of these passed -- not by being judged
+  // and found acceptable, but by never being judged.
+  const judge = (lines, at) => {
+    if (!isCommandStart(lines[at])) return 'not-a-command';
+    const window = commandWindow(lines, at);
+    if (!MODE.test(window.join('\n'))) return 'not-single-machine';
+    return carriesUsableFlag(window).ok ? 'ok' : 'missing-flag';
+  };
+
+  const dockerOneLiner = [
+    'docker run --rm ghcr.io/aicell-lab/bioengine-worker:<ver> python -m bioengine.worker --mode single-machine',
+  ];
+  const dockerOneLinerFixed = [
+    'docker run --rm ghcr.io/aicell-lab/bioengine-worker:<ver> python -m bioengine.worker --mode single-machine --head-num-cpus 4',
+  ];
+  const equalsForm = ['bioengine worker start -- --mode=single-machine'];
+  const equalsFormFixed = [
+    'bioengine worker start -- --mode=single-machine --head-num-cpus 4',
   ];
 
   const cases = [
@@ -200,6 +318,49 @@ function selfTest() {
       isCommandStart('python -m bioengine.worker \\'),
       true,
     ],
+
+    // ── The two shapes that used to escape this checker entirely. Each pair
+    // asserts the gap is closed (the broken form is now CAUGHT) and that
+    // closing it did not make the correct form unacceptable. Without the
+    // second half of each pair, a checker that refused the shape outright
+    // would also pass.
+    [
+      'a docker one-liner with no flag is caught',
+      judge(dockerOneLiner, 0),
+      'missing-flag',
+    ],
+    [
+      'a docker one-liner with the flag is accepted',
+      judge(dockerOneLinerFixed, 0),
+      'ok',
+    ],
+    ['the --mode= form with no flag is caught', judge(equalsForm, 0), 'missing-flag'],
+    ['the --mode= form with the flag is accepted', judge(equalsFormFixed, 0), 'ok'],
+
+    // ── Widening the command match is the change most likely to start
+    // treating prose as a command, so the exclusions are asserted against
+    // HARDER text than before: lines that genuinely contain the invocation
+    // and must still not be judged.
+    [
+      'prose naming the command in backticks is not a command',
+      isCommandStart('Use `bioengine worker start -- --mode single-machine` to try it locally.'),
+      false,
+    ],
+    [
+      'a bolded prose mention is not a command',
+      isCommandStart('**`bioengine worker start`** wraps the published image for `--mode single-machine`.'),
+      false,
+    ],
+    [
+      'a table row naming the command is not a command',
+      isCommandStart('| `bioengine worker start` | wrapper | Needs `--mode single-machine` and a CPU count. |'),
+      false,
+    ],
+    [
+      'an indented table row is not a command either',
+      isCommandStart('   | `python -m bioengine.worker` | `--mode single-machine` | no flag here |'),
+      false,
+    ],
   ];
 
   let bad = 0;
@@ -221,8 +382,8 @@ if (process.argv.includes('--self-test')) selfTest();
 const { examined, misses, vanished, files } = check(SKILL_DIR);
 
 if (vanished.length) {
-  console.error('These examples are gone from the skill:');
-  for (const v of vanished) console.error(`  ${v}`);
+  console.error('These guarded examples are gone from the file that held them:');
+  for (const v of vanished) console.error(`  ${v.file}:  ${v.text}`);
   console.error(
     '\nThis guard is about those commands being CORRECT, not about them being absent.\n' +
       'If one was deliberately removed, remove it from MUST_STILL_EXIST too and say why.'
@@ -240,7 +401,28 @@ if (misses.length) {
   process.exit(1);
 }
 
+// Last, because it is the weakest of the three and its message is the easiest
+// to act on wrongly. A drift either way is a finding: fewer means an example
+// was removed or has become invisible to the checker, more means one was added
+// without anyone deciding this count should change.
+if (examined !== EXPECTED_COMMANDS) {
+  console.error(
+    `Expected ${EXPECTED_COMMANDS} '--mode single-machine' command(s), examined ${examined}.`
+  );
+  console.error(
+    examined < EXPECTED_COMMANDS
+      ? '\nFEWER than expected. Either an example was deleted, or one is no longer\n' +
+          'recognised as a command and is therefore no longer being checked at all --\n' +
+          'which is the failure mode this count exists to catch. Find out which before\n' +
+          'editing EXPECTED_COMMANDS.'
+      : '\nMORE than expected. If you added an example, check it carries ' +
+          `${FLAG}\nabove 0, then raise EXPECTED_COMMANDS in the same commit and say why.`
+  );
+  process.exit(1);
+}
+
 console.log(
   `OK: ${examined} '--mode single-machine' command(s) across ${files} skill file(s) ` +
-    `all carry ${FLAG} above 0, and all ${MUST_STILL_EXIST.length} guarded examples are present.`
+    `all carry ${FLAG} above 0, the count matches the expected ${EXPECTED_COMMANDS}, ` +
+    `and all ${MUST_STILL_EXIST.length} guarded examples are present in the files that hold them.`
 );
