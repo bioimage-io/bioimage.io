@@ -1070,6 +1070,10 @@ def load_index(path_or_url):
                 text = fh.read()
         except OSError as exc:
             raise IndexError_("cannot read %s: %s" % (path_or_url, exc.strerror or exc))
+    return _parse_index_text(text)
+
+
+def _parse_index_text(text):
     try:
         import yaml  # optional: only needed to read YAML that is not also JSON
         return yaml.safe_load(text)
@@ -1587,6 +1591,20 @@ def cmd_create_dataset(args):
                 raise IndexError_("the token is anonymous; a dataset needs a logged-in owner")
             if args.dataset:
                 artifact_id = args.dataset if "/" in args.dataset else "bioimage-io/" + args.dataset
+                # Only the index the dataset was created from may be opened into
+                # it again: the stored copy is where label ids and the licence
+                # live, so a different index would leave them describing other images.
+                try:
+                    url = await am.get_file(artifact_id=artifact_id, file_path="dataset-index.yaml")
+                    with urllib.request.urlopen(url, timeout=60) as resp:
+                        stored = _parse_index_text(resp.read().decode("utf-8"))
+                except Exception as exc:
+                    raise IndexError_("%s has no readable dataset-index.yaml, so it was not created from an "
+                                      "index and cannot take one (%s)." % (artifact_id, str(exc).strip().splitlines()[-1]
+                                                                           if str(exc).strip() else repr(exc)))
+                mismatch = stored_index_mismatch(doc, stored)
+                if mismatch:
+                    raise IndexError_(mismatch)
             else:
                 import random
                 import string
@@ -1606,6 +1624,7 @@ def cmd_create_dataset(args):
                 await broker.register_dataset(artifact_id=artifact_id)
                 print("created %s" % artifact_id, file=sys.stderr)
             outcomes = []
+            probes = {}
             # Start a new dataset with the index's labels, so it opens ready to annotate.
             if not args.dataset:
                 for lab in (doc.get("annotation") or {}).get("labels") or []:
@@ -1628,10 +1647,13 @@ def cmd_create_dataset(args):
                     if not args.allow_changed:
                         # The index's layout is what the planes and region were
                         # chosen against: refuse a store that changed since.
-                        probe = await broker.probe_ngff_source(
-                            store_root=src["store_root"], multiscale_path=src.get("multiscale_path"),
-                            origin=args.origin)
-                        changed = source_changed(src, probe)
+                        # One reading per store, however many planes it gives.
+                        key = (src["store_root"], src.get("multiscale_path"))
+                        if key not in probes:
+                            probes[key] = await broker.probe_ngff_source(
+                                store_root=src["store_root"], multiscale_path=src.get("multiscale_path"),
+                                origin=args.origin)
+                        changed = source_changed(src, probes[key])
                         if changed:
                             raise IndexError_(changed + " Re-index it, or pass --allow-changed.")
                     await broker.import_ngff_image(**kwargs)
@@ -1656,6 +1678,28 @@ def cmd_create_dataset(args):
     print("dataset %s: %s" % (artifact_id, ", ".join("%d %s" % (v, k) for k, v in sorted(counts.items()))))
     print("open it: https://bioimage.io/#/colab/%s" % alias)
     return 1 if counts.get("failed") else 0
+
+
+def stored_index_mismatch(doc, stored):
+    """A sentence when `doc` is not the index the dataset was created from, else None.
+
+    The same index (same id, labels and licence) may be opened again, to retry
+    images that failed; it may not bring images the stored copy does not list."""
+    if stored.get("id") != doc.get("id"):
+        return ("This dataset was created from index %r, not %r. Opening a different index into it would "
+                "leave its stored index describing other images: create a new dataset instead."
+                % (stored.get("id"), doc.get("id")))
+    def labels(d):
+        return sorted((l.get("id"), l.get("name")) for l in ((d.get("annotation") or {}).get("labels") or []))
+    if labels(stored) != labels(doc):
+        return "The index's labels differ from the ones this dataset was created with (ids and names must match)."
+    if stored.get("license") != doc.get("license"):
+        return "The index's licence %r differs from the dataset's %r." % (doc.get("license"), stored.get("license"))
+    extra = sorted({im.get("id") for im in doc.get("images") or []} - {im.get("id") for im in stored.get("images") or []})
+    if extra:
+        return ("The index lists %d image(s) the dataset's stored index does not (first: %s). Create a new "
+                "dataset from it instead." % (len(extra), extra[0]))
+    return None
 
 
 def source_changed(src, probe):

@@ -238,4 +238,13 @@ describe('what the annotation service accepts', () => {
     expect(importNgff).toHaveBeenCalledTimes(1);
     expect(ngffSourceChanged(doc.images[0].source, { level0_shape: [9, 100, 300] })).toMatch(/100 x 300/);
   });
+
+  it('reads each store once, however many planes it gives', async () => {
+    const doc: any = ngffIndex({ content_hint: 'aaaa' });
+    doc.images.push({ ...doc.images[0], id: 'other_plane', source: { ...doc.images[0].source, planes: { z: 5 } } });
+    const probeNgff = jest.fn(async () => ({ content_hint: 'aaaa', level0_shape: [9, 100, 200] }));
+    const outcomes = await importDatasetIndex(doc, jest.fn(async () => ({})), { probeNgff });
+    expect(outcomes.map((o) => o.status)).toEqual(['imported', 'imported']);
+    expect(probeNgff).toHaveBeenCalledTimes(1);
+  });
 });

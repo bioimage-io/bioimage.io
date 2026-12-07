@@ -404,7 +404,7 @@ export async function importDatasetIndex(
   options: {
     onProgress?: (done: number, total: number, last: ImportOutcome) => void;
     signal?: AbortSignal;
-    /** When given, each store is read once first and an image whose store changed since indexing fails. */
+    /** When given, each store is read once (per store, not per image) and an image whose store changed since indexing fails. */
     probeNgff?: ProbeNgffFn;
   } = {},
 ): Promise<ImportOutcome[]> {
@@ -415,6 +415,7 @@ export async function importDatasetIndex(
   }
   const steps = planDatasetIndexImport(index);
   const outcomes: ImportOutcome[] = [];
+  const probes = new Map<string, ReturnType<ProbeNgffFn>>();
   for (const step of steps) {
     if (options.signal?.aborted) break;
     let outcome: ImportOutcome;
@@ -424,7 +425,9 @@ export async function importDatasetIndex(
       const s = step.source;
       try {
         if (options.probeNgff) {
-          const changed = ngffSourceChanged(s, await options.probeNgff(s.store_root, s.multiscale_path || undefined));
+          const key = `${s.store_root}\n${s.multiscale_path || ''}`;
+          if (!probes.has(key)) probes.set(key, options.probeNgff(s.store_root, s.multiscale_path || undefined));
+          const changed = ngffSourceChanged(s, await probes.get(key)!);
           if (changed) throw new Error(changed);
         }
         await importNgff(

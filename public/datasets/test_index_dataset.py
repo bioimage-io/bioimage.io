@@ -304,3 +304,78 @@ def test_an_expensive_region_is_told_about_the_chunk_grid():
 def test_recorded_command_can_be_pasted_back(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["x", "ngff", "https://h/s/", "--name", "A name, with spaces"])
     assert ix._command() == "index_dataset.py ngff https://h/s/ --name 'A name, with spaces'"
+
+
+def test_only_the_index_a_dataset_was_created_from_may_be_opened_into_it():
+    stored = sample_doc()
+    stored["annotation"] = ix.annotation_block("instance", ["mito", "nuc"])
+    same = ix._parse_index_text(ix.to_yaml(stored))
+    assert ix.stored_index_mismatch(same, stored) is None
+    fewer = dict(same, images=same["images"][:1])
+    assert ix.stored_index_mismatch(fewer, stored) is None  # a retry of some images is fine
+    assert "created from index" in ix.stored_index_mismatch(dict(same, id="other-set"), stored)
+    relabelled = ix._parse_index_text(ix.to_yaml(stored))
+    relabelled["annotation"]["labels"][1]["name"] = "er"
+    assert "labels differ" in ix.stored_index_mismatch(relabelled, stored)
+    assert "licence" in ix.stored_index_mismatch(dict(same, license="CC-BY-4.0"), stored)
+    more = dict(same, images=same["images"] + [dict(same["images"][0], id="img_2")])
+    assert "img_2" in ix.stored_index_mismatch(more, stored)
+
+
+def test_create_dataset_into_an_existing_dataset_refuses_a_different_index(tmp_path, monkeypatch):
+    """Through main(), with the service faked: the second run names other labels,
+    so nothing may be imported and the run must fail."""
+    import types
+    stored = sample_doc()
+    stored["annotation"] = ix.annotation_block("instance", ["mito"])
+    stored_path = tmp_path / "stored.yaml"
+    stored_path.write_text(ix.to_yaml(stored))
+    calls = []
+
+    class Svc:
+        async def get_file(self, artifact_id, file_path):
+            calls.append(("get_file", file_path))
+            return stored_path.as_uri()
+
+        async def import_ngff_image(self, **kw):
+            calls.append(("import", kw["stem"]))
+
+        async def probe_ngff_source(self, **kw):
+            return {}
+
+    class Server:
+        config = {"user": {"id": "u1", "email": "u@example.org"}}
+
+        async def get_service(self, _name):
+            return Svc()
+
+        async def disconnect(self):
+            pass
+
+    async def connect(_cfg):
+        return Server()
+
+    fake = types.ModuleType("hypha_rpc")
+    fake.connect_to_server = connect
+    monkeypatch.setitem(sys.modules, "hypha_rpc", fake)
+    monkeypatch.setenv("HYPHA_TOKEN", "x")
+
+    other = ix._parse_index_text(ix.to_yaml(stored))
+    other["annotation"] = ix.annotation_block("instance", ["nuc"])
+    other_path = tmp_path / "other.yaml"
+    other_path.write_text(ix.to_yaml(other))
+    with pytest.raises(ix.IndexError_, match="labels differ"):
+        ix.cmd_create_dataset(ix_args(other_path))
+    assert ("get_file", "dataset-index.yaml") in calls
+    assert not [c for c in calls if c[0] == "import"]
+
+    # The same index again is accepted and imports its images.
+    calls.clear()
+    ix.cmd_create_dataset(ix_args(stored_path))
+    assert ("import", "img_1") in calls
+
+
+def ix_args(path):
+    import argparse
+    return argparse.Namespace(index=str(path), dataset="annotation-x", name=None, token_env="HYPHA_TOKEN",
+                              server="https://example.org", origin=ix.DEFAULT_ORIGIN, allow_changed=False)

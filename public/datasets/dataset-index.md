@@ -86,9 +86,8 @@ refusal names the chunk size, and `level_chunks` in the written entry records it
 Choose planes and regions by looking first. Much of a whole-organ volume can be background, and
 its outline changes from plane to plane, so a region picked blindly may be empty in some planes.
 Render the coarsest pyramid level at each candidate plane (it is small) and choose a region that
-lies inside the sample in every plane you index. One `--region` applies to every plane of a run.
-For different regions per plane, run the indexer once per region and add each index to the same
-dataset with `create-dataset --dataset <id>`.
+lies inside the sample in every plane you index. One `--region` applies to every plane of a run,
+so pick one that suits them all, or make a separate dataset for planes that need another region.
 
 ## The document
 
@@ -124,7 +123,10 @@ this label) are optional.
 
 A dataset created from the index starts with its label names and guides. The annotation service
 does not store a label's id or colour yet, so the index itself holds them: it is stored with the
-dataset as `dataset-index.yaml`, and an export that needs ids reads them from there, by name.
+dataset as `dataset-index.yaml`. An export that writes label ids must take them from that copy, by
+name. That is why a dataset only ever holds one index: `create-dataset --dataset <id>` opens the
+same index again (to retry images that failed) and refuses an index with a different id, labels,
+licence or image list.
 
 ### An image
 
