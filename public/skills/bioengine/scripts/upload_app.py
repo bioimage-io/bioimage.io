@@ -31,22 +31,52 @@ import re
 import sys
 import time
 
-import yaml
-from hypha_rpc import connect_to_server
-from packaging.version import Version
+# ⚠ EVERY runtime dependency is imported defensively, and for one reason:
+# `--self-test` has to run on a machine with nothing installed, because that is
+# the state of the CI runner which guards this file. The job sets up node and
+# nothing else.
+#
+# A plain `import yaml` at module load defeats that completely -- the guard dies
+# at the import, before its first test case, and the job goes red for a reason
+# that has nothing to do with the rule being guarded. Measured:
+#
+#     python3 -m venv --without-pip clean
+#     clean/bin/python -I upload_app.py --self-test
+#     ModuleNotFoundError: No module named 'yaml'
+#
+# That is worse than a check which skips, because a traceback and a caught
+# mutant look the same from the outside.
+#
+# `pip install bioengine` is still what this script needs to do real work: the
+# packer runs HERE, in this interpreter's install, so which files are packed --
+# and whether you are told what was left out -- depends on the version you have
+# locally and not on the worker's. `main()` says so and exits if anything is
+# missing; only `--self-test` gets to run without them.
+_MISSING = []
 
-# Requires `pip install bioengine` for the whole-folder packer (handles text +
-# binary, and skips anything git ignores plus __pycache__ and .git). The packer runs
-# HERE, in this interpreter's bioengine install -- so which files are packed, and
-# whether you are told about the ones that were left out, depends on the version
-# installed locally and not on the worker's.
+try:
+    import yaml
+except ImportError as _exc:  # pragma: no cover - exercised by --self-test only
+    yaml = None
+    _MISSING.append(("PyYAML", _exc))
+
+try:
+    from hypha_rpc import connect_to_server
+except ImportError as _exc:  # pragma: no cover
+    connect_to_server = None
+    _MISSING.append(("hypha-rpc", _exc))
+
+try:
+    from packaging.version import Version
+except ImportError as _exc:  # pragma: no cover
+    Version = None
+    _MISSING.append(("packaging", _exc))
+
 try:
     from bioengine.utils import create_file_list_from_directory
-except ImportError as _exc:  # the packer is optional only so --self-test can run
+except ImportError as _exc:  # pragma: no cover
     create_file_list_from_directory = None
-    _PACKER_IMPORT_ERROR = _exc
-else:
-    _PACKER_IMPORT_ERROR = None
+    _MISSING.append(("bioengine", _exc))
 
 
 # ---------------------------------------------------------------------------
@@ -316,10 +346,15 @@ async def main() -> None:
     mode.add_argument("--release", action="store_true", help="delete -dev* pre-releases + upload clean <version>")
     args = ap.parse_args()
 
-    if create_file_list_from_directory is None:
+    if _MISSING:
+        # Named one per line with the real ImportError, because "pip install
+        # bioengine" is not the answer when the thing missing is PyYAML.
         sys.exit(
-            "ERROR: this script needs the BioEngine packer: pip install bioengine\n"
-            "       (import failed with: %s)" % (_PACKER_IMPORT_ERROR,)
+            "ERROR: this script needs: pip install %s\n%s"
+            % (
+                " ".join(name for name, _ in _MISSING),
+                "\n".join("       (%s: %s)" % (n, e) for n, e in _MISSING),
+            )
         )
 
     manifest = _read_manifest(args.directory)
@@ -519,12 +554,17 @@ def _self_test():
     Runs without `bioengine` and without a server, so CI can assert the check
     can still fail before anything reads meaning into a clean run.
 
-    The three directory states are simulated AT THIS BOUNDARY rather than by
-    building real repositories, and that is the right level for this filter:
-    the arms differ only in what the upstream packer hands over, and the whole
-    point of filtering here is that the answer must not depend on that. So each
-    arm feeds the file list that arm's packer actually produced -- measured
-    2026-12-07 -- and all three must come out identical.
+    The directory states are simulated AT THIS BOUNDARY rather than by building
+    real repositories, and that is the right level for this filter: the arms
+    differ only in what the upstream packer hands over, and the whole point of
+    filtering here is that the answer must not depend on that.
+
+    Four inputs, each the file list a real packer actually produced -- measured
+    2026-12-07 against the packer before and after it gained the exclusion:
+    the three directory states under a CURRENT packer, and a fourth under an
+    OLD one, which published everything whatever the directory was. All four
+    must come out identical. The fourth is what stops the arm-2 case quietly
+    assuming a packer version this script cannot control.
     """
     cases = []
 
@@ -549,10 +589,17 @@ def _self_test():
     planted = ["entry.py", "manifest.yaml", "secrets.txt"]
     leaky = planted + [".env", ".env.local", ".envrc", ".git/config",
                        "__pycache__/mod.cpython-311.pyc", "pkg/mod.pyc"]
+    # The three directory states a CURRENT packer produces, plus a fourth input:
+    # what an OLD packer produces, which is everything in every arm. The fourth
+    # matters because "upstream already dropped them" below is true only of a
+    # packer that HAS the exclusion -- measured against the real pre-fix packer,
+    # all three arms published the lot, arm 2 included. Without this input the
+    # arm-2 case silently assumes a version this script does not control.
     arms = {
         "not_a_git_repo": leaky,
-        "git_repo_with_ignore": planted,       # upstream already dropped them
+        "git_repo_with_ignore": planted,       # a CURRENT packer already dropped them
         "git_repo_without_ignore": leaky,
+        "old_packer_any_arm": leaky,           # no exclusions at all, any directory
     }
     outcomes = {}
     for arm, names in arms.items():
