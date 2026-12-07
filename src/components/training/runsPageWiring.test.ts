@@ -156,6 +156,54 @@ describe('the training pages are reachable', () => {
   });
 });
 
+/**
+ * Strip comments before looking for user-visible copy.
+ *
+ * Without this the cases below pass or fail on prose in a code comment, and the
+ * comments here deliberately DISCUSS the old wording in order to explain it. A
+ * test that cannot tell a comment from a label would make documenting the
+ * defect impossible.
+ */
+const codeOnly = (source: string) =>
+  source
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('\n')
+    .map((line) => line.replace(/\/\/.*$/, ''))
+    .join('\n');
+
+describe('the split vocabulary, for the two files that moved here', () => {
+  /**
+   * Handed over by the Colab lane on 2026-12-07, and it is a real gap rather
+   * than a courtesy.
+   *
+   * That lane's `splitVocabulary.test.ts` asserted these two occurrences while
+   * `FinetuneView.tsx` and `Finetune.tsx` still lived in `colab/`. Moving those
+   * files here made its guard open paths that no longer exist, so it was scoped
+   * to the files that lane still owns. These two travel with MY files, so
+   * without this block nothing guards them on either side: the merged tree
+   * would be the only place the loss showed, and only as an ENOENT.
+   *
+   * The page calls the held-out images VALIDATION, which is what they are. The
+   * WIRE KEY is a different thing and must NOT change: `test` is the broker's
+   * split vocabulary, in `get_split`'s payload and in `update_split`'s
+   * arguments. Renaming it would be a protocol change dressed as a wording fix.
+   */
+  it('keeps the broker wire key exactly where it is', () => {
+    const view = codeOnly(read('FinetuneView.tsx'));
+    expect(view).toMatch(/assignment\[r\.stem\] === 'test'/);
+  });
+
+  it('still says what happens when the held-out images are not available', () => {
+    // This sentence was on the page before any of the vocabulary work and said
+    // validation all along, which is what made "test" the odd word out.
+    const finetune = codeOnly(read('Finetune.tsx'));
+    expect(finetune).toContain('internal validation slice');
+    // The validation-reuse sentence moved to the runs view with the run list it
+    // belongs to, so this file must no longer carry it.
+    expect(finetune).not.toContain('validationReusedSentence');
+  });
+});
+
 describe('the dataset label convention has ONE definition in effect', () => {
   it('matches the prefix the training page writes', () => {
     // `Finetune.tsx` builds a run's label as `${alias}/${annotationLabel}`
