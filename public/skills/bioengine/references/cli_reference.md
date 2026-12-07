@@ -221,7 +221,7 @@ Arguments:
   APP_ID...   One or more app IDs (default: all running apps)
 
 Options:
-  --logs N   Log lines per replica [default: 10]
+  --logs N   Log lines per replica [default: 10]; 0 for none; -1 is NOT "all"
   --json
 ```
 
@@ -229,8 +229,50 @@ Options:
 
 ```
 Usage: bioengine apps logs [OPTIONS] APP_ID
-Options: -n/--tail N [default: 100], --json
+Options: -n/--tail N [default: 100] (0 for none; -1 documented as "all" — read on), --json
 ```
+
+**The two special values. `0` does what it says; `-1` does not, and neither does
+a big `N`.** Both commands take them, and both reach the same `logs_tail`
+parameter on the worker's `get_app_status` (whose own default is `30`, not either
+CLI default). Everything below is about worker **0.16.164 and earlier** — check
+which you are talking to with `bioengine_version` from `get_status`, not with
+your client's version, because the two are released separately.
+
+`0` means **no log lines at all**. Reach for it to shrink a reply: the replicas
+are still listed, with their timestamps and any death cause, and only the log
+text is dropped. ⚠ **On workers before 0.16.164, `0` did the opposite** — it fell
+through to the log agent's own default and returned **a thousand lines per
+stream**, so a caller asking for nothing got more than the default asks for.
+
+⚠ **`-1` does not return the whole log. It returns roughly the FIRST 64 KiB —
+the OLDEST part — and stops.** Measured with Ray 2.55.1's `get_log` on a local
+actor's 4,002-line (244,035 B) log: `tail=-1` returned lines 1–1073, 26.9% of the
+file, while `tail=30` returned lines 3970–3999. That measurement is one layer
+below the CLI — Ray's own log API on a plain actor, not a BioEngine replica
+through `--logs` — but it is the layer the truncation happens in, so the same
+shape reaches you through either command. So `-1` is not a big read you might not
+want; it is a small read of the wrong end, and it happens on **every** log over
+64 KiB. If you reach for `-1` "to see the crash", you get the startup banner and
+no error.
+
+⚠ **A large finite `N` fails the same way.** The log agent seeks back `N` lines
+and then streams forward from there in 64 KiB blocks, and the worker keeps only
+the first block — so you keep the OLDEST 64 KiB of the window you asked for and
+lose its **recent** end, which is the end you wanted. `--tail 5000` is nearly
+always wider than one block. Keep the tail small enough to fit in 64 KiB, a few
+hundred lines of ordinary log, and treat any larger request as silently cut off
+at the end you care about. (This mechanism is read from the Ray 2.55.1 log
+agent's source and the worker's own first-block read, not measured directly; the
+4,002-line figures above are measured.)
+
+⚠ **And a decode failure costs more than the log.** If the block boundary falls
+inside a multi-byte character, the decode raises, and the replica's whole entry
+is replaced by an empty `stdout`, one error line in `stderr`, and **no**
+`creation_timestamp` or `timezone`. So `Error retrieving logs: 'utf-8' codec
+can't decode` beside an empty `stdout` does **not** mean the replica printed
+nothing on stdout — it means both streams were discarded. Read it as this, not as
+a broken replica.
 
 **Use this, not `apps status`, after a crash.** Only `apps logs` requests a dead replica's logs (`n_previous_replica=1`); `apps status` fetches live replicas only, because every dead replica adds a GCS lookup to a command meant for polling. Measured on a live worker: per deployment `apps logs` returned 2 replicas, `apps status --logs N --json` returned 1.
 
