@@ -50,7 +50,7 @@ function ngffIndex(overrides: Record<string, any> = {}) {
 
 describe('the shipped example indexes', () => {
   it('exist, so the cases below are not vacuous', () => {
-    expect(exampleNames.length).toBeGreaterThanOrEqual(2);
+    expect(exampleNames.length).toBeGreaterThanOrEqual(3);
   });
 
   it.each(exampleNames)('%s parses and validates in the page', (name) => {
@@ -67,6 +67,17 @@ describe('the shipped example indexes', () => {
       if (step.action !== 'import-ngff') continue;
       expect(step.source.planes).toEqual({ z: expect.any(Number) });
       expect(step.source.region).toEqual(expect.objectContaining({ width: expect.any(Number) }));
+    }
+  });
+
+  it('Allen Cell: a 5D time-lapse is offered as 2D planes with t and z both fixed', () => {
+    const name = exampleNames.find((n) => n.startsWith('allencell'));
+    expect(name).toBeDefined();
+    const plan = planDatasetIndexImport(parseDatasetIndex(example(name!)));
+    expect(plan.length).toBe(6);
+    for (const step of plan) {
+      expect(step.action).toBe('import-ngff');
+      if (step.action === 'import-ngff') expect(step.source.planes).toEqual({ t: expect.any(Number), z: 21 });
     }
   });
 

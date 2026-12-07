@@ -1,0 +1,217 @@
+# BioImage.IO dataset index, format 0.1.0. Spec: https://bioimage.io/datasets/dataset-index.md
+format: bioimageio-dataset-index
+format_version: "0.1.0"
+id: allencell-nucmorph-baseline-colonies
+name: "Allen Cell nuc-morph: hiPSC colony time-lapses, nuclei"
+description: "2D planes of two hiPSC colony time-lapses from the Allen Cell nuc-morph dataset (EGFP-tagged nuclear marker plus brightfield, about 5 minutes per frame). Each image is one time point at a fixed mid-stack z, sampled across early, middle and late colony growth. Pixels are read from the Allen Cell bucket; nothing is copied."
+license: LicenseRef-AllenInstitute-TermsOfUse
+license_url: "https://www.allencell.org/terms-of-use.html"
+provider: {name: "Allen Institute for Cell Science", url: "https://www.allencell.org"}
+access: {mode: public}
+annotation:
+  task: instance
+  labels:
+    - id: 1
+      name: nucleus
+      color: "#e11d48"
+created: "2026-12-06T23:41:37Z"
+indexer: {name: bioimageio-index-dataset, version: "0.1.0", command: "index_dataset.py ngff https://allencell.s3.amazonaws.com/aics/nuc-morph-dataset/hipsc_fov_nuclei_timelapse_dataset/hipsc_fov_nuclei_timelapse_data_used_for_analysis/baseline_colonies_fov_timelapse_dataset/20200323_09_small/raw.ome.zarr/ https://allencell.s3.amazonaws.com/aics/nuc-morph-dataset/hipsc_fov_nuclei_timelapse_dataset/hipsc_fov_nuclei_timelapse_data_used_for_analysis/baseline_colonies_fov_timelapse_dataset/20200323_06_medium/raw.ome.zarr/ --id allencell-nucmorph-baseline-colonies --name Allen Cell nuc-morph: hiPSC colony time-lapses, nuclei --description 2D planes of two hiPSC colony time-lapses from the Allen Cell nuc-morph dataset (EGFP-tagged nuclear marker plus brightfield, about 5 minutes per frame). Each image is one time point at a fixed mid-stack z, sampled across early, middle and late colony growth. Pixels are read from the Allen Cell bucket; nothing is copied. --license LicenseRef-AllenInstitute-TermsOfUse --license-url https://www.allencell.org/terms-of-use.html --provider Allen Institute for Cell Science --provider-url https://www.allencell.org --slices 3 --slice-axis t --plane z=21 --task instance --labels nucleus"}
+images:
+  - id: "20200323_09_small_raw_t0095"
+    width: 1824
+    height: 1248
+    dtype: uint16
+    channels: [EGFP, Bright]
+    pixel_size: {x: 0.2708333333333333, "y": 0.2708333333333333, unit: micrometer}
+    source:
+      kind: ngff
+      store_root: "https://allencell.s3.amazonaws.com/aics/nuc-morph-dataset/hipsc_fov_nuclei_timelapse_dataset/hipsc_fov_nuclei_timelapse_data_used_for_analysis/baseline_colonies_fov_timelapse_dataset/20200323_09_small/raw.ome.zarr/"
+      multiscale_path: null
+      region: null
+      planes: {z: 21, t: 95}
+      axes: [t, c, z, "y", x]
+      axis_roles: {"y": 3, x: 4, c: 1}
+      level0_shape: [570, 2, 42, 1248, 1824]
+      dataset_paths: ["0", "1", "2", "3", "4"]
+      level_shapes:
+        - [570, 2, 42, 1248, 1824]
+        - [570, 2, 42, 624, 912]
+        - [570, 2, 42, 312, 456]
+        - [570, 2, 42, 156, 228]
+        - [570, 2, 42, 78, 114]
+      level_chunks:
+        - [1, 1, 1, 1248, 1824]
+        - [1, 1, 4, 624, 912]
+        - [1, 1, 16, 312, 456]
+        - [1, 1, 42, 156, 228]
+        - [1, 1, 42, 78, 114]
+      levels: 5
+      zarr_format: 2
+      codecs: [blosc]
+      content_hint: bf8021007fe456c3
+      read_cost: {chunks: 2, raw_bytes: 9105408}
+  - id: "20200323_09_small_raw_t0285"
+    width: 1824
+    height: 1248
+    dtype: uint16
+    channels: [EGFP, Bright]
+    pixel_size: {x: 0.2708333333333333, "y": 0.2708333333333333, unit: micrometer}
+    source:
+      kind: ngff
+      store_root: "https://allencell.s3.amazonaws.com/aics/nuc-morph-dataset/hipsc_fov_nuclei_timelapse_dataset/hipsc_fov_nuclei_timelapse_data_used_for_analysis/baseline_colonies_fov_timelapse_dataset/20200323_09_small/raw.ome.zarr/"
+      multiscale_path: null
+      region: null
+      planes: {z: 21, t: 285}
+      axes: [t, c, z, "y", x]
+      axis_roles: {"y": 3, x: 4, c: 1}
+      level0_shape: [570, 2, 42, 1248, 1824]
+      dataset_paths: ["0", "1", "2", "3", "4"]
+      level_shapes:
+        - [570, 2, 42, 1248, 1824]
+        - [570, 2, 42, 624, 912]
+        - [570, 2, 42, 312, 456]
+        - [570, 2, 42, 156, 228]
+        - [570, 2, 42, 78, 114]
+      level_chunks:
+        - [1, 1, 1, 1248, 1824]
+        - [1, 1, 4, 624, 912]
+        - [1, 1, 16, 312, 456]
+        - [1, 1, 42, 156, 228]
+        - [1, 1, 42, 78, 114]
+      levels: 5
+      zarr_format: 2
+      codecs: [blosc]
+      content_hint: bf8021007fe456c3
+      read_cost: {chunks: 2, raw_bytes: 9105408}
+  - id: "20200323_09_small_raw_t0475"
+    width: 1824
+    height: 1248
+    dtype: uint16
+    channels: [EGFP, Bright]
+    pixel_size: {x: 0.2708333333333333, "y": 0.2708333333333333, unit: micrometer}
+    source:
+      kind: ngff
+      store_root: "https://allencell.s3.amazonaws.com/aics/nuc-morph-dataset/hipsc_fov_nuclei_timelapse_dataset/hipsc_fov_nuclei_timelapse_data_used_for_analysis/baseline_colonies_fov_timelapse_dataset/20200323_09_small/raw.ome.zarr/"
+      multiscale_path: null
+      region: null
+      planes: {z: 21, t: 475}
+      axes: [t, c, z, "y", x]
+      axis_roles: {"y": 3, x: 4, c: 1}
+      level0_shape: [570, 2, 42, 1248, 1824]
+      dataset_paths: ["0", "1", "2", "3", "4"]
+      level_shapes:
+        - [570, 2, 42, 1248, 1824]
+        - [570, 2, 42, 624, 912]
+        - [570, 2, 42, 312, 456]
+        - [570, 2, 42, 156, 228]
+        - [570, 2, 42, 78, 114]
+      level_chunks:
+        - [1, 1, 1, 1248, 1824]
+        - [1, 1, 4, 624, 912]
+        - [1, 1, 16, 312, 456]
+        - [1, 1, 42, 156, 228]
+        - [1, 1, 42, 78, 114]
+      levels: 5
+      zarr_format: 2
+      codecs: [blosc]
+      content_hint: bf8021007fe456c3
+      read_cost: {chunks: 2, raw_bytes: 9105408}
+  - id: "20200323_06_medium_raw_t0095"
+    width: 1824
+    height: 1248
+    dtype: uint16
+    channels: [EGFP, Bright]
+    pixel_size: {x: 0.2708333333333333, "y": 0.2708333333333333, unit: micrometer}
+    source:
+      kind: ngff
+      store_root: "https://allencell.s3.amazonaws.com/aics/nuc-morph-dataset/hipsc_fov_nuclei_timelapse_dataset/hipsc_fov_nuclei_timelapse_data_used_for_analysis/baseline_colonies_fov_timelapse_dataset/20200323_06_medium/raw.ome.zarr/"
+      multiscale_path: null
+      region: null
+      planes: {z: 21, t: 95}
+      axes: [t, c, z, "y", x]
+      axis_roles: {"y": 3, x: 4, c: 1}
+      level0_shape: [570, 2, 42, 1248, 1824]
+      dataset_paths: ["0", "1", "2", "3", "4"]
+      level_shapes:
+        - [570, 2, 42, 1248, 1824]
+        - [570, 2, 42, 624, 912]
+        - [570, 2, 42, 312, 456]
+        - [570, 2, 42, 156, 228]
+        - [570, 2, 42, 78, 114]
+      level_chunks:
+        - [1, 1, 1, 1248, 1824]
+        - [1, 1, 4, 624, 912]
+        - [1, 1, 16, 312, 456]
+        - [1, 1, 42, 156, 228]
+        - [1, 1, 42, 78, 114]
+      levels: 5
+      zarr_format: 2
+      codecs: [blosc]
+      content_hint: bf8021007fe456c3
+      read_cost: {chunks: 2, raw_bytes: 9105408}
+  - id: "20200323_06_medium_raw_t0285"
+    width: 1824
+    height: 1248
+    dtype: uint16
+    channels: [EGFP, Bright]
+    pixel_size: {x: 0.2708333333333333, "y": 0.2708333333333333, unit: micrometer}
+    source:
+      kind: ngff
+      store_root: "https://allencell.s3.amazonaws.com/aics/nuc-morph-dataset/hipsc_fov_nuclei_timelapse_dataset/hipsc_fov_nuclei_timelapse_data_used_for_analysis/baseline_colonies_fov_timelapse_dataset/20200323_06_medium/raw.ome.zarr/"
+      multiscale_path: null
+      region: null
+      planes: {z: 21, t: 285}
+      axes: [t, c, z, "y", x]
+      axis_roles: {"y": 3, x: 4, c: 1}
+      level0_shape: [570, 2, 42, 1248, 1824]
+      dataset_paths: ["0", "1", "2", "3", "4"]
+      level_shapes:
+        - [570, 2, 42, 1248, 1824]
+        - [570, 2, 42, 624, 912]
+        - [570, 2, 42, 312, 456]
+        - [570, 2, 42, 156, 228]
+        - [570, 2, 42, 78, 114]
+      level_chunks:
+        - [1, 1, 1, 1248, 1824]
+        - [1, 1, 4, 624, 912]
+        - [1, 1, 16, 312, 456]
+        - [1, 1, 42, 156, 228]
+        - [1, 1, 42, 78, 114]
+      levels: 5
+      zarr_format: 2
+      codecs: [blosc]
+      content_hint: bf8021007fe456c3
+      read_cost: {chunks: 2, raw_bytes: 9105408}
+  - id: "20200323_06_medium_raw_t0475"
+    width: 1824
+    height: 1248
+    dtype: uint16
+    channels: [EGFP, Bright]
+    pixel_size: {x: 0.2708333333333333, "y": 0.2708333333333333, unit: micrometer}
+    source:
+      kind: ngff
+      store_root: "https://allencell.s3.amazonaws.com/aics/nuc-morph-dataset/hipsc_fov_nuclei_timelapse_dataset/hipsc_fov_nuclei_timelapse_data_used_for_analysis/baseline_colonies_fov_timelapse_dataset/20200323_06_medium/raw.ome.zarr/"
+      multiscale_path: null
+      region: null
+      planes: {z: 21, t: 475}
+      axes: [t, c, z, "y", x]
+      axis_roles: {"y": 3, x: 4, c: 1}
+      level0_shape: [570, 2, 42, 1248, 1824]
+      dataset_paths: ["0", "1", "2", "3", "4"]
+      level_shapes:
+        - [570, 2, 42, 1248, 1824]
+        - [570, 2, 42, 624, 912]
+        - [570, 2, 42, 312, 456]
+        - [570, 2, 42, 156, 228]
+        - [570, 2, 42, 78, 114]
+      level_chunks:
+        - [1, 1, 1, 1248, 1824]
+        - [1, 1, 4, 624, 912]
+        - [1, 1, 16, 312, 456]
+        - [1, 1, 42, 156, 228]
+        - [1, 1, 42, 78, 114]
+      levels: 5
+      zarr_format: 2
+      codecs: [blosc]
+      content_hint: bf8021007fe456c3
+      read_cost: {chunks: 2, raw_bytes: 9105408}

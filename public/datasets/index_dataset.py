@@ -1182,12 +1182,23 @@ def parse_planes(items):
     return planes
 
 
+GENERIC_STEMS = {"raw", "image", "images", "img", "data", "seg", "labels", "volume", "em", "fibsem-uint8"}
+
+
 def stem_from_url(url):
+    """A readable image id from a URL: the last meaningful path segment, with
+    its parent folded in when the segment alone says nothing (`raw`, `image`),
+    because several stores of one collection usually share that name."""
     segs = [s for s in urllib.parse.urlparse(url).path.split("/") if s]
-    for seg in reversed(segs):
+    cleaned = []
+    for seg in segs:
         cand = re.sub(r"\.(ome\.)?(zarr|tiff?|png|jpe?g)$", "", seg, flags=re.I)
-        cand = re.sub(r"[^A-Za-z0-9._-]+", "-", cand).strip("-")
+        cleaned.append(re.sub(r"[^A-Za-z0-9._-]+", "-", cand).strip("-"))
+    for i in range(len(cleaned) - 1, -1, -1):
+        cand = cleaned[i]
         if cand and not cand.isdigit():
+            if cand.lower() in GENERIC_STEMS and i > 0 and cleaned[i - 1]:
+                return cleaned[i - 1] + "_" + cand
             return cand
     return "image"
 
@@ -1208,6 +1219,12 @@ def cmd_ngff(args):
     for url in args.store:
         src = open_ngff(url, args.multiscale_path)
         base = args.image_id if (args.image_id and len(args.store) == 1) else stem_from_url(src["root"])
+        taken = {im["id"] for im in doc["images"]}
+        if any(im_id == base or im_id.startswith(base + "_") for im_id in taken):
+            n = 2
+            while any(im_id == "%s-%d" % (base, n) or im_id.startswith("%s-%d_" % (base, n)) for im_id in taken):
+                n += 1
+            base = "%s-%d" % (base, n)
         lists = dict(plane_lists)
         if args.slices:
             axis = args.slice_axis

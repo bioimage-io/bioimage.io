@@ -27,6 +27,10 @@ python3 index_dataset.py validate my-sample.yaml --check-remote
 | OME-Zarr (NGFF 0.4 and 0.5, Zarr v2 and v3) over HTTP(S) or public S3 | `ngff` | 2D images of any size, whole-slide images, and chosen 2D planes of volumes and time series |
 | PNG, JPEG or TIFF files over HTTP(S) or public S3 | `files` | one 2D plane per file, or one file per channel (for example a Cell Painting field of view) |
 
+The Colab page opens `ngff` images today. `files` images can be indexed and validated, but the page
+cannot open them until its per-file reader is released. Until then `create-dataset` reports them as
+skipped and does not drop them silently.
+
 Not in 0.1.0, and refused by the indexer with the reason:
 
 - **N5.** The page reads Zarr and has no N5 reader. Use the provider's Zarr copy if there is one.

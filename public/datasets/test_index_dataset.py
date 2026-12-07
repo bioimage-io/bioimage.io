@@ -246,3 +246,8 @@ def test_slice_picks_are_bin_midpoints():
 
 def test_plane_lists_parse():
     assert ix.parse_planes(["t=0,300", "z=21"]) == {"t": [0, 300], "z": [21]}
+
+
+def test_generic_store_names_take_their_parent():
+    assert ix.stem_from_url("https://h/a/20200323_09_small/raw.ome.zarr/") == "20200323_09_small_raw"
+    assert ix.stem_from_url("https://h/a/sample-7.ome.zarr/") == "sample-7"
