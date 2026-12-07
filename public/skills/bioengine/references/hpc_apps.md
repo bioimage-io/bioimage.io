@@ -50,10 +50,14 @@ That middle step is unbounded and entirely outside BioEngine. On a busy partitio
 > Distinguish the two before you conclude anything. Over-requested VRAM shows **no SLURM job moving**, and a normal cold start shows a Ray worker job in `PD` (pending) or `R` (running). List them with a **prefix** match, not an exact one:
 >
 > ```bash
-> squeue -u "$USER" -o '%i %j %T' | grep ray_worker
+> squeue -u "$USER" -o '%i %j %t' | awk '$2 ~ /^ray_worker/'
 > ```
 >
+> `%t` is deliberate: it prints the two-letter state (`PD`, `R`) used above. `%T` prints `PENDING` and `RUNNING` instead, so a reader looking for `PD` in that output finds nothing. The `awk` anchors the match to the **start** of the name field, so it does not also pick up an unrelated job that merely contains the string.
+>
 > **Do not use `squeue -n ray_worker`.** `-n` matches the job name exactly, and from worker 0.16.163 each worker names its own jobs `ray_worker-<hash>` so that two workers under one account keep disjoint job sets. An exact match on the bare name therefore returns nothing on a current worker — and in this passage an empty result *means* over-requested VRAM, so the wrong command does not merely fail to help: it tells you your request is too large while the job sits in `PD` perfectly healthily. The prefix match above finds both the suffixed names and the bare `ray_worker` that older workers still use.
+>
+> One caveat that follows from the same rename: if the account runs **more than one** worker, a prefix match puts their job sets back together, and the other worker's healthy `PD` job will make your over-requested deploy look like a cold start. When that is your situation, match your own worker's name exactly rather than guessing the hash: the worker writes it to `.bioengine_slurm_job_name` in its workspace directory.
 >
 > Then read `bioengine cluster status` for whether a new node is arriving. Scale your deadline to the partition's queue time, and if you cannot see `squeue`, ask the worker's operator what it typically is rather than guessing 3 minutes.
 
