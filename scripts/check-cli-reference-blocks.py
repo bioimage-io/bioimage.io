@@ -63,6 +63,7 @@ def declared_flags():
         else:
             opts = set()
             args = []
+            optional = set()
             for p in cmd.params:
                 if isinstance(p, click.Option):
                     if getattr(p, "hidden", False):
@@ -71,10 +72,22 @@ def declared_flags():
                 elif isinstance(p, click.Argument):
                     # the metavar, because that is what the page prints
                     try:
-                        args.append(p.make_metavar(click.Context(cmd)))
+                        mv = p.make_metavar(click.Context(cmd))
                     except TypeError:
-                        args.append(p.make_metavar())
-            yield " ".join(path), {"options": sorted(opts), "arguments": args}
+                        mv = p.make_metavar()
+                    args.append(mv)
+                    # Required-ness is carried alongside, because the page's
+                    # bracket convention is a claim about exactly this and the
+                    # metavar does not always say it: click brackets `[METHOD]`
+                    # itself, but hands back a bare `APP_ID...` for the
+                    # not-required `nargs=-1` argument of `apps status`.
+                    if not p.required:
+                        optional.add(mv)
+            yield " ".join(path), {
+                "options": sorted(opts),
+                "arguments": args,
+                "optional": sorted(optional),
+            }
     return dict(walk(CLI, []))
 
 
@@ -162,14 +175,61 @@ for cmd, (start, buf) in sorted(blocks.items()):
     # check can verify. The first version collected click's argument metavars
     # and then never read them: renaming APP_DIR to NO_SUCH_ARG in all three
     # blocks passed, and so did rewriting a `Usage:` line's positionals.
-    def norm(tok):
-        return tok.strip("[]") if CONV_BRACKETS else tok
-    want = {norm(a) for a in d["arguments"]}
+    # THE PAGE NAMES ITS ARGUMENTS TWICE and the two are compared SEPARATELY.
+    # Putting the `Usage:` positionals and the `Arguments:` section into one set
+    # before comparing let a removal in either place hide behind the other.
+    # Measured on the page as it stands: dropping `APP_DIR` from `apps deploy`'s
+    # Usage line while its Arguments section still listed it gave rc=0, and so
+    # did deleting the `METHOD` line from `call`'s Arguments section with
+    # `[METHOD]` still on the Usage line. Neither is drift against the CLI --
+    # that is absent from both places and the union still caught it -- but a
+    # page that disagrees with itself is the state this file exists to prevent.
+    #
+    # OPTIONALITY IS PART OF THE NAME. Stripping `[]` from every token made
+    # `[APP_ID]` and `APP_ID` the same string, so presenting a required
+    # argument as optional passed, and so would a CLI change that made an
+    # optional one required. The convention the page declares is narrower: it
+    # wraps an OPTIONAL positional in brackets, which only adds anything where
+    # click's own metavar does not already carry them -- in practice only
+    # `APP_ID...` on `apps status`. So that one variant is accepted by name,
+    # and every other token has to match click exactly.
+    # THE TWO SOURCES MAKE DIFFERENT CLAIMS, which is why they are held to
+    # different ones. The `Usage:` line reproduces click's own metavars, so it
+    # carries optionality and is compared with the brackets intact. The
+    # `Arguments:` section is a glossary the page adds, and it lists bare names
+    # — `METHOD`, not `[METHOD]` — so it is compared on names alone. The
+    # consequence is worth stating rather than leaving to be discovered:
+    # optionality is pinned on the Usage line ONLY, and a required/optional
+    # flip is invisible to the Arguments-section comparison by design.
+    want = set(d["arguments"])
+    optional = set(d.get("optional", ()))
+    variants = {}
+    if CONV_BRACKETS:
+        for a in d["arguments"]:
+            if a in optional and "[" not in a:
+                # The page wraps the WHOLE metavar — `[APP_ID...]`, measured on
+                # `apps status` — and wrapping the name alone, `[APP_ID]...`,
+                # is the same claim written differently. Both are accepted for
+                # an argument click reports as not required, and neither is
+                # accepted for one it reports as required.
+                variants[f"[{a}]"] = a
+                variants[re.sub(r'^(\w+)', r'[\1]', a)] = a
+
+    def canon(tok):
+        """The click metavar a page token stands for, or the token unchanged.
+
+        Unchanged is the point: a token that is neither a metavar nor a
+        declared variant of one stays as written and fails the comparison,
+        which is how `[APP_ID]` for a required `APP_ID` is caught.
+        """
+        return variants.get(tok, tok)
+
     usage = re.sub(r'^Usage: bioengine \S+(?: \S+)?\s*', '', buf[0])
-    got = {norm(t) for t in usage.split() if t != "[OPTIONS]"}
+    usage_got = {canon(t) for t in usage.split() if t != "[OPTIONS]"}
     # Only the lines INSIDE the `Arguments:` region. Scanning the whole block
     # for a leading capitalised token picked `D`, `P` and `R` out of wrapped
     # option descriptions and reported them as argument names.
+    args_got = set()
     in_args = False
     for L in buf[1:]:
         if re.match(r'^\s*Arguments:', L):
@@ -180,12 +240,22 @@ for cmd, (start, buf) in sorted(blocks.items()):
             continue
         if not in_args: continue
         tok = re.match(r'^\s*(\[?[A-Z][A-Z_]{1,}(?:\.\.\.)?\]?)(?:\s|$)', L)
-        if tok: got.add(norm(tok.group(1)))
-    if want != got:
-        findings.append((cmd, start,
-            f"argument names disagree with the CLI: page {sorted(got) or 'none'}, "
-            f"CLI {sorted(want) or 'none'}"))
+        if tok: args_got.add(canon(tok.group(1)))
     uses_args = any(re.match(r'^\s*Arguments:', L) for L in buf)
+    if usage_got != want:
+        findings.append((cmd, start,
+            f"the `Usage:` line's arguments disagree with the CLI: page "
+            f"{sorted(usage_got) or 'none'}, CLI {sorted(want) or 'none'}"))
+    # Only when the block HAS the section. click never prints one, so a block
+    # without it is the normal case and must not be read as an empty page.
+    def bare(tok):
+        return tok.replace("[", "").replace("]", "")
+    want_names = {bare(a) for a in want}
+    if uses_args and {bare(a) for a in args_got} != want_names:
+        findings.append((cmd, start,
+            f"the `Arguments:` section disagrees with the CLI: page "
+            f"{sorted(bare(a) for a in args_got) or 'none'}, "
+            f"CLI {sorted(want_names) or 'none'}"))
     for f in extra:
         findings.append((cmd, start, f"names `{f}`, which the CLI does not declare: {seen[f][:70]}"))
     if omits:
