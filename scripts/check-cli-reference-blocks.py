@@ -69,7 +69,11 @@ def declared_flags():
                         continue
                     opts |= set(p.opts) | set(p.secondary_opts)
                 elif isinstance(p, click.Argument):
-                    args.append(p.name)
+                    # the metavar, because that is what the page prints
+                    try:
+                        args.append(p.make_metavar(click.Context(cmd)))
+                    except TypeError:
+                        args.append(p.make_metavar())
             yield " ".join(path), {"options": sorted(opts), "arguments": args}
     return dict(walk(CLI, []))
 
@@ -88,10 +92,23 @@ lines = text.split("\n")
 # ── the conventions the page declares about itself
 CONV_ARGUMENTS = bool(re.search(
     r'it adds an \*\*`Arguments:`\*\* section, which click does not print', text))
+CONV_BRACKETS = bool(re.search(
+    r'it wraps an optional positional in brackets', text))
+
+# The shared-options sentence names WHICH commands it covers. Review caught the
+# first version asserting "every apps and cluster command", which is false for
+# `apps validate` (an apps command with no options at all), and the script then
+# applying the exemption to every block including `call`, which the sentence
+# never mentioned. Measured: deleting `--token` from the `call` block passed.
+# So the scope is read from the sentence too, not just the flag list.
 shared = set()
-m = re.search(r'\*\*Every `apps` and `cluster` command also takes ((?:`--?[-\w]+[^`]*`[^*]*)+)\*\*', text)
+shared_scope = ()
+m = re.search(
+    r'\*\*Every ((?:`[a-z]+`(?: and )?)+) command[^*]*?also takes '
+    r'((?:`--?[-\w]+[^`]*`[^*]*)+)\*\*', text)
 if m:
-    shared = {f for f in re.findall(r'`(--?[-\w]+)', m.group(1))}
+    shared_scope = tuple(g + " " for g in re.findall(r'`([a-z]+)`', m.group(1)))
+    shared = {f for f in re.findall(r'`(--?[-\w]+)', m.group(2))}
 
 # ── the blocks
 blocks, fence, buf, start = {}, None, [], 0
@@ -126,7 +143,8 @@ def page_flags(buf):
     return out
 
 print(f"CLI measured: bioengine {VER} from {os.path.dirname(bioengine.__file__)}")
-print(f"page conventions declared: Arguments-section={CONV_ARGUMENTS}  shared-options={sorted(shared) or 'NONE'}\n")
+print(f"page conventions declared: Arguments-section={CONV_ARGUMENTS}  brackets={CONV_BRACKETS}\n"
+      f"  shared-options {sorted(shared) or 'NONE'} scoped to {list(shared_scope) or 'NOTHING'}\n")
 
 findings = []
 for cmd, (start, buf) in sorted(blocks.items()):
@@ -135,7 +153,38 @@ for cmd, (start, buf) in sorted(blocks.items()):
         findings.append((cmd, start, "names a command the CLI does not have")); continue
     declared, seen = set(d["options"]), page_flags(buf)
     extra = sorted(set(seen) - declared)
-    omits = sorted(declared - set(seen) - shared)
+    in_scope = shared if cmd.startswith(shared_scope) else set()
+    omits = sorted(declared - set(seen) - in_scope)
+
+    # The ARGUMENT names. Clause 3 of the issue kept the `Arguments:` sections
+    # on the grounds that the page annotates arguments click does not list as a
+    # section -- which makes their NAMES the one part of that annotation a cheap
+    # check can verify. The first version collected click's argument metavars
+    # and then never read them: renaming APP_DIR to NO_SUCH_ARG in all three
+    # blocks passed, and so did rewriting a `Usage:` line's positionals.
+    def norm(tok):
+        return tok.strip("[]") if CONV_BRACKETS else tok
+    want = {norm(a) for a in d["arguments"]}
+    usage = re.sub(r'^Usage: bioengine \S+(?: \S+)?\s*', '', buf[0])
+    got = {norm(t) for t in usage.split() if t != "[OPTIONS]"}
+    # Only the lines INSIDE the `Arguments:` region. Scanning the whole block
+    # for a leading capitalised token picked `D`, `P` and `R` out of wrapped
+    # option descriptions and reported them as argument names.
+    in_args = False
+    for L in buf[1:]:
+        if re.match(r'^\s*Arguments:', L):
+            in_args = True
+            continue
+        if re.match(r'^\s*[A-Za-z][\w ]*:', L) or L.strip() == '':
+            in_args = False          # a new label, or the section ended
+            continue
+        if not in_args: continue
+        tok = re.match(r'^\s*(\[?[A-Z][A-Z_]{1,}(?:\.\.\.)?\]?)(?:\s|$)', L)
+        if tok: got.add(norm(tok.group(1)))
+    if want != got:
+        findings.append((cmd, start,
+            f"argument names disagree with the CLI: page {sorted(got) or 'none'}, "
+            f"CLI {sorted(want) or 'none'}"))
     uses_args = any(re.match(r'^\s*Arguments:', L) for L in buf)
     for f in extra:
         findings.append((cmd, start, f"names `{f}`, which the CLI does not declare: {seen[f][:70]}"))

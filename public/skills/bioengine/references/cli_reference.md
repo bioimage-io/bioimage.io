@@ -27,14 +27,22 @@ three ways throughout:
   argument names appear only inside the `Usage:` line;
 - it omits click's own `--help  Show this message and exit.`, which every command has;
 - it compresses option help onto one line each, and sometimes says what a value *means* rather
-  than quoting click's wording.
+  than quoting click's wording;
+- it wraps an optional positional in brackets (`[APP_ID...]` where click prints `APP_ID...`).
 
-**Every `apps` and `cluster` command also takes `--worker SERVICE_ID` and `--token TOKEN`**, or
-their `BIOENGINE_WORKER_SERVICE_ID` and `HYPHA_TOKEN` environment variables above. The blocks
-below do not repeat them.
+**Every `apps` and `cluster` command that connects to a worker also takes `--worker SERVICE_ID`
+and `--token TOKEN`**, or their `BIOENGINE_WORKER_SERVICE_ID` and `HYPHA_TOKEN` environment
+variables above, and the blocks below do not repeat them. The exception is `apps validate`, which
+connects to nothing and takes no options at all; its own block says so.
 
-Measured against CLI **0.16.172**: with those three conventions and the two shared options
-accounted for, no block names a flag the CLI does not declare.
+Measured against CLI **0.16.172**: with those conventions and the shared options accounted for,
+every block's flag names and argument names match what the CLI declares.
+
+⚠ **That measurement is about NAMES, not about what the option help SAYS.** Nothing checks the
+third convention above — a one-line description of what a value means can drift from the
+behaviour it describes while every name still matches, and the version-boundary notes further down
+each section are where the real semantics live. Read those, not the summary line, before relying
+on what a value does.
 
 ---
 
@@ -265,7 +273,8 @@ Arguments:
   APP_ID...   One or more app IDs (default: all running apps)
 
 Options:
-  --logs N   Log lines per replica [default: 10]; 0 for none; -1 is NOT "all"
+  --logs N   Log lines per replica [default: 10]; 0 for none; -1 depends on the
+             worker version — read on
   --json
 ```
 
