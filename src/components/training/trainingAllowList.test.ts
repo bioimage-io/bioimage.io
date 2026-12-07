@@ -434,4 +434,61 @@ describe('which replica a training call actually resolves to', () => {
     window.sessionStorage.setItem('bioimage_pinned_training_service_base', 'site:berzelius');
     expect(getPinnedTrainingServiceId()).toBeNull();
   });
+
+  // ---- R5-1: a pin taken BEFORE discovery published ------------------------
+  //
+  // The replica serving an app that is NOT on the allow-list. Layer 4 can
+  // return it, because `mode: 'random'` on the unqualified app name picks among
+  // every replica serving that app in the workspace.
+  const OUTSIDER = 'bioimage-io/bioengine-worker-somewhere-xxx-yyy-zzz:model-finetune';
+
+  it('DROPS a pin taken before discovery published, once discovery says it is not allow-listed', () => {
+    // The sequence the review measured, and it is the ordinary path rather
+    // than an edge case: useTrainingCapabilities mounts ahead of
+    // useTrainingWorkers, and the landing page, the runs page, the runs panel
+    // and the dataset overview never mount discovery at all. So the first
+    // resolution happens with an empty map, lands on whatever replica answers
+    // the unqualified name, and stores it under the `auto` base. Discovery then
+    // publishes, the base still matches, and the start reuses a replica that
+    // was never in the allow-list: 103 of 300 trials.
+    publishTrainingWorkers({}); // discovery has not answered yet
+    window.sessionStorage.setItem('bioimage_pinned_microsam_training_service_id', OUTSIDER);
+    window.sessionStorage.setItem('bioimage_pinned_training_service_base', 'auto');
+    // While nothing is published there is no allow-list to check against, and
+    // dropping the pin here is the runs-page regression. So it is HONOURED.
+    expect(getPinnedTrainingServiceId()).toBe(OUTSIDER);
+
+    publishTrainingWorkers({ denbi: DENBI, berzelius: BERZ });
+    // Now there is an allow-list, and the pin is not in it.
+    expect(getPinnedTrainingServiceId()).toBeNull();
+  });
+
+  it('narrows a pre-discovery pin to the NAMED site, not merely to the allow-list', () => {
+    // With 'berzelius' named, the review measured the start landing off
+    // Berzelius in 186 of 300 trials while the page said "Starting on
+    // Berzelius". Being somewhere in the allow-list is too weak once the user
+    // has said which site.
+    setTrainingSitePreference('berzelius');
+    publishTrainingWorkers({});
+    window.sessionStorage.setItem('bioimage_pinned_microsam_training_service_id', DENBI);
+    window.sessionStorage.setItem('bioimage_pinned_training_service_base', 'site:berzelius');
+    publishTrainingWorkers({ denbi: DENBI, berzelius: BERZ });
+    // DENBI is allow-listed, so an allow-list-only check would keep it here.
+    expect(getPinnedTrainingServiceId()).toBeNull();
+
+    window.sessionStorage.setItem('bioimage_pinned_microsam_training_service_id', BERZ);
+    expect(getPinnedTrainingServiceId()).toBe(BERZ);
+  });
+
+  it('keeps honouring an Advanced override pin, which the allow-list does not govern', () => {
+    // The opposite property, so the two arms above cannot be satisfied by
+    // refusing every pin that is not a discovered replica. An override is the
+    // user naming a replica outright.
+    const MINE = 'my-workspace/my-client:model-finetune';
+    setTrainingServiceOverride(MINE);
+    publishTrainingWorkers({ denbi: DENBI, berzelius: BERZ });
+    window.sessionStorage.setItem('bioimage_pinned_microsam_training_service_id', MINE);
+    window.sessionStorage.setItem('bioimage_pinned_training_service_base', `override:${MINE}`);
+    expect(getPinnedTrainingServiceId()).toBe(MINE);
+  });
 });

@@ -628,15 +628,28 @@ describe('the trainer and the site are picked by NAME', () => {
     expect(pin.indexOf('if (site && WORKER_BY_SITE[site])')).toBeLessThan(
       pin.indexOf('Math.random()'),
     );
-    // R4-1: the draw must be REMEMBERED, not repeated. Without this the module
-    // can go back to re-rolling on every call and every assertion above still
-    // holds. It is the one structural half of that fix: a behavioural test
-    // cannot tell "drawn once" from "drew the same twice by luck" without the
-    // long loop that trainingAllowList.test.ts runs, and this says the
-    // mechanism is there at all.
-    expect(pin).toMatch(/writeAutoSite\(/);
-    expect(pin).toMatch(/readAutoSite\(\)/);
-    expect(pin.indexOf('readAutoSite()')).toBeLessThan(pin.indexOf('Math.random()'));
+    // R4-1: the draw must be REMEMBERED, not repeated.
+    //
+    // This used to assert `writeAutoSite(` and `readAutoSite()` and their order
+    // against Math.random(). A review refused that, correctly: those are
+    // PRIVATE helper names, so renaming them fails the arm on a file that is
+    // still right, which is the same name-pinning this suite's own cleanup set
+    // out to remove. The sessionStorage KEY is a different thing. It is a
+    // genuine external contract, because an existing tab's value is read back
+    // under it, so it cannot be renamed freely and asserting it is not
+    // pinning an implementation detail.
+    //
+    // "Drawn once rather than per call" is owned behaviourally by
+    // trainingAllowList.test.ts's 'draws layer 3 ONCE per tab' case, which runs
+    // the long loop a structural check cannot replace. This line only says the
+    // remembering mechanism exists at all.
+    // The CLOSING quote matters. `toContain('bioimage_training_auto_site')`
+    // passed a mutant that renamed the key to `bioimage_training_auto_site_v2`,
+    // because the old name is a substring of the new one, and a renamed key
+    // silently abandons every existing tab's remembered draw. Matching the
+    // whole quoted literal is what makes the assertion about the key rather
+    // than about a prefix of it.
+    expect(pin).toContain("'bioimage_training_auto_site'");
   });
 
   it('refuses to start when nothing is known to accept a run', () => {

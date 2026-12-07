@@ -222,6 +222,12 @@ export function setTrainingSitePreference(id: string | null): void {
  *     name is a better answer there than refusing to resolve at all, and the
  *     start button is separately gated on knowing a target, so this path is
  *     for the calls that are not a start (status polling, listing sessions).
+ *
+ * NOT A PURE GETTER, despite the name: layer 3 WRITES the drawn site to
+ * `sessionStorage` the first time it draws, and it is called on every
+ * resolution, including ones that end up using an existing pin. That is the
+ * mechanism of "drawn once per tab" rather than an accident, but a caller
+ * expecting a read-only accessor should know the first call has an effect.
  */
 export function getEffectiveTrainingServiceId(): string {
   const override = getTrainingServiceOverride();
@@ -275,13 +281,57 @@ function getTrainingTargetKey(): string {
   return 'auto';
 }
 
+/**
+ * Is a stored pin still a replica this target is allowed to use?
+ *
+ * THE DECLARED TARGET IS NOT ENOUGH ON ITS OWN, and a review measured why. The
+ * base key answers "has the person changed where training should go", which is
+ * exactly what it should answer, but a pin can become wrong without the person
+ * changing anything: it can have been taken BEFORE discovery published.
+ *
+ * That is the ordinary path, not an edge case. `useTrainingCapabilities` mounts
+ * ahead of `useTrainingWorkers`, and the landing page, the runs page, the runs
+ * panel and the dataset overview never mount discovery at all. So layer 4 runs
+ * with an empty `WORKER_BY_SITE`, resolves the unqualified app name with
+ * `mode: 'random'` over EVERY replica serving it, allow-listed or not, and
+ * `setPin` stores that replica under the `auto` (or `site:<x>`) base. Discovery
+ * then publishes, the base still matches, and the start reuses a replica that
+ * was never in the allow-list. Measured at 300 trials: a start landed off the
+ * allow-list 103 times with no site named, and with 'berzelius' named it landed
+ * off Berzelius 186 times while the page said "Starting on Berzelius".
+ *
+ * So this is the R3-1 defect one layer down: the resolver was fixed and the pin
+ * carried the old behaviour forward.
+ *
+ * The check is deliberately scoped so it cannot undo the two fixes above it:
+ *
+ *  - An OVERRIDE is the user naming a replica outright. The allow-list is not
+ *    theirs to apply to it.
+ *  - An EMPTY map means discovery has published nothing, so there is no
+ *    allow-list to check against. Dropping the pin here is precisely the
+ *    runs-page regression a review already refused: that page never mounts
+ *    discovery, so every reload would discard its pin.
+ *  - A NAMED site narrows to that one site's current replica, because "the pin
+ *    is in the allow-list" is too weak when the user has said which site.
+ */
+function isPinWithinTarget(pinned: string): boolean {
+  if (getTrainingServiceOverride()) return true;
+  const sites = Object.keys(WORKER_BY_SITE);
+  if (!sites.length) return true;
+  const site = getTrainingSitePreference();
+  if (site) return WORKER_BY_SITE[site] === pinned;
+  return sites.map((key) => WORKER_BY_SITE[key]).indexOf(pinned) !== -1;
+}
+
 /** The replica currently pinned, for display. `null` before the first call. */
 export function getPinnedTrainingServiceId(): string | null {
   try {
     if (window.sessionStorage.getItem(PIN_BASE_KEY) !== getTrainingTargetKey()) {
       return null;
     }
-    return window.sessionStorage.getItem(PIN_KEY);
+    const pinned = window.sessionStorage.getItem(PIN_KEY);
+    if (!pinned) return null;
+    return isPinWithinTarget(pinned) ? pinned : null;
   } catch {
     return null;
   }
