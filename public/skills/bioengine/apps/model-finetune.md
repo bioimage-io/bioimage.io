@@ -17,6 +17,10 @@ Newest published version at the time of writing: **0.29.0** (54 committed versio
 
 Not this skill: running inference with an existing Model Zoo model (see [model-runner](model-runner/model-runner.md)), or serving non-OME-Zarr images as OME-Zarr for a training loader (see [omezarr-view.md](omezarr-view.md)).
 
+**If the model family the user wants is not one this app trains**, you do not need a different app
+and you do not need to change this one: a trainer is its own BioEngine app plus two environment
+variables. See [§ Add a trainer](../SKILL.md#6-add-a-trainer-to-model-finetune).
+
 ## The API surface
 
 18 RPC methods at 0.29.0. The ones most callers need:
@@ -116,3 +120,4 @@ The entry deployment can be scaled to zero, which means a replica is torn down r
 - [references/service_ids.md](../references/service_ids.md) — resolving the concrete per-replica service ID before calling
 - [references/annotation_screening.md](../references/annotation_screening.md) — producing few-shot ground truth in the browser to fine-tune on
 - [model-runner](model-runner/model-runner.md) — inference and model comparison
+- [§ Add a trainer](../SKILL.md#6-add-a-trainer-to-model-finetune) — registering a trainer for a model family this app does not ship with

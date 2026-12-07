@@ -1,6 +1,6 @@
 ---
 name: bioengine
-description: Single entry point for any BioEngine task — setting up a worker, developing a new app, deploying an existing app from a Hypha artifact, calling a deployed app's methods, or preparing a dataset for annotation in the Colab page by indexing remote OME-Zarr images without copying them. Load app subskills in apps/ when working with a specific deployed service. After finishing a non-trivial task, leave a structured feedback report in the Hypha collection `bioimage-io/issues` (see the "Leave a feedback report" section at the end of this file) so the bioengine team can patch the skill.
+description: Single entry point for any BioEngine task — setting up a worker, developing a new app, deploying an existing app from a Hypha artifact, calling a deployed app's methods, preparing a dataset for annotation in the Colab page by indexing remote OME-Zarr images without copying them, or adding a trainer to model-finetune so fine-tuning works for a model family it does not ship with. Load app subskills in apps/ when working with a specific deployed service. After finishing a non-trivial task, leave a structured feedback report in the Hypha collection `bioimage-io/issues` (see the "Leave a feedback report" section at the end of this file) so the bioengine team can patch the skill.
 license: MIT
 metadata:
   cli-package: bioengine[cli] (pip install "bioengine[cli] @ git+https://github.com/aicell-lab/bioengine.git")
@@ -19,7 +19,7 @@ BioEngine runs AI models and analysis applications on Ray Serve, registers them 
 
 ## Pick your task
 
-Five high-level tasks. Pick the one that matches what the user is trying to do, then jump to that section — the rest of this file backs it up with references.
+Six high-level tasks. Pick the one that matches what the user is trying to do, then jump to that section — the rest of this file backs it up with references.
 
 | # | Task | Start here |
 |---|---|---|
@@ -28,6 +28,7 @@ Five high-level tasks. Pick the one that matches what the user is trying to do, 
 | **3** | **Deploy an existing app** — take someone else's artifact (e.g. `bioimage-io/model-runner`) and run it on a worker you have access to | [§ Deploy an existing app](#3-deploy-an-existing-app) |
 | **4** | **Call an app's methods** from code or CLI to actually do science with it | [§ Call an app](#4-call-an-app) |
 | **5** | **Prepare a dataset for annotation** — index images that already live on a remote store so the Colab page can annotate them where they are, without copying them | [§ Prepare a dataset](#5-prepare-a-dataset-for-annotation-in-the-colab-page-remote-images-no-copy) |
+| **6** | **Add a trainer to model-finetune** — make fine-tuning work for a model family it does not ship with, by deploying your own trainer app and registering it | [§ Add a trainer](#6-add-a-trainer-to-model-finetune) |
 
 Tasks 2 and 3 use the **same `deploy_app` mechanism** — the difference is whether you're authoring the artifact (Task 2) or pointing at an existing one (Task 3). Tasks 2 and 4 both touch **dataset access** because new apps and existing apps both consume image data; see [references/data_sources.md](references/data_sources.md) either way.
 
@@ -1347,7 +1348,160 @@ Then create the dataset with create-dataset, using my Hypha token (I will give i
 ask), and give me the link it prints.
 ```
 
-## Common pitfalls (across all five tasks)
+## 6. Add a trainer to model-finetune
+
+`bioimage-io/model-finetune` fine-tunes segmentation models. It ships with micro-SAM and
+Cellpose-SAM built in, and **anything else is added as its own BioEngine app plus two environment
+variables** — you never edit model-finetune to add a trainer.
+
+Read this section if you are asked to "make model-finetune train X", or if the training page offers
+fewer models than you expected.
+
+### What a trainer is
+
+A trainer owns a set of `model_type` strings and implements four stages, in this order:
+
+| stage | signature | what it does |
+|---|---|---|
+| `prepare_data` | `(session_id, train, val, params) -> data` | materialise the image/label pairs |
+| `train` | `(session_id, model_type, params)` | start the fit, and report a terminal status |
+| `evaluate` | `(images, model_type, checkpoint, generate_kwargs) -> masks` | segment with the fine-tuned checkpoint |
+| `export` | `(session_id, request) -> {zip, zip_size, files, package_dir}` | package the result |
+
+model-finetune reaches a trainer **only** through its trainer registry, by model type (or by the
+trainer name a session recorded). Nothing in the app asks "is this cellpose?". What differs between
+trainers is *data* about the trainer: which model types it owns, which `start_training` parameters
+it honours, where it leaves its checkpoint, and which optional features it offers.
+
+### Two kinds of trainer, one interface
+
+**Built-in: micro-SAM and Cellpose-SAM.** Each runs in its own composed Ray deployment, because
+their dependency sets cannot share a process (micro-sam needs `numpy>=2`, cellpose pins
+`numpy==1.26.4`). The composition graph cannot hold a *variable* set of trainers: a BioEngine
+sub-deployment is wired from one named `__init__` parameter annotated with the concrete app class,
+and that annotation cannot be built over a list. So the built-ins are a fixed set, and **adding a
+built-in means changing model-finetune itself**. That is not what this section is for.
+
+**External: everything else.** Your trainer is its own BioEngine app, reached over Hypha RPC, and
+registered by deployment configuration.
+
+### Registering an external trainer
+
+Two environment variables on the model-finetune deployment:
+
+```sh
+MODEL_FINETUNE_TRAINERS='[{"name": "stardist", "service": "my-ws/stardist-trainer",
+                           "model_types": ["stardist-2d"]}]'
+MODEL_FINETUNE_TRAINER_ALLOWLIST='microsam,cellpose,stardist'
+```
+
+`MODEL_FINETUNE_TRAINERS` is a JSON list of objects. Anything malformed raises at import, so a
+misconfigured deployment fails loudly instead of quietly offering nothing.
+
+| key | required | rule |
+|---|---|---|
+| `name` | yes | lowercase identifier. Refused if it collides with a built-in or another entry |
+| `service` | yes | `<workspace>/<application_id>`. A `:` anywhere in it is refused by name |
+| `model_types` | yes | non-empty list of non-empty strings, no duplicates, and none already owned. A model type routes to exactly one trainer |
+| `training_params` | no | list of parameter names this trainer honours. Default `["n_epochs", "batch_size", "learning_rate"]`. This is what drives the training UI |
+| `min_gpu_memory_mb` | no | integer `>= 0`, default `0` meaning "fits anywhere" |
+| `family`, `size` | no | free strings, default `"unknown"`, shown for grouping |
+
+⚠ **`service` is an application id, not a service id, and that is deliberate.** A BioEngine service
+id embeds the worker's client id, which on Kubernetes is the pod name, so a stored service id goes
+stale the moment the pod is replaced. model-finetune resolves the service **on every call** instead
+of storing an id, and refuses the one ambiguity that is not harmless: two matching services on two
+different Ray clusters. If you put a full service id here, registration is refused with a message
+saying exactly this.
+
+### The allow-list, which is the step people miss
+
+`MODEL_FINETUNE_TRAINER_ALLOWLIST` decides which registered trainers may **train**, and therefore
+which ones the training page offers. Serving an already-trained session is not gated by it.
+
+- **Unset or empty means the built-ins only.** Registering an external trainer is not by itself
+  enough to make it trainable: you must also name it here.
+- `*` allows every registered trainer.
+- Otherwise a comma-separated list of trainer names.
+
+A trainer that is not on the list is refused with `trainer_not_allowlisted`, naming the trainer. If
+you have registered a trainer and the page still will not offer it, check this variable first.
+
+### What your trainer's service must expose
+
+`describe`, `prepare_data`, `train`, `status`, `evaluate` and `export`. `stop` is optional.
+
+`describe()` may return a `gpu` dict describing the device it has. If it does not, and
+`min_gpu_memory_mb` is `0`, the trainer is treated as fitting anywhere.
+
+⚠ **Training is start-then-poll, not one held call.** `train` returns as soon as the job has
+started, and model-finetune then polls `status` every 30 seconds until it answers `COMPLETED`,
+`FAILED` or `STOPPED`. Three reasons it works this way, each of which a single long-held RPC got
+wrong:
+
+1. **The record.** A run's status file is swept to `STOPPED` after a period with no update, and an
+   external trainer cannot write that file, so each answered poll is what keeps the run alive in the
+   record. A trainer that stops answering lets the record go quiet, which is the truth.
+2. **Who owns the outcome.** The entry replica scales to zero and any task it was awaiting dies with
+   it. A run is a job on your trainer, not a call into it, so a fresh replica re-attaches to the
+   run and records its outcome. A held call would have been lost with the replica.
+3. No RPC is held open across Hypha for the length of a fine-tune.
+
+A trainer with no callable `status` is refused **before** any data is sent to it, not after.
+
+### Refusal codes are a published contract
+
+Every refusal carries one machine-readable code. Pages branch on these strings, so they are only
+ever added to, never renamed or reused. They reach you two ways, both carrying the same code:
+
+- **As an exception over Hypha RPC.** The exception class does not survive the wire, so the message
+  carries the code in a fixed form: `[refusal:trainer_not_allowlisted]`. Match on
+  `\[refusal:([a-z_]+)\]` rather than on the prose.
+- **As `reason_code` from `get_training_capabilities`**, per model, so a caller can tell that a
+  training request would be refused *without making one*. Prefer this to a trial call.
+
+The codes, in groups:
+
+| group | codes |
+|---|---|
+| routing and configuration | `unknown_model_type`, `trainer_not_allowlisted`, `trainer_not_deployed`, `trainer_config_invalid` |
+| reachability | `trainer_unavailable`, `trainer_unreachable`, `trainer_ambiguous` |
+| resources | `no_gpu`, `insufficient_gpu_memory`, `store_unwritable` |
+| the request itself | `feature_unsupported`, `fixed_tile_size`, `base_checkpoint_unavailable`, `annotation_only_regions`, `training_disabled` |
+| an external trainer's answers | `trainer_lost_run`, `trainer_status_invalid`, `trainer_no_checkpoint` |
+
+`annotation_only_regions` is worth knowing when you are debugging a user's run rather than a
+deployment: it means the labels contain only regions, which are not drawn, so there is no object to
+train on.
+
+### Optional features
+
+Beyond the four stages, a trainer may declare features, and callers ask the trainer's declaration
+rather than asking which trainer it is:
+
+| feature | what it enables |
+|---|---|
+| `embedding` | `compute_embedding`, and `infer(embeddings=...)` |
+| `onnx_decoder` | `get_onnx_model`, for an in-browser prompt decoder |
+| `base_checkpoint_preflight` | checking the base checkpoint before a run starts |
+| `pool_contribution` | `contribute` / `aggregate` |
+| `automatic_segmentation` | masks with no prompt |
+
+Every external trainer gets `automatic_segmentation`, because `evaluate` is a required stage. A
+trainer that fine-tunes only an interactive prompt head has no decoder to segment without a prompt,
+which is why this is declared rather than assumed.
+
+### Checklist
+
+1. Build and deploy your trainer as a BioEngine app (Task 2), exposing the six methods above.
+2. Confirm it answers `describe` and `status` on the worker you expect, using Task 4.
+3. Add it to `MODEL_FINETUNE_TRAINERS` with a `<workspace>/<application_id>` service, model types
+   nobody else owns, and the `training_params` your trainer actually honours.
+4. **Add its name to `MODEL_FINETUNE_TRAINER_ALLOWLIST`**, keeping the built-ins you still want.
+5. Redeploy model-finetune and call `get_training_capabilities`. Your model types should appear with
+   no `reason_code`. If one has a code, it names the problem.
+
+## Common pitfalls (across all six tasks)
 
 | Problem | Fix |
 |---|---|
