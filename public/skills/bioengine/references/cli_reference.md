@@ -378,7 +378,10 @@ transfer figure, not a bound — when both are: chunks that divide the window
 evenly, and a cut that fell on a line boundary.
 
 Probed on 0.16.169 with 200-byte lines, sweeping the stop point across **every**
-cell that is above the cap, so no figure below is one lucky stop:
+cell that is above the cap, so no figure below is one lucky stop. The byte
+*ranges* are properties of the behaviour; the **cell counts are specific to this
+probe's 16,000,000-byte stream** and scale with the stream, so read them as how
+much was swept, not as a figure to reproduce:
 
 | chunks | first term | second term | overshoot |
 |---|---|---|---|
@@ -393,12 +396,14 @@ with lines of exactly 65,535 bytes plus a newline, where every cut lands on a
 boundary, it is **0** at every stop.
 
 So neither number alone is the transfer cost. The second term is the one you
-control: keep log lines small and the overshoot is at most one chunk.
+control: keep log lines small and the overshoot is at most one chunk plus
+one line.
 
 ⚠ **Do not treat 64 KiB as "the" chunk size.** It is the size the worker's own
 tests simulate, but `ray.util.state.get_log` streams with
-`iter_content(chunk_size=None)` (measured in Ray 2.55.1), which hands over
-whatever the HTTP transport delivers. The 64 KiB row above is one illustrative
+`iter_content(chunk_size=None)` (read from Ray 2.55.1's source, not measured),
+which hands over whatever the HTTP transport delivers. The 64 KiB row above is
+one illustrative
 case that happens to zero the first term; a real stream need not.
 
 On **0.16.166 to 0.16.168** the first term behaves the same way, so the
@@ -408,7 +413,9 @@ retained bytes land precisely on the cap, which is also the condition under
 which those releases skip the trim and open the stream on a fragment instead.
 And when their trim does run it can remove a **whole** line rather than part of
 one: the second term reached 200 bytes on 200-byte lines, one more than
-0.16.169's maximum of 199, which is the whole-line regression 0.16.169 fixed.
+0.16.169's maximum of 199. That is the original behaviour of the overflow
+path in released code, not a regression introduced in those releases --
+0.16.169 narrowed it.
 
 ⚠ **Both notices are the worker's text, not your application's.** They appear in
 the same `stdout`/`stderr` line lists as the replica's own output, so a parser that
