@@ -1,0 +1,690 @@
+# BioImage.IO dataset index, format 0.1.0. Spec: https://bioimage.io/datasets/dataset-index.md
+format: bioimageio-dataset-index
+format_version: "0.1.0"
+id: jump-source-4-br00117035
+name: "JUMP Cell Painting source_4, plate BR00117035"
+description: "Fields of view of JUMP Cell Painting (cpg0016) source_4, batch 2021_04_26_Batch1, plate BR00117035. Each image is five 16-bit TIFFs read from the Cell Painting Gallery, one per channel (DNA, ER, RNA, AGP, Mito). Nothing is copied."
+license: CC0-1.0
+citation:
+  - text: "Chandrasekaran, S. N. et al. JUMP Cell Painting dataset: morphological impact of 136,000 chemical and genetic perturbations. bioRxiv (2023)"
+    doi: "10.1101/2023.03.23.534023"
+provider: {name: "JUMP Cell Painting Consortium, Cell Painting Gallery (cpg0016)", url: "https://registry.opendata.aws/cellpainting-gallery/"}
+access: {mode: public}
+task_hint:
+  type: instance-segmentation
+  labels: [cell, nucleus]
+created: "2026-12-06T23:05:30Z"
+indexer: {name: bioimageio-index-dataset, version: "0.1.0", command: "index_dataset.py jump s3://cellpainting-gallery/cpg0016-jump/source_4/workspace/load_data_csv/2021_04_26_Batch1/BR00117035/load_data.csv --wells A01,B02,C03,D04 --max-images 24"}
+images:
+  - id: BR00117035_A01_s1
+    width: 1080
+    height: 1080
+    dtype: uint16
+    channels: [DNA, ER, RNA, AGP, Mito]
+    pixel_size: {x: 0.597976, "y": 0.597976, unit: micrometer}
+    source:
+      kind: files
+      format: tiff
+      files:
+        - channel: DNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f01p01-ch5sk1fk1fl1.tiff"
+        - channel: ER
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f01p01-ch4sk1fk1fl1.tiff"
+        - channel: RNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f01p01-ch3sk1fk1fl1.tiff"
+        - channel: AGP
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f01p01-ch2sk1fk1fl1.tiff"
+        - channel: Mito
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f01p01-ch1sk1fk1fl1.tiff"
+      compression: lzw
+      read_cost: {files: 5, raw_bytes: 11664000}
+    metadata:
+      source: source_4
+      batch: "2021_04_26_Batch1"
+      plate: BR00117035
+      well: A01
+      site: 1
+  - id: BR00117035_A01_s2
+    width: 1080
+    height: 1080
+    dtype: uint16
+    channels: [DNA, ER, RNA, AGP, Mito]
+    pixel_size: {x: 0.597976, "y": 0.597976, unit: micrometer}
+    source:
+      kind: files
+      format: tiff
+      files:
+        - channel: DNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f02p01-ch5sk1fk1fl1.tiff"
+        - channel: ER
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f02p01-ch4sk1fk1fl1.tiff"
+        - channel: RNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f02p01-ch3sk1fk1fl1.tiff"
+        - channel: AGP
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f02p01-ch2sk1fk1fl1.tiff"
+        - channel: Mito
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f02p01-ch1sk1fk1fl1.tiff"
+      compression: lzw
+      read_cost: {files: 5, raw_bytes: 11664000}
+    metadata:
+      source: source_4
+      batch: "2021_04_26_Batch1"
+      plate: BR00117035
+      well: A01
+      site: 2
+  - id: BR00117035_A01_s3
+    width: 1080
+    height: 1080
+    dtype: uint16
+    channels: [DNA, ER, RNA, AGP, Mito]
+    pixel_size: {x: 0.597976, "y": 0.597976, unit: micrometer}
+    source:
+      kind: files
+      format: tiff
+      files:
+        - channel: DNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f03p01-ch5sk1fk1fl1.tiff"
+        - channel: ER
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f03p01-ch4sk1fk1fl1.tiff"
+        - channel: RNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f03p01-ch3sk1fk1fl1.tiff"
+        - channel: AGP
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f03p01-ch2sk1fk1fl1.tiff"
+        - channel: Mito
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f03p01-ch1sk1fk1fl1.tiff"
+      compression: lzw
+      read_cost: {files: 5, raw_bytes: 11664000}
+    metadata:
+      source: source_4
+      batch: "2021_04_26_Batch1"
+      plate: BR00117035
+      well: A01
+      site: 3
+  - id: BR00117035_A01_s4
+    width: 1080
+    height: 1080
+    dtype: uint16
+    channels: [DNA, ER, RNA, AGP, Mito]
+    pixel_size: {x: 0.597976, "y": 0.597976, unit: micrometer}
+    source:
+      kind: files
+      format: tiff
+      files:
+        - channel: DNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f04p01-ch5sk1fk1fl1.tiff"
+        - channel: ER
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f04p01-ch4sk1fk1fl1.tiff"
+        - channel: RNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f04p01-ch3sk1fk1fl1.tiff"
+        - channel: AGP
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f04p01-ch2sk1fk1fl1.tiff"
+        - channel: Mito
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f04p01-ch1sk1fk1fl1.tiff"
+      compression: lzw
+      read_cost: {files: 5, raw_bytes: 11664000}
+    metadata:
+      source: source_4
+      batch: "2021_04_26_Batch1"
+      plate: BR00117035
+      well: A01
+      site: 4
+  - id: BR00117035_A01_s5
+    width: 1080
+    height: 1080
+    dtype: uint16
+    channels: [DNA, ER, RNA, AGP, Mito]
+    pixel_size: {x: 0.597976, "y": 0.597976, unit: micrometer}
+    source:
+      kind: files
+      format: tiff
+      files:
+        - channel: DNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f05p01-ch5sk1fk1fl1.tiff"
+        - channel: ER
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f05p01-ch4sk1fk1fl1.tiff"
+        - channel: RNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f05p01-ch3sk1fk1fl1.tiff"
+        - channel: AGP
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f05p01-ch2sk1fk1fl1.tiff"
+        - channel: Mito
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f05p01-ch1sk1fk1fl1.tiff"
+      compression: lzw
+      read_cost: {files: 5, raw_bytes: 11664000}
+    metadata:
+      source: source_4
+      batch: "2021_04_26_Batch1"
+      plate: BR00117035
+      well: A01
+      site: 5
+  - id: BR00117035_A01_s6
+    width: 1080
+    height: 1080
+    dtype: uint16
+    channels: [DNA, ER, RNA, AGP, Mito]
+    pixel_size: {x: 0.597976, "y": 0.597976, unit: micrometer}
+    source:
+      kind: files
+      format: tiff
+      files:
+        - channel: DNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f06p01-ch5sk1fk1fl1.tiff"
+        - channel: ER
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f06p01-ch4sk1fk1fl1.tiff"
+        - channel: RNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f06p01-ch3sk1fk1fl1.tiff"
+        - channel: AGP
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f06p01-ch2sk1fk1fl1.tiff"
+        - channel: Mito
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f06p01-ch1sk1fk1fl1.tiff"
+      compression: lzw
+      read_cost: {files: 5, raw_bytes: 11664000}
+    metadata:
+      source: source_4
+      batch: "2021_04_26_Batch1"
+      plate: BR00117035
+      well: A01
+      site: 6
+  - id: BR00117035_A01_s7
+    width: 1080
+    height: 1080
+    dtype: uint16
+    channels: [DNA, ER, RNA, AGP, Mito]
+    pixel_size: {x: 0.597976, "y": 0.597976, unit: micrometer}
+    source:
+      kind: files
+      format: tiff
+      files:
+        - channel: DNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f07p01-ch5sk1fk1fl1.tiff"
+        - channel: ER
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f07p01-ch4sk1fk1fl1.tiff"
+        - channel: RNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f07p01-ch3sk1fk1fl1.tiff"
+        - channel: AGP
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f07p01-ch2sk1fk1fl1.tiff"
+        - channel: Mito
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f07p01-ch1sk1fk1fl1.tiff"
+      compression: lzw
+      read_cost: {files: 5, raw_bytes: 11664000}
+    metadata:
+      source: source_4
+      batch: "2021_04_26_Batch1"
+      plate: BR00117035
+      well: A01
+      site: 7
+  - id: BR00117035_A01_s8
+    width: 1080
+    height: 1080
+    dtype: uint16
+    channels: [DNA, ER, RNA, AGP, Mito]
+    pixel_size: {x: 0.597976, "y": 0.597976, unit: micrometer}
+    source:
+      kind: files
+      format: tiff
+      files:
+        - channel: DNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f08p01-ch5sk1fk1fl1.tiff"
+        - channel: ER
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f08p01-ch4sk1fk1fl1.tiff"
+        - channel: RNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f08p01-ch3sk1fk1fl1.tiff"
+        - channel: AGP
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f08p01-ch2sk1fk1fl1.tiff"
+        - channel: Mito
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f08p01-ch1sk1fk1fl1.tiff"
+      compression: lzw
+      read_cost: {files: 5, raw_bytes: 11664000}
+    metadata:
+      source: source_4
+      batch: "2021_04_26_Batch1"
+      plate: BR00117035
+      well: A01
+      site: 8
+  - id: BR00117035_A01_s9
+    width: 1080
+    height: 1080
+    dtype: uint16
+    channels: [DNA, ER, RNA, AGP, Mito]
+    pixel_size: {x: 0.597976, "y": 0.597976, unit: micrometer}
+    source:
+      kind: files
+      format: tiff
+      files:
+        - channel: DNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f09p01-ch5sk1fk1fl1.tiff"
+        - channel: ER
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f09p01-ch4sk1fk1fl1.tiff"
+        - channel: RNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f09p01-ch3sk1fk1fl1.tiff"
+        - channel: AGP
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f09p01-ch2sk1fk1fl1.tiff"
+        - channel: Mito
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r01c01f09p01-ch1sk1fk1fl1.tiff"
+      compression: lzw
+      read_cost: {files: 5, raw_bytes: 11664000}
+    metadata:
+      source: source_4
+      batch: "2021_04_26_Batch1"
+      plate: BR00117035
+      well: A01
+      site: 9
+  - id: BR00117035_B02_s1
+    width: 1080
+    height: 1080
+    dtype: uint16
+    channels: [DNA, ER, RNA, AGP, Mito]
+    pixel_size: {x: 0.597976, "y": 0.597976, unit: micrometer}
+    source:
+      kind: files
+      format: tiff
+      files:
+        - channel: DNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f01p01-ch5sk1fk1fl1.tiff"
+        - channel: ER
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f01p01-ch4sk1fk1fl1.tiff"
+        - channel: RNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f01p01-ch3sk1fk1fl1.tiff"
+        - channel: AGP
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f01p01-ch2sk1fk1fl1.tiff"
+        - channel: Mito
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f01p01-ch1sk1fk1fl1.tiff"
+      compression: lzw
+      read_cost: {files: 5, raw_bytes: 11664000}
+    metadata:
+      source: source_4
+      batch: "2021_04_26_Batch1"
+      plate: BR00117035
+      well: B02
+      site: 1
+  - id: BR00117035_B02_s2
+    width: 1080
+    height: 1080
+    dtype: uint16
+    channels: [DNA, ER, RNA, AGP, Mito]
+    pixel_size: {x: 0.597976, "y": 0.597976, unit: micrometer}
+    source:
+      kind: files
+      format: tiff
+      files:
+        - channel: DNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f02p01-ch5sk1fk1fl1.tiff"
+        - channel: ER
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f02p01-ch4sk1fk1fl1.tiff"
+        - channel: RNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f02p01-ch3sk1fk1fl1.tiff"
+        - channel: AGP
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f02p01-ch2sk1fk1fl1.tiff"
+        - channel: Mito
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f02p01-ch1sk1fk1fl1.tiff"
+      compression: lzw
+      read_cost: {files: 5, raw_bytes: 11664000}
+    metadata:
+      source: source_4
+      batch: "2021_04_26_Batch1"
+      plate: BR00117035
+      well: B02
+      site: 2
+  - id: BR00117035_B02_s3
+    width: 1080
+    height: 1080
+    dtype: uint16
+    channels: [DNA, ER, RNA, AGP, Mito]
+    pixel_size: {x: 0.597976, "y": 0.597976, unit: micrometer}
+    source:
+      kind: files
+      format: tiff
+      files:
+        - channel: DNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f03p01-ch5sk1fk1fl1.tiff"
+        - channel: ER
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f03p01-ch4sk1fk1fl1.tiff"
+        - channel: RNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f03p01-ch3sk1fk1fl1.tiff"
+        - channel: AGP
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f03p01-ch2sk1fk1fl1.tiff"
+        - channel: Mito
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f03p01-ch1sk1fk1fl1.tiff"
+      compression: lzw
+      read_cost: {files: 5, raw_bytes: 11664000}
+    metadata:
+      source: source_4
+      batch: "2021_04_26_Batch1"
+      plate: BR00117035
+      well: B02
+      site: 3
+  - id: BR00117035_B02_s4
+    width: 1080
+    height: 1080
+    dtype: uint16
+    channels: [DNA, ER, RNA, AGP, Mito]
+    pixel_size: {x: 0.597976, "y": 0.597976, unit: micrometer}
+    source:
+      kind: files
+      format: tiff
+      files:
+        - channel: DNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f04p01-ch5sk1fk1fl1.tiff"
+        - channel: ER
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f04p01-ch4sk1fk1fl1.tiff"
+        - channel: RNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f04p01-ch3sk1fk1fl1.tiff"
+        - channel: AGP
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f04p01-ch2sk1fk1fl1.tiff"
+        - channel: Mito
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f04p01-ch1sk1fk1fl1.tiff"
+      compression: lzw
+      read_cost: {files: 5, raw_bytes: 11664000}
+    metadata:
+      source: source_4
+      batch: "2021_04_26_Batch1"
+      plate: BR00117035
+      well: B02
+      site: 4
+  - id: BR00117035_B02_s5
+    width: 1080
+    height: 1080
+    dtype: uint16
+    channels: [DNA, ER, RNA, AGP, Mito]
+    pixel_size: {x: 0.597976, "y": 0.597976, unit: micrometer}
+    source:
+      kind: files
+      format: tiff
+      files:
+        - channel: DNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f05p01-ch5sk1fk1fl1.tiff"
+        - channel: ER
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f05p01-ch4sk1fk1fl1.tiff"
+        - channel: RNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f05p01-ch3sk1fk1fl1.tiff"
+        - channel: AGP
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f05p01-ch2sk1fk1fl1.tiff"
+        - channel: Mito
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f05p01-ch1sk1fk1fl1.tiff"
+      compression: lzw
+      read_cost: {files: 5, raw_bytes: 11664000}
+    metadata:
+      source: source_4
+      batch: "2021_04_26_Batch1"
+      plate: BR00117035
+      well: B02
+      site: 5
+  - id: BR00117035_B02_s6
+    width: 1080
+    height: 1080
+    dtype: uint16
+    channels: [DNA, ER, RNA, AGP, Mito]
+    pixel_size: {x: 0.597976, "y": 0.597976, unit: micrometer}
+    source:
+      kind: files
+      format: tiff
+      files:
+        - channel: DNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f06p01-ch5sk1fk1fl1.tiff"
+        - channel: ER
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f06p01-ch4sk1fk1fl1.tiff"
+        - channel: RNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f06p01-ch3sk1fk1fl1.tiff"
+        - channel: AGP
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f06p01-ch2sk1fk1fl1.tiff"
+        - channel: Mito
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f06p01-ch1sk1fk1fl1.tiff"
+      compression: lzw
+      read_cost: {files: 5, raw_bytes: 11664000}
+    metadata:
+      source: source_4
+      batch: "2021_04_26_Batch1"
+      plate: BR00117035
+      well: B02
+      site: 6
+  - id: BR00117035_B02_s7
+    width: 1080
+    height: 1080
+    dtype: uint16
+    channels: [DNA, ER, RNA, AGP, Mito]
+    pixel_size: {x: 0.597976, "y": 0.597976, unit: micrometer}
+    source:
+      kind: files
+      format: tiff
+      files:
+        - channel: DNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f07p01-ch5sk1fk1fl1.tiff"
+        - channel: ER
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f07p01-ch4sk1fk1fl1.tiff"
+        - channel: RNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f07p01-ch3sk1fk1fl1.tiff"
+        - channel: AGP
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f07p01-ch2sk1fk1fl1.tiff"
+        - channel: Mito
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f07p01-ch1sk1fk1fl1.tiff"
+      compression: lzw
+      read_cost: {files: 5, raw_bytes: 11664000}
+    metadata:
+      source: source_4
+      batch: "2021_04_26_Batch1"
+      plate: BR00117035
+      well: B02
+      site: 7
+  - id: BR00117035_B02_s8
+    width: 1080
+    height: 1080
+    dtype: uint16
+    channels: [DNA, ER, RNA, AGP, Mito]
+    pixel_size: {x: 0.597976, "y": 0.597976, unit: micrometer}
+    source:
+      kind: files
+      format: tiff
+      files:
+        - channel: DNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f08p01-ch5sk1fk1fl1.tiff"
+        - channel: ER
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f08p01-ch4sk1fk1fl1.tiff"
+        - channel: RNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f08p01-ch3sk1fk1fl1.tiff"
+        - channel: AGP
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f08p01-ch2sk1fk1fl1.tiff"
+        - channel: Mito
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f08p01-ch1sk1fk1fl1.tiff"
+      compression: lzw
+      read_cost: {files: 5, raw_bytes: 11664000}
+    metadata:
+      source: source_4
+      batch: "2021_04_26_Batch1"
+      plate: BR00117035
+      well: B02
+      site: 8
+  - id: BR00117035_B02_s9
+    width: 1080
+    height: 1080
+    dtype: uint16
+    channels: [DNA, ER, RNA, AGP, Mito]
+    pixel_size: {x: 0.597976, "y": 0.597976, unit: micrometer}
+    source:
+      kind: files
+      format: tiff
+      files:
+        - channel: DNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f09p01-ch5sk1fk1fl1.tiff"
+        - channel: ER
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f09p01-ch4sk1fk1fl1.tiff"
+        - channel: RNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f09p01-ch3sk1fk1fl1.tiff"
+        - channel: AGP
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f09p01-ch2sk1fk1fl1.tiff"
+        - channel: Mito
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r02c02f09p01-ch1sk1fk1fl1.tiff"
+      compression: lzw
+      read_cost: {files: 5, raw_bytes: 11664000}
+    metadata:
+      source: source_4
+      batch: "2021_04_26_Batch1"
+      plate: BR00117035
+      well: B02
+      site: 9
+  - id: BR00117035_C03_s1
+    width: 1080
+    height: 1080
+    dtype: uint16
+    channels: [DNA, ER, RNA, AGP, Mito]
+    pixel_size: {x: 0.597976, "y": 0.597976, unit: micrometer}
+    source:
+      kind: files
+      format: tiff
+      files:
+        - channel: DNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r03c03f01p01-ch5sk1fk1fl1.tiff"
+        - channel: ER
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r03c03f01p01-ch4sk1fk1fl1.tiff"
+        - channel: RNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r03c03f01p01-ch3sk1fk1fl1.tiff"
+        - channel: AGP
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r03c03f01p01-ch2sk1fk1fl1.tiff"
+        - channel: Mito
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r03c03f01p01-ch1sk1fk1fl1.tiff"
+      compression: lzw
+      read_cost: {files: 5, raw_bytes: 11664000}
+    metadata:
+      source: source_4
+      batch: "2021_04_26_Batch1"
+      plate: BR00117035
+      well: C03
+      site: 1
+  - id: BR00117035_C03_s2
+    width: 1080
+    height: 1080
+    dtype: uint16
+    channels: [DNA, ER, RNA, AGP, Mito]
+    pixel_size: {x: 0.597976, "y": 0.597976, unit: micrometer}
+    source:
+      kind: files
+      format: tiff
+      files:
+        - channel: DNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r03c03f02p01-ch5sk1fk1fl1.tiff"
+        - channel: ER
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r03c03f02p01-ch4sk1fk1fl1.tiff"
+        - channel: RNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r03c03f02p01-ch3sk1fk1fl1.tiff"
+        - channel: AGP
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r03c03f02p01-ch2sk1fk1fl1.tiff"
+        - channel: Mito
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r03c03f02p01-ch1sk1fk1fl1.tiff"
+      compression: lzw
+      read_cost: {files: 5, raw_bytes: 11664000}
+    metadata:
+      source: source_4
+      batch: "2021_04_26_Batch1"
+      plate: BR00117035
+      well: C03
+      site: 2
+  - id: BR00117035_C03_s3
+    width: 1080
+    height: 1080
+    dtype: uint16
+    channels: [DNA, ER, RNA, AGP, Mito]
+    pixel_size: {x: 0.597976, "y": 0.597976, unit: micrometer}
+    source:
+      kind: files
+      format: tiff
+      files:
+        - channel: DNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r03c03f03p01-ch5sk1fk1fl1.tiff"
+        - channel: ER
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r03c03f03p01-ch4sk1fk1fl1.tiff"
+        - channel: RNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r03c03f03p01-ch3sk1fk1fl1.tiff"
+        - channel: AGP
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r03c03f03p01-ch2sk1fk1fl1.tiff"
+        - channel: Mito
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r03c03f03p01-ch1sk1fk1fl1.tiff"
+      compression: lzw
+      read_cost: {files: 5, raw_bytes: 11664000}
+    metadata:
+      source: source_4
+      batch: "2021_04_26_Batch1"
+      plate: BR00117035
+      well: C03
+      site: 3
+  - id: BR00117035_C03_s4
+    width: 1080
+    height: 1080
+    dtype: uint16
+    channels: [DNA, ER, RNA, AGP, Mito]
+    pixel_size: {x: 0.597976, "y": 0.597976, unit: micrometer}
+    source:
+      kind: files
+      format: tiff
+      files:
+        - channel: DNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r03c03f04p01-ch5sk1fk1fl1.tiff"
+        - channel: ER
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r03c03f04p01-ch4sk1fk1fl1.tiff"
+        - channel: RNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r03c03f04p01-ch3sk1fk1fl1.tiff"
+        - channel: AGP
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r03c03f04p01-ch2sk1fk1fl1.tiff"
+        - channel: Mito
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r03c03f04p01-ch1sk1fk1fl1.tiff"
+      compression: lzw
+      read_cost: {files: 5, raw_bytes: 11664000}
+    metadata:
+      source: source_4
+      batch: "2021_04_26_Batch1"
+      plate: BR00117035
+      well: C03
+      site: 4
+  - id: BR00117035_C03_s5
+    width: 1080
+    height: 1080
+    dtype: uint16
+    channels: [DNA, ER, RNA, AGP, Mito]
+    pixel_size: {x: 0.597976, "y": 0.597976, unit: micrometer}
+    source:
+      kind: files
+      format: tiff
+      files:
+        - channel: DNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r03c03f05p01-ch5sk1fk1fl1.tiff"
+        - channel: ER
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r03c03f05p01-ch4sk1fk1fl1.tiff"
+        - channel: RNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r03c03f05p01-ch3sk1fk1fl1.tiff"
+        - channel: AGP
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r03c03f05p01-ch2sk1fk1fl1.tiff"
+        - channel: Mito
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r03c03f05p01-ch1sk1fk1fl1.tiff"
+      compression: lzw
+      read_cost: {files: 5, raw_bytes: 11664000}
+    metadata:
+      source: source_4
+      batch: "2021_04_26_Batch1"
+      plate: BR00117035
+      well: C03
+      site: 5
+  - id: BR00117035_C03_s6
+    width: 1080
+    height: 1080
+    dtype: uint16
+    channels: [DNA, ER, RNA, AGP, Mito]
+    pixel_size: {x: 0.597976, "y": 0.597976, unit: micrometer}
+    source:
+      kind: files
+      format: tiff
+      files:
+        - channel: DNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r03c03f06p01-ch5sk1fk1fl1.tiff"
+        - channel: ER
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r03c03f06p01-ch4sk1fk1fl1.tiff"
+        - channel: RNA
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r03c03f06p01-ch3sk1fk1fl1.tiff"
+        - channel: AGP
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r03c03f06p01-ch2sk1fk1fl1.tiff"
+        - channel: Mito
+          url: "https://cellpainting-gallery.s3.amazonaws.com/cpg0016-jump/source_4/images/2021_04_26_Batch1/images/BR00117035__2021-05-02T16_02_51-Measurement1/Images/r03c03f06p01-ch1sk1fk1fl1.tiff"
+      compression: lzw
+      read_cost: {files: 5, raw_bytes: 11664000}
+    metadata:
+      source: source_4
+      batch: "2021_04_26_Batch1"
+      plate: BR00117035
+      well: C03
+      site: 6

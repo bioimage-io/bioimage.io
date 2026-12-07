@@ -1,0 +1,185 @@
+"""Offline tests for index_dataset.py: no network, run with `python3 -m pytest public/datasets`."""
+import os
+import struct
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import index_dataset as ix  # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+# --- plane mapping: must agree with the page's planeAtLevel ----------------
+
+def test_plane_at_level_coarser_takes_the_containing_slice():
+    # 9 reference slices down to 4, recorded 4: slice 1 spans 2.25..4.5.
+    assert ix.plane_at_level(4, 9, 4) == 1
+
+
+def test_plane_at_level_finer_takes_a_slice_inside():
+    # 4 reference slices up to 9, recorded 1: slice 3 sits at 1.33.
+    assert ix.plane_at_level(1, 4, 9) == 3
+
+
+def test_plane_at_level_identity_and_clamp():
+    assert ix.plane_at_level(5, 10, 10) == 5
+    assert ix.plane_at_level(9, 10, 3) == 2
+
+
+# --- read cost --------------------------------------------------------------
+
+HELA_META = {"shape": [6368, 1600, 12000], "chunks": [128, 128, 128], "dtype": "u1"}
+ROLES = {"y": 1, "x": 2, "c": None}
+
+
+def test_read_cost_full_width_slice_of_a_z_chunked_volume():
+    cost = ix.read_cost(HELA_META, ROLES, {0: 3184}, None)
+    assert cost["chunks"] == 13 * 94
+    assert cost["raw_bytes"] == 13 * 94 * 128 ** 3
+
+
+def test_read_cost_region_counts_only_crossed_chunks():
+    region = {"x": 6466, "y": 225, "width": 500, "height": 500}
+    # x 6466..6965 crosses chunks 50..54, y 225..724 crosses 1..5
+    assert ix.read_cost(HELA_META, ROLES, {0: 623}, region)["chunks"] == 25
+
+
+# --- ngff entries, from a layout built in memory ----------------------------
+
+def fake_src(shape=(6368, 1600, 12000), axes=("z", "y", "x")):
+    meta = {"zarr_format": 2, "shape": list(shape), "chunks": [128] * len(shape), "dtype": "u1",
+            "codecs": ["zstd"], "separator": "/", "key_encoding": "v2"}
+    small = dict(meta, shape=[max(1, s // 2) for s in shape])
+    return {
+        "root": "https://example.org/store.zarr/", "attrs": {"multiscales": []},
+        "multiscale_path": None,
+        "ms": {"datasets": [{"path": "s0", "scale": [5.24, 4.0, 4.0], "translation": None},
+                            {"path": "s1", "scale": [10.48, 8.0, 8.0], "translation": None}],
+               "axes": list(axes), "axis_types": ["space"] * len(axes), "units": ["nanometer"] * len(axes)},
+        "metas": [meta, small],
+        "roles": ix.axis_roles(list(axes), len(shape), ["space"] * len(axes)),
+    }
+
+
+def test_volume_without_a_plane_is_refused_with_the_remedy():
+    with pytest.raises(ix.IndexError_, match="--plane z="):
+        ix.ngff_entry(fake_src(), "a", region={"x": 0, "y": 0, "width": 10, "height": 10}, preflight=False)
+
+
+def test_expensive_full_slice_is_refused_and_region_is_accepted():
+    with pytest.raises(ix.IndexError_, match="GiB"):
+        ix.ngff_entry(fake_src(), "a", planes={"z": 5}, preflight=False)
+    e = ix.ngff_entry(fake_src(), "a", planes={"z": 5},
+                      region={"x": 6466, "y": 225, "width": 500, "height": 500}, preflight=False)
+    assert (e["width"], e["height"]) == (500, 500)
+    assert e["source"]["planes"] == {"z": 5}
+    assert e["source"]["level0_shape"] == [6368, 1600, 12000]
+    assert e["source"]["level_shapes"][1] == [3184, 800, 6000]
+    assert e["pixel_size"] == {"x": 4.0, "y": 4.0, "unit": "nanometer"}
+
+
+def test_region_far_edge_is_clamped_and_whole_region_becomes_null():
+    src = fake_src(shape=(1, 100, 200))
+    e = ix.ngff_entry(src, "a", region={"x": 150, "y": 0, "width": 999, "height": 100}, preflight=False)
+    assert e["source"]["region"] == {"x": 150, "y": 0, "width": 50, "height": 100}
+    e = ix.ngff_entry(src, "b", region={"x": 0, "y": 0, "width": 200, "height": 100}, preflight=False)
+    assert e["source"]["region"] is None
+
+
+def test_plane_on_a_spatial_axis_is_refused():
+    with pytest.raises(ix.IndexError_, match="non-spatial"):
+        ix.ngff_entry(fake_src(shape=(1, 100, 200)), "a", planes={"y": 3}, preflight=False)
+
+
+def test_store_root_with_a_credential_is_refused():
+    with pytest.raises(ix.IndexError_, match="never holds"):
+        ix.normalise_store_root("https://host/t/SECRET/zarr/abc/")
+
+
+def test_s3_url_becomes_https():
+    assert ix.s3_to_https("s3://bucket/a/b.tif") == "https://bucket.s3.amazonaws.com/a/b.tif"
+
+
+# --- TIFF header ------------------------------------------------------------
+
+def tiny_tiff(width=1080, height=1080, bits=16, compression=5, ifd_at_end=True):
+    entries = [(256, 4, 1, width), (257, 4, 1, height), (258, 3, 1, bits),
+               (259, 3, 1, compression), (277, 3, 1, 1), (339, 3, 1, 1)]
+    body = b"\0" * 64
+    ifd_off = 8 + len(body) if ifd_at_end else 8
+    ifd = struct.pack("<H", len(entries))
+    for tag, typ, cnt, val in entries:
+        packed = struct.pack("<H", val) + b"\0\0" if typ == 3 else struct.pack("<I", val)
+        ifd += struct.pack("<HHI", tag, typ, cnt) + packed
+    ifd += struct.pack("<I", 0)
+    head = b"II" + struct.pack("<HI", 42, ifd_off)
+    return head + body + ifd if ifd_at_end else head + ifd + body
+
+
+def test_tiff_ifd_at_end_of_file_is_found():
+    data = tiny_tiff()
+    tags = ix.parse_tiff_ifd(lambda off, n: data[off:off + n])
+    assert (tags[256], tags[257], tags[258], tags[259]) == (1080, 1080, 16, 5)
+
+
+# --- YAML out and back ------------------------------------------------------
+
+def sample_doc():
+    doc = ix.new_index("demo-set", "Demo: a set", "Two images; one \"quoted\".", "CC0-1.0")
+    doc["images"].append(ix.ngff_entry(fake_src(shape=(1, 100, 200)), "img_1", preflight=False))
+    doc["images"].append({
+        "id": "f1", "width": 10, "height": 10, "dtype": "uint16", "channels": ["DNA", "ER"],
+        "source": {"kind": "files", "format": "tiff",
+                   "files": [{"channel": "DNA", "url": "https://h/a.tif"},
+                             {"channel": "ER", "url": "https://h/b.tif"}]}})
+    return doc
+
+
+def test_yaml_round_trip_through_the_builtin_reader():
+    doc = sample_doc()
+    text = ix.to_yaml(doc)
+    assert ix._mini_yaml_load(text) == doc
+    assert ix.validate_index(doc) == []
+
+
+def test_yaml_round_trip_through_pyyaml_when_installed():
+    yaml = pytest.importorskip("yaml")
+    doc = sample_doc()
+    assert yaml.safe_load(ix.to_yaml(doc)) == doc
+
+
+# --- validator --------------------------------------------------------------
+
+def test_validator_catches_what_it_is_for():
+    doc = sample_doc()
+    doc["images"][0]["width"] = 999
+    doc["images"][1]["source"]["files"][0]["url"] = "https://h/a.tif?X-Amz-Signature=abc"
+    doc["images"].append(dict(doc["images"][1]))
+    doc["access"] = {"mode": "public", "token": "x"}
+    errs = "\n".join(ix.validate_index(doc))
+    assert "do not match the source" in errs
+    assert "query string" in errs
+    assert "duplicate id" in errs
+    assert "never holds a secret" in errs
+
+
+def test_validator_requires_a_plane_for_a_long_axis():
+    doc = sample_doc()
+    src = doc["images"][0]["source"]
+    src["level0_shape"] = [7, 100, 200]
+    src["level_shapes"][0] = [7, 100, 200]
+    assert any("none is chosen" in e for e in ix.validate_index(doc))
+
+
+def test_command_never_records_the_output_path(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["x", "ngff", "https://h/s/", "-o", "out/run-1.yaml", "--id", "a"])
+    assert ix._command() == "index_dataset.py ngff https://h/s/ --id a"
+
+
+@pytest.mark.parametrize("name", sorted(os.listdir(os.path.join(HERE, "examples"))) if os.path.isdir(os.path.join(HERE, "examples")) else [])
+def test_shipped_examples_are_valid(name):
+    doc = ix.load_index(os.path.join(HERE, "examples", name))
+    assert ix.validate_index(doc) == []
+    assert "-o " not in doc["indexer"].get("command", "")

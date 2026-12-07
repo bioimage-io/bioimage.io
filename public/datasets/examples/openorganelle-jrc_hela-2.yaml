@@ -1,0 +1,4914 @@
+# BioImage.IO dataset index, format 0.1.0. Spec: https://bioimage.io/datasets/dataset-index.md
+format: bioimageio-dataset-index
+format_version: "0.1.0"
+id: openorganelle-jrc_hela-2-gt-slices
+name: "OpenOrganelle jrc_hela-2: slices through ground-truth crops"
+description: "2D z-slices of the FIB-SEM volume jrc_hela-2, each cut to one of its ground-truth crops, with the matching planes of the crop's per-class instance labels. Pixels are read from the OpenOrganelle bucket; nothing is copied."
+license: CC-BY-4.0
+citation:
+  - text: "Heinrich, L. et al. Whole-cell organelle segmentation in volume electron microscopy. Nature 599, 141-146 (2021)"
+    doi: "10.1038/s41586-021-03977-3"
+provider: {name: "OpenOrganelle (HHMI Janelia, COSEM / CellMap)", url: "https://openorganelle.janelia.org/datasets/jrc_hela-2"}
+access: {mode: public}
+task_hint:
+  type: instance-segmentation
+  labels: [mito, nuc, er, golgi, ves, endo, lyso, ld, pm, ecs, cell]
+created: "2026-12-06T23:02:13Z"
+indexer: {name: bioimageio-index-dataset, version: "0.1.0", command: "index_dataset.py openorganelle jrc_hela-2 --max-crops 8 --slices-per-crop 3"}
+images:
+  - id: jrc_hela-2_crop1_z00614
+    width: 500
+    height: 500
+    dtype: uint8
+    channels: null
+    pixel_size: {x: 4.0, "y": 4.0, unit: nanometer}
+    source:
+      kind: ngff
+      store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/em/fibsem-uint8/"
+      multiscale_path: null
+      region: {x: 6466, "y": 225, width: 500, height: 500}
+      planes: {z: 614}
+      axes: [z, "y", x]
+      axis_roles: {"y": 1, x: 2, c: null}
+      level0_shape: [6368, 1600, 12000]
+      dataset_paths: [s0, s1, s2, s3, s4, s5]
+      level_shapes:
+        - - 6368
+          - 1600
+          - 12000
+        - - 3184
+          - 800
+          - 6000
+        - - 1592
+          - 400
+          - 3000
+        - - 796
+          - 200
+          - 1500
+        - - 398
+          - 100
+          - 750
+        - - 199
+          - 50
+          - 375
+      level_chunks:
+        - - 128
+          - 128
+          - 128
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+      levels: 6
+      zarr_format: 2
+      codecs: [blosc, zstd]
+      content_hint: "20dceb3acb8f97bf"
+      read_cost: {chunks: 25, raw_bytes: 52428800}
+    ground_truth:
+      - name: mito
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/mito/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 16}
+          codecs: [zstd]
+          content_hint: c2761c538600bb1e
+        encoding: {absent: 0, unknown: 255}
+      - name: nuc
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/nuc/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 16}
+          codecs: [zstd]
+          content_hint: "2533076d6cca0bfb"
+        encoding: {absent: 0, unknown: 255}
+      - name: er
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/er/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 16}
+          codecs: [zstd]
+          content_hint: "40b1a7c22bdb3940"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: golgi
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/golgi/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 16}
+          codecs: [zstd]
+          content_hint: "4f4c58c2e7c91a24"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ves
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/ves/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 16}
+          codecs: [zstd]
+          content_hint: b1b699d5c2cf60b6
+        encoding: {absent: 0, unknown: 255}
+      - name: endo
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/endo/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 16}
+          codecs: [zstd]
+          content_hint: "55c2f715de288026"
+        encoding: {absent: 0, unknown: 255}
+      - name: lyso
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/lyso/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 16}
+          codecs: [zstd]
+          content_hint: e8b865d16a948bb0
+        encoding: {absent: 0, unknown: 255}
+      - name: ld
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/ld/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 16}
+          codecs: [zstd]
+          content_hint: cf4fd473eaf48f74
+        encoding: {absent: 0, unknown: 255}
+      - name: pm
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/pm/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 16}
+          codecs: [zstd]
+          content_hint: "657e042c0063a75a"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ecs
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/ecs/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 16}
+          codecs: [zstd]
+          content_hint: "5548817b2dd30fe1"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: cell
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/cell/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 16}
+          codecs: [zstd]
+          content_hint: "0da076bd5d915f1c"
+        encoding: {absent: 0, unknown: 255}
+    metadata: {crop: crop1, crop_plane: 16}
+  - id: jrc_hela-2_crop1_z00648
+    width: 500
+    height: 500
+    dtype: uint8
+    channels: null
+    pixel_size: {x: 4.0, "y": 4.0, unit: nanometer}
+    source:
+      kind: ngff
+      store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/em/fibsem-uint8/"
+      multiscale_path: null
+      region: {x: 6466, "y": 225, width: 500, height: 500}
+      planes: {z: 648}
+      axes: [z, "y", x]
+      axis_roles: {"y": 1, x: 2, c: null}
+      level0_shape: [6368, 1600, 12000]
+      dataset_paths: [s0, s1, s2, s3, s4, s5]
+      level_shapes:
+        - - 6368
+          - 1600
+          - 12000
+        - - 3184
+          - 800
+          - 6000
+        - - 1592
+          - 400
+          - 3000
+        - - 796
+          - 200
+          - 1500
+        - - 398
+          - 100
+          - 750
+        - - 199
+          - 50
+          - 375
+      level_chunks:
+        - - 128
+          - 128
+          - 128
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+      levels: 6
+      zarr_format: 2
+      codecs: [blosc, zstd]
+      content_hint: "20dceb3acb8f97bf"
+      read_cost: {chunks: 25, raw_bytes: 52428800}
+    ground_truth:
+      - name: mito
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/mito/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 50}
+          codecs: [zstd]
+          content_hint: c2761c538600bb1e
+        encoding: {absent: 0, unknown: 255}
+      - name: nuc
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/nuc/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 50}
+          codecs: [zstd]
+          content_hint: "2533076d6cca0bfb"
+        encoding: {absent: 0, unknown: 255}
+      - name: er
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/er/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 50}
+          codecs: [zstd]
+          content_hint: "40b1a7c22bdb3940"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: golgi
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/golgi/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 50}
+          codecs: [zstd]
+          content_hint: "4f4c58c2e7c91a24"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ves
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/ves/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 50}
+          codecs: [zstd]
+          content_hint: b1b699d5c2cf60b6
+        encoding: {absent: 0, unknown: 255}
+      - name: endo
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/endo/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 50}
+          codecs: [zstd]
+          content_hint: "55c2f715de288026"
+        encoding: {absent: 0, unknown: 255}
+      - name: lyso
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/lyso/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 50}
+          codecs: [zstd]
+          content_hint: e8b865d16a948bb0
+        encoding: {absent: 0, unknown: 255}
+      - name: ld
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/ld/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 50}
+          codecs: [zstd]
+          content_hint: cf4fd473eaf48f74
+        encoding: {absent: 0, unknown: 255}
+      - name: pm
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/pm/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 50}
+          codecs: [zstd]
+          content_hint: "657e042c0063a75a"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ecs
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/ecs/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 50}
+          codecs: [zstd]
+          content_hint: "5548817b2dd30fe1"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: cell
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/cell/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 50}
+          codecs: [zstd]
+          content_hint: "0da076bd5d915f1c"
+        encoding: {absent: 0, unknown: 255}
+    metadata: {crop: crop1, crop_plane: 50}
+  - id: jrc_hela-2_crop1_z00681
+    width: 500
+    height: 500
+    dtype: uint8
+    channels: null
+    pixel_size: {x: 4.0, "y": 4.0, unit: nanometer}
+    source:
+      kind: ngff
+      store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/em/fibsem-uint8/"
+      multiscale_path: null
+      region: {x: 6466, "y": 225, width: 500, height: 500}
+      planes: {z: 681}
+      axes: [z, "y", x]
+      axis_roles: {"y": 1, x: 2, c: null}
+      level0_shape: [6368, 1600, 12000]
+      dataset_paths: [s0, s1, s2, s3, s4, s5]
+      level_shapes:
+        - - 6368
+          - 1600
+          - 12000
+        - - 3184
+          - 800
+          - 6000
+        - - 1592
+          - 400
+          - 3000
+        - - 796
+          - 200
+          - 1500
+        - - 398
+          - 100
+          - 750
+        - - 199
+          - 50
+          - 375
+      level_chunks:
+        - - 128
+          - 128
+          - 128
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+      levels: 6
+      zarr_format: 2
+      codecs: [blosc, zstd]
+      content_hint: "20dceb3acb8f97bf"
+      read_cost: {chunks: 25, raw_bytes: 52428800}
+    ground_truth:
+      - name: mito
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/mito/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 83}
+          codecs: [zstd]
+          content_hint: c2761c538600bb1e
+        encoding: {absent: 0, unknown: 255}
+      - name: nuc
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/nuc/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 83}
+          codecs: [zstd]
+          content_hint: "2533076d6cca0bfb"
+        encoding: {absent: 0, unknown: 255}
+      - name: er
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/er/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 83}
+          codecs: [zstd]
+          content_hint: "40b1a7c22bdb3940"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: golgi
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/golgi/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 83}
+          codecs: [zstd]
+          content_hint: "4f4c58c2e7c91a24"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ves
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/ves/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 83}
+          codecs: [zstd]
+          content_hint: b1b699d5c2cf60b6
+        encoding: {absent: 0, unknown: 255}
+      - name: endo
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/endo/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 83}
+          codecs: [zstd]
+          content_hint: "55c2f715de288026"
+        encoding: {absent: 0, unknown: 255}
+      - name: lyso
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/lyso/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 83}
+          codecs: [zstd]
+          content_hint: e8b865d16a948bb0
+        encoding: {absent: 0, unknown: 255}
+      - name: ld
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/ld/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 83}
+          codecs: [zstd]
+          content_hint: cf4fd473eaf48f74
+        encoding: {absent: 0, unknown: 255}
+      - name: pm
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/pm/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 83}
+          codecs: [zstd]
+          content_hint: "657e042c0063a75a"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ecs
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/ecs/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 83}
+          codecs: [zstd]
+          content_hint: "5548817b2dd30fe1"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: cell
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop1/cell/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 500, 500]
+          dtype: uint8
+          planes: {z: 83}
+          codecs: [zstd]
+          content_hint: "0da076bd5d915f1c"
+        encoding: {absent: 0, unknown: 255}
+    metadata: {crop: crop1, crop_plane: 83}
+  - id: jrc_hela-2_crop3_z04040
+    width: 400
+    height: 400
+    dtype: uint8
+    channels: null
+    pixel_size: {x: 4.0, "y": 4.0, unit: nanometer}
+    source:
+      kind: ngff
+      store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/em/fibsem-uint8/"
+      multiscale_path: null
+      region: {x: 7800, "y": 200, width: 400, height: 400}
+      planes: {z: 4040}
+      axes: [z, "y", x]
+      axis_roles: {"y": 1, x: 2, c: null}
+      level0_shape: [6368, 1600, 12000]
+      dataset_paths: [s0, s1, s2, s3, s4, s5]
+      level_shapes:
+        - - 6368
+          - 1600
+          - 12000
+        - - 3184
+          - 800
+          - 6000
+        - - 1592
+          - 400
+          - 3000
+        - - 796
+          - 200
+          - 1500
+        - - 398
+          - 100
+          - 750
+        - - 199
+          - 50
+          - 375
+      level_chunks:
+        - - 128
+          - 128
+          - 128
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+      levels: 6
+      zarr_format: 2
+      codecs: [blosc, zstd]
+      content_hint: "20dceb3acb8f97bf"
+      read_cost: {chunks: 20, raw_bytes: 41943040}
+    ground_truth:
+      - name: mito
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/mito/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 41}
+          codecs: [zstd]
+          content_hint: "0a2453b04f246b4e"
+        encoding: {absent: 0, unknown: 255}
+      - name: nuc
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/nuc/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 41}
+          codecs: [zstd]
+          content_hint: "30963f7be22b5703"
+        encoding: {absent: 0, unknown: 255}
+      - name: er
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/er/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 41}
+          codecs: [zstd]
+          content_hint: "44bfcf9a7e73df66"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: golgi
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/golgi/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 41}
+          codecs: [zstd]
+          content_hint: "607e0ddd2d9152fc"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ves
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/ves/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 41}
+          codecs: [zstd]
+          content_hint: f2be660d03570754
+        encoding: {absent: 0, unknown: 255}
+      - name: endo
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/endo/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 41}
+          codecs: [zstd]
+          content_hint: "1aa1df18059df0a9"
+        encoding: {absent: 0, unknown: 255}
+      - name: lyso
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/lyso/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 41}
+          codecs: [zstd]
+          content_hint: "67010201dfb60b2c"
+        encoding: {absent: 0, unknown: 255}
+      - name: ld
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/ld/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 41}
+          codecs: [zstd]
+          content_hint: "52c69d2672fee7b4"
+        encoding: {absent: 0, unknown: 255}
+      - name: pm
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/pm/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 41}
+          codecs: [zstd]
+          content_hint: "34063aa9825e40ea"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ecs
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/ecs/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 41}
+          codecs: [zstd]
+          content_hint: cddc54bfea5b5373
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: cell
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/cell/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 41}
+          codecs: [zstd]
+          content_hint: "76f7274c3eab5505"
+        encoding: {absent: 0, unknown: 255}
+    metadata: {crop: crop3, crop_plane: 41}
+  - id: jrc_hela-2_crop3_z04124
+    width: 400
+    height: 400
+    dtype: uint8
+    channels: null
+    pixel_size: {x: 4.0, "y": 4.0, unit: nanometer}
+    source:
+      kind: ngff
+      store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/em/fibsem-uint8/"
+      multiscale_path: null
+      region: {x: 7800, "y": 200, width: 400, height: 400}
+      planes: {z: 4124}
+      axes: [z, "y", x]
+      axis_roles: {"y": 1, x: 2, c: null}
+      level0_shape: [6368, 1600, 12000]
+      dataset_paths: [s0, s1, s2, s3, s4, s5]
+      level_shapes:
+        - - 6368
+          - 1600
+          - 12000
+        - - 3184
+          - 800
+          - 6000
+        - - 1592
+          - 400
+          - 3000
+        - - 796
+          - 200
+          - 1500
+        - - 398
+          - 100
+          - 750
+        - - 199
+          - 50
+          - 375
+      level_chunks:
+        - - 128
+          - 128
+          - 128
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+      levels: 6
+      zarr_format: 2
+      codecs: [blosc, zstd]
+      content_hint: "20dceb3acb8f97bf"
+      read_cost: {chunks: 20, raw_bytes: 41943040}
+    ground_truth:
+      - name: mito
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/mito/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 125}
+          codecs: [zstd]
+          content_hint: "0a2453b04f246b4e"
+        encoding: {absent: 0, unknown: 255}
+      - name: nuc
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/nuc/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 125}
+          codecs: [zstd]
+          content_hint: "30963f7be22b5703"
+        encoding: {absent: 0, unknown: 255}
+      - name: er
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/er/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 125}
+          codecs: [zstd]
+          content_hint: "44bfcf9a7e73df66"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: golgi
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/golgi/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 125}
+          codecs: [zstd]
+          content_hint: "607e0ddd2d9152fc"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ves
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/ves/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 125}
+          codecs: [zstd]
+          content_hint: f2be660d03570754
+        encoding: {absent: 0, unknown: 255}
+      - name: endo
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/endo/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 125}
+          codecs: [zstd]
+          content_hint: "1aa1df18059df0a9"
+        encoding: {absent: 0, unknown: 255}
+      - name: lyso
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/lyso/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 125}
+          codecs: [zstd]
+          content_hint: "67010201dfb60b2c"
+        encoding: {absent: 0, unknown: 255}
+      - name: ld
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/ld/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 125}
+          codecs: [zstd]
+          content_hint: "52c69d2672fee7b4"
+        encoding: {absent: 0, unknown: 255}
+      - name: pm
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/pm/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 125}
+          codecs: [zstd]
+          content_hint: "34063aa9825e40ea"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ecs
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/ecs/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 125}
+          codecs: [zstd]
+          content_hint: cddc54bfea5b5373
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: cell
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/cell/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 125}
+          codecs: [zstd]
+          content_hint: "76f7274c3eab5505"
+        encoding: {absent: 0, unknown: 255}
+    metadata: {crop: crop3, crop_plane: 125}
+  - id: jrc_hela-2_crop3_z04207
+    width: 400
+    height: 400
+    dtype: uint8
+    channels: null
+    pixel_size: {x: 4.0, "y": 4.0, unit: nanometer}
+    source:
+      kind: ngff
+      store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/em/fibsem-uint8/"
+      multiscale_path: null
+      region: {x: 7800, "y": 200, width: 400, height: 400}
+      planes: {z: 4207}
+      axes: [z, "y", x]
+      axis_roles: {"y": 1, x: 2, c: null}
+      level0_shape: [6368, 1600, 12000]
+      dataset_paths: [s0, s1, s2, s3, s4, s5]
+      level_shapes:
+        - - 6368
+          - 1600
+          - 12000
+        - - 3184
+          - 800
+          - 6000
+        - - 1592
+          - 400
+          - 3000
+        - - 796
+          - 200
+          - 1500
+        - - 398
+          - 100
+          - 750
+        - - 199
+          - 50
+          - 375
+      level_chunks:
+        - - 128
+          - 128
+          - 128
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+      levels: 6
+      zarr_format: 2
+      codecs: [blosc, zstd]
+      content_hint: "20dceb3acb8f97bf"
+      read_cost: {chunks: 20, raw_bytes: 41943040}
+    ground_truth:
+      - name: mito
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/mito/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 208}
+          codecs: [zstd]
+          content_hint: "0a2453b04f246b4e"
+        encoding: {absent: 0, unknown: 255}
+      - name: nuc
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/nuc/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 208}
+          codecs: [zstd]
+          content_hint: "30963f7be22b5703"
+        encoding: {absent: 0, unknown: 255}
+      - name: er
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/er/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 208}
+          codecs: [zstd]
+          content_hint: "44bfcf9a7e73df66"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: golgi
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/golgi/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 208}
+          codecs: [zstd]
+          content_hint: "607e0ddd2d9152fc"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ves
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/ves/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 208}
+          codecs: [zstd]
+          content_hint: f2be660d03570754
+        encoding: {absent: 0, unknown: 255}
+      - name: endo
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/endo/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 208}
+          codecs: [zstd]
+          content_hint: "1aa1df18059df0a9"
+        encoding: {absent: 0, unknown: 255}
+      - name: lyso
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/lyso/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 208}
+          codecs: [zstd]
+          content_hint: "67010201dfb60b2c"
+        encoding: {absent: 0, unknown: 255}
+      - name: ld
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/ld/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 208}
+          codecs: [zstd]
+          content_hint: "52c69d2672fee7b4"
+        encoding: {absent: 0, unknown: 255}
+      - name: pm
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/pm/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 208}
+          codecs: [zstd]
+          content_hint: "34063aa9825e40ea"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ecs
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/ecs/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 208}
+          codecs: [zstd]
+          content_hint: cddc54bfea5b5373
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: cell
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop3/cell/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 400, 400]
+          dtype: uint8
+          planes: {z: 208}
+          codecs: [zstd]
+          content_hint: "76f7274c3eab5505"
+        encoding: {absent: 0, unknown: 255}
+    metadata: {crop: crop3, crop_plane: 208}
+  - id: jrc_hela-2_crop4_z02775
+    width: 300
+    height: 300
+    dtype: uint8
+    channels: null
+    pixel_size: {x: 4.0, "y": 4.0, unit: nanometer}
+    source:
+      kind: ngff
+      store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/em/fibsem-uint8/"
+      multiscale_path: null
+      region: {x: 6100, "y": 200, width: 300, height: 300}
+      planes: {z: 2775}
+      axes: [z, "y", x]
+      axis_roles: {"y": 1, x: 2, c: null}
+      level0_shape: [6368, 1600, 12000]
+      dataset_paths: [s0, s1, s2, s3, s4, s5]
+      level_shapes:
+        - - 6368
+          - 1600
+          - 12000
+        - - 3184
+          - 800
+          - 6000
+        - - 1592
+          - 400
+          - 3000
+        - - 796
+          - 200
+          - 1500
+        - - 398
+          - 100
+          - 750
+        - - 199
+          - 50
+          - 375
+      level_chunks:
+        - - 128
+          - 128
+          - 128
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+      levels: 6
+      zarr_format: 2
+      codecs: [blosc, zstd]
+      content_hint: "20dceb3acb8f97bf"
+      read_cost: {chunks: 9, raw_bytes: 18874368}
+    ground_truth:
+      - name: mito
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/mito/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 39}
+          codecs: [zstd]
+          content_hint: "3e480387399cd516"
+        encoding: {absent: 0, unknown: 255}
+      - name: nuc
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/nuc/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 39}
+          codecs: [zstd]
+          content_hint: a2ab4df39293ec7d
+        encoding: {absent: 0, unknown: 255}
+      - name: er
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/er/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 39}
+          codecs: [zstd]
+          content_hint: "64fc8c028d4e2229"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: golgi
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/golgi/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 39}
+          codecs: [zstd]
+          content_hint: ef4a3890e7a7d832
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ves
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/ves/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 39}
+          codecs: [zstd]
+          content_hint: "135a363985c5fba7"
+        encoding: {absent: 0, unknown: 255}
+      - name: endo
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/endo/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 39}
+          codecs: [zstd]
+          content_hint: "4fcf919abae692ee"
+        encoding: {absent: 0, unknown: 255}
+      - name: lyso
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/lyso/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 39}
+          codecs: [zstd]
+          content_hint: "59de6585afe62ea0"
+        encoding: {absent: 0, unknown: 255}
+      - name: ld
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/ld/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 39}
+          codecs: [zstd]
+          content_hint: "1090db0270434985"
+        encoding: {absent: 0, unknown: 255}
+      - name: pm
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/pm/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 39}
+          codecs: [zstd]
+          content_hint: d8a9056b7925aa6b
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ecs
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/ecs/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 39}
+          codecs: [zstd]
+          content_hint: a688564e4eeacd38
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: cell
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/cell/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 39}
+          codecs: [zstd]
+          content_hint: "95db8dceddd48695"
+        encoding: {absent: 0, unknown: 255}
+    metadata: {crop: crop4, crop_plane: 39}
+  - id: jrc_hela-2_crop4_z02855
+    width: 300
+    height: 300
+    dtype: uint8
+    channels: null
+    pixel_size: {x: 4.0, "y": 4.0, unit: nanometer}
+    source:
+      kind: ngff
+      store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/em/fibsem-uint8/"
+      multiscale_path: null
+      region: {x: 6100, "y": 200, width: 300, height: 300}
+      planes: {z: 2855}
+      axes: [z, "y", x]
+      axis_roles: {"y": 1, x: 2, c: null}
+      level0_shape: [6368, 1600, 12000]
+      dataset_paths: [s0, s1, s2, s3, s4, s5]
+      level_shapes:
+        - - 6368
+          - 1600
+          - 12000
+        - - 3184
+          - 800
+          - 6000
+        - - 1592
+          - 400
+          - 3000
+        - - 796
+          - 200
+          - 1500
+        - - 398
+          - 100
+          - 750
+        - - 199
+          - 50
+          - 375
+      level_chunks:
+        - - 128
+          - 128
+          - 128
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+      levels: 6
+      zarr_format: 2
+      codecs: [blosc, zstd]
+      content_hint: "20dceb3acb8f97bf"
+      read_cost: {chunks: 9, raw_bytes: 18874368}
+    ground_truth:
+      - name: mito
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/mito/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 119}
+          codecs: [zstd]
+          content_hint: "3e480387399cd516"
+        encoding: {absent: 0, unknown: 255}
+      - name: nuc
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/nuc/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 119}
+          codecs: [zstd]
+          content_hint: a2ab4df39293ec7d
+        encoding: {absent: 0, unknown: 255}
+      - name: er
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/er/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 119}
+          codecs: [zstd]
+          content_hint: "64fc8c028d4e2229"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: golgi
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/golgi/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 119}
+          codecs: [zstd]
+          content_hint: ef4a3890e7a7d832
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ves
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/ves/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 119}
+          codecs: [zstd]
+          content_hint: "135a363985c5fba7"
+        encoding: {absent: 0, unknown: 255}
+      - name: endo
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/endo/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 119}
+          codecs: [zstd]
+          content_hint: "4fcf919abae692ee"
+        encoding: {absent: 0, unknown: 255}
+      - name: lyso
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/lyso/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 119}
+          codecs: [zstd]
+          content_hint: "59de6585afe62ea0"
+        encoding: {absent: 0, unknown: 255}
+      - name: ld
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/ld/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 119}
+          codecs: [zstd]
+          content_hint: "1090db0270434985"
+        encoding: {absent: 0, unknown: 255}
+      - name: pm
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/pm/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 119}
+          codecs: [zstd]
+          content_hint: d8a9056b7925aa6b
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ecs
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/ecs/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 119}
+          codecs: [zstd]
+          content_hint: a688564e4eeacd38
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: cell
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/cell/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 119}
+          codecs: [zstd]
+          content_hint: "95db8dceddd48695"
+        encoding: {absent: 0, unknown: 255}
+    metadata: {crop: crop4, crop_plane: 119}
+  - id: jrc_hela-2_crop4_z02934
+    width: 300
+    height: 300
+    dtype: uint8
+    channels: null
+    pixel_size: {x: 4.0, "y": 4.0, unit: nanometer}
+    source:
+      kind: ngff
+      store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/em/fibsem-uint8/"
+      multiscale_path: null
+      region: {x: 6100, "y": 200, width: 300, height: 300}
+      planes: {z: 2934}
+      axes: [z, "y", x]
+      axis_roles: {"y": 1, x: 2, c: null}
+      level0_shape: [6368, 1600, 12000]
+      dataset_paths: [s0, s1, s2, s3, s4, s5]
+      level_shapes:
+        - - 6368
+          - 1600
+          - 12000
+        - - 3184
+          - 800
+          - 6000
+        - - 1592
+          - 400
+          - 3000
+        - - 796
+          - 200
+          - 1500
+        - - 398
+          - 100
+          - 750
+        - - 199
+          - 50
+          - 375
+      level_chunks:
+        - - 128
+          - 128
+          - 128
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+      levels: 6
+      zarr_format: 2
+      codecs: [blosc, zstd]
+      content_hint: "20dceb3acb8f97bf"
+      read_cost: {chunks: 9, raw_bytes: 18874368}
+    ground_truth:
+      - name: mito
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/mito/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 198}
+          codecs: [zstd]
+          content_hint: "3e480387399cd516"
+        encoding: {absent: 0, unknown: 255}
+      - name: nuc
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/nuc/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 198}
+          codecs: [zstd]
+          content_hint: a2ab4df39293ec7d
+        encoding: {absent: 0, unknown: 255}
+      - name: er
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/er/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 198}
+          codecs: [zstd]
+          content_hint: "64fc8c028d4e2229"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: golgi
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/golgi/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 198}
+          codecs: [zstd]
+          content_hint: ef4a3890e7a7d832
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ves
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/ves/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 198}
+          codecs: [zstd]
+          content_hint: "135a363985c5fba7"
+        encoding: {absent: 0, unknown: 255}
+      - name: endo
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/endo/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 198}
+          codecs: [zstd]
+          content_hint: "4fcf919abae692ee"
+        encoding: {absent: 0, unknown: 255}
+      - name: lyso
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/lyso/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 198}
+          codecs: [zstd]
+          content_hint: "59de6585afe62ea0"
+        encoding: {absent: 0, unknown: 255}
+      - name: ld
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/ld/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 198}
+          codecs: [zstd]
+          content_hint: "1090db0270434985"
+        encoding: {absent: 0, unknown: 255}
+      - name: pm
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/pm/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 198}
+          codecs: [zstd]
+          content_hint: d8a9056b7925aa6b
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ecs
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/ecs/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 198}
+          codecs: [zstd]
+          content_hint: a688564e4eeacd38
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: cell
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop4/cell/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [238, 300, 300]
+          dtype: uint8
+          planes: {z: 198}
+          codecs: [zstd]
+          content_hint: "95db8dceddd48695"
+        encoding: {absent: 0, unknown: 255}
+    metadata: {crop: crop4, crop_plane: 198}
+  - id: jrc_hela-2_crop6_z03040
+    width: 250
+    height: 250
+    dtype: uint8
+    channels: null
+    pixel_size: {x: 4.0, "y": 4.0, unit: nanometer}
+    source:
+      kind: ngff
+      store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/em/fibsem-uint8/"
+      multiscale_path: null
+      region: {x: 3020, "y": 400, width: 250, height: 250}
+      planes: {z: 3040}
+      axes: [z, "y", x]
+      axis_roles: {"y": 1, x: 2, c: null}
+      level0_shape: [6368, 1600, 12000]
+      dataset_paths: [s0, s1, s2, s3, s4, s5]
+      level_shapes:
+        - - 6368
+          - 1600
+          - 12000
+        - - 3184
+          - 800
+          - 6000
+        - - 1592
+          - 400
+          - 3000
+        - - 796
+          - 200
+          - 1500
+        - - 398
+          - 100
+          - 750
+        - - 199
+          - 50
+          - 375
+      level_chunks:
+        - - 128
+          - 128
+          - 128
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+      levels: 6
+      zarr_format: 2
+      codecs: [blosc, zstd]
+      content_hint: "20dceb3acb8f97bf"
+      read_cost: {chunks: 9, raw_bytes: 18874368}
+    ground_truth:
+      - name: mito
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/mito/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 41}
+          codecs: [zstd]
+          content_hint: "2bca69b775e5a2a0"
+        encoding: {absent: 0, unknown: 255}
+      - name: nuc
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/nuc/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 41}
+          codecs: [zstd]
+          content_hint: "7a78eac4caf6d624"
+        encoding: {absent: 0, unknown: 255}
+      - name: er
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/er/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 41}
+          codecs: [zstd]
+          content_hint: a891b931bd4499a2
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: golgi
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/golgi/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 41}
+          codecs: [zstd]
+          content_hint: "76ab15e6858e6f52"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ves
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/ves/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 41}
+          codecs: [zstd]
+          content_hint: "7a58563974a027a9"
+        encoding: {absent: 0, unknown: 255}
+      - name: endo
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/endo/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 41}
+          codecs: [zstd]
+          content_hint: "5c9646e07cee08c5"
+        encoding: {absent: 0, unknown: 255}
+      - name: lyso
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/lyso/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 41}
+          codecs: [zstd]
+          content_hint: "9e2e58756f4155b9"
+        encoding: {absent: 0, unknown: 255}
+      - name: ld
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/ld/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 41}
+          codecs: [zstd]
+          content_hint: ff8eda76aa8bd8cb
+        encoding: {absent: 0, unknown: 255}
+      - name: pm
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/pm/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 41}
+          codecs: [zstd]
+          content_hint: "9f33cb2063acdcf6"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ecs
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/ecs/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 41}
+          codecs: [zstd]
+          content_hint: "2a2998523dfb1732"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: cell
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/cell/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 41}
+          codecs: [zstd]
+          content_hint: "6871b6983bca06a3"
+        encoding: {absent: 0, unknown: 255}
+    metadata: {crop: crop6, crop_plane: 41}
+  - id: jrc_hela-2_crop6_z03124
+    width: 250
+    height: 250
+    dtype: uint8
+    channels: null
+    pixel_size: {x: 4.0, "y": 4.0, unit: nanometer}
+    source:
+      kind: ngff
+      store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/em/fibsem-uint8/"
+      multiscale_path: null
+      region: {x: 3020, "y": 400, width: 250, height: 250}
+      planes: {z: 3124}
+      axes: [z, "y", x]
+      axis_roles: {"y": 1, x: 2, c: null}
+      level0_shape: [6368, 1600, 12000]
+      dataset_paths: [s0, s1, s2, s3, s4, s5]
+      level_shapes:
+        - - 6368
+          - 1600
+          - 12000
+        - - 3184
+          - 800
+          - 6000
+        - - 1592
+          - 400
+          - 3000
+        - - 796
+          - 200
+          - 1500
+        - - 398
+          - 100
+          - 750
+        - - 199
+          - 50
+          - 375
+      level_chunks:
+        - - 128
+          - 128
+          - 128
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+      levels: 6
+      zarr_format: 2
+      codecs: [blosc, zstd]
+      content_hint: "20dceb3acb8f97bf"
+      read_cost: {chunks: 9, raw_bytes: 18874368}
+    ground_truth:
+      - name: mito
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/mito/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 125}
+          codecs: [zstd]
+          content_hint: "2bca69b775e5a2a0"
+        encoding: {absent: 0, unknown: 255}
+      - name: nuc
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/nuc/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 125}
+          codecs: [zstd]
+          content_hint: "7a78eac4caf6d624"
+        encoding: {absent: 0, unknown: 255}
+      - name: er
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/er/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 125}
+          codecs: [zstd]
+          content_hint: a891b931bd4499a2
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: golgi
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/golgi/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 125}
+          codecs: [zstd]
+          content_hint: "76ab15e6858e6f52"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ves
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/ves/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 125}
+          codecs: [zstd]
+          content_hint: "7a58563974a027a9"
+        encoding: {absent: 0, unknown: 255}
+      - name: endo
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/endo/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 125}
+          codecs: [zstd]
+          content_hint: "5c9646e07cee08c5"
+        encoding: {absent: 0, unknown: 255}
+      - name: lyso
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/lyso/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 125}
+          codecs: [zstd]
+          content_hint: "9e2e58756f4155b9"
+        encoding: {absent: 0, unknown: 255}
+      - name: ld
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/ld/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 125}
+          codecs: [zstd]
+          content_hint: ff8eda76aa8bd8cb
+        encoding: {absent: 0, unknown: 255}
+      - name: pm
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/pm/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 125}
+          codecs: [zstd]
+          content_hint: "9f33cb2063acdcf6"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ecs
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/ecs/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 125}
+          codecs: [zstd]
+          content_hint: "2a2998523dfb1732"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: cell
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/cell/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 125}
+          codecs: [zstd]
+          content_hint: "6871b6983bca06a3"
+        encoding: {absent: 0, unknown: 255}
+    metadata: {crop: crop6, crop_plane: 125}
+  - id: jrc_hela-2_crop6_z03207
+    width: 250
+    height: 250
+    dtype: uint8
+    channels: null
+    pixel_size: {x: 4.0, "y": 4.0, unit: nanometer}
+    source:
+      kind: ngff
+      store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/em/fibsem-uint8/"
+      multiscale_path: null
+      region: {x: 3020, "y": 400, width: 250, height: 250}
+      planes: {z: 3207}
+      axes: [z, "y", x]
+      axis_roles: {"y": 1, x: 2, c: null}
+      level0_shape: [6368, 1600, 12000]
+      dataset_paths: [s0, s1, s2, s3, s4, s5]
+      level_shapes:
+        - - 6368
+          - 1600
+          - 12000
+        - - 3184
+          - 800
+          - 6000
+        - - 1592
+          - 400
+          - 3000
+        - - 796
+          - 200
+          - 1500
+        - - 398
+          - 100
+          - 750
+        - - 199
+          - 50
+          - 375
+      level_chunks:
+        - - 128
+          - 128
+          - 128
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+      levels: 6
+      zarr_format: 2
+      codecs: [blosc, zstd]
+      content_hint: "20dceb3acb8f97bf"
+      read_cost: {chunks: 9, raw_bytes: 18874368}
+    ground_truth:
+      - name: mito
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/mito/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 208}
+          codecs: [zstd]
+          content_hint: "2bca69b775e5a2a0"
+        encoding: {absent: 0, unknown: 255}
+      - name: nuc
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/nuc/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 208}
+          codecs: [zstd]
+          content_hint: "7a78eac4caf6d624"
+        encoding: {absent: 0, unknown: 255}
+      - name: er
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/er/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 208}
+          codecs: [zstd]
+          content_hint: a891b931bd4499a2
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: golgi
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/golgi/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 208}
+          codecs: [zstd]
+          content_hint: "76ab15e6858e6f52"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ves
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/ves/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 208}
+          codecs: [zstd]
+          content_hint: "7a58563974a027a9"
+        encoding: {absent: 0, unknown: 255}
+      - name: endo
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/endo/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 208}
+          codecs: [zstd]
+          content_hint: "5c9646e07cee08c5"
+        encoding: {absent: 0, unknown: 255}
+      - name: lyso
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/lyso/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 208}
+          codecs: [zstd]
+          content_hint: "9e2e58756f4155b9"
+        encoding: {absent: 0, unknown: 255}
+      - name: ld
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/ld/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 208}
+          codecs: [zstd]
+          content_hint: ff8eda76aa8bd8cb
+        encoding: {absent: 0, unknown: 255}
+      - name: pm
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/pm/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 208}
+          codecs: [zstd]
+          content_hint: "9f33cb2063acdcf6"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ecs
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/ecs/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 208}
+          codecs: [zstd]
+          content_hint: "2a2998523dfb1732"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: cell
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop6/cell/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [250, 250, 250]
+          dtype: uint8
+          planes: {z: 208}
+          codecs: [zstd]
+          content_hint: "6871b6983bca06a3"
+        encoding: {absent: 0, unknown: 255}
+    metadata: {crop: crop6, crop_plane: 208}
+  - id: jrc_hela-2_crop7_z00013
+    width: 300
+    height: 300
+    dtype: uint8
+    channels: null
+    pixel_size: {x: 4.0, "y": 4.0, unit: nanometer}
+    source:
+      kind: ngff
+      store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/em/fibsem-uint8/"
+      multiscale_path: null
+      region: {x: 8280, "y": 240, width: 300, height: 300}
+      planes: {z: 13}
+      axes: [z, "y", x]
+      axis_roles: {"y": 1, x: 2, c: null}
+      level0_shape: [6368, 1600, 12000]
+      dataset_paths: [s0, s1, s2, s3, s4, s5]
+      level_shapes:
+        - - 6368
+          - 1600
+          - 12000
+        - - 3184
+          - 800
+          - 6000
+        - - 1592
+          - 400
+          - 3000
+        - - 796
+          - 200
+          - 1500
+        - - 398
+          - 100
+          - 750
+        - - 199
+          - 50
+          - 375
+      level_chunks:
+        - - 128
+          - 128
+          - 128
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+      levels: 6
+      zarr_format: 2
+      codecs: [blosc, zstd]
+      content_hint: "20dceb3acb8f97bf"
+      read_cost: {chunks: 16, raw_bytes: 33554432}
+    ground_truth:
+      - name: mito
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/mito/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 13}
+          codecs: [zstd]
+          content_hint: "1934aea94b933257"
+        encoding: {absent: 0, unknown: 255}
+      - name: nuc
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/nuc/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 13}
+          codecs: [zstd]
+          content_hint: ca55f1380f6ef51f
+        encoding: {absent: 0, unknown: 255}
+      - name: er
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/er/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 13}
+          codecs: [zstd]
+          content_hint: c2462fafee0854e6
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: golgi
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/golgi/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 13}
+          codecs: [zstd]
+          content_hint: b000327901a39f80
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ves
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/ves/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 13}
+          codecs: [zstd]
+          content_hint: "093daa5ac2962c55"
+        encoding: {absent: 0, unknown: 255}
+      - name: endo
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/endo/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 13}
+          codecs: [zstd]
+          content_hint: "9702d26aa061242f"
+        encoding: {absent: 0, unknown: 255}
+      - name: lyso
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/lyso/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 13}
+          codecs: [zstd]
+          content_hint: a791f3c441a59687
+        encoding: {absent: 0, unknown: 255}
+      - name: ld
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/ld/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 13}
+          codecs: [zstd]
+          content_hint: "174932319300c689"
+        encoding: {absent: 0, unknown: 255}
+      - name: pm
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/pm/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 13}
+          codecs: [zstd]
+          content_hint: "4730abebbac41164"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ecs
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/ecs/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 13}
+          codecs: [zstd]
+          content_hint: "961d81ddc637cfe9"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: cell
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/cell/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 13}
+          codecs: [zstd]
+          content_hint: dc4cd391c432a19c
+        encoding: {absent: 0, unknown: 255}
+    metadata: {crop: crop7, crop_plane: 13}
+  - id: jrc_hela-2_crop7_z00040
+    width: 300
+    height: 300
+    dtype: uint8
+    channels: null
+    pixel_size: {x: 4.0, "y": 4.0, unit: nanometer}
+    source:
+      kind: ngff
+      store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/em/fibsem-uint8/"
+      multiscale_path: null
+      region: {x: 8280, "y": 240, width: 300, height: 300}
+      planes: {z: 40}
+      axes: [z, "y", x]
+      axis_roles: {"y": 1, x: 2, c: null}
+      level0_shape: [6368, 1600, 12000]
+      dataset_paths: [s0, s1, s2, s3, s4, s5]
+      level_shapes:
+        - - 6368
+          - 1600
+          - 12000
+        - - 3184
+          - 800
+          - 6000
+        - - 1592
+          - 400
+          - 3000
+        - - 796
+          - 200
+          - 1500
+        - - 398
+          - 100
+          - 750
+        - - 199
+          - 50
+          - 375
+      level_chunks:
+        - - 128
+          - 128
+          - 128
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+      levels: 6
+      zarr_format: 2
+      codecs: [blosc, zstd]
+      content_hint: "20dceb3acb8f97bf"
+      read_cost: {chunks: 16, raw_bytes: 33554432}
+    ground_truth:
+      - name: mito
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/mito/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 40}
+          codecs: [zstd]
+          content_hint: "1934aea94b933257"
+        encoding: {absent: 0, unknown: 255}
+      - name: nuc
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/nuc/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 40}
+          codecs: [zstd]
+          content_hint: ca55f1380f6ef51f
+        encoding: {absent: 0, unknown: 255}
+      - name: er
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/er/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 40}
+          codecs: [zstd]
+          content_hint: c2462fafee0854e6
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: golgi
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/golgi/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 40}
+          codecs: [zstd]
+          content_hint: b000327901a39f80
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ves
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/ves/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 40}
+          codecs: [zstd]
+          content_hint: "093daa5ac2962c55"
+        encoding: {absent: 0, unknown: 255}
+      - name: endo
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/endo/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 40}
+          codecs: [zstd]
+          content_hint: "9702d26aa061242f"
+        encoding: {absent: 0, unknown: 255}
+      - name: lyso
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/lyso/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 40}
+          codecs: [zstd]
+          content_hint: a791f3c441a59687
+        encoding: {absent: 0, unknown: 255}
+      - name: ld
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/ld/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 40}
+          codecs: [zstd]
+          content_hint: "174932319300c689"
+        encoding: {absent: 0, unknown: 255}
+      - name: pm
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/pm/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 40}
+          codecs: [zstd]
+          content_hint: "4730abebbac41164"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ecs
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/ecs/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 40}
+          codecs: [zstd]
+          content_hint: "961d81ddc637cfe9"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: cell
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/cell/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 40}
+          codecs: [zstd]
+          content_hint: dc4cd391c432a19c
+        encoding: {absent: 0, unknown: 255}
+    metadata: {crop: crop7, crop_plane: 40}
+  - id: jrc_hela-2_crop7_z00066
+    width: 300
+    height: 300
+    dtype: uint8
+    channels: null
+    pixel_size: {x: 4.0, "y": 4.0, unit: nanometer}
+    source:
+      kind: ngff
+      store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/em/fibsem-uint8/"
+      multiscale_path: null
+      region: {x: 8280, "y": 240, width: 300, height: 300}
+      planes: {z: 66}
+      axes: [z, "y", x]
+      axis_roles: {"y": 1, x: 2, c: null}
+      level0_shape: [6368, 1600, 12000]
+      dataset_paths: [s0, s1, s2, s3, s4, s5]
+      level_shapes:
+        - - 6368
+          - 1600
+          - 12000
+        - - 3184
+          - 800
+          - 6000
+        - - 1592
+          - 400
+          - 3000
+        - - 796
+          - 200
+          - 1500
+        - - 398
+          - 100
+          - 750
+        - - 199
+          - 50
+          - 375
+      level_chunks:
+        - - 128
+          - 128
+          - 128
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+      levels: 6
+      zarr_format: 2
+      codecs: [blosc, zstd]
+      content_hint: "20dceb3acb8f97bf"
+      read_cost: {chunks: 16, raw_bytes: 33554432}
+    ground_truth:
+      - name: mito
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/mito/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 66}
+          codecs: [zstd]
+          content_hint: "1934aea94b933257"
+        encoding: {absent: 0, unknown: 255}
+      - name: nuc
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/nuc/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 66}
+          codecs: [zstd]
+          content_hint: ca55f1380f6ef51f
+        encoding: {absent: 0, unknown: 255}
+      - name: er
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/er/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 66}
+          codecs: [zstd]
+          content_hint: c2462fafee0854e6
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: golgi
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/golgi/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 66}
+          codecs: [zstd]
+          content_hint: b000327901a39f80
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ves
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/ves/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 66}
+          codecs: [zstd]
+          content_hint: "093daa5ac2962c55"
+        encoding: {absent: 0, unknown: 255}
+      - name: endo
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/endo/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 66}
+          codecs: [zstd]
+          content_hint: "9702d26aa061242f"
+        encoding: {absent: 0, unknown: 255}
+      - name: lyso
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/lyso/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 66}
+          codecs: [zstd]
+          content_hint: a791f3c441a59687
+        encoding: {absent: 0, unknown: 255}
+      - name: ld
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/ld/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 66}
+          codecs: [zstd]
+          content_hint: "174932319300c689"
+        encoding: {absent: 0, unknown: 255}
+      - name: pm
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/pm/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 66}
+          codecs: [zstd]
+          content_hint: "4730abebbac41164"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ecs
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/ecs/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 66}
+          codecs: [zstd]
+          content_hint: "961d81ddc637cfe9"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: cell
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop7/cell/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [80, 300, 300]
+          dtype: uint8
+          planes: {z: 66}
+          codecs: [zstd]
+          content_hint: dc4cd391c432a19c
+        encoding: {absent: 0, unknown: 255}
+    metadata: {crop: crop7, crop_plane: 66}
+  - id: jrc_hela-2_crop8_z01265
+    width: 200
+    height: 200
+    dtype: uint8
+    channels: null
+    pixel_size: {x: 4.0, "y": 4.0, unit: nanometer}
+    source:
+      kind: ngff
+      store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/em/fibsem-uint8/"
+      multiscale_path: null
+      region: {x: 3385, "y": 280, width: 200, height: 200}
+      planes: {z: 1265}
+      axes: [z, "y", x]
+      axis_roles: {"y": 1, x: 2, c: null}
+      level0_shape: [6368, 1600, 12000]
+      dataset_paths: [s0, s1, s2, s3, s4, s5]
+      level_shapes:
+        - - 6368
+          - 1600
+          - 12000
+        - - 3184
+          - 800
+          - 6000
+        - - 1592
+          - 400
+          - 3000
+        - - 796
+          - 200
+          - 1500
+        - - 398
+          - 100
+          - 750
+        - - 199
+          - 50
+          - 375
+      level_chunks:
+        - - 128
+          - 128
+          - 128
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+      levels: 6
+      zarr_format: 2
+      codecs: [blosc, zstd]
+      content_hint: "20dceb3acb8f97bf"
+      read_cost: {chunks: 6, raw_bytes: 12582912}
+    ground_truth:
+      - name: mito
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/mito/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 16}
+          codecs: [zstd]
+          content_hint: cb16bec23de97771
+        encoding: {absent: 0, unknown: 255}
+      - name: nuc
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/nuc/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 16}
+          codecs: [zstd]
+          content_hint: "69ae14f5d11b50ba"
+        encoding: {absent: 0, unknown: 255}
+      - name: er
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/er/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 16}
+          codecs: [zstd]
+          content_hint: cde3f3241be98f01
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: golgi
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/golgi/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 16}
+          codecs: [zstd]
+          content_hint: "16754bd4b4777a7d"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ves
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/ves/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 16}
+          codecs: [zstd]
+          content_hint: "9a55b6614f2569d0"
+        encoding: {absent: 0, unknown: 255}
+      - name: endo
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/endo/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 16}
+          codecs: [zstd]
+          content_hint: ec5f968f7efaf440
+        encoding: {absent: 0, unknown: 255}
+      - name: lyso
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/lyso/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 16}
+          codecs: [zstd]
+          content_hint: "021f37f466b92745"
+        encoding: {absent: 0, unknown: 255}
+      - name: ld
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/ld/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 16}
+          codecs: [zstd]
+          content_hint: c12ef53c136a7acf
+        encoding: {absent: 0, unknown: 255}
+      - name: pm
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/pm/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 16}
+          codecs: [zstd]
+          content_hint: "9300f53aa4b70366"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ecs
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/ecs/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 16}
+          codecs: [zstd]
+          content_hint: "06b1411a6cdb325d"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: cell
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/cell/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 16}
+          codecs: [zstd]
+          content_hint: d84346cf94956031
+        encoding: {absent: 0, unknown: 255}
+    metadata: {crop: crop8, crop_plane: 16}
+  - id: jrc_hela-2_crop8_z01299
+    width: 200
+    height: 200
+    dtype: uint8
+    channels: null
+    pixel_size: {x: 4.0, "y": 4.0, unit: nanometer}
+    source:
+      kind: ngff
+      store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/em/fibsem-uint8/"
+      multiscale_path: null
+      region: {x: 3385, "y": 280, width: 200, height: 200}
+      planes: {z: 1299}
+      axes: [z, "y", x]
+      axis_roles: {"y": 1, x: 2, c: null}
+      level0_shape: [6368, 1600, 12000]
+      dataset_paths: [s0, s1, s2, s3, s4, s5]
+      level_shapes:
+        - - 6368
+          - 1600
+          - 12000
+        - - 3184
+          - 800
+          - 6000
+        - - 1592
+          - 400
+          - 3000
+        - - 796
+          - 200
+          - 1500
+        - - 398
+          - 100
+          - 750
+        - - 199
+          - 50
+          - 375
+      level_chunks:
+        - - 128
+          - 128
+          - 128
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+      levels: 6
+      zarr_format: 2
+      codecs: [blosc, zstd]
+      content_hint: "20dceb3acb8f97bf"
+      read_cost: {chunks: 6, raw_bytes: 12582912}
+    ground_truth:
+      - name: mito
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/mito/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 50}
+          codecs: [zstd]
+          content_hint: cb16bec23de97771
+        encoding: {absent: 0, unknown: 255}
+      - name: nuc
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/nuc/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 50}
+          codecs: [zstd]
+          content_hint: "69ae14f5d11b50ba"
+        encoding: {absent: 0, unknown: 255}
+      - name: er
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/er/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 50}
+          codecs: [zstd]
+          content_hint: cde3f3241be98f01
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: golgi
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/golgi/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 50}
+          codecs: [zstd]
+          content_hint: "16754bd4b4777a7d"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ves
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/ves/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 50}
+          codecs: [zstd]
+          content_hint: "9a55b6614f2569d0"
+        encoding: {absent: 0, unknown: 255}
+      - name: endo
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/endo/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 50}
+          codecs: [zstd]
+          content_hint: ec5f968f7efaf440
+        encoding: {absent: 0, unknown: 255}
+      - name: lyso
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/lyso/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 50}
+          codecs: [zstd]
+          content_hint: "021f37f466b92745"
+        encoding: {absent: 0, unknown: 255}
+      - name: ld
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/ld/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 50}
+          codecs: [zstd]
+          content_hint: c12ef53c136a7acf
+        encoding: {absent: 0, unknown: 255}
+      - name: pm
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/pm/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 50}
+          codecs: [zstd]
+          content_hint: "9300f53aa4b70366"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ecs
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/ecs/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 50}
+          codecs: [zstd]
+          content_hint: "06b1411a6cdb325d"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: cell
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/cell/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 50}
+          codecs: [zstd]
+          content_hint: d84346cf94956031
+        encoding: {absent: 0, unknown: 255}
+    metadata: {crop: crop8, crop_plane: 50}
+  - id: jrc_hela-2_crop8_z01332
+    width: 200
+    height: 200
+    dtype: uint8
+    channels: null
+    pixel_size: {x: 4.0, "y": 4.0, unit: nanometer}
+    source:
+      kind: ngff
+      store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/em/fibsem-uint8/"
+      multiscale_path: null
+      region: {x: 3385, "y": 280, width: 200, height: 200}
+      planes: {z: 1332}
+      axes: [z, "y", x]
+      axis_roles: {"y": 1, x: 2, c: null}
+      level0_shape: [6368, 1600, 12000]
+      dataset_paths: [s0, s1, s2, s3, s4, s5]
+      level_shapes:
+        - - 6368
+          - 1600
+          - 12000
+        - - 3184
+          - 800
+          - 6000
+        - - 1592
+          - 400
+          - 3000
+        - - 796
+          - 200
+          - 1500
+        - - 398
+          - 100
+          - 750
+        - - 199
+          - 50
+          - 375
+      level_chunks:
+        - - 128
+          - 128
+          - 128
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+      levels: 6
+      zarr_format: 2
+      codecs: [blosc, zstd]
+      content_hint: "20dceb3acb8f97bf"
+      read_cost: {chunks: 6, raw_bytes: 12582912}
+    ground_truth:
+      - name: mito
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/mito/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 83}
+          codecs: [zstd]
+          content_hint: cb16bec23de97771
+        encoding: {absent: 0, unknown: 255}
+      - name: nuc
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/nuc/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 83}
+          codecs: [zstd]
+          content_hint: "69ae14f5d11b50ba"
+        encoding: {absent: 0, unknown: 255}
+      - name: er
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/er/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 83}
+          codecs: [zstd]
+          content_hint: cde3f3241be98f01
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: golgi
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/golgi/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 83}
+          codecs: [zstd]
+          content_hint: "16754bd4b4777a7d"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ves
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/ves/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 83}
+          codecs: [zstd]
+          content_hint: "9a55b6614f2569d0"
+        encoding: {absent: 0, unknown: 255}
+      - name: endo
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/endo/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 83}
+          codecs: [zstd]
+          content_hint: ec5f968f7efaf440
+        encoding: {absent: 0, unknown: 255}
+      - name: lyso
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/lyso/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 83}
+          codecs: [zstd]
+          content_hint: "021f37f466b92745"
+        encoding: {absent: 0, unknown: 255}
+      - name: ld
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/ld/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 83}
+          codecs: [zstd]
+          content_hint: c12ef53c136a7acf
+        encoding: {absent: 0, unknown: 255}
+      - name: pm
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/pm/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 83}
+          codecs: [zstd]
+          content_hint: "9300f53aa4b70366"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ecs
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/ecs/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 83}
+          codecs: [zstd]
+          content_hint: "06b1411a6cdb325d"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: cell
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop8/cell/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [100, 200, 200]
+          dtype: uint8
+          planes: {z: 83}
+          codecs: [zstd]
+          content_hint: d84346cf94956031
+        encoding: {absent: 0, unknown: 255}
+    metadata: {crop: crop8, crop_plane: 83}
+  - id: jrc_hela-2_crop9_z01617
+    width: 100
+    height: 100
+    dtype: uint8
+    channels: null
+    pixel_size: {x: 4.0, "y": 4.0, unit: nanometer}
+    source:
+      kind: ngff
+      store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/em/fibsem-uint8/"
+      multiscale_path: null
+      region: {x: 2900, "y": 420, width: 100, height: 100}
+      planes: {z: 1617}
+      axes: [z, "y", x]
+      axis_roles: {"y": 1, x: 2, c: null}
+      level0_shape: [6368, 1600, 12000]
+      dataset_paths: [s0, s1, s2, s3, s4, s5]
+      level_shapes:
+        - - 6368
+          - 1600
+          - 12000
+        - - 3184
+          - 800
+          - 6000
+        - - 1592
+          - 400
+          - 3000
+        - - 796
+          - 200
+          - 1500
+        - - 398
+          - 100
+          - 750
+        - - 199
+          - 50
+          - 375
+      level_chunks:
+        - - 128
+          - 128
+          - 128
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+      levels: 6
+      zarr_format: 2
+      codecs: [blosc, zstd]
+      content_hint: "20dceb3acb8f97bf"
+      read_cost: {chunks: 4, raw_bytes: 8388608}
+    ground_truth:
+      - name: mito
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/mito/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 8}
+          codecs: [zstd]
+          content_hint: "8e1ac2b8fc486090"
+        encoding: {absent: 0, unknown: 255}
+      - name: nuc
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/nuc/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 8}
+          codecs: [zstd]
+          content_hint: cfb7b0260df0940f
+        encoding: {absent: 0, unknown: 255}
+      - name: er
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/er/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 8}
+          codecs: [zstd]
+          content_hint: fc6f60d2ea96122d
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: golgi
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/golgi/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 8}
+          codecs: [zstd]
+          content_hint: f5a4a864a0310e18
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ves
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/ves/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 8}
+          codecs: [zstd]
+          content_hint: "1d319505794c273d"
+        encoding: {absent: 0, unknown: 255}
+      - name: endo
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/endo/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 8}
+          codecs: [zstd]
+          content_hint: "655255e48c0ac9ca"
+        encoding: {absent: 0, unknown: 255}
+      - name: lyso
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/lyso/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 8}
+          codecs: [zstd]
+          content_hint: dd3abba711db8989
+        encoding: {absent: 0, unknown: 255}
+      - name: ld
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/ld/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 8}
+          codecs: [zstd]
+          content_hint: b499aba7f9de2e6f
+        encoding: {absent: 0, unknown: 255}
+      - name: pm
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/pm/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 8}
+          codecs: [zstd]
+          content_hint: "3d72af7fdf26bd99"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ecs
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/ecs/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 8}
+          codecs: [zstd]
+          content_hint: "2ba7ec797ed7f108"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: cell
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/cell/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 8}
+          codecs: [zstd]
+          content_hint: ae6859f50a0a36a3
+        encoding: {absent: 0, unknown: 255}
+    metadata: {crop: crop9, crop_plane: 8}
+  - id: jrc_hela-2_crop9_z01635
+    width: 100
+    height: 100
+    dtype: uint8
+    channels: null
+    pixel_size: {x: 4.0, "y": 4.0, unit: nanometer}
+    source:
+      kind: ngff
+      store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/em/fibsem-uint8/"
+      multiscale_path: null
+      region: {x: 2900, "y": 420, width: 100, height: 100}
+      planes: {z: 1635}
+      axes: [z, "y", x]
+      axis_roles: {"y": 1, x: 2, c: null}
+      level0_shape: [6368, 1600, 12000]
+      dataset_paths: [s0, s1, s2, s3, s4, s5]
+      level_shapes:
+        - - 6368
+          - 1600
+          - 12000
+        - - 3184
+          - 800
+          - 6000
+        - - 1592
+          - 400
+          - 3000
+        - - 796
+          - 200
+          - 1500
+        - - 398
+          - 100
+          - 750
+        - - 199
+          - 50
+          - 375
+      level_chunks:
+        - - 128
+          - 128
+          - 128
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+      levels: 6
+      zarr_format: 2
+      codecs: [blosc, zstd]
+      content_hint: "20dceb3acb8f97bf"
+      read_cost: {chunks: 4, raw_bytes: 8388608}
+    ground_truth:
+      - name: mito
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/mito/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 26}
+          codecs: [zstd]
+          content_hint: "8e1ac2b8fc486090"
+        encoding: {absent: 0, unknown: 255}
+      - name: nuc
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/nuc/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 26}
+          codecs: [zstd]
+          content_hint: cfb7b0260df0940f
+        encoding: {absent: 0, unknown: 255}
+      - name: er
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/er/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 26}
+          codecs: [zstd]
+          content_hint: fc6f60d2ea96122d
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: golgi
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/golgi/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 26}
+          codecs: [zstd]
+          content_hint: f5a4a864a0310e18
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ves
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/ves/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 26}
+          codecs: [zstd]
+          content_hint: "1d319505794c273d"
+        encoding: {absent: 0, unknown: 255}
+      - name: endo
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/endo/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 26}
+          codecs: [zstd]
+          content_hint: "655255e48c0ac9ca"
+        encoding: {absent: 0, unknown: 255}
+      - name: lyso
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/lyso/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 26}
+          codecs: [zstd]
+          content_hint: dd3abba711db8989
+        encoding: {absent: 0, unknown: 255}
+      - name: ld
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/ld/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 26}
+          codecs: [zstd]
+          content_hint: b499aba7f9de2e6f
+        encoding: {absent: 0, unknown: 255}
+      - name: pm
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/pm/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 26}
+          codecs: [zstd]
+          content_hint: "3d72af7fdf26bd99"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ecs
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/ecs/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 26}
+          codecs: [zstd]
+          content_hint: "2ba7ec797ed7f108"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: cell
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/cell/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 26}
+          codecs: [zstd]
+          content_hint: ae6859f50a0a36a3
+        encoding: {absent: 0, unknown: 255}
+    metadata: {crop: crop9, crop_plane: 26}
+  - id: jrc_hela-2_crop9_z01653
+    width: 100
+    height: 100
+    dtype: uint8
+    channels: null
+    pixel_size: {x: 4.0, "y": 4.0, unit: nanometer}
+    source:
+      kind: ngff
+      store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/em/fibsem-uint8/"
+      multiscale_path: null
+      region: {x: 2900, "y": 420, width: 100, height: 100}
+      planes: {z: 1653}
+      axes: [z, "y", x]
+      axis_roles: {"y": 1, x: 2, c: null}
+      level0_shape: [6368, 1600, 12000]
+      dataset_paths: [s0, s1, s2, s3, s4, s5]
+      level_shapes:
+        - - 6368
+          - 1600
+          - 12000
+        - - 3184
+          - 800
+          - 6000
+        - - 1592
+          - 400
+          - 3000
+        - - 796
+          - 200
+          - 1500
+        - - 398
+          - 100
+          - 750
+        - - 199
+          - 50
+          - 375
+      level_chunks:
+        - - 128
+          - 128
+          - 128
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+      levels: 6
+      zarr_format: 2
+      codecs: [blosc, zstd]
+      content_hint: "20dceb3acb8f97bf"
+      read_cost: {chunks: 4, raw_bytes: 8388608}
+    ground_truth:
+      - name: mito
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/mito/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 44}
+          codecs: [zstd]
+          content_hint: "8e1ac2b8fc486090"
+        encoding: {absent: 0, unknown: 255}
+      - name: nuc
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/nuc/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 44}
+          codecs: [zstd]
+          content_hint: cfb7b0260df0940f
+        encoding: {absent: 0, unknown: 255}
+      - name: er
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/er/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 44}
+          codecs: [zstd]
+          content_hint: fc6f60d2ea96122d
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: golgi
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/golgi/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 44}
+          codecs: [zstd]
+          content_hint: f5a4a864a0310e18
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ves
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/ves/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 44}
+          codecs: [zstd]
+          content_hint: "1d319505794c273d"
+        encoding: {absent: 0, unknown: 255}
+      - name: endo
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/endo/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 44}
+          codecs: [zstd]
+          content_hint: "655255e48c0ac9ca"
+        encoding: {absent: 0, unknown: 255}
+      - name: lyso
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/lyso/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 44}
+          codecs: [zstd]
+          content_hint: dd3abba711db8989
+        encoding: {absent: 0, unknown: 255}
+      - name: ld
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/ld/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 44}
+          codecs: [zstd]
+          content_hint: b499aba7f9de2e6f
+        encoding: {absent: 0, unknown: 255}
+      - name: pm
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/pm/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 44}
+          codecs: [zstd]
+          content_hint: "3d72af7fdf26bd99"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ecs
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/ecs/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 44}
+          codecs: [zstd]
+          content_hint: "2ba7ec797ed7f108"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: cell
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop9/cell/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [53, 100, 100]
+          dtype: uint8
+          planes: {z: 44}
+          codecs: [zstd]
+          content_hint: ae6859f50a0a36a3
+        encoding: {absent: 0, unknown: 255}
+    metadata: {crop: crop9, crop_plane: 44}
+  - id: jrc_hela-2_crop13_z03948
+    width: 160
+    height: 160
+    dtype: uint8
+    channels: null
+    pixel_size: {x: 4.0, "y": 4.0, unit: nanometer}
+    source:
+      kind: ngff
+      store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/em/fibsem-uint8/"
+      multiscale_path: null
+      region: {x: 5160, "y": 760, width: 160, height: 160}
+      planes: {z: 3948}
+      axes: [z, "y", x]
+      axis_roles: {"y": 1, x: 2, c: null}
+      level0_shape: [6368, 1600, 12000]
+      dataset_paths: [s0, s1, s2, s3, s4, s5]
+      level_shapes:
+        - - 6368
+          - 1600
+          - 12000
+        - - 3184
+          - 800
+          - 6000
+        - - 1592
+          - 400
+          - 3000
+        - - 796
+          - 200
+          - 1500
+        - - 398
+          - 100
+          - 750
+        - - 199
+          - 50
+          - 375
+      level_chunks:
+        - - 128
+          - 128
+          - 128
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+      levels: 6
+      zarr_format: 2
+      codecs: [blosc, zstd]
+      content_hint: "20dceb3acb8f97bf"
+      read_cost: {chunks: 6, raw_bytes: 12582912}
+    ground_truth:
+      - name: mito
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/mito/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 18}
+          codecs: [zstd]
+          content_hint: "17f5304323964939"
+        encoding: {absent: 0, unknown: 255}
+      - name: nuc
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/nuc/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 18}
+          codecs: [zstd]
+          content_hint: "507be976a4ef6a01"
+        encoding: {absent: 0, unknown: 255}
+      - name: er
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/er/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 18}
+          codecs: [zstd]
+          content_hint: f4149934d656d4e7
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: golgi
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/golgi/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 18}
+          codecs: [zstd]
+          content_hint: "37ea09feae36dfb5"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ves
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/ves/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 18}
+          codecs: [zstd]
+          content_hint: "85e6c4293169cb99"
+        encoding: {absent: 0, unknown: 255}
+      - name: endo
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/endo/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 18}
+          codecs: [zstd]
+          content_hint: d18052056c879173
+        encoding: {absent: 0, unknown: 255}
+      - name: lyso
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/lyso/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 18}
+          codecs: [zstd]
+          content_hint: "9d3f2276a8dd38fc"
+        encoding: {absent: 0, unknown: 255}
+      - name: ld
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/ld/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 18}
+          codecs: [zstd]
+          content_hint: "2caacb49c5f5f35d"
+        encoding: {absent: 0, unknown: 255}
+      - name: pm
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/pm/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 18}
+          codecs: [zstd]
+          content_hint: f1fdb4bb2920fded
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ecs
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/ecs/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 18}
+          codecs: [zstd]
+          content_hint: "7ae8ae43b2d717ce"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: cell
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/cell/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 18}
+          codecs: [zstd]
+          content_hint: "5a0f5671f90dbb36"
+        encoding: {absent: 0, unknown: 255}
+    metadata: {crop: crop13, crop_plane: 18}
+  - id: jrc_hela-2_crop13_z03985
+    width: 160
+    height: 160
+    dtype: uint8
+    channels: null
+    pixel_size: {x: 4.0, "y": 4.0, unit: nanometer}
+    source:
+      kind: ngff
+      store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/em/fibsem-uint8/"
+      multiscale_path: null
+      region: {x: 5160, "y": 760, width: 160, height: 160}
+      planes: {z: 3985}
+      axes: [z, "y", x]
+      axis_roles: {"y": 1, x: 2, c: null}
+      level0_shape: [6368, 1600, 12000]
+      dataset_paths: [s0, s1, s2, s3, s4, s5]
+      level_shapes:
+        - - 6368
+          - 1600
+          - 12000
+        - - 3184
+          - 800
+          - 6000
+        - - 1592
+          - 400
+          - 3000
+        - - 796
+          - 200
+          - 1500
+        - - 398
+          - 100
+          - 750
+        - - 199
+          - 50
+          - 375
+      level_chunks:
+        - - 128
+          - 128
+          - 128
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+      levels: 6
+      zarr_format: 2
+      codecs: [blosc, zstd]
+      content_hint: "20dceb3acb8f97bf"
+      read_cost: {chunks: 6, raw_bytes: 12582912}
+    ground_truth:
+      - name: mito
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/mito/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 55}
+          codecs: [zstd]
+          content_hint: "17f5304323964939"
+        encoding: {absent: 0, unknown: 255}
+      - name: nuc
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/nuc/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 55}
+          codecs: [zstd]
+          content_hint: "507be976a4ef6a01"
+        encoding: {absent: 0, unknown: 255}
+      - name: er
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/er/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 55}
+          codecs: [zstd]
+          content_hint: f4149934d656d4e7
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: golgi
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/golgi/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 55}
+          codecs: [zstd]
+          content_hint: "37ea09feae36dfb5"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ves
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/ves/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 55}
+          codecs: [zstd]
+          content_hint: "85e6c4293169cb99"
+        encoding: {absent: 0, unknown: 255}
+      - name: endo
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/endo/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 55}
+          codecs: [zstd]
+          content_hint: d18052056c879173
+        encoding: {absent: 0, unknown: 255}
+      - name: lyso
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/lyso/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 55}
+          codecs: [zstd]
+          content_hint: "9d3f2276a8dd38fc"
+        encoding: {absent: 0, unknown: 255}
+      - name: ld
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/ld/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 55}
+          codecs: [zstd]
+          content_hint: "2caacb49c5f5f35d"
+        encoding: {absent: 0, unknown: 255}
+      - name: pm
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/pm/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 55}
+          codecs: [zstd]
+          content_hint: f1fdb4bb2920fded
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ecs
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/ecs/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 55}
+          codecs: [zstd]
+          content_hint: "7ae8ae43b2d717ce"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: cell
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/cell/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 55}
+          codecs: [zstd]
+          content_hint: "5a0f5671f90dbb36"
+        encoding: {absent: 0, unknown: 255}
+    metadata: {crop: crop13, crop_plane: 55}
+  - id: jrc_hela-2_crop13_z04021
+    width: 160
+    height: 160
+    dtype: uint8
+    channels: null
+    pixel_size: {x: 4.0, "y": 4.0, unit: nanometer}
+    source:
+      kind: ngff
+      store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/em/fibsem-uint8/"
+      multiscale_path: null
+      region: {x: 5160, "y": 760, width: 160, height: 160}
+      planes: {z: 4021}
+      axes: [z, "y", x]
+      axis_roles: {"y": 1, x: 2, c: null}
+      level0_shape: [6368, 1600, 12000]
+      dataset_paths: [s0, s1, s2, s3, s4, s5]
+      level_shapes:
+        - - 6368
+          - 1600
+          - 12000
+        - - 3184
+          - 800
+          - 6000
+        - - 1592
+          - 400
+          - 3000
+        - - 796
+          - 200
+          - 1500
+        - - 398
+          - 100
+          - 750
+        - - 199
+          - 50
+          - 375
+      level_chunks:
+        - - 128
+          - 128
+          - 128
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+        - - 64
+          - 64
+          - 64
+      levels: 6
+      zarr_format: 2
+      codecs: [blosc, zstd]
+      content_hint: "20dceb3acb8f97bf"
+      read_cost: {chunks: 6, raw_bytes: 12582912}
+    ground_truth:
+      - name: mito
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/mito/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 91}
+          codecs: [zstd]
+          content_hint: "17f5304323964939"
+        encoding: {absent: 0, unknown: 255}
+      - name: nuc
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/nuc/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 91}
+          codecs: [zstd]
+          content_hint: "507be976a4ef6a01"
+        encoding: {absent: 0, unknown: 255}
+      - name: er
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/er/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 91}
+          codecs: [zstd]
+          content_hint: f4149934d656d4e7
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: golgi
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/golgi/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 91}
+          codecs: [zstd]
+          content_hint: "37ea09feae36dfb5"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ves
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/ves/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 91}
+          codecs: [zstd]
+          content_hint: "85e6c4293169cb99"
+        encoding: {absent: 0, unknown: 255}
+      - name: endo
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/endo/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 91}
+          codecs: [zstd]
+          content_hint: d18052056c879173
+        encoding: {absent: 0, unknown: 255}
+      - name: lyso
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/lyso/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 91}
+          codecs: [zstd]
+          content_hint: "9d3f2276a8dd38fc"
+        encoding: {absent: 0, unknown: 255}
+      - name: ld
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/ld/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 91}
+          codecs: [zstd]
+          content_hint: "2caacb49c5f5f35d"
+        encoding: {absent: 0, unknown: 255}
+      - name: pm
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/pm/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 91}
+          codecs: [zstd]
+          content_hint: f1fdb4bb2920fded
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: ecs
+        type: semantic_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/ecs/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 91}
+          codecs: [zstd]
+          content_hint: "7ae8ae43b2d717ce"
+        encoding: {absent: 0, present: 1, unknown: 255}
+      - name: cell
+        type: instance_segmentation
+        source:
+          kind: ngff
+          store_root: "https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/labels/groundtruth/crop13/cell/"
+          dataset_path: s1
+          axes: [z, "y", x]
+          shape: [110, 160, 160]
+          dtype: uint8
+          planes: {z: 91}
+          codecs: [zstd]
+          content_hint: "5a0f5671f90dbb36"
+        encoding: {absent: 0, unknown: 255}
+    metadata: {crop: crop13, crop_plane: 91}
