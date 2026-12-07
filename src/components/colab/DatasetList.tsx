@@ -33,6 +33,17 @@ export interface DatasetListProps {
 // discovery call (`ownLabels` starts undefined = loading); the broker
 // already bundles labels into its single "shared with you" call, so that
 // column only has counts left to hydrate.
+/**
+ * How many of this page's artifact reads may be in flight at once.
+ *
+ * Exported so a test can size its fixture against it rather than against a
+ * number copied by hand: a case that only discriminates at one concurrency
+ * stops discriminating the moment somebody changes it. A test that asserts the
+ * PEAK must still use its own literal, because the thing it is guarding
+ * against is this constant being raised.
+ */
+export const LIST_CONCURRENCY = 4;
+
 const DatasetList: React.FC<DatasetListProps> = ({ user, server, artifactManager, onRequireLogin }) => {
   const navigate = useNavigate();
 
@@ -46,7 +57,7 @@ const DatasetList: React.FC<DatasetListProps> = ({ user, server, artifactManager
 
   useEffect(() => {
     let active = true;
-    const limit = pLimit(4);
+    const limit = pLimit(LIST_CONCURRENCY);
     /**
      * NEVER await this from inside another `limit(...)` task.
      *
@@ -57,11 +68,11 @@ const DatasetList: React.FC<DatasetListProps> = ({ user, server, artifactManager
      *
      * That is not hypothetical, and it is what this change fixes. Measured on
      * the live page with 14 owned datasets: four rows resolved, the other ten
-     * pulsed their loading skeleton for 205 seconds without moving, and no
-     * label chip ever showed a count. There is no error, no warning and no
-     * failed request; the page simply never finishes. A standalone
-     * reproduction of this exact limiter puts the threshold at four datasets,
-     * which is the concurrency.
+     * were still pulsing their loading skeleton when the run ended at t+113s,
+     * and no label chip ever showed a count. There is no error, no warning and
+     * no failed request; the page simply never finishes. A standalone
+     * reproduction of this exact limiter puts the threshold at
+     * `LIST_CONCURRENCY` datasets for your own column.
      *
      * So every caller schedules it from OUTSIDE a limited task, after that
      * task has released its slot.
