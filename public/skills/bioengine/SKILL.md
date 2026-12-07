@@ -785,7 +785,7 @@ App states: `NOT_STARTED` → `DEPLOYING` → `RUNNING` / `DEPLOY_FAILED`. Deplo
 
 **That state machine describes a *first* deploy only.** An app you are updating is already `RUNNING`, so a "poll until terminal state" loop exits on the first poll and reports success on whatever replica is live — stale or not. For updates, ignore `status` and confirm behaviourally (see [Live test cycle](#live-test-cycle)).
 
-**`STATUS_UNAVAILABLE` is not a state of your app — it is the worker saying it could not find out.** From worker **@@WORKER_VERSION@@** each application's status is read under its own bound, so one application that never answers no longer costs you the others. The application it could not read comes back as a two-key entry with no `deployments` map:
+**`STATUS_UNAVAILABLE` is not a state of your app — it is the worker saying it could not find out.** From worker **0.16.167** each application's status is read under its own bound, so one application that never answers no longer costs you the others. The application it could not read comes back as a two-key entry with no `deployments` map:
 
 ```json
 {"status": "STATUS_UNAVAILABLE",
@@ -1362,9 +1362,9 @@ ask), and give me the link it prints.
 | `am.get_file(path=...)` raises `unexpected keyword argument 'path'` | The artifact-manager API is `await am.get_file(artifact_id=..., file_path=...)` — kwarg is `file_path`, not `path` |
 | `list_services({"type": "bioengine-apps"})` returns nothing | Service type for apps is singular: `bioengine-app`. Workers use `bioengine-worker` |
 | `get_app_status` returns a dict when you expected a single object | It always returns a dict keyed by app id, regardless of how many IDs you passed. Index it: `status[app_id]` |
-| One app comes back as `STATUS_UNAVAILABLE` | The worker could not read **that** app within its per-app bound (worker @@WORKER_VERSION@@+) — it says nothing about the app's health, and the other apps in the same reply are complete. Read `message` for the reason; for a read that raised, the worker log has the traceback. Re-reading that one app alone returns the same entry, so don't. See [App lifecycle](#app-lifecycle) |
+| One app comes back as `STATUS_UNAVAILABLE` | The worker could not read **that** app (worker 0.16.167+) — a bound is one of the reasons, not the only one, so do not read the entry as "it timed out". It says nothing about the app's health, and the other apps in the same reply are complete. Read `message` for the reason; for a read that raised, the worker log has the traceback. Re-reading that one app alone returns the same entry, so don't. See [App lifecycle](#app-lifecycle) |
 | **Every** app comes back as `STATUS_UNAVAILABLE` | Not many broken apps — one worker-level stall. The per-app reads share a proxy actor Ray serialises, so one read stuck inside it can time out the ones queued behind. Check the worker's logs and the Ray head rather than the apps |
-| The whole `get_app_status` call hangs and returns nothing | A worker older than @@WORKER_VERSION@@ gathers every tracked app with no per-app bound, so one unresponsive app hangs the lot. Pass `application_ids=[...]` to narrow it, or upgrade the worker |
+| The whole `get_app_status` call hangs and returns nothing | A worker older than 0.16.167 gathers every tracked app with no per-app bound, so one unresponsive app hangs the lot. Pass `application_ids=[...]` to narrow it, or upgrade the worker |
 | App vanishes after a worker restart | Hypha artifacts persist, Ray Serve deployments do not. Either re-deploy with the same `application_id`, or boot the worker with `--startup-applications '{"artifact_id": "...", "application_id": "..."}'` so it auto-deploys on startup |
 
 ---
