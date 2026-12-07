@@ -42,9 +42,39 @@ export const DEFAULT_TRAINING_SERVICE_ID = MICRO_SAM_SERVICE_ID;
 
 // Kept at the historical name so an existing tab's pin survives the rename.
 const PIN_KEY = 'bioimage_pinned_microsam_training_service_id';
-// The base id the pin was resolved from, so changing the override discards a
-// pin that belongs to the previous service rather than reusing it blindly.
+/**
+ * The user's DECLARED TARGET at the moment the pin was taken, so changing the
+ * override or the site discards a pin that belongs to the previous target
+ * rather than reusing it blindly.
+ *
+ * IT USED TO HOLD THE RESOLVED REPLICA ID, and that broke the pin in two ways
+ * a review measured. The check was `stored !== getEffectiveTrainingServiceId()`,
+ * a FRESH resolution, so the pin only counted when the resolution happened to
+ * come back with the same answer twice:
+ *
+ *   - With two or more allow-listed sites and no site named, layer 3 drew a new
+ *     replica at random on every call, so the comparison failed about (N-1)/N
+ *     of the time. A start landed on A and the status polling went to A or B.
+ *   - On a page that does not mount discovery (the runs page), `WORKER_BY_SITE`
+ *     is empty, so the fresh resolution returned the UNQUALIFIED default while
+ *     the stored value was a qualified replica. The pin was discarded on every
+ *     reload and the call fell through to `mode: 'random'` over EVERY replica
+ *     of the app, allow-listed or not. That was a regression: while this key
+ *     held the constant default, a reload kept its pin.
+ *
+ * So it holds the target the USER chose, which does not move when discovery
+ * state does. It still drops the pin when the target really changes, including
+ * from another tab, because both inputs live in `localStorage`.
+ */
 const PIN_BASE_KEY = 'bioimage_pinned_training_service_base';
+/**
+ * The site layer 3 picked for this tab when the user named none.
+ *
+ * A SITE id, never a replica id, for the same reason `SITE_KEY` holds one: a
+ * pod name must not outlive its pod. Session-scoped, so each tab gets its own
+ * draw and the choice dies with the tab.
+ */
+const AUTO_SITE_KEY = 'bioimage_training_auto_site';
 const OVERRIDE_KEY = 'bioimage_training_service_override';
 /**
  * The SITE the user picked, by site id, never by replica id.
@@ -178,8 +208,15 @@ export function setTrainingSitePreference(id: string | null): void {
  *     allow-list would still be decoration for most users: the fall-through
  *     below picks among EVERY replica serving the app, allow-listed or not.
  *     Random among the allowed ones, which is what the unqualified name was
- *     doing anyway, except now over the right set. Affinity is unaffected: the
- *     first call pins a replica for the rest of the tab.
+ *     doing anyway, except now over the right set.
+ *
+ *     DRAWN ONCE PER TAB, not once per call. A review measured that drawing on
+ *     every call cost exactly the affinity this whole module exists to provide:
+ *     16 of 20 follow-up calls after a start reached the other replica. The
+ *     choice is remembered as a SITE in `AUTO_SITE_KEY` and re-resolved through
+ *     discovery, so it follows a restart the way a named site does and still
+ *     cannot pin a dead pod. It is redrawn only when the remembered site stops
+ *     having a replica.
  *  4. The unqualified default, reached only when discovery has published
  *     nothing (it has not run yet, or it failed). Resolving to the app's own
  *     name is a better answer there than refusing to resolve at all, and the
@@ -191,17 +228,57 @@ export function getEffectiveTrainingServiceId(): string {
   if (override) return override;
   const site = getTrainingSitePreference();
   if (site && WORKER_BY_SITE[site]) return WORKER_BY_SITE[site];
-  const allowed = Object.keys(WORKER_BY_SITE)
-    .sort()
-    .map((key) => WORKER_BY_SITE[key]);
-  if (allowed.length) return allowed[Math.floor(Math.random() * allowed.length)];
+  const sites = Object.keys(WORKER_BY_SITE).sort();
+  if (sites.length) {
+    const remembered = readAutoSite();
+    if (remembered && WORKER_BY_SITE[remembered]) return WORKER_BY_SITE[remembered];
+    const picked = sites[Math.floor(Math.random() * sites.length)];
+    writeAutoSite(picked);
+    return WORKER_BY_SITE[picked];
+  }
   return DEFAULT_TRAINING_SERVICE_ID;
+}
+
+function readAutoSite(): string | null {
+  try {
+    const value = window.sessionStorage.getItem(AUTO_SITE_KEY);
+    return value && value.trim() ? value.trim() : null;
+  } catch {
+    // sessionStorage unavailable. Layer 3 then redraws per call, which is the
+    // old behaviour: worse affinity, but still inside the allow-list.
+    return null;
+  }
+}
+
+function writeAutoSite(site: string): void {
+  try {
+    window.sessionStorage.setItem(AUTO_SITE_KEY, site);
+  } catch {
+    // ignore, see readAutoSite
+  }
+}
+
+/**
+ * The target the USER declared, as a key the pin can be compared against.
+ *
+ * Deliberately independent of discovery and of any replica id: it answers "has
+ * the person changed where training should go", and nothing else. That is the
+ * only question `PIN_BASE_KEY` was ever meant to answer, and keying it on a
+ * resolved replica made it answer "did the resolution come back the same twice",
+ * which is a different and much shakier question.
+ */
+function getTrainingTargetKey(): string {
+  const override = getTrainingServiceOverride();
+  if (override) return `override:${override}`;
+  const site = getTrainingSitePreference();
+  if (site) return `site:${site}`;
+  return 'auto';
 }
 
 /** The replica currently pinned, for display. `null` before the first call. */
 export function getPinnedTrainingServiceId(): string | null {
   try {
-    if (window.sessionStorage.getItem(PIN_BASE_KEY) !== getEffectiveTrainingServiceId()) {
+    if (window.sessionStorage.getItem(PIN_BASE_KEY) !== getTrainingTargetKey()) {
       return null;
     }
     return window.sessionStorage.getItem(PIN_KEY);
@@ -210,21 +287,28 @@ export function getPinnedTrainingServiceId(): string | null {
   }
 }
 
-function setPin(id: string, base: string): void {
+function setPin(id: string): void {
   try {
     window.sessionStorage.setItem(PIN_KEY, id);
-    window.sessionStorage.setItem(PIN_BASE_KEY, base);
+    window.sessionStorage.setItem(PIN_BASE_KEY, getTrainingTargetKey());
   } catch {
     // sessionStorage unavailable. The in-flight call still works, but the pin
     // won't survive across page navigations.
   }
 }
 
-/** Forget the pinned replica so the next call re-resolves. */
+/**
+ * Forget the pinned replica so the next call re-resolves.
+ *
+ * Also forgets layer 3's remembered site, because the two are one decision:
+ * after the user clears a preference, keeping the previous automatic draw would
+ * send the run to a site they have just stopped asking for.
+ */
 export function clearTrainingServicePin(): void {
   try {
     window.sessionStorage.removeItem(PIN_KEY);
     window.sessionStorage.removeItem(PIN_BASE_KEY);
+    window.sessionStorage.removeItem(AUTO_SITE_KEY);
   } catch {
     // ignore
   }
@@ -269,7 +353,7 @@ export async function resolvePinnedTrainingService(server: any): Promise<any> {
     : await server.getService(base, { mode: 'random' });
   const id = (svc && (svc as any).id) as string | undefined;
   if (id) {
-    setPin(id, base);
+    setPin(id);
     console.log('[resolvePinnedTrainingService] Pinned fine-tuning replica:', id);
   }
   return svc;

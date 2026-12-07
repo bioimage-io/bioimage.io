@@ -19,6 +19,7 @@ import {
 import {
   DEFAULT_TRAINING_SERVICE_ID,
   getEffectiveTrainingServiceId,
+  getPinnedTrainingServiceId,
   publishTrainingWorkers,
   setTrainingServiceOverride,
   setTrainingSitePreference,
@@ -303,9 +304,48 @@ describe('which replica a training call actually resolves to', () => {
     for (let i = 0; i < 300; i += 1) seen.add(getEffectiveTrainingServiceId());
     expect(seen.has(DEFAULT_TRAINING_SERVICE_ID)).toBe(false);
     [...seen].forEach((id) => expect([DENBI, BERZ]).toContain(id));
-    // And 300 draws over 2 candidates reaching only one would mean the pick is
-    // not a pick. This is what makes the loop worth running.
-    expect(seen.size).toBe(2);
+    // This assertion USED TO BE `expect(seen.size).toBe(2)`, and it was the
+    // defect written down as a requirement. A review found that layer 3 drew a
+    // new replica on every call, which destroyed the session affinity this
+    // module exists for: 16 of 20 follow-up calls after a start reached the
+    // other replica. Two ids across 300 calls was the symptom, and the test
+    // demanded it, so the suite could only have gone red if the bug were fixed.
+    //
+    // The property that is actually wanted is the opposite one, and it is
+    // asserted here rather than only in the affinity test below, because this
+    // is the test whose name says what the draw is for.
+    expect(seen.size).toBe(1);
+  });
+
+  it('draws layer 3 ONCE per tab, so every later call reaches the same replica', () => {
+    // R4-1. What would have made the defect red, in the review's own words: a
+    // test that publishes two sites and asserts repeated calls agree.
+    publishTrainingWorkers({ denbi: DENBI, berzelius: BERZ });
+    const first = getEffectiveTrainingServiceId();
+    for (let i = 0; i < 50; i += 1) expect(getEffectiveTrainingServiceId()).toBe(first);
+  });
+
+  it('keeps layer 3 stable when discovery REPLACES the replica behind the drawn site', () => {
+    // The stickiness must not become a pinned pod id. It remembers the SITE,
+    // so a restart that swaps the replica is followed rather than fought.
+    publishTrainingWorkers({ denbi: DENBI, berzelius: BERZ });
+    const first = getEffectiveTrainingServiceId();
+    const site = first === DENBI ? 'denbi' : 'berzelius';
+    const other = first === DENBI ? 'berzelius' : 'denbi';
+    const moved = `${first}-restarted`;
+    publishTrainingWorkers({ [site]: moved, [other]: first === DENBI ? BERZ : DENBI });
+    expect(getEffectiveTrainingServiceId()).toBe(moved);
+  });
+
+  it('redraws layer 3 when the drawn site stops having a replica at all', () => {
+    // The inverse of the test above: remembering a site must not outlive the
+    // site. Otherwise the resolution returns undefined and the call throws.
+    publishTrainingWorkers({ denbi: DENBI, berzelius: BERZ });
+    const first = getEffectiveTrainingServiceId();
+    const survivor = first === DENBI ? BERZ : DENBI;
+    const survivorSite = first === DENBI ? 'berzelius' : 'denbi';
+    publishTrainingWorkers({ [survivorSite]: survivor });
+    expect(getEffectiveTrainingServiceId()).toBe(survivor);
   });
 
   it('sends the run to the site the user named, not to a random allow-listed one', () => {
@@ -353,8 +393,37 @@ describe('which replica a training call actually resolves to', () => {
     // fully qualified replica of the PREVIOUS target.
     publishTrainingWorkers({ denbi: DENBI, berzelius: BERZ });
     window.sessionStorage.setItem('bioimage_pinned_microsam_training_service_id', DENBI);
-    window.sessionStorage.setItem('bioimage_pinned_training_service_base', DENBI);
+    // The base holds the user's DECLARED target, not a replica id. It held a
+    // replica id until R4-2, and that is what made a reload discard the pin.
+    window.sessionStorage.setItem('bioimage_pinned_training_service_base', 'auto');
     setTrainingSitePreference('berzelius');
     expect(window.sessionStorage.getItem('bioimage_pinned_microsam_training_service_id')).toBeNull();
+  });
+
+  it('HONOURS a pin on a page where discovery has published nothing', () => {
+    // R4-2, the regression, as a property of the pin rather than of a page.
+    // The runs page does not mount discovery, so WORKER_BY_SITE is empty
+    // there and the effective id falls to the unqualified default. While the
+    // pin was keyed on the resolved replica, that mismatch threw the pin away
+    // on every reload and the call fell through to `mode: 'random'` over EVERY
+    // replica of the app, allow-listed or not. The user's declared target did
+    // not change, so the pin must survive.
+    publishTrainingWorkers({ denbi: DENBI, berzelius: BERZ });
+    window.sessionStorage.setItem('bioimage_pinned_microsam_training_service_id', DENBI);
+    window.sessionStorage.setItem('bioimage_pinned_training_service_base', 'auto');
+    publishTrainingWorkers({}); // the reload: discovery has not answered yet
+    expect(getEffectiveTrainingServiceId()).toBe(DEFAULT_TRAINING_SERVICE_ID);
+    expect(getPinnedTrainingServiceId()).toBe(DENBI);
+  });
+
+  it('still drops a pin taken under a DIFFERENT declared target', () => {
+    // The other half, so the test above cannot be satisfied by never dropping
+    // a pin at all. A pin taken while a site was named must not be reused once
+    // the user clears that site, including when the change came from another
+    // tab and so did not run through setTrainingSitePreference here.
+    publishTrainingWorkers({ denbi: DENBI, berzelius: BERZ });
+    window.sessionStorage.setItem('bioimage_pinned_microsam_training_service_id', BERZ);
+    window.sessionStorage.setItem('bioimage_pinned_training_service_base', 'site:berzelius');
+    expect(getPinnedTrainingServiceId()).toBeNull();
   });
 });

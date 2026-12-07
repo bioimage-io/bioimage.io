@@ -59,10 +59,17 @@ export interface TrainingWorker {
  * here from the live list; and with neither, one worker means that worker.
  *
  * Null is honest rather than a failure. With nothing preferred and more than
- * one worker up, the call resolves the unqualified `bioimage-io/model-finetune`
- * and load-balances, so nothing here knows which will answer and nothing is
- * claimed. A review was right that this used to be relied on as if it meant
- * "the call reaches the one allow-listed worker", which only held while no
+ * one worker up, the resolution draws one of the ALLOW-LISTED replicas itself
+ * (layer 3) and remembers that choice for the tab, so the call does reach an
+ * allowed worker, but which one is not this function's to know: the draw
+ * happens in `getEffectiveTrainingServiceId` and is deliberately not mirrored
+ * here, so there is one place that decides and no second copy to drift from it.
+ * Returning null therefore means "no single worker is named by the user", not
+ * "the call load-balances over everything" (which it did before layer 3, and
+ * the docstring went on saying so for a round after it stopped being true).
+ *
+ * A review was also right that this used to be relied on as if null meant "the
+ * call reaches the one allow-listed worker", which only held while no
  * DISALLOWED replica also served the trainer.
  */
 export function activeTrainingWorker(
