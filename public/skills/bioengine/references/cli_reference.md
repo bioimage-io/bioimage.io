@@ -92,34 +92,49 @@ bioengine apps validate ./my-app/
 #
 # Checked locally: structure, required fields, and `entry`.
 # NOT checked: whether the id 'my-app' is free in the workspace you upload to. This
-# command opens no connection, so it cannot know. If that id is already in use there,
-# `bioengine apps upload` refuses the bundle unless the manifest version is higher
-# than every version that id already carries — and if the lineage is not yours, the
-# id itself is what has to change.
-# To see which ids exist: bioengine apps list
+# command opens no connection, so it cannot know. Upload resolves the id against the
+# WHOLE workspace, not just the application collection, and what happens next depends
+# on what already holds it there.
+# If an APPLICATION holds 'my-app', `bioengine apps upload` refuses the bundle unless
+# the manifest version is higher than every version that id already carries — and if
+# the lineage is not yours, the id itself is what has to change.
+# If something that is NOT an application holds it — a dataset, a model — whether the
+# upload is refused depends on the WORKER you upload to: a worker at 0.16.142 or later
+# refuses outright, at any manifest version, and leaves the artifact alone. A worker at
+# or below 0.16.141 DELETES that artifact and recreates it as an app. This command is
+# offline, so it cannot tell which you have: run `bioengine call <worker-service-id>
+# get_status` and read bioengine_version.
+# So `bioengine apps list` does not settle this on its own: it shows only the
+# application collection. The ids from `bioengine apps status` are APPLICATION ids of
+# running deployments, a different namespace again: an id absent there can still be
+# taken as an artifact.
 ```
 
-The `id` is interpolated from your manifest, so the exact bytes differ per app, and the
-`NOT checked:` line is one long line that is wrapped above to fit. Those four lines arrive
-from a CLI at `0.16.105` or later; `0.16.104` and earlier print the `OK:` line and nothing else.
+Transcribed from a CLI at `0.16.171`. The `id` is interpolated from your manifest, so the
+exact bytes differ per app, and each note line is one long line, wrapped above to fit — five
+of them after the `OK:` line and the blank line.
 
-That transcript is what a CLI up to and including `0.16.141` prints, and its own last two lines are **incomplete there, and
-in a way that can cost you data**. The version rule it describes applies when an *application*
-holds the id. If a dataset, a model, or anything else that is not an application holds it, a
-released worker up to and including `0.16.141` deletes that artifact and recreates it as an
-app, with no version error at all. And `bioengine apps list` cannot warn you, because it
-enumerates only the `applications` collection, which is exactly the case that is already safe.
-See the `validate` caveat in `SKILL.md` for the full picture before you reuse an id you did
-not choose yourself.
+**What this command prints is decided by the version of the CLI you installed, not by any
+worker**: `validate` runs entirely offline. The five-line note above arrives from a CLI at
+`0.16.142` or later. A CLI from `0.16.105` to `0.16.141` prints a shorter three-line note
+that covers only the *application* case and ends `To see which ids exist: bioengine apps
+list` — which reads as though that command answered the question, and it does not. `0.16.104`
+and earlier print the `OK:` line and nothing else.
 
-What this command prints is decided by the version of the CLI you installed, not by any
-worker: `validate` runs entirely offline. A CLI from `0.16.142` on prints the
-non-application case itself and says it is refused outright, so your output will differ from
-the transcript above. That sentence is about the CLI only. Whether the upload is actually
-refused depends on the **worker** you upload to: `0.16.142` or later refuses, and anything at
-or below `0.16.141` still deletes. Since the install line above tracks `main`, a current CLI
-telling you "refused outright" is entirely compatible with a worker that will delete, so check
-the worker's `bioengine_version` rather than trusting the CLI's wording.
+So on an older CLI the output is **incomplete in a way that can cost you data**: if a dataset,
+a model, or anything else that is not an application holds the id, a released worker up to and
+including `0.16.141` deletes that artifact and recreates it as an app, with no version error
+at all, and the three-line note never mentions the case. See the `validate` caveat in
+`SKILL.md` for the full picture before you reuse an id you did not choose yourself.
+
+**The two `0.16.142`s in that note are different things, and reading them as one is the trap
+the note itself warns about.** The first is the CLI you installed, which decides what the
+note *says*. The second is the **worker** you upload to, which decides what actually
+*happens* — `0.16.142` or later refuses, anything at or below `0.16.141` still deletes. They
+are independent: since the install line above tracks `main`, a current CLI telling you
+"refused outright" is entirely compatible with a worker that will delete. The note's own last
+sentence is the instruction — read the worker's `bioengine_version` rather than trusting the
+CLI's wording, because `validate` is offline and cannot see the worker at all.
 
 A manifest that fails validation prints nothing at all on stdout: it exits 1 and names the
 offending field on stderr, as `Error: Invalid manifest at <path>:` followed by the field.
