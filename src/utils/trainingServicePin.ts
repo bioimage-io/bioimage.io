@@ -75,6 +75,28 @@ const PIN_BASE_KEY = 'bioimage_pinned_training_service_base';
  * draw and the choice dies with the tab.
  */
 const AUTO_SITE_KEY = 'bioimage_training_auto_site';
+/**
+ * WHICH REPLICA of the resolved site this tab uses, when the site has more
+ * than one.
+ *
+ * A replica id, which every other persisted key here deliberately refuses to
+ * hold, so the reason this one may is worth stating. The objection to storing a
+ * replica is that a pod name must not OUTLIVE its pod: `SITE_KEY` and
+ * `AUTO_SITE_KEY` are read back after a restart, so a pod id in either of them
+ * names nothing and the call throws on a dead id.
+ *
+ * This value is never trusted on its own. It is used only when it is still a
+ * MEMBER of the resolved site's currently published replica list, so a replica
+ * that has gone away is redrawn on the first resolution after discovery stops
+ * listing it. It is also session-scoped, so it dies with the tab rather than
+ * persisting across reloads the way a site preference does.
+ *
+ * Its job is affinity WITHIN a site, which is the same job layer 3's remembered
+ * site does ACROSS sites: a fine-tuning session's checkpoint exists only on the
+ * replica that produced it, so a status poll that drifts to the other replica of
+ * one site answers UNKNOWN for a run that is in fact progressing.
+ */
+const AUTO_REPLICA_KEY = 'bioimage_training_auto_replica';
 const OVERRIDE_KEY = 'bioimage_training_service_override';
 /**
  * The SITE the user picked, by site id, never by replica id.
@@ -97,27 +119,115 @@ type Listener = () => void;
 const listeners = new Set<Listener>();
 
 /**
- * Which replica currently serves each allow-listed site, by site id.
+ * EVERY replica currently serving each allow-listed site, by site id.
  *
  * IN MEMORY ON PURPOSE, and this is the other half of the fix above. It is
  * published by discovery (`useTrainingWorkers`) and is therefore always as
  * fresh as the last `list_services` call. Persisting it would reintroduce
  * exactly the stale-pod-id defect that the site key exists to avoid, and
  * there is nothing to persist anyway: a reload re-runs discovery.
+ *
+ * A LIST PER SITE, and it held one id per site until a review pointed out what
+ * that costs. The allow-list is per SITE; a pin is per REPLICA. Comparing the
+ * pin against one id per site means that when a site runs two replicas, the one
+ * that is not in the map is treated as if it were outside the allow-list
+ * entirely: a VALID pin on the run's own replica is discarded, the next
+ * resolution moves to the other replica, and the status poll answers UNKNOWN
+ * for a session whose checkpoint lives on the replica it just left.
+ *
+ * Every site runs exactly one replica today, so that is hardening against a
+ * second replica being added rather than a live fault. What made it worth doing
+ * now is that the failure is silent and reads as a trainer bug rather than a
+ * routing one.
  */
-let WORKER_BY_SITE: Record<string, string> = {};
+let WORKER_BY_SITE: Record<string, string[]> = {};
 
 /**
- * Tell this module which replica serves each site right now.
+ * Tell this module which replicas serve each site right now.
  *
  * Deliberately does NOT notify listeners. This is a derived fact arriving from
  * discovery, not a user's choice, and waking every picker on each poll would
  * re-render the UI on a timer. The notification belongs to
  * `setTrainingSitePreference` and `setTrainingServiceOverride`, which are the
  * two things a person actually does.
+ *
+ * Normalises rather than storing what it was handed, for two reasons that are
+ * both about a later reader not having to know discovery's habits:
+ *
+ *  - A SITE WITH NO REPLICA IS NOT A SITE. `Object.keys(WORKER_BY_SITE).length`
+ *    is how the rest of this module asks "has discovery published anything
+ *    yet", and a key mapping to an empty list would answer yes while offering
+ *    nothing to resolve, so layer 3 would pick that site and return
+ *    `undefined`. Such keys are dropped.
+ *  - DUPLICATES AND BLANKS ARE DROPPED, and the list is sorted. The sort is
+ *    defensive, not the fix: within one site, discovery's order is whatever
+ *    Hypha returned (`discoverWorkersHttp` applies no sort, and the stable sort
+ *    in `useTrainingWorkers` orders only by site), so storing a canonical set
+ *    means nothing downstream can come to depend on an order that was never
+ *    promised. Membership, below, is what actually makes the pin survive.
  */
-export function publishTrainingWorkers(bySite: Record<string, string>): void {
-  WORKER_BY_SITE = { ...bySite };
+export function publishTrainingWorkers(bySite: Record<string, string[]>): void {
+  const next: Record<string, string[]> = {};
+  Object.keys(bySite).forEach((site) => {
+    const replicas: string[] = [];
+    (bySite[site] || []).forEach((id) => {
+      const trimmed = typeof id === 'string' ? id.trim() : '';
+      if (trimmed && replicas.indexOf(trimmed) === -1) replicas.push(trimmed);
+    });
+    if (replicas.length) next[site] = replicas.sort();
+  });
+  WORKER_BY_SITE = next;
+}
+
+/** The replicas serving one site right now, or an empty list. */
+function replicasOfSite(site: string): string[] {
+  return WORKER_BY_SITE[site] || [];
+}
+
+/**
+ * Every published replica, across every site.
+ *
+ * Written as a loop rather than `Object.values(...).flat()` on purpose: this
+ * file is compiled for the browsers in the project's browserslist, and
+ * `Array.prototype.flat` is an instance method that react-scripts does not
+ * polyfill.
+ */
+function allPublishedReplicas(): string[] {
+  const out: string[] = [];
+  Object.keys(WORKER_BY_SITE).forEach((site) => {
+    WORKER_BY_SITE[site].forEach((id) => out.push(id));
+  });
+  return out;
+}
+
+/**
+ * Which replica of `site` this tab resolves to, remembered for the tab.
+ *
+ * Returns null when the site has no replica published, which is how both
+ * callers below distinguish "this site cannot serve a run right now" from a
+ * resolved id, rather than returning `undefined` and letting it reach
+ * `getService`.
+ *
+ * The remembered replica is honoured ONLY while it is still listed for this
+ * site. That one condition carries three cases at once: a replica that was
+ * replaced by a restart is redrawn, a remembered replica belonging to a
+ * different site (another tab changed the preference, which lives in
+ * `localStorage`) is not reused, and a site that shrinks back to one replica
+ * resolves to the survivor.
+ *
+ * The first draw is RANDOM rather than the first listed replica, for the same
+ * reason layer 3 draws a site at random: taking `replicas[0]` everywhere would
+ * send every tab's runs to one replica, so adding a second replica to a site
+ * would add capacity that nothing ever reaches.
+ */
+function chooseReplica(site: string): string | null {
+  const replicas = replicasOfSite(site);
+  if (!replicas.length) return null;
+  const remembered = readAutoReplica();
+  if (remembered && replicas.indexOf(remembered) !== -1) return remembered;
+  const picked = replicas[Math.floor(Math.random() * replicas.length)];
+  writeAutoReplica(picked);
+  return picked;
 }
 
 /** Subscribe to training-target changes so every mounted picker re-reads. */
@@ -199,9 +309,11 @@ export function setTrainingSitePreference(id: string | null): void {
  * only by the coincidence of there being exactly one replica.
  *
  *  1. The developer override, a raw id typed under Advanced. Always wins.
- *  2. The current replica of the preferred site, looked up from discovery.
+ *  2. A current replica of the preferred site, looked up from discovery.
  *     Resolves to one named client, so `mode` never applies and the run goes
- *     where the UI says it goes.
+ *     where the UI says it goes. When the site publishes more than one replica,
+ *     `chooseReplica` draws one and remembers it for the tab, so naming a site
+ *     does not cost the affinity that naming nothing gets from layer 3.
  *  3. A replica of SOME allow-listed site, when the user has named none. This
  *     layer is the one the review's fix actually turns on. Naming no site is
  *     the ordinary case (nobody has to click a chip), so without it the
@@ -224,23 +336,31 @@ export function setTrainingSitePreference(id: string | null): void {
  *     for the calls that are not a start (status polling, listing sessions).
  *
  * NOT A PURE GETTER, despite the name: layer 3 WRITES the drawn site to
- * `sessionStorage` the first time it draws, and it is called on every
- * resolution, including ones that end up using an existing pin. That is the
- * mechanism of "drawn once per tab" rather than an accident, but a caller
- * expecting a read-only accessor should know the first call has an effect.
+ * `sessionStorage` the first time it draws, layer 2 and layer 3 both write the
+ * drawn REPLICA, and it is called on every resolution, including ones that end
+ * up using an existing pin. That is the mechanism of "drawn once per tab"
+ * rather than an accident, but a caller expecting a read-only accessor should
+ * know the first call has an effect.
  */
 export function getEffectiveTrainingServiceId(): string {
   const override = getTrainingServiceOverride();
   if (override) return override;
   const site = getTrainingSitePreference();
-  if (site && WORKER_BY_SITE[site]) return WORKER_BY_SITE[site];
+  if (site) {
+    const atNamedSite = chooseReplica(site);
+    if (atNamedSite) return atNamedSite;
+  }
   const sites = Object.keys(WORKER_BY_SITE).sort();
   if (sites.length) {
     const remembered = readAutoSite();
-    if (remembered && WORKER_BY_SITE[remembered]) return WORKER_BY_SITE[remembered];
+    if (remembered) {
+      const atRememberedSite = chooseReplica(remembered);
+      if (atRememberedSite) return atRememberedSite;
+    }
     const picked = sites[Math.floor(Math.random() * sites.length)];
     writeAutoSite(picked);
-    return WORKER_BY_SITE[picked];
+    const atPickedSite = chooseReplica(picked);
+    if (atPickedSite) return atPickedSite;
   }
   return DEFAULT_TRAINING_SERVICE_ID;
 }
@@ -261,6 +381,26 @@ function writeAutoSite(site: string): void {
     window.sessionStorage.setItem(AUTO_SITE_KEY, site);
   } catch {
     // ignore, see readAutoSite
+  }
+}
+
+function readAutoReplica(): string | null {
+  try {
+    const value = window.sessionStorage.getItem(AUTO_REPLICA_KEY);
+    return value && value.trim() ? value.trim() : null;
+  } catch {
+    // sessionStorage unavailable. The replica is then redrawn per call within
+    // the resolved site, which is worse affinity but still inside the
+    // allow-list, exactly as for the site above.
+    return null;
+  }
+}
+
+function writeAutoReplica(id: string): void {
+  try {
+    window.sessionStorage.setItem(AUTO_REPLICA_KEY, id);
+  } catch {
+    // ignore, see readAutoReplica
   }
 }
 
@@ -311,16 +451,24 @@ function getTrainingTargetKey(): string {
  *    allow-list to check against. Dropping the pin here is precisely the
  *    runs-page regression a review already refused: that page never mounts
  *    discovery, so every reload would discard its pin.
- *  - A NAMED site narrows to that one site's current replica, because "the pin
- *    is in the allow-list" is too weak when the user has said which site.
+ *  - A NAMED site narrows to that site's current replicas, because "the pin is
+ *    in the allow-list" is too weak when the user has said which site.
+ *
+ * MEMBERSHIP, NOT IDENTITY, and that is this function's own fix. It used to
+ * compare the pin against ONE id per site, so a site's second replica was
+ * indistinguishable from a replica outside the allow-list: the pin on the
+ * replica that is actually running the session was discarded, and the status
+ * poll moved to the other replica, which answers UNKNOWN for a session whose
+ * checkpoint it does not have. The allow-list is per site and a pin is per
+ * replica, so the comparison has to be "is this one of that site's replicas".
  */
 function isPinWithinTarget(pinned: string): boolean {
   if (getTrainingServiceOverride()) return true;
   const sites = Object.keys(WORKER_BY_SITE);
   if (!sites.length) return true;
   const site = getTrainingSitePreference();
-  if (site) return WORKER_BY_SITE[site] === pinned;
-  return sites.map((key) => WORKER_BY_SITE[key]).indexOf(pinned) !== -1;
+  if (site) return replicasOfSite(site).indexOf(pinned) !== -1;
+  return allPublishedReplicas().indexOf(pinned) !== -1;
 }
 
 /** The replica currently pinned, for display. `null` before the first call. */
@@ -350,15 +498,20 @@ function setPin(id: string): void {
 /**
  * Forget the pinned replica so the next call re-resolves.
  *
- * Also forgets layer 3's remembered site, because the two are one decision:
- * after the user clears a preference, keeping the previous automatic draw would
- * send the run to a site they have just stopped asking for.
+ * Also forgets layer 3's remembered site AND the remembered replica, because
+ * the three are one decision: after the user clears a preference, keeping the
+ * previous automatic draw would send the run to a site they have just stopped
+ * asking for, and keeping the remembered replica would do the same one level
+ * down. Leaving the replica behind would be harmless but confusing rather than
+ * wrong, since it is only ever used while it is still listed for the resolved
+ * site, and that is a property worth not having to rely on here.
  */
 export function clearTrainingServicePin(): void {
   try {
     window.sessionStorage.removeItem(PIN_KEY);
     window.sessionStorage.removeItem(PIN_BASE_KEY);
     window.sessionStorage.removeItem(AUTO_SITE_KEY);
+    window.sessionStorage.removeItem(AUTO_REPLICA_KEY);
   } catch {
     // ignore
   }

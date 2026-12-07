@@ -171,6 +171,37 @@ const codeOnly = (source: string) =>
     .map((line) => line.replace(/\/\/.*$/, ''))
     .join('\n');
 
+/**
+ * The body of `getEffectiveTrainingServiceId`, for the arms that assert the
+ * ORDER of its layers rather than the expressions that implement them.
+ *
+ * Scoped to that function on purpose. The names it calls are also DECLARED in
+ * this file, above it, and a declaration contains its own call text
+ * (`getTrainingSitePreference()` is a substring of
+ * `getTrainingSitePreference(): string | null`), so a whole-file `indexOf`
+ * finds the declaration and compares the order of declarations instead of the
+ * order of layers. That comparison happens to hold today and would keep
+ * holding after the layers were reordered, which is the opposite of what the
+ * arms are for.
+ *
+ * THROWS rather than returning empty when the function is not found. An empty
+ * string satisfies every `not.toMatch` and makes every `indexOf` return -1, so
+ * a rename would turn these arms green instead of red.
+ */
+const resolverBody = (pinSource: string): string => {
+  const marker = 'export function getEffectiveTrainingServiceId';
+  const start = pinSource.indexOf(marker);
+  if (start === -1) {
+    throw new Error(`${marker} not found in trainingServicePin.ts`);
+  }
+  const end = pinSource.indexOf('\n}', start);
+  const body = pinSource.slice(start, end === -1 ? undefined : end);
+  if (body.length < 200) {
+    throw new Error(`extracted resolver body is implausibly short (${body.length} chars)`);
+  }
+  return body;
+};
+
 describe('the split vocabulary, for the two files that moved here', () => {
   /**
    * Handed over by the Colab lane on 2026-12-07, and it is a real gap rather
@@ -587,7 +618,30 @@ describe('the trainer and the site are picked by NAME', () => {
     // the chips were right only while exactly one replica existed.
     const pin = codeOnly(read('../../utils/trainingServicePin.ts'));
     // The preferred site's CURRENT replica, ahead of the load-balanced default.
-    expect(pin).toMatch(/if \(site && WORKER_BY_SITE\[site\]\) return WORKER_BY_SITE\[site\];/);
+    //
+    // THIS ARM USED TO REQUIRE THE DEFECT, and that is the second time this
+    // suite has done it, so it is worth naming. It matched
+    // `if (site && WORKER_BY_SITE[site]) return WORKER_BY_SITE[site];`, which is
+    // the ONE-REPLICA-PER-SITE lookup. A later row had to replace exactly that
+    // with a membership test, because the allow-list is per site while a pin is
+    // per replica, so the arm would have gone red on the fix and could only
+    // stay green while the bug was there. What is structural is the ORDER of
+    // the layers inside the resolver; the expression that implements layer 2 is
+    // not. The candidate set is asserted behaviourally, by calling the
+    // function, in trainingAllowList.test.ts.
+    const resolver = resolverBody(pin);
+    const override = resolver.indexOf('getTrainingServiceOverride()');
+    const sitePref = resolver.indexOf('getTrainingSitePreference()');
+    const fallThrough = resolver.indexOf('return DEFAULT_TRAINING_SERVICE_ID;');
+    // PRESENT, each of them, before any order is compared. `indexOf` returns
+    // -1 for a string that is absent, and -1 is less than every real position,
+    // so an order assertion on its own goes GREEN when the thing it is ordering
+    // has been deleted.
+    expect(override).toBeGreaterThan(-1);
+    expect(sitePref).toBeGreaterThan(-1);
+    expect(fallThrough).toBeGreaterThan(-1);
+    expect(override).toBeLessThan(sitePref);
+    expect(sitePref).toBeLessThan(fallThrough);
     // And the override still wins over it, so Advanced is not overridden.
     expect(pin).toMatch(/const override = getTrainingServiceOverride\(\);\s*if \(override\) return override;/);
     // Discovery is what fills that map, so it is never a written-down list.
@@ -616,18 +670,32 @@ describe('the trainer and the site are picked by NAME', () => {
     // The candidate set is the published map, not the app name: layer 3 draws
     // over WORKER_BY_SITE's own keys.
     expect(pin).toMatch(/Object\.keys\(WORKER_BY_SITE\)/);
-    expect(pin).toMatch(/Math\.random\(\)[\s\S]{0,80}WORKER_BY_SITE\[/);
+    // The draw is over the published SITES. It used to be asserted as
+    // `Math.random()` within 80 characters of `WORKER_BY_SITE[`, which was true
+    // only while the site's replica was read inline on the next line. Picking
+    // one of a site's several replicas is a step of its own now, so the
+    // adjacency is gone while the property is not: the candidate set is the
+    // published map's own keys, which is the line above.
+    const resolver = resolverBody(pin);
+    const siteDraw = resolver.indexOf('Math.random()');
+    const fallThrough = resolver.indexOf('return DEFAULT_TRAINING_SERVICE_ID;');
+    const sitePref = resolver.indexOf('getTrainingSitePreference()');
+    // PRESENT FIRST. All three of these were compared with `indexOf` alone, and
+    // `indexOf` answers -1 for text that is absent: -1 is less than every real
+    // position, so each comparison below passed vacuously once the thing it
+    // ordered was deleted or renamed. The preferred-site arm in the case above
+    // was in exactly that state after this row's fix removed the expression it
+    // named, and it reported GREEN.
+    expect(siteDraw).toBeGreaterThan(-1);
+    expect(fallThrough).toBeGreaterThan(-1);
+    expect(sitePref).toBeGreaterThan(-1);
     // ORDER MATTERS: the unqualified default has to come AFTER the allow-list
     // pick, or the pick is dead code and this arm would pass on a file that
     // never reaches it.
-    expect(pin.indexOf('Math.random()')).toBeLessThan(
-      pin.indexOf('return DEFAULT_TRAINING_SERVICE_ID;'),
-    );
+    expect(siteDraw).toBeLessThan(fallThrough);
     // And the preferred-site lookup still comes first, so a named site is not
     // traded for a random allow-listed one.
-    expect(pin.indexOf('if (site && WORKER_BY_SITE[site])')).toBeLessThan(
-      pin.indexOf('Math.random()'),
-    );
+    expect(sitePref).toBeLessThan(siteDraw);
     // R4-1: the draw must be REMEMBERED, not repeated.
     //
     // This used to assert `writeAutoSite(` and `readAutoSite()` and their order
@@ -671,8 +739,18 @@ describe('the trainer and the site are picked by NAME', () => {
     expect(picker).not.toMatch(/setTrainingServiceOverride\(worker\.serviceId\)/);
     const pin = codeOnly(read('../../utils/trainingServicePin.ts'));
     // The replica map is derived, so it cannot be the thing that goes stale.
-    expect(pin).toMatch(/let WORKER_BY_SITE: Record<string, string> = \{\};/);
+    // A LIST per site: the allow-list is per site and a pin is per replica, so
+    // one id per site made a site's second replica indistinguishable from a
+    // replica outside the allow-list.
+    expect(pin).toMatch(/let WORKER_BY_SITE: Record<string, string\[\]> = \{\};/);
     expect(pin).not.toMatch(/localStorage\.setItem\(\s*WORKER_BY_SITE/);
+    // The one replica id this module may remember is SESSION-scoped, so it
+    // cannot outlive the tab, let alone the pod. Everything persisted to
+    // localStorage here is a site id or a user's own typed override. The
+    // behavioural half of this claim is in trainingAllowList.test.ts, which
+    // asserts no pod id reaches localStorage at all.
+    expect(pin).toMatch(/sessionStorage\.setItem\(AUTO_REPLICA_KEY/);
+    expect(pin).not.toMatch(/localStorage\.setItem\(AUTO_REPLICA_KEY/);
     // And a site change drops the replica pin, or the run trains where the
     // user just said not to.
     expect(pin).toMatch(/export function setTrainingSitePreference[\s\S]{0,700}clearTrainingServicePin\(\);/);

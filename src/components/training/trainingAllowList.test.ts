@@ -299,7 +299,7 @@ describe('which replica a training call actually resolves to', () => {
     // The whole finding in one assertion. A user who has clicked no chip is
     // the ordinary case, and this is where the allow-list used to stop being
     // enforced: the unqualified name picks among EVERY replica of the app.
-    publishTrainingWorkers({ denbi: DENBI, berzelius: BERZ });
+    publishTrainingWorkers({ denbi: [DENBI], berzelius: [BERZ] });
     const seen = new Set<string>();
     for (let i = 0; i < 300; i += 1) seen.add(getEffectiveTrainingServiceId());
     expect(seen.has(DEFAULT_TRAINING_SERVICE_ID)).toBe(false);
@@ -320,7 +320,7 @@ describe('which replica a training call actually resolves to', () => {
   it('draws layer 3 ONCE per tab, so every later call reaches the same replica', () => {
     // R4-1. What would have made the defect red, in the review's own words: a
     // test that publishes two sites and asserts repeated calls agree.
-    publishTrainingWorkers({ denbi: DENBI, berzelius: BERZ });
+    publishTrainingWorkers({ denbi: [DENBI], berzelius: [BERZ] });
     const first = getEffectiveTrainingServiceId();
     for (let i = 0; i < 50; i += 1) expect(getEffectiveTrainingServiceId()).toBe(first);
   });
@@ -328,28 +328,28 @@ describe('which replica a training call actually resolves to', () => {
   it('keeps layer 3 stable when discovery REPLACES the replica behind the drawn site', () => {
     // The stickiness must not become a pinned pod id. It remembers the SITE,
     // so a restart that swaps the replica is followed rather than fought.
-    publishTrainingWorkers({ denbi: DENBI, berzelius: BERZ });
+    publishTrainingWorkers({ denbi: [DENBI], berzelius: [BERZ] });
     const first = getEffectiveTrainingServiceId();
     const site = first === DENBI ? 'denbi' : 'berzelius';
     const other = first === DENBI ? 'berzelius' : 'denbi';
     const moved = `${first}-restarted`;
-    publishTrainingWorkers({ [site]: moved, [other]: first === DENBI ? BERZ : DENBI });
+    publishTrainingWorkers({ [site]: [moved], [other]: [first === DENBI ? BERZ : DENBI] });
     expect(getEffectiveTrainingServiceId()).toBe(moved);
   });
 
   it('redraws layer 3 when the drawn site stops having a replica at all', () => {
     // The inverse of the test above: remembering a site must not outlive the
     // site. Otherwise the resolution returns undefined and the call throws.
-    publishTrainingWorkers({ denbi: DENBI, berzelius: BERZ });
+    publishTrainingWorkers({ denbi: [DENBI], berzelius: [BERZ] });
     const first = getEffectiveTrainingServiceId();
     const survivor = first === DENBI ? BERZ : DENBI;
     const survivorSite = first === DENBI ? 'berzelius' : 'denbi';
-    publishTrainingWorkers({ [survivorSite]: survivor });
+    publishTrainingWorkers({ [survivorSite]: [survivor] });
     expect(getEffectiveTrainingServiceId()).toBe(survivor);
   });
 
   it('sends the run to the site the user named, not to a random allow-listed one', () => {
-    publishTrainingWorkers({ denbi: DENBI, berzelius: BERZ });
+    publishTrainingWorkers({ denbi: [DENBI], berzelius: [BERZ] });
     setTrainingSitePreference('berzelius');
     // Prime layer 3's remembered draw to the OTHER site, AFTER setting the
     // preference (which clears it). Without this the case can pass by luck:
@@ -366,11 +366,11 @@ describe('which replica a training call actually resolves to', () => {
     // R3-2 behaviourally: the click persists 'berzelius', and the replica is
     // looked up fresh. Replacing the replica is what a restart or a redeploy
     // does, and the next call has to follow it.
-    publishTrainingWorkers({ berzelius: BERZ });
+    publishTrainingWorkers({ berzelius: [BERZ] });
     setTrainingSitePreference('berzelius');
     expect(getEffectiveTrainingServiceId()).toBe(BERZ);
     const AFTER_RESTART = 'bioimage-io/bioengine-worker-berzelius-zzz-yyy-xxx:model-finetune';
-    publishTrainingWorkers({ berzelius: AFTER_RESTART });
+    publishTrainingWorkers({ berzelius: [AFTER_RESTART] });
     expect(getEffectiveTrainingServiceId()).toBe(AFTER_RESTART);
     // And what persisted is the site, never the pod.
     expect(window.localStorage.getItem('bioimage_training_site')).toBe('berzelius');
@@ -381,16 +381,16 @@ describe('which replica a training call actually resolves to', () => {
   it('stays inside the allow-list when the named site stops serving', () => {
     // Berzelius drains. The preference is kept (it may come back), but the run
     // must not escape to an unlisted replica in the meantime.
-    publishTrainingWorkers({ denbi: DENBI, berzelius: BERZ });
+    publishTrainingWorkers({ denbi: [DENBI], berzelius: [BERZ] });
     setTrainingSitePreference('berzelius');
-    publishTrainingWorkers({ denbi: DENBI });
+    publishTrainingWorkers({ denbi: [DENBI] });
     for (let i = 0; i < 50; i += 1) expect(getEffectiveTrainingServiceId()).toBe(DENBI);
     expect(window.localStorage.getItem('bioimage_training_site')).toBe('berzelius');
   });
 
   it('lets the Advanced override win over a named site and over the allow-list', () => {
     const MINE = 'my-workspace/my-client:model-finetune';
-    publishTrainingWorkers({ denbi: DENBI, berzelius: BERZ });
+    publishTrainingWorkers({ denbi: [DENBI], berzelius: [BERZ] });
     setTrainingSitePreference('berzelius');
     setTrainingServiceOverride(MINE);
     for (let i = 0; i < 50; i += 1) expect(getEffectiveTrainingServiceId()).toBe(MINE);
@@ -399,7 +399,7 @@ describe('which replica a training call actually resolves to', () => {
   it('drops the replica pin whenever the target changes', () => {
     // Or the next call trains where the user just said not to: the pin is a
     // fully qualified replica of the PREVIOUS target.
-    publishTrainingWorkers({ denbi: DENBI, berzelius: BERZ });
+    publishTrainingWorkers({ denbi: [DENBI], berzelius: [BERZ] });
     window.sessionStorage.setItem('bioimage_pinned_microsam_training_service_id', DENBI);
     // The base holds the user's DECLARED target, not a replica id. It held a
     // replica id until R4-2, and that is what made a reload discard the pin.
@@ -416,7 +416,7 @@ describe('which replica a training call actually resolves to', () => {
     // on every reload and the call fell through to `mode: 'random'` over EVERY
     // replica of the app, allow-listed or not. The user's declared target did
     // not change, so the pin must survive.
-    publishTrainingWorkers({ denbi: DENBI, berzelius: BERZ });
+    publishTrainingWorkers({ denbi: [DENBI], berzelius: [BERZ] });
     window.sessionStorage.setItem('bioimage_pinned_microsam_training_service_id', DENBI);
     window.sessionStorage.setItem('bioimage_pinned_training_service_base', 'auto');
     publishTrainingWorkers({}); // the reload: discovery has not answered yet
@@ -429,7 +429,7 @@ describe('which replica a training call actually resolves to', () => {
     // a pin at all. A pin taken while a site was named must not be reused once
     // the user clears that site, including when the change came from another
     // tab and so did not run through setTrainingSitePreference here.
-    publishTrainingWorkers({ denbi: DENBI, berzelius: BERZ });
+    publishTrainingWorkers({ denbi: [DENBI], berzelius: [BERZ] });
     window.sessionStorage.setItem('bioimage_pinned_microsam_training_service_id', BERZ);
     window.sessionStorage.setItem('bioimage_pinned_training_service_base', 'site:berzelius');
     expect(getPinnedTrainingServiceId()).toBeNull();
@@ -458,7 +458,7 @@ describe('which replica a training call actually resolves to', () => {
     // dropping the pin here is the runs-page regression. So it is HONOURED.
     expect(getPinnedTrainingServiceId()).toBe(OUTSIDER);
 
-    publishTrainingWorkers({ denbi: DENBI, berzelius: BERZ });
+    publishTrainingWorkers({ denbi: [DENBI], berzelius: [BERZ] });
     // Now there is an allow-list, and the pin is not in it.
     expect(getPinnedTrainingServiceId()).toBeNull();
   });
@@ -472,7 +472,7 @@ describe('which replica a training call actually resolves to', () => {
     publishTrainingWorkers({});
     window.sessionStorage.setItem('bioimage_pinned_microsam_training_service_id', DENBI);
     window.sessionStorage.setItem('bioimage_pinned_training_service_base', 'site:berzelius');
-    publishTrainingWorkers({ denbi: DENBI, berzelius: BERZ });
+    publishTrainingWorkers({ denbi: [DENBI], berzelius: [BERZ] });
     // DENBI is allow-listed, so an allow-list-only check would keep it here.
     expect(getPinnedTrainingServiceId()).toBeNull();
 
@@ -486,9 +486,157 @@ describe('which replica a training call actually resolves to', () => {
     // user naming a replica outright.
     const MINE = 'my-workspace/my-client:model-finetune';
     setTrainingServiceOverride(MINE);
-    publishTrainingWorkers({ denbi: DENBI, berzelius: BERZ });
+    publishTrainingWorkers({ denbi: [DENBI], berzelius: [BERZ] });
     window.sessionStorage.setItem('bioimage_pinned_microsam_training_service_id', MINE);
     window.sessionStorage.setItem('bioimage_pinned_training_service_base', `override:${MINE}`);
     expect(getPinnedTrainingServiceId()).toBe(MINE);
+  });
+
+  // ---- a site with TWO replicas ---------------------------------------------
+  //
+  // The allow-list is per SITE and a pin is per REPLICA, and the map used to
+  // hold one id per site. So a site's second replica was indistinguishable
+  // from a replica outside the allow-list: the pin on the replica actually
+  // running the session was discarded, the next resolution moved to the other
+  // replica, and the status poll answered UNKNOWN for a run that was
+  // progressing, because a fine-tuning checkpoint exists only on the replica
+  // that produced it.
+  //
+  // Every site runs exactly one replica today, so these cases are hardening
+  // against a second being added rather than a reported fault. What is not
+  // hypothetical is the shape of the comparison.
+  const DENBI_2 = 'bioimage-io/bioengine-worker-denbi-ggg-hhh-iii:model-finetune';
+  const PIN_KEY = 'bioimage_pinned_microsam_training_service_id';
+  const BASE_KEY = 'bioimage_pinned_training_service_base';
+  const REPLICA_KEY = 'bioimage_training_auto_replica';
+
+  it('HONOURS a pin on the second replica of a named site, in the order that dropped it', () => {
+    // THE REPORTED SEQUENCE, with the list published in the order that used to
+    // break it: the other replica first, which is what first-wins stored.
+    setTrainingSitePreference('denbi'); // before the pin: it clears one
+    window.sessionStorage.setItem(PIN_KEY, DENBI);
+    window.sessionStorage.setItem(BASE_KEY, 'site:denbi');
+    publishTrainingWorkers({ denbi: [DENBI_2, DENBI] });
+    expect(getPinnedTrainingServiceId()).toBe(DENBI);
+    // And it keeps honouring it, so the run is not handed to the other replica
+    // on the next poll, which is the consequence this is about.
+    for (let i = 0; i < 50; i += 1) expect(getPinnedTrainingServiceId()).toBe(DENBI);
+  });
+
+  it('honours it whichever order discovery listed the two replicas in', () => {
+    // Within one site the order is Hypha's: `discoverWorkersHttp` applies no
+    // sort, and the sort in `useTrainingWorkers` orders by SITE only and is
+    // stable. Nobody has shown that the order changes between two calls, which
+    // is why this is hardening, so the fix must not depend on it either way.
+    setTrainingSitePreference('denbi');
+    window.sessionStorage.setItem(PIN_KEY, DENBI);
+    window.sessionStorage.setItem(BASE_KEY, 'site:denbi');
+    publishTrainingWorkers({ denbi: [DENBI, DENBI_2] });
+    expect(getPinnedTrainingServiceId()).toBe(DENBI);
+    publishTrainingWorkers({ denbi: [DENBI_2, DENBI] });
+    expect(getPinnedTrainingServiceId()).toBe(DENBI);
+  });
+
+  it('HONOURS a pin on the second replica when the user has named no site', () => {
+    // The same claim on the other branch of the check. With no site named the
+    // question is "is this pin one of the published replicas anywhere", and the
+    // old code asked it against one id per site, so half the replicas of a
+    // two-replica site answered no.
+    window.sessionStorage.setItem(PIN_KEY, DENBI_2);
+    window.sessionStorage.setItem(BASE_KEY, 'auto');
+    publishTrainingWorkers({ denbi: [DENBI, DENBI_2], berzelius: [BERZ] });
+    expect(getPinnedTrainingServiceId()).toBe(DENBI_2);
+  });
+
+  it('DROPS the pin once the site stops listing the pinned replica', () => {
+    // The other half, or "membership" would be satisfied by never dropping a
+    // pin again. A replica discovery no longer lists is gone, and keeping the
+    // pin would send every call of this tab to a dead id.
+    setTrainingSitePreference('denbi');
+    window.sessionStorage.setItem(PIN_KEY, DENBI);
+    window.sessionStorage.setItem(BASE_KEY, 'site:denbi');
+    publishTrainingWorkers({ denbi: [DENBI, DENBI_2] });
+    expect(getPinnedTrainingServiceId()).toBe(DENBI);
+    publishTrainingWorkers({ denbi: [DENBI_2] }); // the pinned replica drained
+    expect(getPinnedTrainingServiceId()).toBeNull();
+  });
+
+  it('still drops a replica of a site the user did NOT name, even when that site has two', () => {
+    // Clause 2's third case at two replicas: membership must narrow to the
+    // NAMED site's list, not to every published replica.
+    setTrainingSitePreference('berzelius');
+    window.sessionStorage.setItem(PIN_KEY, DENBI_2);
+    window.sessionStorage.setItem(BASE_KEY, 'site:berzelius');
+    publishTrainingWorkers({ denbi: [DENBI, DENBI_2], berzelius: [BERZ] });
+    expect(getPinnedTrainingServiceId()).toBeNull();
+  });
+
+  it('treats a site published with NO replicas as not published at all', () => {
+    // `Object.keys(WORKER_BY_SITE).length` is how this module asks whether
+    // discovery has answered yet. A key mapping to an empty list would answer
+    // yes while offering nothing to resolve: layer 3 would pick that site and
+    // return undefined, and the pin check would measure every pin against an
+    // allow-list with no members, dropping all of them. So such a key is not
+    // stored.
+    publishTrainingWorkers({ denbi: [] });
+    expect(getEffectiveTrainingServiceId()).toBe(DEFAULT_TRAINING_SERVICE_ID);
+    window.sessionStorage.setItem(PIN_KEY, OUTSIDER);
+    window.sessionStorage.setItem(BASE_KEY, 'auto');
+    expect(getPinnedTrainingServiceId()).toBe(OUTSIDER);
+  });
+
+  it('sticks to ONE replica of a named site across calls, rather than alternating', () => {
+    // The affinity half. Choosing among a site's replicas on every call would
+    // cost exactly what layer 3's remembered site already cost once: a review
+    // measured 16 of 20 follow-up calls after a start reaching the other
+    // replica, and a checkpoint exists only where it was produced.
+    publishTrainingWorkers({ denbi: [DENBI, DENBI_2] });
+    setTrainingSitePreference('denbi');
+    const first = getEffectiveTrainingServiceId();
+    expect([DENBI, DENBI_2]).toContain(first);
+    for (let i = 0; i < 50; i += 1) expect(getEffectiveTrainingServiceId()).toBe(first);
+  });
+
+  it('can reach EITHER replica of a named site, so a second replica is not dead capacity', () => {
+    // The inverse, and it is NOT the mistake the 'never resolves the
+    // load-balanced app name' case warns about. That one asserts one id across
+    // 300 calls IN ONE TAB, because stickiness is the point. This clears the
+    // remembered replica between draws, which is what a new tab does, so it
+    // asks a different question: adding a replica to a site must add capacity
+    // something can reach, rather than one that no tab ever picks.
+    publishTrainingWorkers({ denbi: [DENBI, DENBI_2] });
+    setTrainingSitePreference('denbi');
+    const seen = new Set<string>();
+    for (let i = 0; i < 200; i += 1) {
+      window.sessionStorage.removeItem(REPLICA_KEY); // a fresh tab
+      seen.add(getEffectiveTrainingServiceId());
+    }
+    expect(seen.size).toBe(2);
+  });
+
+  it('follows the site when the remembered replica stops being listed', () => {
+    // The resolution's own version of the drop above: a restart replaces one
+    // replica of a two-replica site. Remembering a replica must not outlive it.
+    publishTrainingWorkers({ denbi: [DENBI, DENBI_2] });
+    setTrainingSitePreference('denbi');
+    const first = getEffectiveTrainingServiceId();
+    const survivor = first === DENBI ? DENBI_2 : DENBI;
+    publishTrainingWorkers({ denbi: [survivor] });
+    for (let i = 0; i < 50; i += 1) expect(getEffectiveTrainingServiceId()).toBe(survivor);
+    // And the remembered replica is SESSION-scoped, so no pod id is persisted
+    // across reloads the way a site preference is.
+    expect(JSON.stringify(window.localStorage)).not.toContain('ggg-hhh-iii');
+    expect(JSON.stringify(window.localStorage)).not.toContain('aaa-bbb-ccc');
+  });
+
+  it('ignores a duplicate and a blank entry in a published replica list', () => {
+    // A duplicate would double one replica's share of the draw, and a blank
+    // would resolve to an id `getService` cannot use.
+    publishTrainingWorkers({ denbi: [DENBI, DENBI, '   ', DENBI_2] });
+    setTrainingSitePreference('denbi');
+    for (let i = 0; i < 50; i += 1) {
+      window.sessionStorage.removeItem(REPLICA_KEY);
+      expect([DENBI, DENBI_2]).toContain(getEffectiveTrainingServiceId());
+    }
   });
 });

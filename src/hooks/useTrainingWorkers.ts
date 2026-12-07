@@ -154,12 +154,23 @@ export function useTrainingWorkers(): TrainingWorkersState {
         // the site the chips show and a stored preference cannot name a pod
         // that has since been replaced. Publishing it here, where discovery
         // already is, keeps the lookup synchronous everywhere else.
+        //
+        // EVERY REPLICA OF EACH SITE, not the first one. This used to keep
+        // first-wins, with a comment claiming that the sort above made two
+        // replicas of one site resolve deterministically. It does not: that
+        // sort orders by SITE only, and it is stable, so within a site the
+        // order is still whatever `discoverWorkersHttp` was handed, which
+        // applies no sort of its own. The consequence was not a wobbly choice
+        // but a dropped pin: the resolution compares a per-REPLICA pin against
+        // this per-SITE map, so the replica that did not win was treated as if
+        // it were outside the allow-list, and a run's own replica could be
+        // abandoned mid-session. The choice of which replica to use is the
+        // resolution's, made once per tab, and it needs the whole set to
+        // choose from.
         publishTrainingWorkers(
-          workers.reduce<Record<string, string>>((acc, w) => {
-            // First wins, and `workers` is already sorted by allow-list order,
-            // so two replicas of one site resolve deterministically rather
-            // than by whichever answered first.
-            if (!acc[w.site.id]) acc[w.site.id] = w.serviceId;
+          workers.reduce<Record<string, string[]>>((acc, w) => {
+            if (!acc[w.site.id]) acc[w.site.id] = [];
+            acc[w.site.id].push(w.serviceId);
             return acc;
           }, {}),
         );
