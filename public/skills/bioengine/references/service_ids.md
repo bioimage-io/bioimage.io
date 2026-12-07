@@ -69,12 +69,22 @@ status = await worker.get_app_status(None)            # None / no args = all run
 for app_id, info in status.items():                   # print what is running
     if info.get("status") == "RUNNING":
         print(app_id, "→", info["service_ids"]["websocket_service_id"])
+    elif info.get("status") == "STATUS_UNAVAILABLE":   # worker 0.16.167+
+        # The worker could not READ this one. Say so rather than omitting it:
+        # filtering on == "RUNNING" alone would drop it silently, and a reader
+        # would conclude the app is not running when nothing is known about it.
+        print(app_id, "→ status unreadable:", info["message"])
 
 # Pick the app you want BY NAME. Do not reuse the loop variable: it holds
 # whichever RUNNING app came last, so `infer` below would go to that one —
 # omezarr-view, say — purely because of dict order.
 WANT = "model-runner"
-info    = status[WANT]                                # KeyError if it is not running: say so loudly
+info    = status[WANT]                                # KeyError if the worker is not tracking it
+# Worker 0.16.167+: an entry the worker could not READ has no service_ids, so the
+# two lines below raise KeyError without this guard. That KeyError does NOT mean the
+# app is stopped — nothing about the app has been established, and it may be healthy.
+if info["status"] == "STATUS_UNAVAILABLE":
+    raise RuntimeError(f"the worker could not read {WANT}: {info['message']}")
 ws_sid  = info["service_ids"]["websocket_service_id"]  # concrete; this is what you call
 rtc_sid = info["service_ids"]["webrtc_service_id"]
 

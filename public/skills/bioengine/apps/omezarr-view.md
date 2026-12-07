@@ -45,6 +45,9 @@ server = await connect_to_server({"server_url": "https://hypha.aicell.io", "toke
 # Same two steps as every other app: resolve a worker, then ask it. See
 # ../references/service_ids.md for worker_service_id(), which you paste in.
 worker = await server.get_service(worker_service_id("bioimage-io", "bioengine-worker-kth"))
+# ⚠ worker 0.16.167+: an entry whose status is STATUS_UNAVAILABLE has no
+#   service_ids, so this line raises KeyError on an app that may be running fine.
+#   Guard on info["status"] first — see ../references/service_ids.md § Resolving a service ID.
 sid = (await worker.get_app_status(None))["omezarr-view"]["service_ids"]["websocket_service_id"]
 svc = await server.get_service(sid)
 info = await svc.get_service_url()

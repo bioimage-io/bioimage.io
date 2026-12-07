@@ -533,7 +533,10 @@ bioengine apps status my-app --logs 50
 #    short id carries the methods depends on the app (see "Service IDs" above). Resolve the
 #    concrete per-replica service ID when it does not, or to name one worker's app.
 bioengine apps status my-app --json
-#   → find result["my-app"]["service_ids"]["websocket_service_id"]
+#   → check result["my-app"]["status"] != "STATUS_UNAVAILABLE" FIRST (worker 0.16.167+):
+#     such an entry has no service_ids at all, so the next line raises KeyError — see the
+#     ⚠ below and "STATUS_UNAVAILABLE is not a state of your app"
+#   → then find result["my-app"]["service_ids"]["websocket_service_id"]
 #   → the same payload carries "static_site_url", the app's frontend URL
 #
 # POLL FOR A NON-EMPTY websocket_service_id, NOT FOR status == RUNNING. After a redeploy the
@@ -541,6 +544,11 @@ bioengine apps status my-app --json
 # service_ids.websocket_service_id is still null — and get_service then raises
 # "AssertionError: Service ID must be a string." Every automated deploy-then-call loop hits
 # this, so gate on the field you are about to use.
+#
+# ⚠ But FIRST check status != "STATUS_UNAVAILABLE" (worker 0.16.167+, see "STATUS_UNAVAILABLE
+# is not a state of your app"). Such an entry has no service_ids at all, so indexing into it
+# raises KeyError and the loop dies instead of polling again — and the app may be running
+# fine. Treat it as "ask again", never as a failure.
 bioengine call <ws>/<worker_client_id>-<replica>:my-app ping --json
 
 # A method that takes arguments needs --arg/--args. A bare key=value is NOT
@@ -785,7 +793,7 @@ App states: `NOT_STARTED` → `DEPLOYING` → `RUNNING` / `DEPLOY_FAILED`. Deplo
 
 **That state machine describes a *first* deploy only.** An app you are updating is already `RUNNING`, so a "poll until terminal state" loop exits on the first poll and reports success on whatever replica is live — stale or not. For updates, ignore `status` and confirm behaviourally (see [Live test cycle](#live-test-cycle)).
 
-**`STATUS_UNAVAILABLE` is not a state of your app — it is the worker saying it could not find out.** From worker **0.16.167** each application's status is read under its own bound, so one application that never answers no longer costs you the others. The application it could not read comes back as a two-key entry with no `deployments` map:
+**`STATUS_UNAVAILABLE` is not a state of your app — it is the worker saying it could not find out.** From worker **0.16.167** each application's status is read under its own bound, so one application that never answers no longer costs you the others. The application it could not read comes back as a two-key entry — **no `deployments` map and no `service_ids`**, so check an entry's `status` before indexing into it:
 
 ```json
 {"status": "STATUS_UNAVAILABLE",
@@ -796,7 +804,16 @@ Read it as **unknown**, never as a fault — the application may be perfectly he
 
 **Re-reading the one application on its own does NOT get you a better error.** A single-application call goes through the same bound and the same exception collection, so `get_app_status(application_ids=['x'])` returns the same `STATUS_UNAVAILABLE` entry — after waiting the full bound again if the read is hung. `message` is the only place the reason appears in the reply, so read it rather than the status alone; for a read that *raised*, the worker's own log carries the traceback, which the reply never does.
 
-**If EVERY entry comes back unavailable, read that as a worker-level problem, not as many broken apps.** The per-application reads share one proxy actor that Ray serialises, so a read stuck inside that actor delays the ones queued behind it and they can time out in turn. The bound isolates an application that is slow on its own; it does not isolate contention on the shared actor. The work before the reads — the connection check and the cluster-wide Serve-details read — is not bounded at all, so a wedged head still hangs the call. Two existing statuses already return this same two-key shape — `DEPLOYING` while a build is still in flight, and `NOT_RUNNING` for an app that is not deployed — so a consumer that iterates `deployments` already has to `.get` it and needs no change for this one. **Before that worker version an unresponsive application hung the entire call**, so you got nothing: not a partial result, and no indication of which application was stuck.
+**If EVERY entry comes back unavailable, read that as a worker-level problem, not as many broken apps.** The per-application reads share one proxy actor that Ray serialises, so a read stuck inside that actor delays the ones queued behind it and they can time out in turn. The bound isolates an application that is slow on its own; it does not isolate contention on the shared actor. The work before the reads — the connection check and the cluster-wide Serve-details read — is not bounded at all, so a wedged head still hangs the call. ⚠ **This shape is new for the call you probably make, so assume your code does NOT already handle it.** `DEPLOYING` and `NOT_RUNNING` return a similar two-key entry, but only when you *name* an application the worker is not tracking. An unfiltered `get_app_status(None)` covers tracked applications only, and before 0.16.167 every tracked entry carried both `deployments` and `service_ids` — so for an unfiltered reply this is the first time an entry can be missing them. Any line that reaches straight into `entry["service_ids"]["websocket_service_id"]` or `entry["deployments"]` now raises `KeyError` on a **running** application the worker merely could not read. Guard on `status` first:
+
+```python
+info = (await worker.get_app_status(None))["my-app"]
+if info["status"] == "STATUS_UNAVAILABLE":
+    raise RuntimeError(f"the worker could not read this app: {info['message']}")
+sid = info["service_ids"]["websocket_service_id"]
+```
+
+A bare `.get("service_ids", {})` is worse than the `KeyError` here: it turns "the worker could not tell us" into "this app has no services", which is the `NOT_RUNNING` conflation warned about two paragraphs up. **Before that worker version an unresponsive application hung the entire call**, so you got nothing: not a partial result, and no indication of which application was stuck.
 
 **And `DEPLOYING` is not guaranteed to be transient.** A replica Ray cannot place is unschedulable rather than invalid, so it queues in `DEPLOYING` with no timeout and no `DEPLOY_FAILED` — measured at 10.8 minutes before manual intervention. **Whether an over-request is refused or queues depends on the cluster, not on the mode**, and every outcome below is live. `builder.py`'s GPU sizing has **four** cases, and only one of them checks anything at deploy time:
 
@@ -1172,7 +1189,12 @@ server = await connect_to_server({"server_url": "https://hypha.aicell.io"})
 # Resolve the concrete service ID via the worker:
 worker  = await server.get_service("bioimage-io/bioengine-worker-kth-<hash>:bioengine-worker")
 status  = await worker.get_app_status(None)
-ws_sid  = status["model-runner"]["service_ids"]["websocket_service_id"]
+info    = status["model-runner"]
+# Worker 0.16.167+: a status the worker could not READ has no service_ids, so this
+# line raises KeyError without the guard — on an app that may be perfectly healthy.
+if info["status"] == "STATUS_UNAVAILABLE":
+    raise RuntimeError(f"the worker could not read model-runner: {info['message']}")
+ws_sid  = info["service_ids"]["websocket_service_id"]
 
 # Now call the app:
 app     = await server.get_service(ws_sid)
@@ -1362,6 +1384,7 @@ ask), and give me the link it prints.
 | `am.get_file(path=...)` raises `unexpected keyword argument 'path'` | The artifact-manager API is `await am.get_file(artifact_id=..., file_path=...)` — kwarg is `file_path`, not `path` |
 | `list_services({"type": "bioengine-apps"})` returns nothing | Service type for apps is singular: `bioengine-app`. Workers use `bioengine-worker` |
 | `get_app_status` returns a dict when you expected a single object | It always returns a dict keyed by app id, regardless of how many IDs you passed. Index it: `status[app_id]` |
+| `KeyError: 'service_ids'` or `KeyError: 'deployments'` from a `get_app_status` reply | The entry is `STATUS_UNAVAILABLE` (worker 0.16.167+): the worker could not read that app, so its entry has only `status` and `message`. **This is new for an unfiltered `get_app_status(None)`** — before 0.16.167 every tracked entry carried both keys, so code written against an older worker has no guard. Check `status` before indexing. Do **not** paper over it with `.get("service_ids", {})`: that turns "unknown" into "this app has no services". See [App lifecycle](#app-lifecycle) |
 | One app comes back as `STATUS_UNAVAILABLE` | The worker could not read **that** app (worker 0.16.167+) — a bound is one of the reasons, not the only one, so do not read the entry as "it timed out". It says nothing about the app's health, and the other apps in the same reply are complete. Read `message` for the reason; for a read that raised, the worker log has the traceback. Re-reading that one app alone returns the same entry, so don't. See [App lifecycle](#app-lifecycle) |
 | **Every** app comes back as `STATUS_UNAVAILABLE` | Not many broken apps — one worker-level stall. The per-app reads share a proxy actor Ray serialises, so one read stuck inside it can time out the ones queued behind. Check the worker's logs and the Ray head rather than the apps |
 | The whole `get_app_status` call hangs and returns nothing | A worker older than 0.16.167 gathers every tracked app with no per-app bound, so one unresponsive app hangs the lot. Pass `application_ids=[...]` to narrow it, or upgrade the worker |

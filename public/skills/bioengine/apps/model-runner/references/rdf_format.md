@@ -199,6 +199,9 @@ server = await connect_to_server({"server_url": "https://hypha.aicell.io", "meth
 # the model-runner page's "Service ID" section; worker_service_id() is in
 # ../../../references/service_ids.md and you paste it in.
 worker = await server.get_service(worker_service_id("bioimage-io", "bioengine-worker-kth"))
+# ⚠ worker 0.16.167+: an entry whose status is STATUS_UNAVAILABLE has no
+#   service_ids, so this line raises KeyError on an app that may be running fine.
+#   Guard on info["status"] first — see ../../../references/service_ids.md § Resolving a service ID.
 mr_sid = (await worker.get_app_status(None))["model-runner"]["service_ids"]["websocket_service_id"]
 mr = await server.get_service(mr_sid)
 

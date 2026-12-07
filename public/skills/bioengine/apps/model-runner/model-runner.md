@@ -169,6 +169,9 @@ worker_sid = worker_service_id("bioimage-io", "bioengine-worker-kth")
 # 2. Get the concrete app service ID from the worker:
 worker = await s.get_service(worker_sid)
 status = await worker.get_app_status(None)
+# ⚠ worker 0.16.167+: an entry whose status is STATUS_UNAVAILABLE has no
+#   service_ids, so this line raises KeyError on an app that may be running fine.
+#   Guard on info["status"] first — see ../../references/service_ids.md § Resolving a service ID.
 mr_sid = status["model-runner"]["service_ids"]["websocket_service_id"]
 #   → "bioimage-io/bioengine-worker-kth-<hash>-<replica>:model-runner"
 
@@ -817,6 +820,9 @@ s = await connect_to_server({"server_url": "https://hypha.aicell.io"})
 # worker_service_id() resolves over HTTP instead of enumerating by RPC, because
 # `list_services` hangs against a busy workspace — see references/service_ids.md.
 worker = await s.get_service(worker_service_id("bioimage-io", "bioengine-worker-kth"))
+# ⚠ worker 0.16.167+: an entry whose status is STATUS_UNAVAILABLE has no
+#   service_ids, so this line raises KeyError on an app that may be running fine.
+#   Guard on info["status"] first — see ../../references/service_ids.md § Resolving a service ID.
 mr_sid = (await worker.get_app_status(None))["model-runner"]["service_ids"]["websocket_service_id"]
 mr = await s.get_service(mr_sid)
 
