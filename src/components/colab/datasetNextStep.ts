@@ -30,6 +30,27 @@ export type NextStepId =
  * dataset whose image count has not arrived would be told to add images, and
  * the primary button would change under the user's cursor a moment later.
  */
+/**
+ * How many images a dataset HAS, from the two lists the page holds.
+ *
+ * It holds them separately: `cloud` is what the artifact stores, `local` is a
+ * mounted folder's files that have not been uploaded yet. A dataset created
+ * from a folder has an empty cloud list for as long as the upload takes, and
+ * reading only that list made the page tell a new owner "this dataset has no
+ * images yet" and offer a second directory picker, on the first screen of the
+ * flow, while "Unmount folder" and "Upload all" sat beside it.
+ *
+ * `null` in, `null` out: an unloaded cloud list is still unknown, and
+ * answering 0 for it is the lie `unknown` exists to prevent.
+ */
+export function visibleImageCount(
+  cloud: { stem: string }[] | null,
+  local: { stem: string }[],
+): number | null {
+  if (cloud === null) return null;
+  return cloud.length + local.length;
+}
+
 export interface DatasetSnapshot {
   /** The viewer's role. Only an owner or a manager is offered a next step. */
   role: BrokerRole;

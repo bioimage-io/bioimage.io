@@ -22,7 +22,7 @@ import {
   toAlias,
   withStageRetry,
 } from './datasetApi';
-import { describeNextStep } from './datasetNextStep';
+import { describeNextStep, visibleImageCount } from './datasetNextStep';
 import {
   BrokerAccessError,
   BrokerErrorCode,
@@ -744,7 +744,9 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
     () =>
       describeNextStep({
         role: role ?? 'none',
-        imageCount: images === null ? null : images.length,
+        // Both lists, via the rule module, so the question this page asks can
+        // be read and tested without mounting a folder.
+        imageCount: visibleImageCount(images, localImages),
         labelCount: labels === null ? null : labels.length,
         collaboratorCount: dataset
           ? (dataset.managers?.length ?? 0) + (dataset.annotators?.length ?? 0)
@@ -754,7 +756,7 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
         // state from "this label has nothing annotated".
         annotatedCount: selectedLabel ? annotatedCountOf(labelTotals[selectedLabel]) : null,
       }),
-    [role, images, labels, dataset, selectedLabel, labelTotals],
+    [role, images, localImages, labels, dataset, selectedLabel, labelTotals],
   );
 
   const sortedLabels = useMemo(() => {
@@ -2088,7 +2090,11 @@ print("Service registered successfully", end='')
               else if (nextStep.id === 'annotate') navigateToAnnotate(navigate, artifactId, selectedLabel);
               else if (nextStep.id === 'train') setShowFinetuneLabelDialog(true);
             }}
-            className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-semibold shadow-sm transition-[transform,background-color] duration-150 active:scale-[0.97]"
+            // Only the add-images branch opens a picker, so only it can start a
+            // second mount over one already in flight. The row button that does
+            // the same thing has carried this guard all along.
+            disabled={nextStep.id === 'add-images' && (mounting || waitingForKernel || pickedUploading)}
+            className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-semibold shadow-sm transition-[transform,background-color] duration-150 active:scale-[0.97] disabled:opacity-50 disabled:cursor-not-allowed"
             data-testid={`dataset-next-step-${nextStep.id}`}
           >
             {nextStep.label}

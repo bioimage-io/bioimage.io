@@ -1,4 +1,4 @@
-import { DatasetSnapshot, describeNextStep, nextStepFor } from './datasetNextStep';
+import { DatasetSnapshot, describeNextStep, nextStepFor, visibleImageCount} from './datasetNextStep';
 
 /**
  * A case per state, which is what the rule was asked for.
@@ -156,5 +156,30 @@ describe('the copy that goes with the step', () => {
         expect(text).not.toMatch(/[—–;]/);
       }
     }
+  });
+});
+
+describe('visibleImageCount', () => {
+  it('counts a mounted folder\'s images, which are not in the cloud list yet', () => {
+    // The case the strip got wrong: a dataset created from a folder has an
+    // empty cloud list until its upload finishes, and it is not empty.
+    expect(visibleImageCount([], [{ stem: 'a' }, { stem: 'b' }])).toBe(2);
+  });
+
+  it('counts both lists once the upload has started', () => {
+    expect(visibleImageCount([{ stem: 'a' }], [{ stem: 'b' }])).toBe(2);
+  });
+
+  it('still answers 0 when BOTH are empty, so the add-images step survives', () => {
+    // The control. "Never say 0" would satisfy the case above and would break
+    // the one state the add-images step exists for.
+    expect(visibleImageCount([], [])).toBe(0);
+  });
+
+  it('answers null for an unloaded cloud list rather than 0', () => {
+    // 0 here would be the lie `unknown` exists to prevent: the page would tell
+    // an owner to add images before it knows whether there are any.
+    expect(visibleImageCount(null, [])).toBeNull();
+    expect(visibleImageCount(null, [{ stem: 'a' }])).toBeNull();
   });
 });
