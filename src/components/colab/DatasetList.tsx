@@ -5,11 +5,13 @@ import {
   DatasetSummaryBasic,
   discoverLabels,
   getAnnotatedStems,
+  listImages,
   listMyDatasetsBasic,
   pLimit,
   toAlias,
 } from './datasetApi';
 import { SharedDatasetSummary, listMyDatasets as listSharedDatasets } from './brokerApi';
+import { datasetProgress } from './datasetProgress';
 import DatasetCard from './DatasetCard';
 import CreateDatasetModal from './CreateDatasetModal';
 import LabelSelectDialog from './LabelSelectDialog';
@@ -50,7 +52,15 @@ const DatasetList: React.FC<DatasetListProps> = ({ user, server, artifactManager
   const [ownDatasets, setOwnDatasets] = useState<DatasetSummaryBasic[] | null>(null);
   const [ownLabels, setOwnLabels] = useState<Record<string, DatasetLabelRef[]>>({});
   const [sharedDatasets, setSharedDatasets] = useState<SharedDatasetSummary[] | null>(null);
-  const [labelCounts, setLabelCounts] = useState<Record<string, Record<string, number>>>({});
+  // The annotated STEMS, not their count. The row's one progress figure is the
+  // intersection across labels (see `datasetProgress`), which the sizes alone
+  // cannot give: 3 and 3 could be the same three images or six different ones.
+  // The per-label chip count is `.size` of these, derived at render.
+  const [labelStems, setLabelStems] = useState<Record<string, Record<string, Set<string>>>>({});
+  // The DENOMINATOR, one listing per dataset. A dataset whose listing has not
+  // answered, or was refused, stays absent rather than 0, so the row says
+  // nothing instead of claiming the dataset is empty.
+  const [imageTotals, setImageTotals] = useState<Record<string, number>>({});
   const [error, setError] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [labelDialogFor, setLabelDialogFor] = useState<SharedDatasetSummary | null>(null);
@@ -84,9 +94,9 @@ const DatasetList: React.FC<DatasetListProps> = ({ user, server, artifactManager
             try {
               const stems = await getAnnotatedStems(artifactManager, artifactId, label.name);
               if (active) {
-                setLabelCounts((prev) => ({
+                setLabelStems((prev) => ({
                   ...prev,
-                  [artifactId]: { ...prev[artifactId], [label.name]: stems.size },
+                  [artifactId]: { ...prev[artifactId], [label.name]: stems },
                 }));
               }
             } catch {
@@ -95,6 +105,22 @@ const DatasetList: React.FC<DatasetListProps> = ({ user, server, artifactManager
           }),
         ),
       );
+
+    // The denominator. One extra listing per dataset, alongside the label
+    // discovery and the per-label reads this effect already makes, because a
+    // progress figure without its denominator is the defect on the dataset
+    // page that `labelProgress` was written to close, and a count here with
+    // no total would be the same thing on the list.
+    const collectImageTotal = (artifactId: string) =>
+      limit(async () => {
+        try {
+          const images = await listImages(artifactManager, artifactId);
+          if (active) setImageTotals((prev) => ({ ...prev, [artifactId]: images.length }));
+        } catch {
+          // Left ABSENT, not zeroed. An annotator refused the listing would
+          // otherwise see "0 of 0" on a dataset full of images.
+        }
+      });
 
     // Each column resolves independently so "Your datasets" and "Shared with
     // you" each show their own spinner only while that column's own fetch is
@@ -109,6 +135,7 @@ const DatasetList: React.FC<DatasetListProps> = ({ user, server, artifactManager
         // counts) hydrate independently — one slow `discoverLabels` call
         // never holds up the rest of the column.
         own.forEach((d) => {
+          collectImageTotal(d.artifact_id);
           limit(async () => {
             let labels: DatasetLabelRef[] = [];
             try {
@@ -136,6 +163,7 @@ const DatasetList: React.FC<DatasetListProps> = ({ user, server, artifactManager
         const sharedList = shared.shared || [];
         setSharedDatasets(sharedList);
         sharedList.forEach((d) => {
+          collectImageTotal(d.artifact_id);
           // Not wrapped in `limit`: each read inside it is limited already,
           // and the wrapper only added a slot held while they queued.
           collectLabelCounts(d.artifact_id, d.labels);
@@ -171,7 +199,18 @@ const DatasetList: React.FC<DatasetListProps> = ({ user, server, artifactManager
   };
 
   const ownLoading = ownDatasets === null;
-  const sharedLoading = sharedDatasets === null;
+
+  const progressOf = (artifactId: string, labels: Array<{ name: string }>) =>
+    datasetProgress(
+      labelStems[artifactId],
+      labels.map((label) => label.name),
+      imageTotals[artifactId] ?? 0,
+    );
+
+  // ABSENT when empty, not present and empty. The review's step 1 finding was
+  // two dashed boxes saying nothing is there, taking two thirds of the page.
+  // A section nobody has shared anything into is not news.
+  const sharedToShow = sharedDatasets && sharedDatasets.length > 0 ? sharedDatasets : null;
 
   return (
     <div className="w-full max-w-5xl mx-auto px-4 py-10">
@@ -192,7 +231,11 @@ const DatasetList: React.FC<DatasetListProps> = ({ user, server, artifactManager
         <div className="mb-6 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-600">{error}</div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+      {/* STACKED, not two columns. A row carries the whole width, so a name
+          has room to be read and the state of the dataset has somewhere to
+          live. The second column took half the width whether or not anything
+          was in it. */}
+      <div className="space-y-10">
         <section>
           <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wide mb-3">Your datasets</h2>
           {ownLoading ? (
@@ -203,16 +246,15 @@ const DatasetList: React.FC<DatasetListProps> = ({ user, server, artifactManager
               </svg>
             </div>
           ) : ownDatasets && ownDatasets.length > 0 ? (
-            <div className="grid grid-cols-1 gap-4">
+            <div className="grid grid-cols-1 gap-3">
               {ownDatasets.map((dataset) => (
                 <DatasetCard
                   key={dataset.artifact_id}
                   name={dataset.name}
                   description={dataset.description}
-                  role="owner"
                   labels={ownLabels[dataset.artifact_id] ?? []}
                   labelsLoading={ownLabels[dataset.artifact_id] === undefined}
-                  labelCounts={labelCounts[dataset.artifact_id]}
+                  progress={progressOf(dataset.artifact_id, ownLabels[dataset.artifact_id] ?? [])}
                   onOpen={() => openOwnDataset(dataset.artifact_id)}
                 />
               ))}
@@ -224,35 +266,27 @@ const DatasetList: React.FC<DatasetListProps> = ({ user, server, artifactManager
           )}
         </section>
 
-        <section>
-          <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wide mb-3">Shared with you</h2>
-          {sharedLoading ? (
-            <div className="flex items-center justify-center py-16">
-              <svg className="w-8 h-8 animate-spin text-purple-600" fill="none" viewBox="0 0 24 24">
-                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-              </svg>
-            </div>
-          ) : sharedDatasets && sharedDatasets.length > 0 ? (
-            <div className="grid grid-cols-1 gap-4">
-              {sharedDatasets.map((dataset) => (
+        {/* No spinner either, and nothing at all until there is something.
+            A section that is empty for most people must not announce itself
+            twice, once as a spinner and once as a box saying it is empty. */}
+        {sharedToShow && (
+          <section>
+            <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wide mb-3">Shared with you</h2>
+            <div className="grid grid-cols-1 gap-3">
+              {sharedToShow.map((dataset) => (
                 <DatasetCard
                   key={dataset.artifact_id}
                   name={dataset.name}
                   description={dataset.description}
                   role={dataset.role}
                   labels={dataset.labels}
-                  labelCounts={labelCounts[dataset.artifact_id]}
+                  progress={progressOf(dataset.artifact_id, dataset.labels)}
                   onOpen={() => openSharedDataset(dataset)}
                 />
               ))}
             </div>
-          ) : (
-            <div className="text-sm text-gray-400 border border-dashed border-gray-200 rounded-xl p-6 text-center">
-              No datasets have been shared with you yet.
-            </div>
-          )}
-        </section>
+          </section>
+        )}
       </div>
 
       {showCreateModal && (
