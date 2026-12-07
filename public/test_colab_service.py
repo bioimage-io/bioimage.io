@@ -10,6 +10,7 @@ Run: ``python3 -m pytest public/test_colab_service.py -q``
 
 import importlib.util
 import io
+import re
 from pathlib import Path
 
 import numpy as np
@@ -330,4 +331,135 @@ def test_full_pipeline_preserves_a_16_bit_tiff_end_to_end(tmp_path):
 
     assert back.dtype == np.uint16
     assert back.shape == (800, 600)
+    assert np.array_equal(back, arr)
+
+
+# ---------------------------------------------------------------------------
+# encode_ome_tiff -- the PAGE geometry, which the round-trip tests cannot see
+# ---------------------------------------------------------------------------
+#
+# Every test above reads the file back with tifffile or imageio and compares
+# shape and pixels. Those pass on a file whose pages are labelled with the
+# width and height swapped for the channel count, because both readers parse
+# the OME-XML series and hand back the original array from the same bytes.
+# Measured on the unfixed encoder: all 49 of the tests above passed while a
+# (275, 271, 2) array was being written as 275 pages of 2x271.
+#
+# A reader that believes the page dimensions -- which is what the browser
+# viewer does -- saw a 2-pixel-wide strip. So these arms assert the geometry
+# directly: page 0's ImageWidth and ImageLength, the page count, and the
+# OME-XML's SizeX/SizeY/SizeC.
+#
+# H, W and every channel count below are mutually distinct on purpose. With
+# H == W, or a channel count equal to either, a wrong axis pick can read
+# correct by coincidence and the arm proves nothing.
+
+_GEOM_H, _GEOM_W = 275, 271
+
+
+def _page_geometry(arr):
+    """``(width, height, n_pages, SizeX, SizeY, SizeC)`` as stored on disk."""
+    buf = io.BytesIO(cs.encode_ome_tiff(arr))
+    with tifffile.TiffFile(buf) as tf:
+        page = tf.pages[0]
+        ome = tf.ome_metadata or ""
+        size = {}
+        for key in ("SizeX", "SizeY", "SizeC"):
+            found = re.search(key + r'="(\d+)"', ome)
+            size[key] = int(found.group(1)) if found else None
+        return (
+            page.imagewidth,
+            page.imagelength,
+            len(tf.pages),
+            size["SizeX"],
+            size["SizeY"],
+            size["SizeC"],
+        )
+
+
+@pytest.mark.parametrize("channels", [2, 5, 6])
+def test_a_channelled_plane_is_not_written_as_one_page_per_row(channels):
+    """The defect: a 2-channel plane came back as a ``channels``-wide strip.
+
+    Also covers 5 and 6, which fail for the same reason -- any count outside
+    the 3- and 4-sample RGB cases -- and which nobody had measured.
+    """
+    arr = np.random.default_rng(21).integers(
+        0, 65535, (_GEOM_H, _GEOM_W, channels), dtype=np.uint16
+    )
+    width, height, pages, size_x, size_y, size_c = _page_geometry(arr)
+
+    assert (width, height) == (_GEOM_W, _GEOM_H)
+    assert pages == 1
+    assert (size_x, size_y, size_c) == (_GEOM_W, _GEOM_H, channels)
+
+
+@pytest.mark.parametrize("channels", [1, 3, 4])
+def test_the_shapes_that_were_already_correct_stay_correct(channels):
+    """Guards the cheap fix that would break them.
+
+    Forcing one axes string onto every write fixes 2 channels and breaks
+    these. 3 and 4 are the dangerous ones: tifffile writes them as genuine
+    interleaved samples under ``photometric="rgb"``, and 1 is the shape
+    ``normalise_axes`` produces a 2-D array from.
+    """
+    arr = np.random.default_rng(22).integers(
+        0, 65535, (_GEOM_H, _GEOM_W, channels), dtype=np.uint16
+    )
+    width, height, pages, size_x, size_y, _ = _page_geometry(arr)
+
+    assert (width, height) == (_GEOM_W, _GEOM_H)
+    assert pages == 1
+    assert (size_x, size_y) == (_GEOM_W, _GEOM_H)
+
+
+def test_a_2d_plane_keeps_its_geometry():
+    """No samples axis to describe, and ``planarconfig`` is rejected for one."""
+    arr = np.random.default_rng(23).integers(
+        0, 65535, (_GEOM_H, _GEOM_W), dtype=np.uint16
+    )
+    width, height, pages, size_x, size_y, size_c = _page_geometry(arr)
+
+    assert (width, height) == (_GEOM_W, _GEOM_H)
+    assert pages == 1
+    assert (size_x, size_y, size_c) == (_GEOM_W, _GEOM_H, 1)
+
+
+@pytest.mark.parametrize("channels", [2, 3])
+def test_geometry_survives_a_pyramid(channels):
+    """Level 0 must be right way round when there are SubIFDs to follow.
+
+    The arms above are single-level. A pyramidal file writes the levels as
+    SubIFDs of page 0, and the layout has to be declared on every one of
+    them -- a level written the other way round would be a thumbnail with its
+    axes swapped.
+    """
+    arr = np.random.default_rng(24).integers(
+        0, 65535, (1100, 901, channels), dtype=np.uint16
+    )
+    buf = io.BytesIO(cs.encode_ome_tiff(arr))
+    with tifffile.TiffFile(buf) as tf:
+        assert (tf.pages[0].imagewidth, tf.pages[0].imagelength) == (901, 1100)
+        levels = tf.series[0].levels
+        assert len(levels) > 1, "this case is meant to produce a pyramid"
+        for depth, level in enumerate(levels):
+            shape = level.shape
+            assert shape[-1] == channels, f"level {depth} lost its channel axis"
+            assert shape[0] == arr.shape[0] >> depth
+            assert shape[1] == arr.shape[1] >> depth
+
+    buf.seek(0)
+    back = tifffile.imread(buf)
+    assert back.shape == arr.shape
+    assert np.array_equal(back, arr)
+
+
+def test_the_channelled_pixels_are_still_bit_exact():
+    """Geometry is not bought by rearranging the pixels."""
+    arr = np.random.default_rng(25).integers(
+        0, 65535, (_GEOM_H, _GEOM_W, 2), dtype=np.uint16
+    )
+    back = tifffile.imread(io.BytesIO(cs.encode_ome_tiff(arr)))
+    assert back.shape == arr.shape
+    assert back.dtype == arr.dtype
     assert np.array_equal(back, arr)

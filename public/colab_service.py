@@ -250,6 +250,100 @@ def _photometric_for(arr: "np.ndarray") -> str:
     return "rgb" if arr.ndim == 3 and arr.shape[2] in (3, 4) else "minisblack"
 
 
+def _has_sample_axis(arr: "np.ndarray") -> bool:
+    """Whether *arr*'s trailing axis is a samples axis tifffile will keep.
+
+    Both the axes label and the planar config are derived from this one
+    predicate, so they cannot disagree. A trailing axis of 1 is not a samples
+    axis as far as tifffile is concerned -- it collapses it and stores a plain
+    plane -- so describing one as ``YXC`` makes the declared axes contradict
+    the stored shape and raises at close.
+    """
+    return arr.ndim == 3 and arr.shape[2] > 1
+
+
+def _axes_for(arr: "np.ndarray", photometric: str) -> "Optional[str]":
+    """The axes string for *arr*, so the OME-XML says what the pixels are.
+
+    ``S`` rather than ``C`` for the RGB cases is not cosmetic: tifffile writes
+    3- and 4-sample data as genuine interleaved samples-per-pixel (that is
+    what ``photometric="rgb"`` means), and labelling those channels ``C``
+    contradicts the photometric. So the axes follow the photometric choice
+    rather than the channel count, and the two stay in step by construction.
+
+    This string only *labels*; on its own it does not decide the layout. See
+    :func:`_planarconfig_for`, which is what actually fixes the page geometry.
+
+    A trailing axis of 1 never reaches here: :func:`_squeeze_singleton_channel`
+    drops it first, so there is no third case to label.
+    """
+    if not _has_sample_axis(arr):
+        return "YX"
+    return "YXS" if photometric == "rgb" else "YXC"
+
+
+def _squeeze_singleton_channel(levels: "List[np.ndarray]") -> "List[np.ndarray]":
+    """Drop a trailing axis of 1, because it is mislabelled exactly like 2.
+
+    ``(Y, X, 1)`` is not a shape the writer can describe: tifffile collapses
+    the singleton, so ``YXC`` contradicts the stored shape ("shape does not
+    match stored shape") and ``YX`` contradicts the array it was handed
+    ("axes do not match shape"); ``planarconfig="contig"`` is refused for a
+    single sample. Left alone it goes out as badly as 2 channels did --
+    measured at ``(275, 271, 1)``: page ``1x271``, 275 pages, ``SizeX=1``, on
+    the unfixed encoder *and* with the channelled fix applied, because that
+    fix needs more than one sample to bite.
+
+    So the singleton is dropped rather than declared. This is what
+    :func:`normalise_axes` already does upstream, which is why the browser
+    path never produced the shape; doing it here too means a direct caller
+    gets the same file rather than a broken one. The pixels are untouched and
+    a reader hands back ``(Y, X)`` -- the natural shape for one channel.
+    """
+    if levels and levels[0].ndim == 3 and levels[0].shape[2] == 1:
+        return [level[:, :, 0] for level in levels]
+    return levels
+
+
+def _planarconfig_for(arr: "np.ndarray") -> "Optional[str]":
+    """``contig`` for any channelled image, so the trailing axis is samples.
+
+    This is the fix, and the axes string above is not. Handed ``(Y, X, C)``
+    with a channel count outside the 3- and 4-sample RGB cases, tifffile reads
+    the trailing 2 (or 5, or 6...) as a *leading* channel axis and writes
+    ``C, Y, X``: one page per image row, each page ``C`` pixels wide, with
+    OME-XML saying ``SizeX=C``. ``planarconfig="contig"`` tells it the last
+    axis is samples of one plane, and it then writes a single page the right
+    way round.
+
+    Declaring the axes instead does not work, and the failure is not quiet in
+    a useful way: tifffile picks the storage layout from the shape *before* it
+    reads the axes label, so ``metadata={"axes": "YXC"}`` alone raises
+    ``ValueError: shape does not match stored shape`` at close -- it has
+    already written ``C, Y, X`` pages that the declared axes contradict.
+    Measured against tifffile 2025.9.30 for a ``(275, 271, 2)`` array:
+
+        photometric="minisblack"                  -> page 2x271, 275 pages
+        photometric="minisblack", axes="YXC"      -> ValueError at close
+        photometric="minisblack", planarconfig="contig" -> page 271x275, 1 page
+
+    ``None`` for a 2-D array, and for a trailing axis of 1. Neither has a
+    samples axis worth describing and tifffile rejects the keyword for both --
+    a single trailing sample raises ``ValueError: PLANARCONFIG.CONTIG does not
+    match StoredShape(..., contig_samples=1)``. That error is also the proof
+    they need no help: the stored shape it reports is already
+    ``length=Y, width=X``, the right way round. ``normalise_axes`` squeezes a
+    trailing singleton before the encoder sees it, so this is the direct
+    caller's case rather than the page's.
+
+    Why this is safe for the shapes that were already correct. RGB already
+    goes out as interleaved samples -- that is what ``photometric="rgb"``
+    means -- so saying ``contig`` for a 3- or 4-channel image agrees with what
+    tifffile was doing anyway rather than changing it.
+    """
+    return "contig" if _has_sample_axis(arr) else None
+
+
 def encode_ome_tiff(
     arr: "np.ndarray",
     min_long_axis: int = OME_TIFF_MIN_LONG_AXIS,
@@ -284,8 +378,13 @@ def encode_ome_tiff_levels(
     """
     if not levels:
         raise ValueError("Cannot encode an OME-TIFF from an empty pyramid.")
+    levels = _squeeze_singleton_channel(levels)
     arr = levels[0]
     photometric = _photometric_for(arr)
+    planarconfig = _planarconfig_for(arr)
+    axes = _axes_for(arr, photometric)
+    extra = {} if planarconfig is None else {"planarconfig": planarconfig}
+    first_meta = None if axes is None else {"axes": axes}
     buf = io.BytesIO()
     with _TiffWriter(buf, bigtiff=arr.nbytes > 4 * 1024**3, ome=True) as writer:
         writer.write(
@@ -294,6 +393,8 @@ def encode_ome_tiff_levels(
             photometric=photometric,
             tile=(tile, tile),
             compression="deflate",
+            metadata=first_meta,
+            **extra,
         )
         for level in levels[1:]:
             writer.write(
@@ -302,6 +403,15 @@ def encode_ome_tiff_levels(
                 photometric=photometric,
                 tile=(tile, tile),
                 compression="deflate",
+                # No metadata on a SubIFD. These are reduced-resolution pages of
+                # the series opened above, not new images: handing each one its
+                # own axes makes tifffile try to register another OME image and
+                # fail at close with "shape does not match stored shape", since
+                # a halved level does not match the shape already stored. The
+                # axes are a property of the series, declared once. The layout,
+                # by contrast, has to be repeated -- every page needs it.
+                metadata=None,
+                **extra,
             )
     return buf.getvalue()
 
