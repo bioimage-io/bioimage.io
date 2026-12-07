@@ -18,23 +18,17 @@ import { useHyphaStore } from '../store/hyphaStore';
  * Deliberately thin: everything it renders comes from `TrainingRuns`.
  */
 const TrainingRunsPage: React.FC = () => {
-  const { alias } = useParams<{ alias?: string }>();
+  // The only route to this page is `:alias/runs`, so react-router always
+  // supplies the parameter. Its types say Partial whatever the route says,
+  // which is why the cast is here and not a guard: review found the guard this
+  // replaced could not run, and an unreachable branch that renders an error
+  // message is worse than none, because it reads as a case somebody handled.
+  const alias = (useParams<{ alias?: string }>() as { alias: string }).alias;
   const { server, user, artifactManager, isConnecting } = useHyphaStore();
 
   // The dataset's NAME for the trail and the subtitle. Best effort: the alias
   // stands in when it cannot be read, so nothing here depends on it.
   const datasetName = useDatasetName(artifactManager, alias);
-
-  if (!alias) {
-    return (
-      <div className="max-w-[1100px] mx-auto px-6 py-10">
-        <p className="text-sm text-gray-600">This link does not name a dataset.</p>
-        <Link to="/colab" className="text-sm text-purple-600 hover:text-purple-700">
-          Back to Colab
-        </Link>
-      </div>
-    );
-  }
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-gray-50 via-purple-50/30 to-blue-50/30">

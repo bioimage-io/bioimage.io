@@ -477,7 +477,15 @@ export default function LoginButton({ className = '' }: LoginButtonProps) {
               >
                 Colab
               </Link>
-              
+
+              <Link
+                to="/training"
+                className="block px-4 py-2 text-sm text-gray-700 hover:bg-gray-100"
+                onClick={() => setIsDropdownOpen(false)}
+              >
+                Train a model
+              </Link>
+
               {/* Add API Documentation link */}
               <Link
                 to="/api"
