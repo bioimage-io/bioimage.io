@@ -117,17 +117,59 @@ function markdownFiles(dir) {
 // The invocation itself, wherever on the line it begins.
 const INVOCATION = /(?:bioengine\s+worker\s+|python3?\s+-m\s+bioengine\.worker\b)/;
 
-// What may legitimately come BEFORE the invocation on the same line: a run of
-// shell words. One token is a bare word, a path, an image reference, a flag or
-// a `key=value`. Deliberately NOT in the set: backticks, asterisks, commas,
-// parentheses and quotes -- the punctuation prose is made of. So
-// `docker run --rm ghcr.io/aicell-lab/bioengine-worker:<ver> ` qualifies and
-// ``Use `bioengine worker start` to …`` does not, because its prefix carries a
-// backtick.
-const SHELL_WORD = /[-<>{}~+A-Za-z0-9_][-<>{}~+A-Za-z0-9_.:/@=]*/;
-const SHELL_PREFIX = new RegExp(
-  `^(?:${SHELL_WORD.source}\\s+)+$`
-);
+// What may legitimately come BEFORE the invocation on the same line.
+//
+// ⚠ BOUNDING THIS BY A CHARACTER SET DOES NOT WORK, and the first attempt at
+// this widening did exactly that: it accepted any run of tokens drawn from
+// letters, digits and path punctuation. Every plain English word is such a
+// token, so an ordinary sentence with no inline code became a command start:
+//
+//     Then bioengine worker start -- --mode single-machine fails without a …
+//     Note that python -m bioengine.worker --mode single-machine refuses 0 …
+//     1. Run bioengine worker start -- --mode single-machine
+//
+// All three were judged, found to carry no `--head-num-cpus`, and reported as
+// failures -- failures no edit can clear without rewording true prose. That is
+// the precise outcome the `^` anchor existed to prevent, and the reason it
+// matters is that a check which cannot be satisfied gets switched off rather
+// than obeyed. A near miss was already sitting in the skill: the `Usage:` line
+// of the worker's own `--help` output escaped only because a `{` happens to
+// stand between `--mode` and `single-machine`.
+//
+// So the bound is on MEANING rather than on shape: the only thing that may
+// precede the worker invocation is something that actually LAUNCHES a process.
+// A token must still look like a shell word, AND the first token that is not a
+// `VAR=value` assignment must be a launcher this list names. English words are
+// not launchers, which is what makes the rule hold for prose nobody has
+// thought of yet -- a charset can only exclude the punctuation you remembered.
+const SHELL_WORD = /^[-<>{}~+A-Za-z0-9_][-<>{}~+A-Za-z0-9_.:/@=]*$/;
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const LAUNCHER = new Set([
+  'docker', 'podman', 'nerdctl',                  // containers
+  'apptainer', 'singularity',                     // HPC containers
+  'srun', 'sbatch', 'salloc',                     // batch submission
+  'sudo', 'env', 'nohup', 'exec', 'time', 'timeout', 'stdbuf', 'xargs',
+  'uv', 'uvx', 'pixi', 'poetry', 'pdm', 'hatch',  // python runners
+  'conda', 'mamba', 'micromamba',
+]);
+
+/**
+ * Could `prefix` be the part of a shell line that precedes the worker?
+ *
+ * Empty qualifies: the command is the whole line. Otherwise every token has to
+ * be shell-shaped and the first real one has to launch something.
+ */
+function isShellPrefix(prefix) {
+  const words = prefix.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return true;
+  if (!words.every((w) => SHELL_WORD.test(w))) return false;
+
+  let i = 0;
+  while (i < words.length && ASSIGNMENT.test(words[i])) i += 1;
+  // `HYPHA_TOKEN=… bioengine worker start …` -- assignments and nothing else.
+  if (i === words.length) return true;
+  return LAUNCHER.has(words[i]);
+}
 
 /**
  * Does this line START a worker command?
@@ -155,7 +197,9 @@ const SHELL_PREFIX = new RegExp(
  * obeyed. So the widening is bounded rather than "anywhere on the line":
  *
  *   - a markdown table row is never a command, whatever it contains;
- *   - everything before the invocation must look like shell words.
+ *   - everything before the invocation must be a launcher and its arguments,
+ *     per `isShellPrefix` -- NOT merely "shell-shaped characters", which is
+ *     the weaker rule that let unbackticked prose through. See the note there.
  *
  * Both directions are asserted in `--self-test`.
  */
@@ -167,8 +211,7 @@ function isCommandStart(line) {
   const found = INVOCATION.exec(bare);
   if (!found) return false;
 
-  const prefix = bare.slice(0, found.index);
-  return prefix === '' || SHELL_PREFIX.test(prefix);
+  return isShellPrefix(bare.slice(0, found.index));
 }
 
 /**
@@ -360,6 +403,56 @@ function selfTest() {
       'an indented table row is not a command either',
       isCommandStart('   | `python -m bioengine.worker` | `--mode single-machine` | no flag here |'),
       false,
+    ],
+
+    // ── Prose with NO inline code at all. These are the cases the first
+    // version of this widening got wrong, and they are the ordinary ones: the
+    // four negatives above all carry a backtick, a `**` or a leading `|`, so
+    // they only ever exercised what the prefix charset EXCLUDED and never what
+    // it let in. Each of these was judged, found flagless and reported as a
+    // failure that no edit could clear. Revert `isShellPrefix` to a charset
+    // and all four go RED.
+    [
+      'an unbackticked sentence is not a command',
+      isCommandStart('Then bioengine worker start -- --mode single-machine fails without a CPU count.'),
+      false,
+    ],
+    [
+      'an unbackticked sentence about the module form is not a command',
+      isCommandStart('Note that python -m bioengine.worker --mode single-machine refuses 0 head CPUs.'),
+      false,
+    ],
+    [
+      'a numbered prose step is not a command',
+      isCommandStart('1. Run bioengine worker start -- --mode single-machine'),
+      false,
+    ],
+    [
+      // Really in the skill, at references/cli_reference.md. It escaped the
+      // charset version only because `{` stands between `--mode` and
+      // `single-machine`, i.e. by luck, in a line a later edit could easily
+      // simplify to the bare mode name.
+      "the worker's own Usage: line is not a command",
+      isCommandStart('Usage: python -m bioengine.worker --mode {single-machine,slurm,external-cluster} [OPTIONS]'),
+      false,
+    ],
+
+    // ...and the launcher prefixes that must STILL be recognised, or the rule
+    // above would be satisfied by refusing every prefix there is.
+    [
+      'an environment assignment before the command is still a command',
+      isCommandStart('HYPHA_TOKEN=abc bioengine worker start -- --mode single-machine --head-num-cpus 4'),
+      true,
+    ],
+    [
+      'an apptainer prefix is still a command',
+      isCommandStart('apptainer exec --nv worker.sif python -m bioengine.worker --mode single-machine --head-num-cpus 4'),
+      true,
+    ],
+    [
+      'sudo before a container launcher is still a command',
+      isCommandStart('sudo docker run --rm image python -m bioengine.worker --mode single-machine --head-num-cpus 4'),
+      true,
     ],
   ];
 
