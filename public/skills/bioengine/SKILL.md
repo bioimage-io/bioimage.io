@@ -19,7 +19,7 @@ BioEngine runs AI models and analysis applications on Ray Serve, registers them 
 
 ## Pick your task
 
-Four high-level tasks. Pick the one that matches what the user is trying to do, then jump to that section — the rest of this file backs it up with references.
+Five high-level tasks. Pick the one that matches what the user is trying to do, then jump to that section — the rest of this file backs it up with references.
 
 | # | Task | Start here |
 |---|---|---|
@@ -27,6 +27,7 @@ Four high-level tasks. Pick the one that matches what the user is trying to do, 
 | **2** | **Develop a new BioEngine app** — write the deployment code, package as artifact, live-test on a worker, iterate | [§ Develop an app](#2-develop-an-app) |
 | **3** | **Deploy an existing app** — take someone else's artifact (e.g. `bioimage-io/model-runner`) and run it on a worker you have access to | [§ Deploy an existing app](#3-deploy-an-existing-app) |
 | **4** | **Call an app's methods** from code or CLI to actually do science with it | [§ Call an app](#4-call-an-app) |
+| **5** | **Prepare a dataset for annotation** — index images that already live on a remote store so the Colab page can annotate them where they are, without copying them | [§ Prepare a dataset](#5-prepare-a-dataset-for-annotation-in-the-colab-page-remote-images-no-copy) |
 
 Tasks 2 and 3 use the **same `deploy_app` mechanism** — the difference is whether you're authoring the artifact (Task 2) or pointing at an existing one (Task 3). Tasks 2 and 4 both touch **dataset access** because new apps and existing apps both consume image data; see [references/data_sources.md](references/data_sources.md) either way.
 
@@ -1186,7 +1187,121 @@ When working with a specific deployed app, load its dedicated subskill for the m
 
 ---
 
-## Common pitfalls (across all four tasks)
+## 5. Prepare a dataset for annotation in the Colab page (remote images, no copy)
+
+The Colab page (`https://bioimage.io/#/colab`) annotates images where they already live. A
+**dataset index** is a small YAML file listing each image with everything a browser needs to read
+it: store root or file URLs, axes, pyramid levels, the 2D plane of a volume and the region of a
+large image. Only annotations are stored on BioImage.IO.
+
+**When to use this instead of uploading.** This is the route for images that are already on a
+CORS-enabled remote store, and it is the cheaper one: nothing is copied. For images that exist only
+as local files, upload them instead, following Steps 1 to 3 of
+[references/annotation_screening.md](references/annotation_screening.md). Once the dataset exists,
+by either route, the annotate-and-screen loop in that reference continues from Step 4.
+
+- Format: <https://bioimage.io/datasets/dataset-index.md> (read it before writing an index by hand)
+- Indexer: <https://bioimage.io/datasets/index_dataset.py> (Python 3.8+, standard library only)
+- Ranked public sources: <https://bioimage.io/datasets/sources.md>
+
+```bash
+curl -sO https://bioimage.io/datasets/index_dataset.py
+
+# An OME-Zarr image. Every non-spatial axis longer than one (z, t) needs a plane.
+python3 index_dataset.py ngff https://host/path/sample.ome.zarr/ \
+    --id my-sample --license CC-BY-4.0 --plane z=40 \
+    --task instance --labels nucleus,cell -o my-sample.yaml
+
+# Several planes of a volume, each cut to a region (level-0 pixels). --slices N takes the
+# midpoints of N equal bins along --slice-axis (default z): 570 planes and 3 give 95, 285, 475.
+python3 index_dataset.py ngff https://host/vol.ome.zarr/ --id my-vol --license CC-BY-4.0 \
+    --slices 10 --region 2000,1000,1024,1024 -o my-vol.yaml
+
+# A time-lapse z-stack (tczyx): fix z, sample t. Or list planes yourself: --plane t=0,300,569.
+# One image is indexed per combination, and each chosen plane is printed.
+python3 index_dataset.py ngff https://host/timelapse.ome.zarr/ --id my-tl --license CC-BY-4.0 \
+    --slices 3 --slice-axis t --plane z=21 -o my-tl.yaml
+
+# Labels already on the same pixel grid can travel with each image as ground truth.
+python3 index_dataset.py ngff https://host/raw.ome.zarr/ --id my-gt --license CC-BY-4.0 --plane z=10 \
+    --task instance --labels nucleus --ground-truth nucleus=https://host/seg.ome.zarr/ -o my-gt.yaml
+
+# Built-in adapters for two public collections.
+python3 index_dataset.py openorganelle jrc_hela-2 --max-crops 8 -o hela.yaml
+python3 index_dataset.py jump s3://cellpainting-gallery/cpg0016-jump/<source>/workspace/load_data_csv/<batch>/<plate>/load_data.csv -o plate.yaml
+
+# Check it, re-reading every source the way a browser would.
+python3 index_dataset.py validate my-sample.yaml --check-remote
+
+# Make it a Colab dataset owned by the user (needs: pip install hypha-rpc, and the user's token,
+# read from $HYPHA_TOKEN or the variable --token-env names). Run this step WITHOUT python3 -I:
+# -I hides user site-packages, where hypha-rpc is usually installed.
+HYPHA_TOKEN=<user token> python3 index_dataset.py create-dataset my-sample.yaml
+# (or --token-env NAME to read the token from another variable)
+# prints: open it: https://bioimage.io/#/colab/annotation-...
+```
+
+Then open the printed link yourself, or ask the user to, and check that the images render before
+anyone spends time annotating. The dataset belongs to the token's user and only they can open it
+at first; they share it with annotators from the Colab page.
+
+Before choosing planes and a region in a large volume, look at it: render the coarsest pyramid
+level at each candidate plane and pick a region inside the sample in every plane. Align the
+region to the chunk grid (`level_chunks`), which can halve what each image costs to read.
+
+Rules the indexer enforces, so you know why it refuses:
+
+- **The browser must be able to read the source.** The page fetches chunks directly, so the
+  source must send `Access-Control-Allow-Origin: *` (or `https://bioimage.io`). The indexer fetches
+  one real chunk per source with that `Origin` header. A source that answers `curl` but not a
+  browser is refused: `curl` is not the test.
+- **OME-Zarr only, for images the page opens today.** N5, multiscale-less Zarr and Zarr v3
+  sharding are refused with the reason. PNG, JPEG and TIFF files can be indexed (`files`, for
+  example JUMP's one-TIFF-per-channel fields), but the page cannot link them yet.
+  `create-dataset` reports them as skipped.
+- **A volume is offered as 2D planes.** Every non-spatial axis longer than one (`z`, `t`) needs
+  `--plane axis=index` (level-0 index), or use `--slices N` along one axis.
+- **Read cost.** A z-plane of a chunked volume fetches every chunk it crosses, whole. A full-width
+  slice can be gigabytes (one 12000x1600 slice of OpenOrganelle jrc_hela-2 is 2.4 GiB of chunks).
+  Above 256 MiB the indexer refuses unless you give `--region x,y,width,height` or raise
+  `--max-read-mib`.
+- **No secrets in an index.** A store root with `/t/<token>/` and a URL with a query string are
+  refused. Private sources (`access: {mode: signed}`) are reserved and not served yet:
+  `create-dataset` refuses them, so only public sources can be made into a dataset today.
+- **Licence.** `--license` takes an SPDX id (`CC-BY-4.0`, `CC0-1.0`). For terms without one, use
+  `LicenseRef-<name>` and give `--license-url`.
+- **Labels carry stable ids.** `--labels a,b` gives ids 1, 2 in that order. The id is what lands
+  in exported masks, so keep the order when you re-index the same data. Label names are lower case
+  (`^[a-z0-9._-]+$`, no spaces): the annotation service refuses anything else.
+- **A store that changed is refused.** `create-dataset` re-reads each store once and refuses an
+  image whose metadata or size changed since it was indexed. Re-index it, or pass `--allow-changed`.
+
+`create-dataset` creates the dataset as the token's user, with the index's labels, and links every
+OME-Zarr image without copying it. Opening the same index again into the same dataset
+(`--dataset <id>`) reports images already present as `already` and adds the rest.
+
+### A prompt you can hand the user
+
+If the images are the user's and you need them to point you at the store, this is the whole brief in
+pasteable form. It is deliberately plain text, because the Colab page shows the same wording beside
+its "Index a remote dataset" action.
+
+```text
+Index my images for annotation in the BioImage.IO Colab page, without copying them.
+
+Images: <PASTE THE URL OF YOUR OME-ZARR STORE, BUCKET PREFIX OR LIST OF IMAGE URLS>
+What to annotate: <FOR EXAMPLE "nuclei and cells, instance segmentation">
+Licence of the images: <FOR EXAMPLE CC-BY-4.0>
+
+Follow https://bioimage.io/skills/bioengine/SKILL.md, section "Prepare a dataset for annotation in
+the Colab page". Use https://bioimage.io/datasets/index_dataset.py to write the index. If the
+images are a volume or a time series, choose a few 2D planes and tell me which ones you chose.
+Run validate with --check-remote. If a source is refused, tell me why in one sentence and stop.
+Then create the dataset with create-dataset, using my Hypha token (I will give it to you when you
+ask), and give me the link it prints.
+```
+
+## Common pitfalls (across all five tasks)
 
 | Problem | Fix |
 |---|---|

@@ -20,6 +20,11 @@ Everything below works against the deployed production stack today (annotation i
 
 ## Step 1 — collect images
 
+**Steps 1 to 3 are the UPLOAD route, for images that exist only as local files.** If the images
+are already on a CORS-enabled remote store (OME-Zarr), do not copy them: index them instead,
+following [SKILL.md § Prepare a dataset for annotation](../SKILL.md#5-prepare-a-dataset-for-annotation-in-the-colab-page-remote-images-no-copy),
+and then rejoin this loop at Step 4. That route stores only the annotations.
+
 Accept whatever the user has (png/jpg/tif). Convert each to PNG before upload — the annotation viewer serves `images/<stem>.png`. Keep stems unique and filesystem-safe.
 
 Size expectations: images of at least 256 px on both sides work best. The annotation UI's Cellpose backend serves a model with a 256×256 minimum input — smaller images are upsampled to that minimum before inference, which degrades segmentation quality. Don't resize on upload; just prefer source images ≥ 256 px per side and warn the user if theirs are smaller.
