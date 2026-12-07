@@ -604,20 +604,39 @@ describe('the trainer and the site are picked by NAME', () => {
     // allow-listed or not. So for the ordinary user the allow-list stayed
     // decoration, which is exactly what the review refused.
     const pin = codeOnly(read('../../utils/trainingServicePin.ts'));
-    // The candidate set is the published map, not the app name.
-    expect(pin).toMatch(/const allowed = Object\.keys\(WORKER_BY_SITE\)/);
-    expect(pin).toMatch(/if \(allowed\.length\) return allowed\[Math\.floor\(Math\.random\(\) \* allowed\.length\)\];/);
+    // REWRITTEN. This arm used to match `const allowed = Object.keys(...)` and
+    // the exact draw expression, so it pinned a LOCAL VARIABLE NAME. Renaming
+    // it while fixing R4-1 turned the arm red against a file that satisfies
+    // every property the arm's own comment describes, which is the signature of
+    // a pin rather than a test. What is structural here is the ORDER of the
+    // layers, and that is what it asserts now. The candidate set and the
+    // allow-list enforcement are asserted behaviourally, by calling the
+    // function, in trainingAllowList.test.ts.
+    //
+    // The candidate set is the published map, not the app name: layer 3 draws
+    // over WORKER_BY_SITE's own keys.
+    expect(pin).toMatch(/Object\.keys\(WORKER_BY_SITE\)/);
+    expect(pin).toMatch(/Math\.random\(\)[\s\S]{0,80}WORKER_BY_SITE\[/);
     // ORDER MATTERS: the unqualified default has to come AFTER the allow-list
     // pick, or the pick is dead code and this arm would pass on a file that
     // never reaches it.
-    expect(pin.indexOf('if (allowed.length)')).toBeLessThan(
+    expect(pin.indexOf('Math.random()')).toBeLessThan(
       pin.indexOf('return DEFAULT_TRAINING_SERVICE_ID;'),
     );
     // And the preferred-site lookup still comes first, so a named site is not
     // traded for a random allow-listed one.
     expect(pin.indexOf('if (site && WORKER_BY_SITE[site])')).toBeLessThan(
-      pin.indexOf('const allowed = Object.keys(WORKER_BY_SITE)'),
+      pin.indexOf('Math.random()'),
     );
+    // R4-1: the draw must be REMEMBERED, not repeated. Without this the module
+    // can go back to re-rolling on every call and every assertion above still
+    // holds. It is the one structural half of that fix: a behavioural test
+    // cannot tell "drawn once" from "drew the same twice by luck" without the
+    // long loop that trainingAllowList.test.ts runs, and this says the
+    // mechanism is there at all.
+    expect(pin).toMatch(/writeAutoSite\(/);
+    expect(pin).toMatch(/readAutoSite\(\)/);
+    expect(pin.indexOf('readAutoSite()')).toBeLessThan(pin.indexOf('Math.random()'));
   });
 
   it('refuses to start when nothing is known to accept a run', () => {
