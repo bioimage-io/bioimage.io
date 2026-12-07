@@ -12,9 +12,18 @@ import {
   SplitSummary,
 } from '../colab/brokerApi';
 import { resolvePinnedTrainingService } from '../../utils/trainingServicePin';
-import { FINETUNE_PAGE, RUNS_PAGE } from './trainingVocabulary';
+import {
+  RUNS_PAGE,
+  TRAINING_METHOD_INFO,
+  TRAINING_PAGE,
+} from './trainingVocabulary';
+import InfoButton from './InfoButton';
+import { lengthForEpochs, TRAINING_LENGTHS } from './trainingLength';
+import { activeTrainingWorker, useTrainingWorkers } from '../../hooks/useTrainingWorkers';
+import { getTrainingServiceOverride } from '../../utils/trainingServicePin';
 import TrainingBreadcrumb from './TrainingBreadcrumb';
 import DatasetOverview from '../colab/DatasetOverview';
+import { getAnnotatedStems, pLimit } from '../colab/datasetApi';
 import { useDatasetName } from './useDatasetName';
 import { useTrainingCapabilities } from '../../hooks/useTrainingCapabilities';
 import {
@@ -310,7 +319,18 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
   const pendingBackend = pendingModelType
     ? backendOfModel(buildTrainingModelOptions(trainingCapabilities), pendingModelType)
     : undefined;
-  const paramSpecs = trainingParamsFor(trainingCapabilities, pendingBackend);
+  // VALIDATION FRACTION IS NOT A FIELD ANY MORE, and it is dropped here rather
+  // than only hidden, so it is not sent either. The trainer reads it only
+  // inside `if not val:` and its own description is "Val split fraction when
+  // val is omitted", so on a split that HAS validation images, which is the
+  // case this page is built around, it did nothing at all. A click-through
+  // found it sitting at 0.2 above an existing split, reading as a second,
+  // contradicting answer to how the images are divided. What it does when a
+  // split has no validation images is now said once, in
+  // `VALIDATION_FALLBACK_INFO`, beside the counts it is about.
+  const paramSpecs = trainingParamsFor(trainingCapabilities, pendingBackend).filter(
+    (spec) => spec.name !== 'val_fraction',
+  );
 
   // Held as strings so a field can be cleared, which is how "let the backend
   // decide" is expressed for a parameter with no default. Empty fields are
@@ -321,8 +341,27 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
   // the way rather than refusing it.
   const advisories = trainingParamAdvisories(paramSpecs, params);
   const [starting, setStarting] = useState(false);
+  // WHAT IS HAPPENING WHILE THE BUTTON SPINS. A click-through measured at least
+  // eight seconds of spinner with no text, then an unannounced move to another
+  // page, which reads as the page having decided something on its own. These
+  // two carry the running commentary: see `handleStartTraining`.
+  const [startPhase, setStartPhase] = useState<string | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
   const [showEmptyTestWarning, setShowEmptyTestWarning] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+
+  // Which site the run goes to, for the start message. Resolved by the same
+  // function the picker uses, so the message cannot name a site the call will
+  // not reach. See `activeTrainingWorker`.
+  const { workers: trainingWorkers } = useTrainingWorkers();
+  const targetWorker = activeTrainingWorker(trainingWorkers, getTrainingServiceOverride());
+
+  // The epoch field, fronted by three named lengths. The field itself stays,
+  // under Advanced, so a count that is none of the three is still reachable and
+  // still shown as what it is.
+  const epochSpec = paramSpecs.find((spec) => spec.name === 'n_epochs') ?? null;
+  const selectedLength = lengthForEpochs(epochSpec ? params[epochSpec.name] : null);
+  const advancedSpecs = paramSpecs.filter((spec) => spec.name !== 'n_epochs');
 
   // Capabilities land after the first render, so the real field list (and its
   // defaults, which the backend owns) arrives late. Reseed when the set of
@@ -353,6 +392,13 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
       return;
     }
     setStarting(true);
+    // SAY WHERE IT IS GOING, before the first round-trip. This is the message
+    // the eight silent seconds used to be: resolving the images, signing a
+    // checkpoint URL and the `start_training` call itself all happen in here,
+    // and none of them is instant.
+    setStartPhase(
+      targetWorker ? `Starting on ${targetWorker.site.name}...` : 'Starting the run...',
+    );
     try {
       const urls = await getTrainingUrls(server, artifactId, pendingLabel, pendingSplit);
       if (urls.train.length === 0) {
@@ -416,6 +462,17 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
 
       const svc = await resolvePinnedTrainingService(server);
       const status = await svc.start_training(call);
+      // WHAT THE TRAINER SAID BACK, in its own words rather than ours.
+      // PREPARING means it has the run and is building its environment;
+      // TRAINING means it is already going. Either way the run exists, which
+      // is the thing the user is waiting to be told.
+      setStartPhase(
+        status?.status === 'TRAINING'
+          ? 'Running.'
+          : status?.status === 'PREPARING'
+          ? 'Queued, preparing the run.'
+          : 'Run accepted.',
+      );
       // The split holds one pointer, so starting this run displaces whatever
       // ran before it. Carry the displaced session along, otherwise every
       // earlier run on this split loses the only link back to the data it was
@@ -442,9 +499,18 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
       // The runs page starts its own poll loop when it mounts, so the run just
       // started is picked up there. This page used to refresh and restart a
       // loop of its own here, for a list it no longer shows.
-      navigate(`/training/${artifactAlias}/runs`);
+      //
+      // AND IT SAYS SO WHEN IT GETS THERE. The move used to be silent, which
+      // left the reader on a different page with no statement that their run
+      // had started, only a list they had to read. The session id travels in
+      // router state rather than the URL: it is a one-time announcement, not
+      // part of the address, so a reload must not repeat it.
+      navigate(`/training/${artifactAlias}/runs`, {
+        state: { startedSessionId: status?.session_id ?? null, startedOn: targetWorker?.site.name ?? null },
+      });
     } catch (err) {
       setStartError((err as Error).message || 'Failed to start training.');
+      setStartPhase(null);
     } finally {
       setStarting(false);
     }
@@ -452,6 +518,38 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
 
   const role: BrokerRole | undefined = dataset?.role;
   const canManage = role === 'owner' || role === 'manager';
+
+  // HOW MANY IMAGES EACH LABEL HAS ANNOTATED, for the chooser below.
+  // A label with none cannot be trained on: the run is accepted, ingests
+  // nothing, and dies with "No training pairs with foreground labels after
+  // ingestion". A click-through picked exactly such a label from a chooser that
+  // showed the count and let it through, so this chooser now needs the count
+  // too. Undefined means the read failed and the label stays selectable, since
+  // "we could not count it" is not "it is empty".
+  const [labelCounts, setLabelCounts] = useState<Record<string, number>>({});
+  const labelNames = (dataset?.labels ?? []).map((l) => l.name).join(',');
+  useEffect(() => {
+    if (!artifactManager || !labelNames) return;
+    let active = true;
+    const names = labelNames.split(',');
+    const limit = pLimit(4);
+    Promise.all(
+      names.map((name) =>
+        limit(async () => {
+          try {
+            const stems = await getAnnotatedStems(artifactManager, artifactId, name);
+            if (active) setLabelCounts((prev) => ({ ...prev, [name]: stems.size }));
+          } catch {
+            // Best effort, same as the dialog's. The label keeps no count and
+            // stays selectable.
+          }
+        }),
+      ),
+    );
+    return () => {
+      active = false;
+    };
+  }, [artifactManager, artifactId, labelNames]);
 
   // --- Role guard (same shape as DatasetOverview's, condensed) ---
   useEffect(() => {
@@ -501,8 +599,8 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
     }
     return (
       <div className="max-w-lg mx-auto text-center py-16">
-        <h2 className="text-lg font-semibold text-gray-900 mb-1">You do not have access to fine-tuning</h2>
-        <p className="text-sm text-gray-500 mb-6">Only the dataset owner and its managers can fine-tune models here.</p>
+        <h2 className="text-lg font-semibold text-gray-900 mb-1">You do not have access to training</h2>
+        <p className="text-sm text-gray-500 mb-6">Only the dataset owner and its managers can train models here.</p>
         <button
           onClick={() => navigate(`/colab/${artifactAlias}`)}
           className="px-5 py-2.5 bg-white border border-gray-200 rounded-xl hover:bg-gray-50 text-gray-900 font-medium shadow-sm transition-all"
@@ -528,10 +626,15 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
       <TrainingBreadcrumb
         alias={artifactAlias}
         datasetName={datasetName}
-        here={FINETUNE_PAGE}
+        here={TRAINING_PAGE}
       />
       <div className="mb-6">
-        <h1 className="text-xl font-semibold text-gray-900">{FINETUNE_PAGE}</h1>
+        <div className="flex items-center gap-2">
+          <h1 className="text-xl font-semibold text-gray-900">{TRAINING_PAGE}</h1>
+          {/* THE ONE PLACE "fine-tune" IS SAID, as the method rather than as a
+              third name for this page. See TRAINING_METHOD_INFO. */}
+          <InfoButton label="training">{TRAINING_METHOD_INFO}</InfoButton>
+        </div>
         <p className="text-sm text-gray-500">{datasetName || artifactAlias}</p>
       </div>
 
@@ -556,8 +659,7 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
         <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-6 mb-6">
           <h2 className="text-base font-semibold text-gray-900 mb-1">Choose what to train on</h2>
           <p className="text-sm text-gray-500 mb-4">
-            A run is trained on one annotation label. Pick the one you want to fine-tune a model
-            for.
+            A run is trained on one annotation label. Pick the one you want to train a model for.
           </p>
           {(dataset.labels ?? []).length === 0 ? (
             <p className="text-sm text-gray-500">
@@ -566,16 +668,30 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
             </p>
           ) : (
             <div className="flex flex-wrap gap-2">
-              {(dataset.labels ?? []).map((l) => (
-                <button
-                  key={l.name}
-                  type="button"
-                  onClick={() => setSearchParams({ label: l.name })}
-                  className="px-3.5 py-2 rounded-lg border border-gray-200 bg-white text-sm font-medium text-gray-700 hover:border-purple-300 hover:bg-purple-50 transition-colors"
-                >
-                  {l.name}
-                </button>
-              ))}
+              {(dataset.labels ?? []).map((l) => {
+                const count = labelCounts[l.name];
+                const empty = count === 0;
+                return (
+                  <button
+                    key={l.name}
+                    type="button"
+                    onClick={() => setSearchParams({ label: l.name })}
+                    disabled={empty}
+                    className={`px-3.5 py-2 rounded-lg border text-sm font-medium transition-colors ${
+                      empty
+                        ? 'border-gray-200 bg-gray-50 text-gray-400 cursor-not-allowed'
+                        : 'border-gray-200 bg-white text-gray-700 hover:border-purple-300 hover:bg-purple-50'
+                    }`}
+                  >
+                    {l.name}
+                    {count !== undefined && (
+                      <span className={`ml-1.5 font-normal ${empty ? 'text-amber-700' : 'text-gray-400'}`}>
+                        {empty ? 'nothing annotated yet' : `${count} annotated`}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>
@@ -601,6 +717,11 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
             ) : (
               ' from its base weights'
             )}
+            {targetWorker ? (
+              <>
+                {' '}on <span className="font-medium text-gray-700">{targetWorker.site.name}</span>
+              </>
+            ) : null}
             .
           </p>
 
@@ -625,24 +746,142 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
               {readiness.reason}
             </div>
           )}
-          <div className="grid grid-cols-2 gap-3 mb-4">
-            {paramSpecs.map((spec) => (
-              <label key={spec.name} className="text-xs text-gray-500">
-                {spec.label}
-                <input
-                  type="number"
-                  step={spec.step}
-                  min={spec.min ?? undefined}
-                  max={spec.max ?? undefined}
-                  value={params[spec.name] ?? ''}
-                  placeholder={spec.default == null ? 'auto' : undefined}
-                  onChange={(e) => setParams((prev) => ({ ...prev, [spec.name]: e.target.value }))}
-                  className="mt-0.5 w-full px-2 py-1 text-sm border border-gray-300 rounded-lg focus:outline-none focus:border-purple-300"
-                />
-                {spec.help && <span className="block mt-0.5 text-[0.65rem] text-gray-400">{spec.help}</span>}
-              </label>
-            ))}
-          </div>
+          {/* HOW LONG, and nothing else, visible. The seven raw
+              hyperparameters this replaced were all on screen at once with a
+              help line under each: a form for someone who already trains
+              models. Epochs is the one knob the reader has an opinion about,
+              so it gets three named lengths, and the rest sit under Advanced
+              at the defaults the trainer itself reports. */}
+          {epochSpec && (
+            <div className="mb-4">
+              <div className="mb-1.5 flex items-center gap-1.5">
+                <label className="block text-xs font-medium text-gray-500">Training length</label>
+                <InfoButton label="training length">
+                  One epoch is one pass over your training images, so this sets how long the run
+                  takes and how much it can learn. Longer is not automatically better: past a point
+                  the model starts fitting the images rather than the structures in them.
+                  {TRAINING_LENGTHS.map((l) => (
+                    <span key={l.id} className="mt-1.5 block">
+                      <span className="font-medium text-gray-700">
+                        {l.label}, {l.epochs} epochs.
+                      </span>{' '}
+                      {l.about}
+                    </span>
+                  ))}
+                </InfoButton>
+              </div>
+              <div className="flex gap-2">
+                {TRAINING_LENGTHS.map((option) => {
+                  const active = selectedLength?.id === option.id;
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      onClick={() =>
+                        setParams((prev) => ({ ...prev, [epochSpec.name]: String(option.epochs) }))
+                      }
+                      className={`flex-1 px-3 py-2 rounded-lg text-xs font-medium border transition-[background-color,border-color,color,transform] duration-150 ease-out active:scale-[0.97] ${
+                        active
+                          ? 'bg-purple-50 border-purple-300 text-purple-700'
+                          : 'bg-white border-gray-200 text-gray-600 hover:border-purple-200'
+                      }`}
+                    >
+                      {option.label}
+                      <span className="ml-1 font-normal text-gray-400">{option.epochs}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {/* A COUNT THAT IS NONE OF THE THREE is shown as what it is,
+                  rather than snapped to the nearest chip. The Advanced fold
+                  still holds the field, so this state is reachable. */}
+              {!selectedLength && (
+                <p className="mt-1 text-[0.65rem] text-gray-400">
+                  {params[epochSpec.name]
+                    ? `Set to ${params[epochSpec.name]} epochs under Advanced.`
+                    : 'The trainer will choose the number of epochs.'}
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* EVERYTHING ELSE, folded. Each field's help line, which used to sit
+              permanently under it, is behind that field's own info button. */}
+          {advancedSpecs.length > 0 && (
+            <div className="mb-4">
+              <button
+                type="button"
+                onClick={() => setAdvancedOpen((v) => !v)}
+                aria-expanded={advancedOpen}
+                className="flex items-center gap-1 text-xs font-medium text-gray-500 hover:text-gray-700 transition-colors duration-150"
+              >
+                <svg
+                  className={`w-2.5 h-2.5 transition-transform duration-150 ease-out ${
+                    advancedOpen ? 'rotate-90' : ''
+                  }`}
+                  viewBox="0 0 12 12"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M4 2.5 L8 6 L4 9.5"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                Advanced
+              </button>
+              {advancedOpen && (
+                <div className="mt-2 grid grid-cols-2 gap-3">
+                  {advancedSpecs.map((spec) => (
+                    <div key={spec.name} className="text-xs text-gray-500">
+                      <div className="flex items-center gap-1.5">
+                        <label htmlFor={`param-${spec.name}`}>{spec.label}</label>
+                        {spec.help && (
+                          <InfoButton label={spec.label.toLowerCase()}>{spec.help}</InfoButton>
+                        )}
+                      </div>
+                      <input
+                        id={`param-${spec.name}`}
+                        type="number"
+                        step={spec.step}
+                        min={spec.min ?? undefined}
+                        max={spec.max ?? undefined}
+                        value={params[spec.name] ?? ''}
+                        placeholder={spec.default == null ? 'auto' : undefined}
+                        onChange={(e) => setParams((prev) => ({ ...prev, [spec.name]: e.target.value }))}
+                        className="mt-0.5 w-full px-2 py-1 text-sm border border-gray-300 rounded-lg focus:outline-none focus:border-purple-300"
+                      />
+                    </div>
+                  ))}
+                  {/* The epoch count itself, so a value off the three chips is
+                      reachable rather than only displayable. */}
+                  {epochSpec && (
+                    <div className="text-xs text-gray-500">
+                      <label htmlFor={`param-${epochSpec.name}`}>{epochSpec.label}</label>
+                      <input
+                        id={`param-${epochSpec.name}`}
+                        type="number"
+                        step={epochSpec.step}
+                        min={epochSpec.min ?? undefined}
+                        max={epochSpec.max ?? undefined}
+                        value={params[epochSpec.name] ?? ''}
+                        onChange={(e) =>
+                          setParams((prev) => ({ ...prev, [epochSpec.name]: e.target.value }))
+                        }
+                        className="mt-0.5 w-full px-2 py-1 text-sm border border-gray-300 rounded-lg focus:outline-none focus:border-purple-300"
+                      />
+                    </div>
+                  )}
+                  <div className="col-span-2">
+                    <TrainingServicePicker />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {advisories.length > 0 && (
             <ul className="mb-4 space-y-1">
@@ -654,12 +893,11 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
             </ul>
           )}
 
-          <TrainingServicePicker className="mb-4" />
-
           {trainerUnreachable && (
             <div className="mb-3 px-3.5 py-2.5 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
-              The training service did not answer, so a run cannot be started right now. Check the service
-              selected above, or try again in a few minutes. The full error is in the browser console.
+              The training service did not answer, so a run cannot be started right now. Try again in
+              a few minutes, or pick another site on the previous step. The full error is in the
+              browser console.
             </div>
           )}
 
@@ -687,6 +925,12 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
               {starting && <Spinner className="w-4 h-4 text-white" />}
               Start training
             </button>
+            {/* WHAT IS HAPPENING, beside the spinner rather than nowhere. */}
+            {startPhase && (
+              <span className="text-sm text-gray-600" role="status">
+                {startPhase}
+              </span>
+            )}
             <button
               onClick={() => setSearchParams({}, { replace: true })}
               disabled={starting}
@@ -704,9 +948,12 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
           review found this page answering both and reading as the progress
           page because of it. */}
       <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-5 flex flex-wrap items-center justify-between gap-3">
+        {/* NOT "with their progress and loss". Only some trainers report a
+            loss curve, so promising one here is the same overclaim the runs
+            page's own subtitle used to make. See `TrainingRunsPage`. */}
         <p className="text-sm text-gray-600">
-          Runs already started on this dataset, with their progress and loss, are on the
-          training runs page.
+          Runs already started on this dataset, and how far each one has got, are on the training
+          runs page.
         </p>
         <Link
           to={`/training/${artifactAlias}/runs`}

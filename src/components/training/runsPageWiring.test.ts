@@ -247,7 +247,7 @@ describe('the training pages say one thing once, and in one vocabulary', () => {
     // The empty state used to point at "the training page". Nothing was
     // called that.
     expect(view).not.toMatch(/from the training page/i);
-    expect(view).toMatch(/\{FINETUNE_PAGE\}/);
+    expect(view).toMatch(/\{TRAINING_PAGE\}/);
   });
 
   it('calls a training attempt a RUN, never a session, on either page', () => {
@@ -346,7 +346,13 @@ describe('training configuration is its OWN PAGE, not a toggle', () => {
     // Starting used to leave them on this page, where the list they had just
     // added to was. With the list gone, staying would mean watching an empty
     // form.
-    expect(finetune).toMatch(/navigate\(`\/training\/\$\{artifactAlias\}\/runs`\)/);
+    //
+    // The call now carries router state as well, so the destination is matched
+    // without pinning the argument list. Pinning `...runs`)` closed meant this
+    // arm failed on a change to the start message that did not touch the
+    // destination at all, which is the arm testing its own formatting rather
+    // than the wiring.
+    expect(finetune).toMatch(/navigate\(`\/training\/\$\{artifactAlias\}\/runs`/);
   });
 });
 
@@ -408,5 +414,329 @@ describe('the run-list apparatus has ONE home, and it is the runs page', () => {
     // And it merges rather than replaces, so the stamp cannot drop the
     // session_history the start path writes onto the same checkpoint.
     expect(panel).toMatch(/\.\.\.\(target\.checkpoint \|\| \{\}\)/);
+  });
+});
+
+/**
+ * The second click-through's findings, as arms that go red if the fix is undone.
+ *
+ * Every case below is SOURCE TEXT read through `codeOnly`, for the same reason
+ * the cases above are: jest never mounts these pages, and the two defects this
+ * whole pass is about, a name said three ways and a control that does nothing,
+ * are both invisible to a build and to every behavioural test here.
+ *
+ * Comment-stripped WITHOUT EXCEPTION, including in the census arms. The last
+ * round of this file learned that the hard way: an arm counting writers of one
+ * field stayed green after the write was deleted, because the comment ABOVE the
+ * write still named the field.
+ */
+describe('the action has ONE name, and it is "Train a model"', () => {
+  const vocabulary = read('trainingVocabulary.ts');
+  const overview = codeOnly(read('../colab/DatasetOverview.tsx'));
+  const guide = codeOnly(read('../colab/ColabGuide.tsx'));
+  const finetune = codeOnly(read('Finetune.tsx'));
+  const landing = codeOnly(read('TrainingLanding.tsx'));
+  const runsPage = codeOnly(read('../../pages/TrainingRunsPage.tsx'));
+  const login = codeOnly(read('../LoginButton.tsx'));
+
+  it('says it once, in the module the other files read', () => {
+    expect(vocabulary).toMatch(/export const TRAINING_PAGE = 'Train a model';/);
+    expect(vocabulary).toMatch(/export const TRAINING_ACTION = 'Train a model';/);
+    // THE CONSTANT WAS RENAMED, not just revalued. `FINETUNE_PAGE` holding
+    // "Train a model" is exactly the drift this module exists to prevent, and
+    // it would read as correct in every call site.
+    expect(vocabulary).not.toMatch(/FINETUNE_PAGE|FINETUNE_ACTION/);
+  });
+
+  it('has no second spelling of the page name left in any of them', () => {
+    for (const src of [overview, guide, finetune, landing, runsPage, login]) {
+      expect(src).not.toMatch(/Fine-tune a model/);
+      expect(src).not.toMatch(/>\s*Finetune\s*</);
+      expect(src).not.toMatch(/`Finetune: /);
+    }
+  });
+
+  it('reaches the dataset page’s button through the constant', () => {
+    // The button said "Finetune", one of the three names, and it is the one a
+    // reader meets first. It lives under `colab/`, which is why it goes
+    // through the shared constant rather than being retyped.
+    expect(overview).toMatch(/import \{[^}]*TRAINING_ACTION[^}]*\} from '\.\.\/training\/trainingVocabulary'/s);
+    expect(overview).toMatch(/\{TRAINING_ACTION\}/);
+  });
+
+  it('keeps "fine-tune" for the METHOD, in exactly one sentence', () => {
+    // The review allows it once, as what the page does to a model. One
+    // constant, so a second occurrence has to be a deliberate edit here.
+    expect(vocabulary).toMatch(/export const TRAINING_METHOD_INFO =/);
+    expect(vocabulary.match(/fine-tunes/g) || []).toHaveLength(1);
+  });
+
+  it('does not rename the route, which would break every shared link', () => {
+    const trainingPage = read('TrainingPage.tsx');
+    expect(trainingPage).toMatch(/path=":alias\/finetune"/);
+  });
+});
+
+describe('the trainer and the site are picked by NAME', () => {
+  const picker = codeOnly(read('TrainingTargetPicker.tsx'));
+  const view = codeOnly(read('FinetuneView.tsx'));
+  const finetune = codeOnly(read('Finetune.tsx'));
+
+  it('offers the allow-listed trainers and the discovered sites', () => {
+    expect(picker).toMatch(/trainers\.map/);
+    expect(picker).toMatch(/workers\.map/);
+    expect(view).toMatch(/<TrainingTargetPicker/);
+    expect(view).toMatch(/useTrainingWorkers\(\)/);
+  });
+
+  it('keeps the raw service id BEHIND the Advanced fold, on both pages', () => {
+    // Demoted, not deleted: it is the only route to a development deployment.
+    // What must not come back is it being the control a biologist meets.
+    for (const src of [picker, finetune]) {
+      const servicePicker = src.indexOf('<TrainingServicePicker');
+      const advanced = src.indexOf('advancedOpen');
+      expect(servicePicker).toBeGreaterThan(-1);
+      expect(advanced).toBeGreaterThan(-1);
+      // The fold's state is declared before the control it hides.
+      expect(advanced).toBeLessThan(servicePicker);
+    }
+    // And it is not ALSO rendered unconditionally beside the chips, which is
+    // what "behind the fold" would otherwise fail to mean.
+    expect(view).not.toMatch(/<TrainingServicePicker/);
+  });
+
+  it('narrows the base models to the chosen trainer', () => {
+    // Showing both families at once is what made the picker read as a list of
+    // unrelated architectures.
+    expect(view).toMatch(/selectedTrainer\.backends\.includes\(o\.backend\)/);
+  });
+
+  it('discovers sites instead of trusting a written list', () => {
+    const hook = codeOnly(read('../../hooks/useTrainingWorkers.ts'));
+    expect(hook).toMatch(/discoverWorkersHttp/);
+    expect(hook).toMatch(/fetchWorkerAppsHttp/);
+    // EXACT app id. `model-finetune-soup` is a different API on the same
+    // worker, and a prefix match would offer it as a place to send a run.
+    expect(hook).toMatch(/app\.appId !== TRAINER_APP_ID/);
+    // And the allow-list still decides, so discovery cannot widen it.
+    expect(hook).toMatch(/if \(!site \|\| !site\.trains\) continue;/);
+  });
+
+  it('resolves the active site ONCE, for the picker and the start message', () => {
+    // Two copies of "which worker will this go to" is how a start message ends
+    // up naming a site the call does not reach.
+    expect(picker).toMatch(/activeTrainingWorker\(workers, override\)/);
+    expect(finetune).toMatch(/activeTrainingWorker\(trainingWorkers,/);
+  });
+});
+
+describe('/training is not a dead end', () => {
+  const trainingPage = read('TrainingPage.tsx');
+  const landing = codeOnly(read('TrainingLanding.tsx'));
+
+  it('routes the empty path to a page with content of its own', () => {
+    expect(trainingPage).toMatch(/path=""\s+element=\{<TrainingLanding \/>\}/);
+    expect(trainingPage).toContain("import TrainingLanding from './TrainingLanding'");
+  });
+
+  it('lists the datasets that CAN be trained on, and the recent runs', () => {
+    expect(landing).toMatch(/listMyDatasets\(server\)/);
+    // Only datasets with labels: a dataset with none cannot be trained on, so
+    // offering it is the same dead end one click further in.
+    expect(landing).toMatch(/\(d\.labels \?\? \[\]\)\.length > 0/);
+    expect(landing).toMatch(/list_training_sessions/);
+    expect(landing).toMatch(/recentRunsForMyDatasets/);
+  });
+
+  it('offers one action per row, to a page that exists', () => {
+    expect(landing).toMatch(/to=\{`\/training\/\$\{alias\}\/finetune`\}/);
+    expect(landing).toMatch(/to=\{`\/training\/\$\{alias\}\/runs`\}/);
+  });
+
+  it('tells an unreadable section from an empty one', () => {
+    // "You have no runs" and "we could not ask" are different sentences, and
+    // the old page could only say the first.
+    expect(landing).toMatch(/datasetsError/);
+    expect(landing).toMatch(/runsError/);
+  });
+});
+
+describe('the form shows two things, and explains the rest on request', () => {
+  const finetune = codeOnly(read('Finetune.tsx'));
+  const view = codeOnly(read('FinetuneView.tsx'));
+
+  it('fronts the epoch count with named lengths', () => {
+    expect(finetune).toMatch(/TRAINING_LENGTHS\.map/);
+    expect(finetune).toMatch(/lengthForEpochs\(/);
+  });
+
+  it('puts every other parameter behind the Advanced fold', () => {
+    // The form showed seven raw hyperparameters at once. The split is what
+    // makes the visible part answerable by someone with annotations.
+    expect(finetune).toMatch(/const advancedSpecs = paramSpecs\.filter\(/);
+    expect(finetune).toMatch(/advancedOpen && \(/);
+  });
+
+  it('does NOT print a field’s help line permanently under it', () => {
+    // The defect: a line of explanation under each of seven fields, read once
+    // and re-read on every visit. `spec.help` may now only reach an
+    // InfoButton's children, never a bare span.
+    expect(finetune).not.toMatch(/text-\[0\.65rem\] text-gray-400">\{spec\.help\}/);
+    expect(finetune).toMatch(/<InfoButton[^>]*>\{spec\.help\}<\/InfoButton>/);
+  });
+
+  it('uses a disclosure that keyboard and touch can reach', () => {
+    const info = codeOnly(read('InfoButton.tsx'));
+    // A hover-only tooltip is unreachable without a mouse, and it never
+    // leaves the DOM, so "closed" is not a state a reader or a test can see.
+    expect(info).toMatch(/onClick=\{\(\) => setOpen\(/);
+    expect(info).toMatch(/aria-expanded=\{open\}/);
+    expect(info).toMatch(/e\.key === 'Escape'/);
+    expect(info).toMatch(/\{open && \(/);
+    expect(info).not.toMatch(/group-hover/);
+  });
+
+  it('keeps at most one visible sentence beside each section heading', () => {
+    // Not a count of words, which would be unmaintainable: a count of the
+    // sections that gained a disclosure, so removing one is visible here.
+    expect((view.match(/<InfoButton/g) || []).length).toBeGreaterThanOrEqual(3);
+    expect((finetune.match(/<InfoButton/g) || []).length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe('the split has ONE source of truth', () => {
+  const vocabulary = read('trainingVocabulary.ts');
+  const view = codeOnly(read('FinetuneView.tsx'));
+  const overview = codeOnly(read('../colab/DatasetOverview.tsx'));
+  const finetune = codeOnly(read('Finetune.tsx'));
+
+  it('names the three states once, where both readers can see them', () => {
+    expect(vocabulary).toMatch(/export const SPLIT_LABELS: Record<SplitValue, string> = \{/);
+    expect(vocabulary).toMatch(/test: 'Validation',/);
+  });
+
+  it('makes the image list and the chips read the SAME labels', () => {
+    // The list was headed TEST while the chips beside it said validation, for
+    // one set of images. Both now read the constant.
+    expect(view).toMatch(/SPLIT_LABELS\.test/);
+    expect(overview).toMatch(/SPLIT_LABELS\.test/);
+    expect(overview).toMatch(/\{SPLIT_LABELS\[value\]\}/);
+    // And nothing capitalises the wire value into a user-visible word any
+    // more, which is how "Test" got on screen in the first place.
+    expect(overview).not.toMatch(/capitalize[^"]*"\s*>\s*\{value\}/);
+  });
+
+  it('drops "validation fraction" from the form, and sends no value for it', () => {
+    // Measured in the trainer: `val_fraction` is read only inside `if not
+    // val:`, so on a split that HAS validation images it did nothing. Filtered
+    // out of the specs, which is also what keeps it out of the call, because
+    // the call is built from the specs.
+    expect(finetune).toMatch(/spec\.name !== 'val_fraction'/);
+  });
+
+  it('says what happens with no validation images, once', () => {
+    expect(vocabulary).toMatch(/export const VALIDATION_FALLBACK_INFO =/);
+    expect(view).toMatch(/\{VALIDATION_FALLBACK_INFO\}/);
+  });
+
+  it('explains the per-row warning triangle to someone who is not hovering', () => {
+    expect(overview).toMatch(/<HintTooltip hint=\{SMALL_IMAGE_WARNING_TEXT\}/);
+  });
+});
+
+describe('starting a run says what is happening', () => {
+  const finetune = codeOnly(read('Finetune.tsx'));
+  const runsPage = codeOnly(read('../../pages/TrainingRunsPage.tsx'));
+
+  it('names the site before the first round-trip', () => {
+    expect(finetune).toMatch(/Starting on \$\{targetWorker\.site\.name\}/);
+    expect(finetune).toMatch(/setStartPhase\(/);
+  });
+
+  it('reports back what the trainer said, not a guess', () => {
+    expect(finetune).toMatch(/status\?\.status === 'TRAINING'/);
+    expect(finetune).toMatch(/status\?\.status === 'PREPARING'/);
+  });
+
+  it('announces the move instead of arriving silently', () => {
+    expect(finetune).toMatch(/state: \{ startedSessionId:/);
+    expect(runsPage).toMatch(/startedSessionId && \(/);
+    expect(runsPage).toMatch(/Run started/);
+  });
+
+  it('announces it ONCE, so a reload does not repeat it', () => {
+    // Router state, not the query string. A `?started=` would survive a
+    // reload and keep congratulating the reader.
+    expect(runsPage).toMatch(/useLocation\(\)\.state/);
+    expect(finetune).not.toMatch(/startedSessionId=/);
+  });
+
+  it('clears the running commentary when the start fails', () => {
+    // Otherwise the error card sits under "Starting on de.NBI...", which
+    // reads as both at once.
+    expect(finetune).toMatch(/setStartError\(\(err as Error\)\.message[\s\S]{0,80}setStartPhase\(null\)/);
+  });
+});
+
+describe('the pages promise only what a run reports', () => {
+  const runsPage = codeOnly(read('../../pages/TrainingRunsPage.tsx'));
+  const finetune = codeOnly(read('Finetune.tsx'));
+  const view = codeOnly(read('TrainingRunsView.tsx'));
+
+  it('does not promise a loss curve in the page subtitle', () => {
+    // The default micro-SAM family reports none, so the subtitle promised
+    // something the run below it then denied.
+    expect(runsPage).not.toMatch(/with its progress and loss/);
+    expect(finetune).not.toMatch(/with their progress and loss/);
+  });
+
+  it('names the trainer when there is no curve', () => {
+    expect(view).toMatch(/does not report loss values/);
+  });
+
+  it('shows the configuration in words, not in wire keys', () => {
+    expect(view).toMatch(/runConfigLabel\(key\)/);
+    expect(view).toMatch(/formatRunConfigValue\(value\)/);
+    // The defect was `key.replace(/_/g, ' ')` standing in for a translation.
+    expect(view).not.toMatch(/\{key\.replace\(\/_\/g, ' '\)\}/);
+  });
+
+  it('explains a clamped training patch', () => {
+    expect(view).toMatch(/patchClampNote\(config\)/);
+  });
+});
+
+describe('a label with nothing annotated cannot be trained on', () => {
+  const dialog = codeOnly(read('../colab/LabelSelectDialog.tsx'));
+  const overview = codeOnly(read('../colab/DatasetOverview.tsx'));
+  const finetune = codeOnly(read('Finetune.tsx'));
+
+  it('refuses it in the chooser, with the reason on screen', () => {
+    expect(dialog).toMatch(/requireAnnotations && count === 0/);
+    expect(dialog).toMatch(/disabled=\{empty\}/);
+    expect(dialog).toMatch(/Nothing is annotated for this label yet/);
+  });
+
+  it('is OPT-IN, so the annotation callers still offer an empty label', () => {
+    // Two of the three callers open the dialog in order to START annotating,
+    // where an empty label is the normal choice. Turning this on everywhere
+    // would make a new label unusable.
+    expect(dialog).toMatch(/requireAnnotations = false/);
+    expect((overview.match(/requireAnnotations/g) || []).length).toBe(1);
+  });
+
+  it('refuses it in the training page’s own chooser too', () => {
+    // There are two ways to pick a label for a run, and fixing one of them is
+    // a half-fix that looks complete from whichever side was tested.
+    expect(finetune).toMatch(/const empty = count === 0;/);
+    expect(finetune).toMatch(/disabled=\{empty\}/);
+    expect(finetune).toMatch(/nothing annotated yet/);
+  });
+
+  it('does not refuse a label whose count could not be READ', () => {
+    // `undefined` is "we could not count it", which is not "it is empty".
+    // `count === 0` rather than `!count` is the whole of that distinction.
+    expect(dialog).not.toMatch(/requireAnnotations && !count/);
+    expect(finetune).not.toMatch(/const empty = !count;/);
   });
 });

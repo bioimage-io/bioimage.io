@@ -12,10 +12,15 @@ import {
 } from '../../utils/trainingRuns';
 import { epochProgressOf, outcomeForStatus } from '../../utils/trainingProgress';
 import { runTitle } from '../../utils/trainingRuns';
+import {
+  formatRunConfigValue,
+  patchClampNote,
+  runConfigLabel,
+} from '../../utils/runConfigDisplay';
 import EpochProgress from '../colab/EpochProgress';
 import LossChart from './LossChart';
 import {
-  FINETUNE_PAGE,
+  TRAINING_PAGE,
   runCount,
   trainingImageCount,
   validationReusedSentence,
@@ -149,19 +154,25 @@ const RunRow: React.FC<{
 const ConfigTable: React.FC<{ config: Record<string, unknown> }> = ({ config }) => {
   const rows = Object.entries(config).filter(([, v]) => v !== null && v !== undefined);
   if (rows.length === 0) return null;
+  const clampNote = patchClampNote(config);
   return (
     <div className="mt-4">
       <h4 className="text-sm font-semibold text-gray-800 mb-2">Configuration</h4>
+      {/* NAMED, not underscore-stripped. See utils/runConfigDisplay.ts for why
+          `key.replace(/_/g, ' ')` was never a translation. */}
       <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
         {rows.map(([key, value]) => (
           <React.Fragment key={key}>
-            <dt className="text-gray-500 truncate">{key.replace(/_/g, ' ')}</dt>
-            <dd className="text-gray-800 font-mono truncate">
-              {Array.isArray(value) ? value.join(' x ') : String(value)}
-            </dd>
+            <dt className="text-gray-500 truncate">{runConfigLabel(key)}</dt>
+            <dd className="text-gray-800 font-mono truncate">{formatRunConfigValue(value)}</dd>
           </React.Fragment>
         ))}
       </dl>
+      {clampNote && (
+        <p className="mt-1.5 text-[0.65rem] text-gray-400" data-testid="patch-clamp-note">
+          {clampNote}
+        </p>
+      )}
     </div>
   );
 };
@@ -254,9 +265,15 @@ const RunDetail: React.FC<{
           />
         </div>
       ) : (
-        <div className="mt-4 text-xs text-gray-500">
-          This run reported no loss values. The training backend records them only for some model
-          families.
+        <div className="mt-4 text-xs text-gray-500" data-testid="no-loss-note">
+          {/* NAMES THE TRAINER when it can. "some model families" left the
+              reader to work out whether theirs was one, on the page that had
+              just promised them a loss curve. The page header no longer
+              promises one at all unless this run has it: see
+              `lossPromiseFor`. */}
+          {run.backend
+            ? `The ${run.backend} trainer does not report loss values, so there is no curve for this run.`
+            : 'This run reported no loss values. The trainer records them only for some model families.'}
         </div>
       )}
 
@@ -330,7 +347,7 @@ const TrainingRunsView: React.FC<TrainingRunsViewProps> = ({
         </p>
       ) : runs.length === 0 ? (
         <p className="p-6 text-sm text-gray-500">
-          No training runs yet. Start one from {FINETUNE_PAGE}, and it will appear here.
+          No training runs yet. Start one from {TRAINING_PAGE}, and it will appear here.
         </p>
       ) : (
         <div className="grid md:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">

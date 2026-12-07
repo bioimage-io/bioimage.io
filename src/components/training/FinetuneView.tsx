@@ -1,8 +1,16 @@
 import React from 'react';
 import { SplitDoc, SplitSummary } from '../colab/brokerApi';
 import { splitValueFor } from './splitAssignment';
-import { FINETUNE_PAGE, RUNS_PAGE } from './trainingVocabulary';
-import TrainingServicePicker from './TrainingServicePicker';
+import {
+  RUNS_PAGE,
+  SPLIT_LABELS,
+  TRAINING_PAGE,
+  VALIDATION_FALLBACK_INFO,
+} from './trainingVocabulary';
+import InfoButton from './InfoButton';
+import TrainingTargetPicker from './TrainingTargetPicker';
+import { trainerForBackend, trainersFor } from './trainingAllowList';
+import { useTrainingWorkers } from '../../hooks/useTrainingWorkers';
 import {
   buildTrainingModelOptions,
   trainingGroupsOf,
@@ -272,7 +280,35 @@ const FinetuneView: React.FC<FinetuneViewProps> = ({
 
   // Every base model the trainer reports, across both backends (micro-sam and
   // Cellpose). Falls back to the static catalogue while capabilities load.
-  const modelOptions = buildTrainingModelOptions(trainingCapabilities);
+  const allModelOptions = buildTrainingModelOptions(trainingCapabilities);
+
+  // WHICH TRAINER, by name, from the allow-list narrowed to what the service
+  // actually reports. No new lifted state: the trainer IS the chosen model's
+  // backend, so the two cannot disagree, and picking a trainer picks its first
+  // base model. A second piece of state here would be a second answer to one
+  // question, which is the defect this whole pass is about.
+  const trainers = trainersFor(allModelOptions.map((o) => o.backend));
+  const selectedBackend = backendOfModel(allModelOptions, effectiveModelType);
+  const selectedTrainer = trainerForBackend(trainers, selectedBackend) ?? trainers[0] ?? null;
+  const workerState = useTrainingWorkers();
+
+  const handleSelectTrainer = (id: string) => {
+    const trainer = trainers.find((t) => t.id === id);
+    if (!trainer) return;
+    const inTrainer = allModelOptions.filter((o) => trainer.backends.includes(o.backend));
+    // The first one the GPU can actually fit, falling back to the first at all
+    // so a trainer whose every model is too big still selects and shows why,
+    // rather than appearing not to respond to the click.
+    const next =
+      inTrainer.find((o) => isModelTrainable(trainingCapabilities, o.modelType)) ?? inTrainer[0];
+    if (next) onModelTypeChange(next.modelType);
+  };
+
+  // The base models of the chosen trainer only. Showing both families at once
+  // is what made the picker read as a list of unrelated architectures.
+  const modelOptions = selectedTrainer
+    ? allModelOptions.filter((o) => selectedTrainer.backends.includes(o.backend))
+    : allModelOptions;
   const modelGroups = trainingGroupsOf(modelOptions);
 
   // Only explain the greying when there is something greyed out. With no
@@ -284,7 +320,8 @@ const FinetuneView: React.FC<FinetuneViewProps> = ({
   // Name the card belonging to the SELECTED model's backend. The two runtimes
   // can sit on different hardware, so quoting one backend's GPU next to the
   // other backend's greyed-out entry would misattribute the shortfall.
-  const selectedBackend = backendOfModel(modelOptions, effectiveModelType);
+  // `selectedBackend` is resolved above, against the UNFILTERED catalogue,
+  // because the filter below is derived FROM it.
   const trainerGpuLabel = selectedBackend
     ? describeTrainingGpu(trainingCapabilities, selectedBackend)
     : null;
@@ -293,7 +330,19 @@ const FinetuneView: React.FC<FinetuneViewProps> = ({
     <div className="bg-white rounded-2xl border border-gray-200 p-4 h-full flex flex-col overflow-y-auto">
       <div className="mb-3 shrink-0 flex items-start justify-between gap-2">
         <div>
-          <h3 className="text-sm font-semibold text-gray-900">Split builder</h3>
+          <div className="flex items-center gap-1.5">
+            <h3 className="text-sm font-semibold text-gray-900">Split builder</h3>
+            {/* The section's ONE visible sentence is below; everything else a
+                reader needs about splits is in here. The add-only rule in
+                particular existed only in the Colab guide, which is not where
+                anyone is standing when it bites them. */}
+            <InfoButton label="splits">
+              A split records which of your annotated images train the model and which ones it is
+              scored against. Splits are named, so you can keep more than one, and they are
+              add-only: you can extend a split with images annotated later, but an image already in
+              it cannot be moved or removed.
+            </InfoButton>
+          </div>
           <p className="text-xs text-gray-400 mt-0.5">
             Assign images from the list on the left, then create a split for "{label}".
           </p>
@@ -306,7 +355,7 @@ const FinetuneView: React.FC<FinetuneViewProps> = ({
             href={`/#/training/${alias}/finetune`}
             className="text-xs font-medium text-purple-600 hover:text-purple-700 shrink-0 whitespace-nowrap"
           >
-            {FINETUNE_PAGE}
+            {TRAINING_PAGE}
           </a>
         )}
         <a
@@ -368,20 +417,25 @@ const FinetuneView: React.FC<FinetuneViewProps> = ({
         </div>
       </div>
 
+      {/* ONE SOURCE OF TRUTH FOR THE SPLIT. These counts and the image list's
+          own section headers both read `SPLIT_LABELS`, so the two cannot say
+          "Test" and "validation" for the same images again. The wire key stays
+          `test`, which is the annotation service's vocabulary; what the reader
+          sees is what the trainer does with them. */}
       <div className="mb-3 shrink-0 flex items-center gap-3 text-xs text-gray-500">
-        <span data-testid="split-count-train" className={`px-2 py-0.5 rounded-full ${badgeClass('train')}`}>{trainCount} train</span>
-        {/* VALIDATION, not "test". The wire key is `test`, which is the
-            broker's split vocabulary and stays, but what the trainer does
-            with those images is validate on them: it takes them as
-            `val_images`, reports a validation loss curve from them, and warns
-            `val_reused_train` when it had to fall back to the training ones.
-            This page said both words for one set of images, so a reader could
-            not tell whether anything was held back for a final score. Nothing
-            is: there is no test set here. */}
-        <span data-testid="split-count-validation" className={`px-2 py-0.5 rounded-full ${badgeClass('test')}`}>
-          {testCount} validation
+        <span data-testid="split-count-train" className={`px-2 py-0.5 rounded-full ${badgeClass('train')}`}>
+          {trainCount} {SPLIT_LABELS.train.toLowerCase()}
         </span>
-        <span data-testid="split-count-unused" className={`px-2 py-0.5 rounded-full ${badgeClass('unused')}`}>{stagedUnusedCount} unused</span>
+        <span data-testid="split-count-validation" className={`px-2 py-0.5 rounded-full ${badgeClass('test')}`}>
+          {testCount} {SPLIT_LABELS.test.toLowerCase()}
+        </span>
+        <span data-testid="split-count-unused" className={`px-2 py-0.5 rounded-full ${badgeClass('unused')}`}>
+          {stagedUnusedCount} {SPLIT_LABELS.unused.toLowerCase()}
+        </span>
+        {/* The sentence that replaced the "Validation fraction" field. */}
+        <InfoButton label="the validation images" align="right">
+          {VALIDATION_FALLBACK_INFO}
+        </InfoButton>
       </div>
 
       {saveError && (
@@ -407,7 +461,38 @@ const FinetuneView: React.FC<FinetuneViewProps> = ({
       </div>
 
       <div className="pt-3 border-t border-gray-100">
-        <label className="block text-xs font-medium text-gray-500 mb-1.5">Start from</label>
+        {/* WHAT TRAINS AND WHERE, first, because the base models below are the
+            chosen trainer's and the verdicts on them are the chosen site's
+            GPU's. The free-text service id this replaced is under its
+            "Advanced" fold. */}
+        <TrainingTargetPicker
+          className="mb-3"
+          trainers={trainers}
+          selectedTrainerId={selectedTrainer?.id ?? null}
+          onSelectTrainer={handleSelectTrainer}
+          trainersLoading={trainingCapabilitiesLoading}
+          workers={workerState.workers}
+          workersLoading={workerState.loading}
+          workersError={workerState.error}
+        />
+
+        <div className="mb-1.5 flex items-center gap-1.5">
+          <label className="block text-xs font-medium text-gray-500">Start from</label>
+          <InfoButton label="the starting weights">
+            <span className="block">
+              <span className="font-medium text-gray-700">Base model.</span> The published weights of
+              a model that already works, which is the normal choice.
+            </span>
+            <span className="mt-1.5 block">
+              <span className="font-medium text-gray-700">Previous run.</span> Carry on from where an
+              earlier run of yours stopped. Its checkpoint lives on the site that produced it.
+            </span>
+            <span className="mt-1.5 block">
+              <span className="font-medium text-gray-700">Exported model.</span> One of your own
+              models on bioimage.io. Any site can download it, so this one outlives the worker.
+            </span>
+          </InfoButton>
+        </div>
         <div className="mb-3 flex gap-2">
           {sourceButtons.map((source) => {
             const active = checkpointSource === source.key;
@@ -529,8 +614,6 @@ const FinetuneView: React.FC<FinetuneViewProps> = ({
           exportedCheckpoints.length === 0 && (
             <p className="mb-3 text-[0.65rem] text-gray-400">Looking for checkpoints to continue from...</p>
           )}
-
-        <TrainingServicePicker className="mb-3" />
 
         <button
           onClick={onContinueToTraining}

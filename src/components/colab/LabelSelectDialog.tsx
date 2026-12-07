@@ -21,6 +21,18 @@ export interface LabelSelectDialogProps {
   onSelect: (label: string) => void;
   canCreateLabel?: boolean;
   onCreateLabel?: () => void;
+  /**
+   * Refuse a label with no annotations, for the callers where picking one is a
+   * dead end.
+   *
+   * OPT-IN, and that is the point. Two of the three callers open this dialog to
+   * START annotating, where a label with nothing in it yet is exactly the one
+   * you want. Only the training route cannot use one: a run on a label with no
+   * masks is accepted, ingests nothing and dies with "No training pairs with
+   * foreground labels after ingestion". A click-through picked one ("soma", 0
+   * annotated) from a dialog that showed the count and let it through anyway.
+   */
+  requireAnnotations?: boolean;
 }
 
 const LabelSelectDialog: React.FC<LabelSelectDialogProps> = ({
@@ -31,6 +43,7 @@ const LabelSelectDialog: React.FC<LabelSelectDialogProps> = ({
   onSelect,
   canCreateLabel = false,
   onCreateLabel,
+  requireAnnotations = false,
 }) => {
   const [labels, setLabels] = useState<DatasetLabelRef[] | null>(null);
   const [counts, setCounts] = useState<Record<string, number>>({});
@@ -120,23 +133,47 @@ const LabelSelectDialog: React.FC<LabelSelectDialogProps> = ({
           )}
 
           {labels !== null &&
-            labels.map((label) => (
-              <button
-                key={label.name}
-                onClick={() => onSelect(label.name)}
-                className="w-full text-left px-4 py-3 rounded-xl border border-gray-200 hover:border-purple-400 hover:bg-purple-50 transition-colors flex items-center justify-between gap-3"
-              >
-                <div className="min-w-0">
-                  <div className="font-medium text-gray-900 truncate">{label.name}</div>
-                  {label.description && (
-                    <div className="text-xs text-gray-500 truncate">{label.description}</div>
-                  )}
-                </div>
-                <span className="text-xs text-gray-400 shrink-0">
-                  {counts[label.name] !== undefined ? `${counts[label.name]} annotated` : ''}
-                </span>
-              </button>
-            ))}
+            labels.map((label) => {
+              const count = counts[label.name];
+              // KNOWN TO BE ZERO, not merely unknown. The count is fetched
+              // per label and a failed read leaves it undefined, which must
+              // stay selectable: refusing a label because its count could not
+              // be read would block a label that is perfectly usable.
+              const empty = requireAnnotations && count === 0;
+              return (
+                <button
+                  key={label.name}
+                  onClick={() => onSelect(label.name)}
+                  disabled={empty}
+                  className={`w-full text-left px-4 py-3 rounded-xl border transition-colors flex items-center justify-between gap-3 ${
+                    empty
+                      ? 'border-gray-200 bg-gray-50 cursor-not-allowed'
+                      : 'border-gray-200 hover:border-purple-400 hover:bg-purple-50'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className={`font-medium truncate ${empty ? 'text-gray-400' : 'text-gray-900'}`}>
+                      {label.name}
+                    </div>
+                    {empty ? (
+                      // The REASON, visible rather than hovered. A greyed row
+                      // with no explanation is the same dead end one click
+                      // later.
+                      <div className="text-xs text-amber-700">
+                        Nothing is annotated for this label yet, so there is nothing to train on.
+                      </div>
+                    ) : (
+                      label.description && (
+                        <div className="text-xs text-gray-500 truncate">{label.description}</div>
+                      )
+                    )}
+                  </div>
+                  <span className="text-xs text-gray-400 shrink-0">
+                    {count !== undefined ? `${count} annotated` : ''}
+                  </span>
+                </button>
+              );
+            })}
         </div>
       </div>
     </div>

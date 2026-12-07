@@ -131,7 +131,14 @@ describe('TrainingRunsView', () => {
   it('says a run reported no curve rather than drawing an empty chart', () => {
     const { container } = renderView({ selectedId: MICROSAM.session_id });
     expect(container.querySelector('svg')).toBeNull();
-    expect(screen.getByText(/reported no loss values/i)).toBeInTheDocument();
+    // NAMES THE TRAINER. It used to say the backend records loss "only for some
+    // model families", leaving the reader to work out whether theirs was one,
+    // on a page whose own subtitle had just promised them a loss curve. The
+    // subtitle no longer promises one, and this sentence answers the question
+    // instead of restating it.
+    expect(screen.getByTestId('no-loss-note')).toHaveTextContent(
+      /microsam trainer does not report loss values/i,
+    );
   });
 
   it('shows a failure with its REASON, not just a badge', () => {
@@ -268,10 +275,35 @@ describe('TrainingRunsView', () => {
     expect(screen.queryByTestId('badge-failed')).toBeNull();
   });
 
-  it('shows the configuration a run actually used', () => {
+  it('shows the configuration a run actually used, in words', () => {
     renderView({ selectedId: CELLPOSE.session_id });
-    expect(screen.getByText('batch size')).toBeInTheDocument();
+    // IN WORDS, not in wire keys. This used to read "batch size", "n epochs"
+    // and "diam mean", which is `key.replace(/_/g, ' ')` passing for a
+    // translation: readable by accident for one key and unreadable for every
+    // key the backend named tersely.
+    expect(screen.getByText('Batch size')).toBeInTheDocument();
+    expect(screen.getByText('Epochs')).toBeInTheDocument();
+    expect(screen.getByText('Training patch')).toBeInTheDocument();
+    expect(screen.queryByText('n epochs')).toBeNull();
     expect(screen.getByText('512 x 512')).toBeInTheDocument();
+  });
+
+  it('explains a training patch that may have been clamped', () => {
+    // "patch shape 152 x 512" on a run configured with 512, with nothing
+    // saying why. The trainer clamps each axis to the smallest image in the
+    // split and stores the clamped pair, so the number shown is the one that
+    // was used and what was missing is the sentence.
+    renderView({ selectedId: CELLPOSE.session_id });
+    expect(screen.getByTestId('patch-clamp-note')).toHaveTextContent(
+      /clamped to the smallest image/i,
+    );
+  });
+
+  it('says nothing about clamping for a run that has no patch', () => {
+    // MICROSAM here carries no config at all, which is the case that must not
+    // render a note about a field that is not on screen.
+    renderView({ selectedId: MICROSAM.session_id });
+    expect(screen.queryByTestId('patch-clamp-note')).toBeNull();
   });
 
   it('explains an empty list instead of showing an empty box', () => {
@@ -281,7 +313,7 @@ describe('TrainingRunsView', () => {
     // It names the page a run is started FROM, by the name that page and the
     // button leading to it both carry. It used to say "the training page",
     // which is a page no button names.
-    expect(screen.getByText(/Fine-tune a model/i)).toBeInTheDocument();
+    expect(screen.getByText(/Train a model/i)).toBeInTheDocument();
     // The "reloading here does not lose it" sentence is NOT repeated here.
     // The page header above this list already says it, and a review found
     // the same sentence printed twice on one screen. `runsPageWiring`

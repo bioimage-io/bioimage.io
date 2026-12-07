@@ -1,0 +1,258 @@
+/**
+ * The decisions the training page's two short lists are made of.
+ *
+ * Everything here is a pure function, and that is the reason it exists as a
+ * separate file: the picker that renders these answers cannot be mounted
+ * without a server and a Hypha discovery round-trip, so the previous version of
+ * this surface, a free-text service id, had no test at all. These are the parts
+ * that can be wrong silently.
+ */
+
+import {
+  ALLOW_LISTED_TRAINERS,
+  siteOfServiceId,
+  TRAINER_APP_ID,
+  TRAINING_SITES,
+  trainerForBackend,
+  trainersFor,
+} from './trainingAllowList';
+import { lengthForEpochs, TRAINING_LENGTHS } from './trainingLength';
+import { recentRunsForMyDatasets } from '../../utils/recentTrainingRuns';
+import {
+  formatRunConfigValue,
+  patchClampNote,
+  RUN_CONFIG_LABELS,
+  runConfigLabel,
+} from '../../utils/runConfigDisplay';
+
+describe('the trainer allow-list', () => {
+  it('offers the allow-listed trainers the service actually reports', () => {
+    const trainers = trainersFor(['microsam', 'microsam', 'cellpose']);
+    expect(trainers.map((t) => t.id)).toEqual(['microsam', 'cellpose']);
+  });
+
+  it('does NOT offer an allow-listed trainer with no base model behind it', () => {
+    // A name with nothing under it is worse than an absent name: the user
+    // clicks it and the model list is empty, with no reason given.
+    const trainers = trainersFor(['cellpose']);
+    expect(trainers.map((t) => t.id)).toEqual(['cellpose']);
+  });
+
+  it('offers a backend it has never heard of, under its own key', () => {
+    // The "plus any registered plugin" half of the review. A plugin whose
+    // backend is not in the written list must still be reachable, because
+    // invisible is the one outcome a plugin author cannot debug.
+    const trainers = trainersFor(['microsam', 'nnunet']);
+    expect(trainers.map((t) => t.id)).toEqual(['microsam', 'nnunet']);
+    const plugin = trainers.find((t) => t.id === 'nnunet')!;
+    expect(plugin.backends).toEqual(['nnunet']);
+    expect(plugin.about).toContain('nnunet');
+  });
+
+  it('does not list one plugin backend twice, however many models report it', () => {
+    // `backends` arrives as one entry per MODEL, so duplicates are the norm
+    // rather than the exception.
+    const trainers = trainersFor(['nnunet', 'nnunet', 'nnunet']);
+    expect(trainers).toHaveLength(1);
+  });
+
+  it('maps a model back to the trainer that trains it', () => {
+    const trainers = trainersFor(['microsam', 'cellpose']);
+    expect(trainerForBackend(trainers, 'cellpose')?.id).toBe('cellpose');
+    expect(trainerForBackend(trainers, undefined)).toBeNull();
+    expect(trainerForBackend(trainers, 'nothing')).toBeNull();
+  });
+
+  it('offers TWO trainers, not three, because the third does not exist', () => {
+    // The review named micro-SAM automatic and micro-SAM interactive as
+    // separate choices. The deployed trainer takes `model_type` as its only
+    // selector and passes `with_segmentation_decoder=True` unconditionally, so
+    // one micro-SAM run trains both and a third button would do nothing.
+    // Pinned so that adding a trainer is a decision rather than a slip.
+    expect(ALLOW_LISTED_TRAINERS.map((t) => t.id)).toEqual(['microsam', 'cellpose']);
+  });
+
+  it('gives every trainer something to show behind the info button', () => {
+    for (const trainer of ALLOW_LISTED_TRAINERS) {
+      expect(trainer.name.length).toBeGreaterThan(0);
+      expect(trainer.about.length).toBeGreaterThan(20);
+      expect(trainer.backends.length).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe('the training-site allow-list', () => {
+  it('reads the site out of a fully qualified deployment id', () => {
+    const site = siteOfServiceId(
+      'bioimage-io/bioengine-worker-denbi-bf49d4656-7lkzb-ffe7cb01:model-finetune',
+    );
+    expect(site?.id).toBe('denbi');
+  });
+
+  it('matches on the CLIENT, not on the whole string', () => {
+    // The service name is attacker-free but not site-free: a workspace or an
+    // app id containing a site name must not be read as that site.
+    expect(siteOfServiceId('bioimage-io/some-client:bioengine-worker-kth-thing')).toBeNull();
+    expect(siteOfServiceId('bioengine-worker-kth-x/other-client:model-finetune')).toBeNull();
+  });
+
+  it('refuses a worker this page does not name', () => {
+    // The whole point of an allow-list. A worker in a user's own workspace is
+    // reachable only through the developer override under Advanced.
+    expect(siteOfServiceId('someone-else/their-worker-abc:model-finetune')).toBeNull();
+  });
+
+  it('names the trainer application exactly, not by prefix', () => {
+    // `model-finetune-soup` runs on the same worker with a different API, and
+    // a prefix match would have offered it as a place to send a run.
+    expect(TRAINER_APP_ID).toBe('model-finetune');
+    expect('model-finetune-soup'.startsWith(TRAINER_APP_ID)).toBe(true);
+    expect('model-finetune-soup' === TRAINER_APP_ID).toBe(false);
+  });
+
+  it('can turn a site off without removing it', () => {
+    // The flag is the switch the review asked for. Every site carries one, so
+    // "stop sending runs here" is one word rather than a code change.
+    for (const site of TRAINING_SITES) {
+      expect(typeof site.trains).toBe('boolean');
+      expect(site.clientPrefix.endsWith('-')).toBe(true);
+      expect(site.about.length).toBeGreaterThan(10);
+    }
+  });
+});
+
+describe('the training-length control', () => {
+  it('maps each named length to its own epoch count', () => {
+    const epochs = TRAINING_LENGTHS.map((l) => l.epochs);
+    expect(new Set(epochs).size).toBe(epochs.length);
+    expect(epochs).toEqual([...epochs].sort((a, b) => a - b));
+  });
+
+  it('recognises a count that is one of the three', () => {
+    expect(lengthForEpochs(5)?.id).toBe('short');
+    expect(lengthForEpochs('20')?.id).toBe('standard');
+    expect(lengthForEpochs(50)?.id).toBe('long');
+  });
+
+  it('does NOT snap a count that is none of them', () => {
+    // The Advanced fold still holds the epoch field, so 7 is reachable.
+    // Reporting it as "Short" would be the page overruling what it was told,
+    // and the page shows the raw number for exactly this case.
+    expect(lengthForEpochs(7)).toBeNull();
+    expect(lengthForEpochs(21)).toBeNull();
+  });
+
+  it('treats an empty or unreadable value as no selection', () => {
+    expect(lengthForEpochs('')).toBeNull();
+    expect(lengthForEpochs(null)).toBeNull();
+    expect(lengthForEpochs(undefined)).toBeNull();
+    expect(lengthForEpochs('auto')).toBeNull();
+  });
+});
+
+describe('the landing page attributes runs to datasets', () => {
+  const sessions = {
+    a: { session_id: 'a', label: 'mine-1/cells', created_at: 300, status: 'COMPLETED' },
+    b: { session_id: 'b', label: 'someone-else/cells', created_at: 400, status: 'COMPLETED' },
+    c: { session_id: 'c', label: 'mine-2/nuclei', created_at: 200, status: 'TRAINING' },
+    d: { session_id: 'd', label: null, created_at: 500, status: 'FAILED' },
+  };
+
+  it('shows only runs tagged with one of this user’s datasets', () => {
+    // THE WHOLE OF THE PRIVACY BEHAVIOUR. The trainer keeps every run from
+    // every user on that replica and returns the lot, so a landing page that
+    // did not filter would list strangers' runs. `b` and `d` must not appear.
+    const recent = recentRunsForMyDatasets(sessions, ['mine-1', 'mine-2']);
+    expect(recent.map((r) => r.run.sessionId)).toEqual(['a', 'c']);
+  });
+
+  it('keeps the newest first and splits the tag into dataset and label', () => {
+    const recent = recentRunsForMyDatasets(sessions, ['mine-1', 'mine-2']);
+    expect(recent[0]).toMatchObject({ alias: 'mine-1', annotationLabel: 'cells' });
+    expect(recent[1]).toMatchObject({ alias: 'mine-2', annotationLabel: 'nuclei' });
+  });
+
+  it('does not match a dataset whose alias is a PREFIX of another', () => {
+    // `mine` must not collect `mine-1/cells`. The prefix is the alias AND a
+    // slash, which is what makes that safe, and this pins it.
+    const recent = recentRunsForMyDatasets(sessions, ['mine']);
+    expect(recent).toEqual([]);
+  });
+
+  it('caps the list rather than becoming a second runs page', () => {
+    const many: Record<string, any> = {};
+    for (let i = 0; i < 20; i += 1) {
+      many[`s${i}`] = { session_id: `s${i}`, label: 'mine-1/cells', created_at: i };
+    }
+    expect(recentRunsForMyDatasets(many, ['mine-1'])).toHaveLength(5);
+    expect(recentRunsForMyDatasets(many, ['mine-1'], 2)).toHaveLength(2);
+  });
+
+  it('survives a label with a trailing slash and nothing after it', () => {
+    const odd = { x: { session_id: 'x', label: 'mine-1/', created_at: 1 } };
+    const recent = recentRunsForMyDatasets(odd, ['mine-1']);
+    expect(recent).toHaveLength(1);
+    expect(recent[0].annotationLabel).toBeNull();
+  });
+});
+
+describe('a run’s configuration is shown in words', () => {
+  it('names every field the trainer will disclose', () => {
+    // The trainer projects a run's params through an allow-list of exactly
+    // these twelve, so there is no excuse for any of them rendering as a wire
+    // key. Listed here rather than counted, so adding one server-side shows up
+    // as a named failure.
+    for (const key of [
+      'model_type',
+      'n_epochs',
+      'batch_size',
+      'learning_rate',
+      'diam_mean',
+      'val_fraction',
+      'n_samples',
+      'train_tile_size',
+      'patch_shape',
+      'metrics',
+      'resume_session_id',
+      'pool_provenance',
+    ]) {
+      expect(RUN_CONFIG_LABELS[key]).toBeDefined();
+      // The defect was underscore-stripping passing for a translation.
+      expect(RUN_CONFIG_LABELS[key]).not.toBe(key.replace(/_/g, ' '));
+    }
+  });
+
+  it('is the three the click-through named, specifically', () => {
+    expect(runConfigLabel('diam_mean')).toBe('Expected object diameter');
+    expect(runConfigLabel('n_epochs')).toBe('Epochs');
+    expect(runConfigLabel('metrics')).toBe('Metrics');
+  });
+
+  it('still renders a field added server-side rather than dropping it', () => {
+    expect(runConfigLabel('some_new_knob')).toBe('some new knob');
+  });
+
+  it('never prints [object Object] at a reader', () => {
+    // `metrics` is the allow-listed field that can hold one.
+    const text = formatRunConfigValue({ loss: 0.12, dice: 0.9 });
+    expect(text).not.toContain('[object Object]');
+    expect(text).toContain('0.12');
+    expect(formatRunConfigValue([152, 512])).toBe('152 x 512');
+    expect(formatRunConfigValue(5)).toBe('5');
+  });
+
+  it('explains a training patch smaller than the one requested', () => {
+    // "patch shape 152 x 512" with 512 requested, and nothing saying why.
+    const note = patchClampNote({ patch_shape: [152, 512] });
+    expect(note).toMatch(/clamped to the smallest image/i);
+    expect(note).toMatch(/smaller than/i);
+  });
+
+  it('says nothing about clamping when there is no patch to annotate', () => {
+    // A Cellpose run carries no patch_shape, and a note about a field that is
+    // not on screen is noise.
+    expect(patchClampNote({ n_epochs: 5 })).toBeNull();
+    expect(patchClampNote(null)).toBeNull();
+    expect(patchClampNote({ patch_shape: null })).toBeNull();
+  });
+});

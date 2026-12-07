@@ -48,8 +48,17 @@ import ImportRemoteSourceModal from './ImportRemoteSourceModal';
 import { resolvePinnedTrainingService } from '../../utils/trainingServicePin';
 import { useTrainingCapabilities } from '../../hooks/useTrainingCapabilities';
 import { isSmallImageDims, readImageDimensions, SMALL_IMAGE_WARNING_TEXT } from '../../utils/imageSize';
+import HintTooltip from '../HintTooltip';
 import LabelManager from './LabelManager';
 import FinetuneView, { CheckpointSource, ResumableSession } from '../training/FinetuneView';
+// ONE NAME FOR THIS ACTION, and it is not this component's to invent. A
+// click-through found three ("Train a model", "Fine-tune a model", "Finetune"),
+// two of them here. See training/trainingVocabulary.ts.
+import {
+  SPLIT_CYCLE_HINT,
+  SPLIT_LABELS,
+  TRAINING_ACTION,
+} from '../training/trainingVocabulary';
 import {
   canMountLocalFolder,
   describeFolderPickError,
@@ -1570,8 +1579,10 @@ print("Service registered successfully", end='')
       const newCount = currentCount - priorCount;
       return (
         <span className="flex items-center gap-1 shrink-0">
-          <span className={`px-2.5 py-1 rounded-full text-xs font-medium capitalize ${splitBadgeClass(value)}`}>
-            {value}
+          {/* The LABEL, not the wire value. `capitalize` on the raw value
+              rendered "Test" for images the trainer validates on. */}
+          <span className={`px-2.5 py-1 rounded-full text-xs font-medium ${splitBadgeClass(value)}`}>
+            {SPLIT_LABELS[value]}
           </span>
           {newCount > 0 && (
             <span className="px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-emerald-100 text-emerald-700">
@@ -1589,11 +1600,11 @@ print("Service registered successfully", end='')
           e.stopPropagation();
           cycleAssignment(row.stem);
         }}
-        className={`px-2.5 py-1 rounded-full text-xs font-medium capitalize transition-colors shrink-0 ${splitBadgeClass(value)}`}
-        title="Click to cycle: train, test, unused"
-        aria-label={`${row.stem} is ${value}. Click to cycle: train, test, unused`}
+        className={`px-2.5 py-1 rounded-full text-xs font-medium transition-colors shrink-0 ${splitBadgeClass(value)}`}
+        title={SPLIT_CYCLE_HINT}
+        aria-label={`${row.stem} is ${SPLIT_LABELS[value].toLowerCase()}. ${SPLIT_CYCLE_HINT}`}
       >
-        {value}
+        {SPLIT_LABELS[value]}
       </button>
     );
   };
@@ -1688,6 +1699,18 @@ print("Service registered successfully", end='')
             )}
             <span className="text-sm text-gray-700 truncate">{row.stem}</span>
             {isSmallImageDims(row.width ?? 0, row.height ?? 0) && (
+              // A WARNING WITH SOMETHING VISIBLE BEHIND IT. A click-through
+              // found this triangle on every row of the split builder with no
+              // way to find out what it meant: the only explanation was an SVG
+              // `<title>`, inside an `aria-hidden` element, which screen
+              // readers skip and which renders as the browser's own unstyled
+              // tooltip after a delay long enough that a reader scanning a
+              // list never sees it. The row's `aria-describedby` hint above
+              // already carries the text for assistive tech; this carries it
+              // for everyone else, in the same hover card the rest of the site
+              // uses. The `<title>` stays, as the fallback when the hover card
+              // is clipped by the list's own scroll container.
+              <HintTooltip hint={SMALL_IMAGE_WARNING_TEXT} className="shrink-0">
               <svg
                 className="w-3.5 h-3.5 text-amber-500 shrink-0"
                 fill="none"
@@ -1703,6 +1726,7 @@ print("Service registered successfully", end='')
                   d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z"
                 />
               </svg>
+              </HintTooltip>
             )}
           </div>
           {finetuneViewOpen && row.isCloud ? (
@@ -1935,7 +1959,7 @@ print("Service registered successfully", end='')
           </button>
           <div className="min-w-0">
             <h1 className="text-2xl font-bold text-gray-900 truncate">
-              {finetuneViewOpen ? `Finetune: ${selectedLabel}` : (datasetMeta?.name ?? toAlias(artifactId))}
+              {finetuneViewOpen ? `${TRAINING_ACTION}: ${selectedLabel}` : (datasetMeta?.name ?? toAlias(artifactId))}
             </h1>
             <p
               ref={finetuneViewOpen ? undefined : setDescriptionNode}
@@ -2150,7 +2174,7 @@ print("Service registered successfully", end='')
               disabled={!labels || labels.length === 0}
               className="px-3.5 py-2 bg-white border border-gray-200 rounded-lg hover:border-purple-300 hover:bg-purple-50 text-sm font-medium text-gray-700 transition-colors disabled:opacity-50"
             >
-              Finetune
+              {TRAINING_ACTION}
             </button>
           )}
           {!finetuneViewOpen && (
@@ -2239,9 +2263,12 @@ print("Service registered successfully", end='')
                 <div>
                   {(
                     [
-                      ['train', 'Train', splitSections.train, 'bg-blue-50 text-blue-700'],
-                      ['test', 'Test', splitSections.test, 'bg-amber-50 text-amber-700'],
-                      ['unused', 'Unused', splitSections.unused, 'bg-gray-50 text-gray-500'],
+                      ['train', SPLIT_LABELS.train, splitSections.train, 'bg-blue-50 text-blue-700'],
+                      // VALIDATION, not "Test". This header said TEST while
+                      // the chips beside it said validation, for the same
+                      // images. See trainingVocabulary's split section.
+                      ['test', SPLIT_LABELS.test, splitSections.test, 'bg-amber-50 text-amber-700'],
+                      ['unused', SPLIT_LABELS.unused, splitSections.unused, 'bg-gray-50 text-gray-500'],
                     ] as const
                   ).map(([key, title, rows, headerClass]) => (
                     <div key={key} className="border-b border-gray-100">
@@ -2467,6 +2494,10 @@ print("Service registered successfully", end='')
           artifactId={artifactId}
           role={role}
           onClose={() => setShowFinetuneLabelDialog(false)}
+          // The ONE caller that cannot use an empty label. The other two open
+          // this dialog in order to start annotating, where an empty label is
+          // the normal choice. See the prop's own comment.
+          requireAnnotations
           onSelect={(l) => {
             setSelectedLabel(l);
             setShowFinetuneLabelDialog(false);
