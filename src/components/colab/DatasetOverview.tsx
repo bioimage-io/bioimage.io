@@ -1543,7 +1543,10 @@ print("Service registered successfully", end='')
       params.set('initFile', exported.checkpointFile);
       if (exported.staged) params.set('initStaged', '1');
     }
-    navigate(`/colab/${toAlias(artifactId)}/finetune?${params.toString()}`);
+    // Training is its own page now. The query string is what carries the
+    // dataset's selection across, so the reader lands there configured rather
+    // than having to pick the dataset again.
+    navigate(`/training/${toAlias(artifactId)}/finetune?${params.toString()}`);
   };
 
   // colab-rework-plan.md §23.4 item 3: split-assignment badge shown per row

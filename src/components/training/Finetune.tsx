@@ -482,7 +482,7 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
       // so staying here would leave the user looking at an empty
       // configuration form wondering whether anything started.
       setSearchParams({}, { replace: true });
-      navigate(`/colab/${artifactAlias}/runs`);
+      navigate(`/training/${artifactAlias}/runs`);
       await refreshSessions();
       // Polling stops itself once nothing is running, which is the normal state
       // of a page that has been open a while. The run just started is exactly
@@ -879,7 +879,7 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
           training runs page.
         </p>
         <Link
-          to={`/colab/${artifactAlias}/runs`}
+          to={`/training/${artifactAlias}/runs`}
           className="px-4 py-2 rounded-xl bg-purple-600 text-white text-sm font-medium shadow-sm hover:bg-purple-700 transition-colors active:scale-[0.98] shrink-0"
         >
           {RUNS_PAGE}

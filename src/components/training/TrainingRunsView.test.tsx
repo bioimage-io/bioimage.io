@@ -1,0 +1,322 @@
+/**
+ * What the previous-runs page shows, and what it refuses to claim.
+ *
+ * The page exists because a user could not tell a working run from a stuck
+ * one, so the assertions here are mostly about ABSENCE: no duration for a run
+ * that never started, no Serve or Export for a run with no checkpoint, no
+ * progress bar for a backend that reports no measured epoch count, and no
+ * failure badge for a status this build has never heard of. A page that
+ * renders something plausible in each of those cases is the defect, not the
+ * fix.
+ *
+ * The fixtures are real documents, trimmed, from the live service.
+ */
+
+import React from 'react';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import TrainingRunsView from './TrainingRunsView';
+import { runsFromSessions, TrainingSessionDoc } from '../../utils/trainingRuns';
+
+const CELLPOSE: TrainingSessionDoc = {
+  session_id: '2026-11-13-165101-b043de26',
+  status: 'COMPLETED',
+  backend: 'cellpose',
+  model_type: 'cpsam',
+  label: 'cells',
+  n_epochs: 4,
+  n_epochs_completed: 4,
+  n_epochs_completed_basis: 'floor_if_completed',
+  created_at: 1794600000,
+  start_time: 1794600002,
+  end_time: 1794601002,
+  elapsed_s: 1000,
+  checkpoint_available: true,
+  n_train_inputs: 4,
+  train_losses: [4.8, 3.9, 2.8, 2.1],
+  test_losses: [5.5, null, null, 2.4],
+  config: { model_type: 'cpsam', n_epochs: 4, batch_size: 1, patch_shape: [512, 512] },
+};
+
+const MICROSAM: TrainingSessionDoc = {
+  session_id: '2026-11-14-180236-aa6fa191',
+  status: 'COMPLETED',
+  backend: 'microsam',
+  model_type: 'vit_b_lm',
+  label: 'organelles',
+  n_epochs: 2,
+  n_epochs_completed: 2,
+  n_epochs_completed_basis: 'measured',
+  created_at: 1794675756,
+  start_time: 1794675759,
+  end_time: 1794676217,
+  elapsed_s: 457.8,
+  checkpoint_available: true,
+  n_train_inputs: 5,
+};
+
+const FAILED: TrainingSessionDoc = {
+  session_id: '2026-11-25-042927-fee2cd2e',
+  status: 'FAILED',
+  backend: 'cellpose',
+  model_type: 'cpsam',
+  label: 'tutorial-cpsam',
+  created_at: 1795577367,
+  checkpoint_available: false,
+  message: 'No training pairs with foreground labels after ingestion.',
+};
+
+const RUNS = runsFromSessions({ a: CELLPOSE, b: MICROSAM, c: FAILED });
+const byId = (id: string) => RUNS.find((r) => r.sessionId === id)!;
+
+const renderView = (props: Partial<React.ComponentProps<typeof TrainingRunsView>> = {}) =>
+  render(
+    <TrainingRunsView
+      runs={RUNS}
+      selectedId={null}
+      onSelect={() => {}}
+      actionsFor={() => <button type="button">Serve</button>}
+      {...props}
+    />,
+  );
+
+describe('TrainingRunsView', () => {
+  it('lists every run newest first with its outcome', () => {
+    renderView();
+    expect(screen.getByText('tutorial-cpsam')).toBeInTheDocument();
+    expect(screen.getByText('organelles')).toBeInTheDocument();
+    expect(screen.getByText('cells')).toBeInTheDocument();
+    expect(screen.getByTestId('badge-failed')).toBeInTheDocument();
+    expect(screen.getAllByTestId('badge-completed')).toHaveLength(2);
+  });
+
+  it('counts the outcomes in the header', () => {
+    renderView();
+    expect(screen.getByText('3 runs')).toBeInTheDocument();
+    expect(screen.getByText('2 completed')).toBeInTheDocument();
+    expect(screen.getByText('1 failed')).toBeInTheDocument();
+  });
+
+  it('selects a run when its row is clicked', async () => {
+    const onSelect = jest.fn();
+    renderView({ onSelect });
+    await userEvent.click(screen.getByText('organelles'));
+    expect(onSelect).toHaveBeenCalledWith(MICROSAM.session_id);
+  });
+
+  it('shows the loss curve for a run that reported one', () => {
+    const { container } = renderView({ selectedId: CELLPOSE.session_id });
+    // The chart is an svg with one training path and one marker per measured
+    // validation epoch (2 of the 4 here).
+    expect(container.querySelectorAll('svg path')).toHaveLength(1);
+    expect(container.querySelectorAll('svg circle')).toHaveLength(2);
+    expect(screen.getByText(/reported by cellpose/)).toBeInTheDocument();
+  });
+
+  it('does NOT claim epoch progress for a basis that is not measured', () => {
+    // The Cellpose run reports floor_if_completed, which is derived from the
+    // run having finished rather than observed during it. Rendering it as
+    // progress would be inventing a number, so the bar must be absent even
+    // though the run has a full loss curve beside it.
+    renderView({ selectedId: CELLPOSE.session_id });
+    expect(screen.queryByTestId('epoch-progress')).toBeNull();
+  });
+
+  it('DOES show epoch progress when the count was measured', () => {
+    renderView({ selectedId: MICROSAM.session_id });
+    expect(screen.getByTestId('epoch-progress')).toBeInTheDocument();
+    expect(screen.getByText('2 of 2 epochs completed')).toBeInTheDocument();
+  });
+
+  it('says a run reported no curve rather than drawing an empty chart', () => {
+    const { container } = renderView({ selectedId: MICROSAM.session_id });
+    expect(container.querySelector('svg')).toBeNull();
+    expect(screen.getByText(/reported no loss values/i)).toBeInTheDocument();
+  });
+
+  it('shows a failure with its REASON, not just a badge', () => {
+    renderView({ selectedId: FAILED.session_id });
+    const message = screen.getByTestId('run-message');
+    expect(within(message).getByText(/no training pairs with foreground labels/i)).toBeInTheDocument();
+  });
+
+  it('says a run never started instead of showing a zero duration', () => {
+    // The signature of the commonest failure: it gives up during ingestion, so
+    // there is no start_time and any duration would be invented.
+    renderView({ selectedId: FAILED.session_id });
+    expect(screen.getByText('Did not start')).toBeInTheDocument();
+  });
+
+  it('does NOT say "Did not start" about a run that is still in flight', () => {
+    // Found in review. The service sets start_time only when TRAINING begins,
+    // so a run that is queued, building an environment or waiting for a GPU
+    // has no elapsed time, and the page printed "Did not start" next to a
+    // Running badge. The 19-minute PREPARING case is exactly this one, and it
+    // is the case where the user most needs a number.
+    const created = Math.floor(Date.now() / 1000) - 12 * 60;
+    const preparing = runsFromSessions({
+      p: {
+        session_id: '2026-11-26-090000-aaaaaaaa',
+        status: 'PREPARING',
+        backend: 'cellpose',
+        model_type: 'cpsam',
+        label: 'queued',
+        created_at: created,
+        checkpoint_available: false,
+      },
+    });
+    render(
+      <TrainingRunsView runs={preparing} selectedId={preparing[0].sessionId} onSelect={() => {}} />,
+    );
+    expect(screen.queryByText('Did not start')).toBeNull();
+    const waiting = screen.getByTestId('run-waiting');
+    expect(waiting).toHaveTextContent(/Preparing/);
+    expect(waiting).toHaveTextContent(/waiting 12 min/);
+  });
+
+  it('still says "Did not start" where that is TRUE', () => {
+    // The control for the case above. A terminal run that never trained is
+    // the sentence's real subject, and a fix that silenced it everywhere
+    // would pass the previous case while losing the signature of the
+    // commonest failure.
+    renderView({ selectedId: FAILED.session_id });
+    expect(screen.getByText('Did not start')).toBeInTheDocument();
+    expect(screen.queryByTestId('run-waiting')).toBeNull();
+  });
+
+  it('SAYS no checkpoint was saved, for a run that is over without one', () => {
+    renderView({ selectedId: FAILED.session_id });
+    expect(screen.getByTestId('no-checkpoint')).toBeInTheDocument();
+  });
+
+  it('hands EVERY run to the actions provider, including one with no checkpoint', () => {
+    // The gate moved. This view used to hide all actions for a run with no
+    // checkpoint, which also hid Stop from a run still TRAINING, so the page
+    // a user watches a run on could not end it. Which action needs a
+    // checkpoint is a per-action rule and now lives in the provider, where
+    // `TrainingRunsPanel` enforces it and its own cases cover it.
+    renderView({ selectedId: FAILED.session_id });
+    expect(screen.getByRole('button', { name: 'Serve' })).toBeInTheDocument();
+  });
+
+  it('offers them when a checkpoint exists', () => {
+    renderView({ selectedId: CELLPOSE.session_id });
+    expect(screen.getByRole('button', { name: 'Serve' })).toBeInTheDocument();
+    expect(screen.queryByTestId('no-checkpoint')).toBeNull();
+  });
+
+  it('keys the NO-CHECKPOINT sentence off the checkpoint, not the status', () => {
+    // A completed run with no checkpoint is a real combination, and it is the
+    // one where keying off the status would promise a model that is not there.
+    const odd = runsFromSessions({ x: { ...CELLPOSE, checkpoint_available: false } });
+    render(
+      <TrainingRunsView
+        runs={odd}
+        selectedId={odd[0].sessionId}
+        onSelect={() => {}}
+        actionsFor={() => <button type="button">Serve</button>}
+      />,
+    );
+    // Two badges: the list row and the detail panel both carry one, which is
+    // why this counts rather than expecting a single element.
+    expect(screen.getAllByTestId('badge-completed')).toHaveLength(2);
+    expect(screen.getByTestId('no-checkpoint')).toBeInTheDocument();
+  });
+
+  it('does NOT say that yet about a run still going', () => {
+    // "No checkpoint was saved" is not true of a run that may be about to
+    // save one, and this page is where someone watches exactly that.
+    const running = runsFromSessions({
+      x: { ...CELLPOSE, status: 'TRAINING', checkpoint_available: false, end_time: undefined },
+    });
+    render(
+      <TrainingRunsView
+        runs={running}
+        selectedId={running[0].sessionId}
+        onSelect={() => {}}
+        actionsFor={() => <button type="button">Serve</button>}
+      />,
+    );
+    expect(screen.queryByTestId('no-checkpoint')).toBeNull();
+  });
+
+  it('warns when validation reused the training images', () => {
+    // Carried here with the run list from the configuration page. The loss
+    // curve looks the same whether or not validation was independent, so
+    // this sentence is the only thing on the page that says the numbers
+    // cannot speak to generalisation.
+    const reused = runsFromSessions({ x: { ...CELLPOSE, val_reused_train: true } });
+    render(
+      <TrainingRunsView runs={reused} selectedId={reused[0].sessionId} onSelect={() => {}} />,
+    );
+    expect(screen.getByTestId('val-reused')).toHaveTextContent(
+      'Validation reused the training images.',
+    );
+  });
+
+  it('says nothing of the sort when validation was its own images', () => {
+    // The control. A warning printed unconditionally would satisfy the case
+    // above while telling every reader their validation was worthless.
+    renderView({ selectedId: CELLPOSE.session_id });
+    expect(screen.queryByTestId('val-reused')).toBeNull();
+  });
+
+  it('does not paint an unrecognised status as a failure', () => {
+    const odd = runsFromSessions({ x: { ...CELLPOSE, status: 'SOMETHING_NEW' } });
+    render(<TrainingRunsView runs={odd} selectedId={null} onSelect={() => {}} />);
+    expect(screen.getByTestId('badge-unknown')).toBeInTheDocument();
+    expect(screen.queryByTestId('badge-failed')).toBeNull();
+  });
+
+  it('shows the configuration a run actually used', () => {
+    renderView({ selectedId: CELLPOSE.session_id });
+    expect(screen.getByText('batch size')).toBeInTheDocument();
+    expect(screen.getByText('512 x 512')).toBeInTheDocument();
+  });
+
+  it('explains an empty list instead of showing an empty box', () => {
+    // `loaded` is what makes this an empty LIST rather than an unread one.
+    render(<TrainingRunsView runs={[]} selectedId={null} onSelect={() => {}} loaded />);
+    expect(screen.getByText(/no training runs yet/i)).toBeInTheDocument();
+    // It names the page a run is started FROM, by the name that page and the
+    // button leading to it both carry. It used to say "the training page",
+    // which is a page no button names.
+    expect(screen.getByText(/Fine-tune a model/i)).toBeInTheDocument();
+    // The "reloading here does not lose it" sentence is NOT repeated here.
+    // The page header above this list already says it, and a review found
+    // the same sentence printed twice on one screen. `runsPageWiring`
+    // asserts it still exists, once, where it belongs.
+    // NOT "survives a restart of the service", which this page cannot
+    // promise. Measured against the deployed trainer: a run started at 18:31
+    // was gone from `list_training_sessions` after the worker pod was
+    // replaced, while runs started afterwards were listed. Whether that was
+    // the restart or a different worker is not established, and a page may
+    // not promise what nobody has shown.
+    expect(screen.queryByText(/survives a restart/i)).toBeNull();
+  });
+
+  it('does NOT claim there are no runs when it never read the list', () => {
+    // Measured in a browser: list_training_sessions was failing and the page
+    // said "No training runs yet", which asserts something about a service it
+    // could not reach. An empty list and an unread list are different facts.
+    render(<TrainingRunsView runs={[]} selectedId={null} onSelect={() => {}} loaded={false} />);
+    expect(screen.queryByText(/no training runs yet/i)).toBeNull();
+    expect(screen.getByTestId('runs-unreachable')).toBeInTheDocument();
+    expect(screen.getByText(/has not answered yet/i)).toBeInTheDocument();
+  });
+
+  it('keeps the list visible while a poll is in flight', () => {
+    // Only the FIRST load may blank it. A poll that empties the list makes a
+    // working page look like a broken one every few seconds.
+    renderView({ loading: true });
+    expect(screen.getByText('cells')).toBeInTheDocument();
+    expect(screen.queryByText(/loading runs/i)).toBeNull();
+  });
+
+  it('says so when polling has given up', () => {
+    // A stale list is indistinguishable from a live one, which is this page's
+    // whole subject.
+    renderView({ error: 'Could not reach the training service.' });
+    expect(screen.getByText(/could not reach the training service/i)).toBeInTheDocument();
+  });
+});

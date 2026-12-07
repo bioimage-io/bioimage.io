@@ -303,14 +303,14 @@ const FinetuneView: React.FC<FinetuneViewProps> = ({
             something a user comes back to. */}
         {!hideFinetuneLink && (
           <a
-            href={`/#/colab/${alias}/finetune`}
+            href={`/#/training/${alias}/finetune`}
             className="text-xs font-medium text-purple-600 hover:text-purple-700 shrink-0 whitespace-nowrap"
           >
             {FINETUNE_PAGE}
           </a>
         )}
         <a
-          href={`/#/colab/${alias}/runs`}
+          href={`/#/training/${alias}/runs`}
           className="text-xs font-medium text-purple-600 hover:text-purple-700 shrink-0 whitespace-nowrap"
         >
           {RUNS_PAGE}
