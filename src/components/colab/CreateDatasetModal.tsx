@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import {
   canMountLocalFolder,
   describeFolderPickError,
@@ -153,6 +153,27 @@ const CreateDatasetModal: React.FC<CreateDatasetModalProps> = ({
 
   const isDisabled = !name.trim();
 
+  // Every other overlay on the site closes on Escape, so a person expects it
+  // here. The condition is the SAME as the backdrop's below (`step ===
+  // 'configure'`) rather than an unconditional close: once creation is under
+  // way the artifact and the broker registration are already in flight, and
+  // taking the dialog away would leave the user with no sight of either.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && step === 'configure') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [step, onClose]);
+
+  // The three fields had a visible <label> and no association to the control,
+  // so the accessible name was empty: a screen reader announced them unnamed,
+  // and an accessible-name locator could not reach them at all.
+  const fieldId = useId();
+  const nameId = `${fieldId}-name`;
+  const descriptionId = `${fieldId}-description`;
+  const folderId = `${fieldId}-folder`;
+
   return (
     <div
       className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50"
@@ -174,8 +195,9 @@ const CreateDatasetModal: React.FC<CreateDatasetModalProps> = ({
           {step === 'configure' ? (
             <>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">Name</label>
+                <label htmlFor={nameId} className="block text-sm font-medium text-gray-700 mb-1.5">Name</label>
                 <input
+                  id={nameId}
                   type="text"
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500"
                   placeholder="e.g., Cell segmentation project"
@@ -186,10 +208,11 @@ const CreateDatasetModal: React.FC<CreateDatasetModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                <label htmlFor={descriptionId} className="block text-sm font-medium text-gray-700 mb-1.5">
                   Description <span className="text-gray-400 font-normal">(optional)</span>
                 </label>
                 <textarea
+                  id={descriptionId}
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500"
                   placeholder="Brief description of your annotation project"
                   rows={2}
@@ -199,10 +222,11 @@ const CreateDatasetModal: React.FC<CreateDatasetModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                <label htmlFor={folderId} className="block text-sm font-medium text-gray-700 mb-1.5">
                   Local images <span className="text-gray-400 font-normal">(optional)</span>
                 </label>
                 <button
+                  id={folderId}
                   onClick={handleFolderClick}
                   disabled={!canMountLocalFolder()}
                   title={canMountLocalFolder() ? undefined : NO_LOCAL_FOLDER_SUPPORT}

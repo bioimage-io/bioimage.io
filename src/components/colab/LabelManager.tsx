@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import Tooltip from '@mui/material/Tooltip';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import { DatasetLabelRef, LabelTotals } from './datasetApi';
@@ -43,6 +43,9 @@ const LabelManager: React.FC<LabelManagerProps> = ({
   const [description, setDescription] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const fieldId = useId();
+  const nameId = `${fieldId}-label-name`;
+  const descriptionId = `${fieldId}-label-description`;
 
   const handleCreate = async () => {
     if (!name.trim()) return;
@@ -75,7 +78,18 @@ const LabelManager: React.FC<LabelManagerProps> = ({
 
       {showForm && (
         <div className="mb-3 p-3 bg-gray-50 rounded-xl space-y-2 shrink-0">
+          {/*
+            Both fields had a placeholder standing in for a label, so their
+            accessible name was empty: a screen reader announced them unnamed
+            and an accessible-name locator could not reach them. The labels are
+            `sr-only` rather than visible because this form sits in a narrow
+            sidebar column and two extra text rows would push the label list
+            itself below the fold. A visually hidden <label> is a real label,
+            not an aria patch: it is announced, and it is clickable.
+          */}
+          <label htmlFor={nameId} className="sr-only">Label name</label>
           <input
+            id={nameId}
             type="text"
             placeholder="Label name"
             value={name}
@@ -83,7 +97,9 @@ const LabelManager: React.FC<LabelManagerProps> = ({
             className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500"
             autoFocus
           />
+          <label htmlFor={descriptionId} className="sr-only">Label description (optional)</label>
           <input
+            id={descriptionId}
             type="text"
             placeholder="Description (optional)"
             value={description}
