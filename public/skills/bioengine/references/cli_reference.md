@@ -399,7 +399,10 @@ For `apptainer`, `singularity` or `native` runs there is no container to address
 
 ## `python -m bioengine.worker` — worker process
 
-The worker is launched as a Python module inside the published worker image (`ghcr.io/aicell-lab/bioengine-worker:<version>`). For SLURM, the launcher script `scripts/start_hpc_worker.sh` wraps this same invocation (see [worker_onboarding.md § 3b](worker_onboarding.md#3b-slurm)); every flag below is forwarded straight through, except for two launcher-only flags noted below.
+The worker is launched as a Python module inside the published worker image (`ghcr.io/aicell-lab/bioengine-worker:<version>`). For SLURM, the launcher script `scripts/start_hpc_worker.sh` wraps this same invocation (see [worker_onboarding.md § 3b](worker_onboarding.md#3b-slurm)). Nearly every flag below is forwarded straight through, with two kinds of exception:
+
+- the **launcher-only** flags, which the launcher consumes and strips so the worker never sees them (`--sandbox`, `--apptainer-cachedir` / `--singularity-cachedir` — see [Launcher-only flags](#launcher-only-flags-slurm-start_hpc_workersh));
+- **`--debug`**, which the launcher *reads and rewrites* rather than passing along as typed, because it also decides whether the current checkout is bound over the image. Whatever spelling you use is stripped, and a bare `--debug` is forwarded **only when the result is on** — so `--debug false` forwards nothing at all. It accepts spellings the worker's own parser does not, and refuses spellings the worker's parser would have accepted. See the `--debug` row below.
 
 ```
 Usage: python -m bioengine.worker --mode {single-machine,slurm,external-cluster} [OPTIONS]
@@ -426,7 +429,7 @@ docker run --rm ghcr.io/aicell-lab/bioengine-worker:<version> python -m bioengin
 | `--worker-name NAME` |  | Display name for the Hypha service. Default `BioEngine Worker`. |
 | `--log-file PATH` |  | Log file path. `off` → console only. Default: `<workspace_dir>/logs/<timestamp>.log`. |
 | `--heartbeat-file PATH` |  | Liveness heartbeat file, rewritten after every completed monitoring pass. Check it with `python -m bioengine.heartbeat PATH`, which exits non-zero once the loop has stopped completing passes and needs no network access — that is what makes it usable as a Kubernetes `livenessProbe`. Default: `bioengine_worker_heartbeat.json` in the system temp dir. **Keep it off any network filesystem, including the workspace directory** — otherwise both the write and the probe's read become hostage to that filesystem. Note the deadline is derived, not constant: `backoff_max_seconds + 6 × monitoring_interval`, so `--monitoring-interval-seconds` moves it. |
-| `--debug` |  | Enable DEBUG-level logging. |
+| `--debug` | off | Enable DEBUG-level logging. **Under the SLURM launcher this flag is special** — it is the one worker flag the launcher reads rather than only forwarding, because it also binds the current checkout over the image. There it takes an optional boolean value in either separator form, `--debug VALUE` or `--debug=VALUE`, from one case-insensitive list: `true`/`1`/`yes`/`y`/`on` and `false`/`0`/`no`/`n`/`off`. A bare `--debug` means on wherever it sits, including as the last argument. An explicit off value turns it **off**. Repeats are last-wins, so `--debug --debug false` is off. Anything else is refused and the launcher exits non-zero rather than starting: a non-boolean value (`--debug maybe`), an empty value (`--debug ''` or `--debug=`), and an abbreviation (`--deb`) — the last because the worker's own parser *would* accept the abbreviation, which would turn debug logging on while silently skipping the bind, leaving the run measuring the published image. Whatever you typed is then stripped, and a bare `--debug` is forwarded to the worker **only when the result is on**; when it is off, nothing is forwarded. Running the worker module directly, without the launcher, `--debug` is a plain on/off flag that takes no value. |
 | `--graceful-shutdown-timeout SECONDS` |  | Timeout for graceful shutdown. |
 
 ### Hypha options
@@ -491,6 +494,8 @@ These are **not** worker-process flags — they are consumed by the bash launche
 |---|---|
 | `--sandbox` | Build (or reuse) an apptainer sandbox dir from the docker reference and use it as the image. Required on most RHEL-8 / Rocky-8 HPC systems where `yama.ptrace_scope=2` breaks the default `apptainer build` SIF path. First build is ~10 min and ~10 GB; cached under `<workspace-dir>/images/`. |
 | `--apptainer-cachedir PATH` / `--singularity-cachedir PATH` | Override the apptainer/singularity cache location (default `<workspace-dir>/images/`). Useful when scratch is faster than the workspace dir. Both flags are stripped from the args forwarded to the Python worker. |
+
+These two are the only flags the launcher *unconditionally* strips. They are not the only flags it *reads*: `--debug` is read by the launcher — it decides the bind of the current checkout — and whatever spelling you typed is then stripped too. A bare `--debug` is re-added **only when the result is on**; when it is off, nothing about `--debug` reaches the worker. So the forwarded form never depends on how you typed it. Its accepted and refused spellings are in the [`--debug` row](#python--m-bioengineworker--worker-process) above.
 
 ### Examples
 

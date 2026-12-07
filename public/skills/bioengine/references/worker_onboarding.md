@@ -154,7 +154,12 @@ docker run -d --name bioengine-worker \
 
 ### 3b. SLURM
 
-The launcher script `start_hpc_worker.sh` wraps a `python -m bioengine.worker --mode slurm` invocation: it loads the apptainer/singularity image, binds SLURM binaries and the workspace dir, then submits Ray-worker jobs via `sbatch` on demand. Everything after the script name is forwarded straight to the worker's argparse, **except** for two launcher-only flags (`--sandbox`, `--apptainer-cachedir` / `--singularity-cachedir`) handled by the script itself.
+The launcher script `start_hpc_worker.sh` wraps a `python -m bioengine.worker --mode slurm` invocation: it loads the apptainer/singularity image, binds SLURM binaries and the workspace dir, then submits Ray-worker jobs via `sbatch` on demand. Everything after the script name is forwarded straight to the worker's argparse, **except**:
+
+- two launcher-only flags the script consumes and strips, so the worker never sees them: `--sandbox` and `--apptainer-cachedir` / `--singularity-cachedir`;
+- `--debug`, which the script **reads, validates and rewrites** rather than passing along as typed, because it also decides whether the current checkout is bound over the image. It is the one flag whose accepted spellings differ from the worker's own: it takes an optional boolean value (`--debug false` turns it off), and it refuses a non-boolean value, an empty value, or an abbreviation like `--deb`, exiting non-zero instead of starting. On the way out the script strips whichever spelling you used and re-adds a plain `--debug` **only when the result is on**, so with `--debug false` nothing about the flag reaches the worker at all, and what the worker sees never depends on how you typed it. The full list is in the [`--debug` row of the CLI reference](cli_reference.md#python--m-bioengineworker--worker-process).
+
+Debug mode is not only a log level under the launcher: when it is on, the script binds the current working directory over `/app` in the container, which is what makes a run exercise your checkout instead of the image's copy.
 
 Minimal invocation (downloads + runs the script from `main`):
 
