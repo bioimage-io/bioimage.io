@@ -1203,9 +1203,10 @@ as local files, upload them instead, following Steps 1 to 3 of
 4 for you, calling `register_dataset` and then `create_label` for every label your index declares,
 so running Step 4 as well would add a `screening` label beside your own and the steps after it would
 read back the wrong one. Use your index's label names. Note too that Step 6 fetches each raw image
-from `images/<stem>.png`, which an indexed dataset does not have: images are linked, not copied, and
-`dataset-index.yaml` in the artifact names the store, plane and region instead. If you need the
-screening read-back exactly as written there, use the upload route.
+from `images/<stem>.png`, which an indexed dataset does not have: images are linked, not copied. What
+it has instead is `images/manifest.json`, the broker's per-stem record of the store, planes and
+region, alongside `dataset-index.yaml` in the artifact. If you need the screening read-back exactly
+as written there, use the upload route.
 
 - Format: <https://bioimage.io/datasets/dataset-index.md> (read it before writing an index by hand)
 - Indexer: <https://bioimage.io/datasets/index_dataset.py> (Python 3.8+, standard library only)
