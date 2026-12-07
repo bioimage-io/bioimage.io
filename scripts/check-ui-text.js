@@ -93,7 +93,7 @@ const VISIBLE_SETTER = /^set(?:[A-Z]\w*)?(Error|Errors|Message|Status|Warning|No
 // A walk that half-breaks -- a changed glob, an AST shape this TypeScript stopped
 // recognising -- reads SOME files and almost no strings, and then reports clean. These
 // floors turn that into exit 2 rather than a silent green. Measured 2026-12-07: 198
-// files, 3,564 user-visible strings. Set well below that so ordinary churn does not
+// files, 3,715 user-visible strings. Set well below that so ordinary churn does not
 // trip them; if src/ genuinely shrinks this far, lower them deliberately.
 //
 // THIS FIGURE FELL BY THREE QUARTERS IN ONE DAY, AND BOTH REASONS ARE CORRECTIONS, not
@@ -107,16 +107,25 @@ const VISIBLE_SETTER = /^set(?:[A-Z]\w*)?(Error|Errors|Message|Status|Warning|No
 //   * 13,859 still counted the newline and indentation BETWEEN two tags, which is a
 //     JsxText node holding only whitespace. 10,240 of those 13,859, about three
 //     quarters, were layout rather than copy. Not counting them gives 3,619.
-//   * 3,564 is 3,619 with two corrections that pull in opposite directions: copy that
-//     reaches the render from inside a callback's body is read again (a block-bodied
-//     `.map`, a local assigned and then returned), and the arguments of a call nobody
-//     renders are no longer read at all (`console.log`, `parseInt`). A `.js` file is
-//     also parsed as JSX now, which added nothing here because the three `.js` modules
-//     under src/ hold no JSX.
-// The floor was re-derived from 3,564 rather than left where a number that was mostly
+//   * 3,715 is 3,619 plus 96, and the 96 are all copy that reaches the render from
+//     inside a callback's body: a block-bodied `.map` whose `return` is the rendered
+//     value, an IIFE, a local assigned and then returned. This check had stopped
+//     reading those and now reads them again. Measured by running both versions of
+//     this script against the SAME src/ tree: 3,619 then 3,715, 198 files either way,
+//     so the 96 are a change in this script and not churn in src/. Nothing the earlier
+//     version read is lost; the newer read set is a strict superset.
+//     A `.js` file is parsed as JSX now too, which added nothing to the count, because
+//     the three `.js` modules under src/ hold no JSX.
+//
+// RE-MEASURE THIS FIGURE WHEN YOU CHANGE WHAT THE WALK READS, and change the sentence
+// above with it. This number and its explanation were both wrong once, and in the same
+// direction: they described a read set the committed code did not have. A count beside
+// the code it describes is exactly what the header below warns about, so it is the one
+// number in this file that has to be re-derived from a run rather than reasoned about.
+// The floor was re-derived from 3,715 rather than left where a number that was mostly
 // whitespace had put it. It is deliberately not scaled down by the same factor: a floor
-// exists to catch a walk that reads almost nothing, and 1,500 against 3,564 still lets
-// src/ lose more than a third of its copy before a person has to look.
+// exists to catch a walk that reads almost nothing, and 1,500 against 3,715 still lets
+// src/ lose well over half its copy before a person has to look.
 const MIN_FILES = 100;
 const MIN_STRINGS = 1500;
 
@@ -132,6 +141,13 @@ try {
 // operators whose RESULT is a boolean, so their operands are never rendered text.
 // Concatenation (`+`) and the short-circuits (`&&`, `||`, `??`) are deliberately
 // absent: each of those can yield the string that is rendered.
+//
+// THE TWO DIRECTIONS ARE NOT EQUALLY DANGEROUS, which is why every member has a fixture
+// line and the four absent ones above have one too. Taking a member OUT only makes the
+// walk read an operand it used to skip, so the worst case is a false positive somebody
+// has to argue with. Putting one IN silently stops copy being read, which is a false
+// negative nobody sees. The self-test covers both directions on purpose: removing any
+// member fails it, and so does adding any of `+`, `&&`, `||` or `??`.
 const COMPARISON_OPERATORS = new Set([
   ts.SyntaxKind.EqualsEqualsToken,
   ts.SyntaxKind.EqualsEqualsEqualsToken,
@@ -308,9 +324,27 @@ function scan(root, relativeTo) {
     const isConsoleCall = node => {
       const callee = node.expression;
       if (!ts.isPropertyAccessExpression(callee)) return false;
-      let root = callee.expression;
-      while (ts.isPropertyAccessExpression(root)) root = root.expression;
-      return ts.isIdentifier(root) && root.getText(sf) === 'console';
+      // ANY segment of the object chain named `console`, not just the leftmost one.
+      //
+      // Walking to the leftmost identifier was the first cut and it got this wrong in
+      // the one case the loop existed for: the leftmost segment of
+      // `window.console.warn(...)` is `window`, so the answer was false and a console
+      // log was reported as rendered copy. It also left the loop untestable, because
+      // the only shape it changed the answer for was `console.foo.log(...)`, which
+      // nothing writes. Measured: removing the loop entirely left the self-test green.
+      //
+      // The chain is walked from the object OUTWARDS, and the method name is
+      // deliberately not considered. That is the same decision the call rule records:
+      // matching the method cannot work, because `console.error` and a library's
+      // `toast.error` are indistinguishable by that name. So `foo.console('a')`, where
+      // `console` is the METHOD, is not a console call and stays flagged.
+      let obj = callee.expression;
+      for (;;) {
+        if (ts.isIdentifier(obj)) return obj.getText(sf) === 'console';
+        if (!ts.isPropertyAccessExpression(obj)) return false;
+        if (obj.name.getText(sf) === 'console') return true;
+        obj = obj.expression;
+      }
     };
 
     /**
@@ -344,14 +378,14 @@ function scan(root, relativeTo) {
         return;
       }
       // A CALL. Read its arguments and its callee like anything else, with exactly two
-      // carve-outs. Round 2 of review refused a version that read only
-      // function-valued arguments: it treated every helper as a sink, and most helpers
-      // pass their argument straight through to what renders. Measured against real
-      // src/, 83 literals stopped being read, including the About page's feature cards
-      // (`{[...].map(...)}`), and a copy of src/ with two em dashes planted in real copy
-      // reported "no banned dashes" and exited 0. A false positive on `parseInt('12-34')`
-      // is harmless; losing a page of rendered copy is the failure this check exists to
-      // prevent. So: no general call stop.
+      // carve-outs. An earlier version read only function-valued arguments, and that was
+      // wrong: it treated every helper as a sink, when most helpers pass their argument
+      // straight through to what renders. Measured against real src/, 83 literals stopped
+      // being read, among them the About page's feature cards (`{[...].map(...)}`), and a
+      // copy of src/ with two em dashes planted in real copy reported "no banned dashes"
+      // and exited 0. A false positive on `parseInt('12-34')` is harmless. Losing a page
+      // of rendered copy is the failure this check exists to prevent. So: no general
+      // call stop.
       if (ts.isCallExpression(node)) {
         // 1. A `console.*` call, matched on the OBJECT and not on the method. This is
         // the rule's own exemption written where the rule puts it ("code comments,
@@ -371,10 +405,10 @@ function scan(root, relativeTo) {
       if (ts.isBinaryExpression(node) && COMPARISON_OPERATORS.has(node.operatorToken.kind)) {
         return;
       }
-      // NOT STOPPED HERE, and the history is worth keeping because two rounds of review
-      // were spent on it:
+      // NOT STOPPED HERE, and the history is worth keeping because each of these was
+      // tried, shipped and had to be taken back out:
       //
-      // A GENERAL CALL STOP, in any form. Three were written and all three were refused.
+      // A GENERAL CALL STOP, in any form. Three were written and all three were wrong.
       // Stopping at every call hides ``{items.map(i => `${i} of ${n}`)}``. Stopping at a
       // block hides what a block-bodied callback RETURNS. Reading only function-valued
       // arguments hides every helper a literal is passed through, which measured as 83
@@ -500,11 +534,20 @@ export function Control() {
       <div>{\`a template receiver, em dash ${EM_DASH} FLAGGED \${internal}\`.trim()}</div>
       <ul>{['an array callee into map, em dash ${EM_DASH} FLAGGED'].map(sx => <li key={sx}>{sx}</li>)}</ul>
       <ul>{[1].map(i => console.error('a log in a concise arrow body, em dash ${EM_DASH} exempt') || i)}</ul>
+      <ul>{[1].map(i => window.console.warn('a console log reached through window, em dash ${EM_DASH} exempt') || i)}</ul>
+      <ul>{[1].map(i => logger.console('console as the METHOD name, em dash ${EM_DASH} FLAGGED') || i)}</ul>
+      <ul>{[1].map(i => window.toast.error('a property chain that is NOT console, em dash ${EM_DASH} FLAGGED') || i)}</ul>
       <div>{internal && 'a logical-and operand, em dash ${EM_DASH} FLAGGED'}</div>
       <div>{'a concatenated operand, em dash ${EM_DASH} FLAGGED' + internal}</div>
       <div>{internal ?? 'a nullish-coalescing operand, em dash ${EM_DASH} FLAGGED'}</div>
       <div>{internal || 'a logical-or operand, em dash ${EM_DASH} FLAGGED'}</div>
       <div>{internal !== 'a strict-inequality operand, em dash ${EM_DASH} exempt' ? 'a' : 'b'}</div>
+      <div>{internal == 'a loose-equality operand, em dash ${EM_DASH} exempt' ? 'a' : 'b'}</div>
+      <div>{internal != 'a loose-inequality operand, em dash ${EM_DASH} exempt' ? 'a' : 'b'}</div>
+      <div>{internal < 'a less-than operand, em dash ${EM_DASH} exempt' ? 'a' : 'b'}</div>
+      <div>{internal <= 'a less-or-equal operand, em dash ${EM_DASH} exempt' ? 'a' : 'b'}</div>
+      <div>{internal > 'a greater-than operand, em dash ${EM_DASH} exempt' ? 'a' : 'b'}</div>
+      <div>{internal >= 'a greater-or-equal operand, em dash ${EM_DASH} exempt' ? 'a' : 'b'}</div>
       <p>{err}</p><p>{uploadStatus}</p>
     </div>
   );
@@ -561,9 +604,9 @@ const FIXTURE_JS_TEST = `it('a .test.js file may hold an em dash ${EM_DASH}', ()
 // The number of user-visible literals the fixture above holds, counted once each.
 // Asserted exactly, because a counter that reads the same literal twice is the one
 // failure a floor cannot see, and MIN_STRINGS below is derived from this counter.
-// Verified with the counter instrumented to key on node position: 55 increments,
-// 55 distinct nodes, so this is one-per-literal and not a coincidence of totals.
-const EXPECTED_FIXTURE_STRINGS = 55;
+// Verified with the counter instrumented to key on node position: 69 increments,
+// 69 distinct nodes, so this is one-per-literal and not a coincidence of totals.
+const EXPECTED_FIXTURE_STRINGS = 69;
 
 function selfTest() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-text-selftest-'));
@@ -605,14 +648,13 @@ function selfTest() {
       const n = i + 1;
       // ENUMERATE BY THE MARKER, NOT BY WHETHER WE CAN SEE A DASH.
       //
-      // This filter used to be `if (!/[—–]/.test(decodeDashEntities(line))) return;`,
-      // which took
-      // its list of cases from `decodeDashEntities` -- the function under test. Measured: removing
-      // zero-padding support from DASH_ENTITIES then made the fixture's own scanner blind to the
-      // two zero-padded lines as well, so they dropped out of the enumeration, `expectFlagged`
-      // fell back to its previous value, every assertion passed and the suite reported 28 of 28.
-      // A self-test whose denominator comes from the code it is checking cannot fail for the one
-      // reason it exists.
+      // This filter used to be `if (!/[—–]/.test(decodeDashEntities(line))) return;`, which
+      // took its list of cases from `decodeDashEntities`, the function under test.
+      // Measured: removing zero-padding support from DASH_ENTITIES then made the fixture's
+      // own scanner blind to the two zero-padded lines as well, so they dropped out of the
+      // enumeration, `expectFlagged` fell back to its previous value, every assertion
+      // passed and the suite reported 28 of 28. A self-test whose denominator comes from
+      // the code it is checking cannot fail for the one reason it exists.
       //
       // The markers are written by hand in the fixture and no production code reads them, so
       // keying on them makes the count independent. A line with neither marker is structure
@@ -640,12 +682,12 @@ function selfTest() {
   const js = assertFixture(FIXTURE_JS, 'legacy.js');
 
   say(
-    tsx.expectFlagged === 40,
-    `the .tsx fixture still carries 40 must-be-flagged lines (saw ${tsx.expectFlagged})`,
+    tsx.expectFlagged === 42,
+    `the .tsx fixture still carries 42 must-be-flagged lines (saw ${tsx.expectFlagged})`,
   );
   say(
-    tsx.expectExempt === 17,
-    `the .tsx fixture still carries 17 exempt lines (saw ${tsx.expectExempt})`,
+    tsx.expectExempt === 24,
+    `the .tsx fixture still carries 24 exempt lines (saw ${tsx.expectExempt})`,
   );
   say(
     js.expectFlagged === 3,
