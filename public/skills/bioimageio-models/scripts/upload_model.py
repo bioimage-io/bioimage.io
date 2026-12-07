@@ -3,9 +3,13 @@
 upload_model.py — Upload a validated model package to the BioImage Model Zoo.
 
 Usage:
-    export HYPHA_TOKEN=...            # from `python hypha_login.py`
+    python hypha_login.py             # writes ./.env, mode 0600
+    set -a; . ./.env; set +a          # puts HYPHA_TOKEN in the environment
     python upload_model.py <package_dir>
-    python upload_model.py <package_dir> --token <hypha_token>
+
+The token is read from $HYPHA_TOKEN only. It is deliberately NOT a command-line
+option: arguments are readable from the process list by any other user on the
+machine, which is the same exposure hypha_login.py refuses for its own input.
 
 What it does (and deliberately does NOT do):
   1. Loads the package's rdf.yaml as the manifest.
@@ -62,6 +66,7 @@ MIN_PART_SIZE = 16 * 1024 * 1024         # the floor, used for everything normal
 MULTIPART_THRESHOLD = MIN_PART_SIZE      # below this one PUT is simpler and fine
 MAX_PARTS = 10_000                       # the server rejects more than this
 S3_MIN_PART = 5 * 1024 * 1024            # S3's own floor for a non-final part
+S3_MAX_PART = 5 * 1024 * 1024 * 1024     # and its ceiling for any part
 
 # Backwards-compatible name: the part size for an ordinary file.
 PART_SIZE = MIN_PART_SIZE
@@ -127,6 +132,16 @@ def _part_size_for(total_bytes: int) -> int:
         needed = -(-total_bytes // MAX_PARTS)          # ceil division
         size = max(MIN_PART_SIZE, -(-needed // (1024 * 1024)) * 1024 * 1024)
     assert size >= S3_MIN_PART
+    # S3 caps a single PART at 5 GiB as well as flooring it at 5 MiB, and growing the part size
+    # to dodge the 10,000-part limit walks straight into that ceiling: past 10,000 * 5 GiB there
+    # is no legal part size at all. The assert above only checks the floor, so without this a file
+    # that large would be cut into parts S3 refuses, and it would refuse them on COMPLETION, after
+    # every byte had been sent. Say so before sending anything instead.
+    if size > S3_MAX_PART:
+        raise ValueError(
+            f"file of {total_bytes} bytes cannot be uploaded: it needs {size}-byte parts, above "
+            f"S3's {S3_MAX_PART}-byte maximum per part"
+        )
     return size
 
 
@@ -359,6 +374,36 @@ def _weight_file_paths(manifest: dict) -> list:
     return paths
 
 
+def _weight_sha256s(manifest: dict) -> dict:
+    """{stored path: declared sha256} for the descriptor's weight files.
+
+    Parallel to _weight_file_paths and deliberately NOT folded into it: that function answers
+    "which files are weights", which the uploader needs on every run, and this one answers "what
+    does the descriptor claim they hash to", which only --verify-sha256 needs. A weight entry may
+    carry no sha256 at all, and the spec allows that, so a missing hash has to be reportable as
+    "not checked" rather than as a mismatch against None.
+    """
+    if manifest.get("type") != "model":
+        return {}
+    weights = manifest.get("weights")
+    if not isinstance(weights, dict):
+        return {}
+    out = {}
+    for entry in weights.values():
+        if not isinstance(entry, dict):
+            continue
+        source = entry.get("source")
+        digest = entry.get("sha256")
+        if not isinstance(source, str) or not source:
+            continue
+        if "://" in source:          # remote source: not a file in this artifact
+            continue
+        stored = source[2:] if source.startswith("./") else source
+        if isinstance(digest, str) and digest:
+            out[stored] = digest.lower()
+    return out
+
+
 def _download_weights_config(manifest: dict) -> dict:
     """`{"download_weights": {...}}` for a model, or `{}` when there is nothing to count.
 
@@ -417,7 +462,139 @@ async def _upload_file(client, am, artifact_id: str, rel_path: str,
     return size
 
 
-async def upload_model(package_dir: str, token: str) -> str:
+async def _stored_sizes(am, artifact_id: str, dir_path: str = None) -> dict:
+    """Every stored file under `dir_path`, as {path relative to the artifact: size}.
+
+    `list_files` lists ONE directory, not a tree, so this walks. A package with weights in a
+    subdirectory would otherwise be verified only at its root, and a check that silently skips
+    most of what it was meant to check is worse than no check: it reports success.
+
+    A directory entry is recursed into. A file whose size the server does not report is recorded
+    as None rather than 0, because those mean different things and `verify_upload` has to be able
+    to tell "this file is empty" from "this file was not checked".
+    """
+    entries = await am.list_files(
+        artifact_id=artifact_id, dir_path=dir_path, stage=True, limit=10_000
+    )
+    sizes = {}
+    for entry in entries:
+        name = entry.get("name")
+        path = f"{dir_path}/{name}" if dir_path else name
+        if entry.get("type") == "directory":
+            sizes.update(await _stored_sizes(am, artifact_id, path))
+        else:
+            size = entry.get("size")
+            sizes[path] = size if isinstance(size, int) else None
+    return sizes
+
+
+async def verify_upload(am, artifact_id: str, expected: dict) -> list:
+    """Check that every file uploaded actually arrived whole. Returns a list of problems.
+
+    WHY THIS EXISTS. An interrupted upload does not usually fail loudly. The request finishes, the
+    status is 200, and the stored object is a TRUNCATED copy. Nothing notices, the descriptor still
+    declares the sha256 of the whole local file, and a model gets published whose weights are a
+    prefix of the weights that were tested. It surfaces later as an inference error with nothing
+    pointing back at the upload.
+
+    WHAT SIZE CATCHES, AND WHAT IT DOES NOT. The stored object's checksum is not something the
+    service will tell you: there is no "hash this file" call, and the only way to get one is to
+    download the file back and hash it, which doubles the transfer. The size the service reports
+    was measured to be the size that ARRIVED rather than the size that was intended: a file whose
+    upload sent 3 MiB of an intended 7 MiB is reported as 3145728 bytes. So size catches
+    truncation and a file that never arrived, which are the realistic corruptions, and it cannot
+    catch a byte that changed without changing the length.
+
+    THAT GAP IS NOT CLOSED BY THIS FUNCTION, AND IT IS NOT A JUDGEMENT MADE HERE. The request asked
+    for verification against the sha256 in the descriptor. `--verify-sha256` does exactly that, by
+    downloading each weight file back and hashing it (see verify_sha256 below). It is opt-in
+    because of the doubled transfer, not because size was ruled sufficient: an earlier version of
+    this docstring argued that case and settling a scope question in a docstring is not this
+    script's to do.
+
+    Do NOT use the artifact's own `file_count` for this. It reads 0 for a staged draft holding
+    several files and megabytes of data, measured at the same time as the above.
+    """
+    stored = await _stored_sizes(am, artifact_id)
+    problems = []
+    for path, size in sorted(expected.items()):
+        if path not in stored:
+            problems.append(f"{path} is not in the artifact at all, its upload did not complete")
+        elif stored[path] is None:
+            problems.append(f"{path} was NOT checked, the service reported no size for it")
+        elif stored[path] != size:
+            got, want = stored[path], size
+            how = "only " if got < want else ""
+            problems.append(f"{path} is {how}{got} bytes in the artifact but {want} bytes locally")
+    return problems
+
+
+async def verify_sha256(am, artifact_id: str, declared: dict, client) -> list:
+    """Download each weight file back and hash it against the descriptor. Returns problems.
+
+    This is the check the request actually asked for: "verification of every uploaded file by
+    checksum (the sha256 in the descriptor)". It is the only way to catch a byte that changed
+    without changing the length, which a size comparison cannot see.
+
+    IT COSTS A SECOND TRANSFER of every weight file, which is why it is behind --verify-sha256
+    rather than always on. For a multi-gigabyte package that is minutes, not seconds, and the
+    caller is told the total before it starts rather than discovering it.
+
+    HASHED IN CHUNKS, never read whole. A weight file is routinely larger than the machine's free
+    memory, and `response.content` on a 4 GiB download is how a verification step becomes the
+    thing that kills the upload it was meant to protect.
+
+    A weight with no sha256 in the descriptor is reported as NOT CHECKED rather than passed. The
+    spec allows the field to be absent, so silence here would read as a clean verification of a
+    file nothing was known about.
+    """
+    import hashlib
+
+    problems = []
+    for path in sorted(declared):
+        want = declared[path]
+        try:
+            url = await am.get_file(artifact_id=artifact_id, file_path=path)
+        except Exception as exc:
+            problems.append(f"{path}: could not get a download url to verify it ({exc})")
+            continue
+        digest = hashlib.sha256()
+        total = 0
+        try:
+            async with client.stream("GET", url) as response:
+                response.raise_for_status()
+                async for chunk in response.aiter_bytes(1024 * 1024):
+                    digest.update(chunk)
+                    total += len(chunk)
+        except Exception as exc:
+            problems.append(f"{path}: could not be downloaded back to verify it ({exc})")
+            continue
+        got = digest.hexdigest()
+        if got != want:
+            problems.append(
+                f"{path} hashes to {got} in the artifact but the descriptor declares {want} "
+                f"({total} bytes read back)"
+            )
+    return problems
+
+
+async def upload_model(
+    package_dir: str,
+    token: str,
+    artifact_id: str = None,
+    verify_hashes: bool = False,
+    parent_id: str = None,
+) -> str:
+    # WHICH COLLECTION THIS UPLOAD GOES INTO. The Zoo unless the caller names another one, so
+    # the default behaviour is unchanged and nobody has to pass anything to submit a model.
+    #
+    # An override exists because this script's write path cannot otherwise be rehearsed. Every
+    # run creates a real artifact, and an artifact in the Zoo collection is one only a workspace
+    # owner can remove, so trying out an upload, or testing the resume path, leaves a throwaway
+    # behind that the person who made it cannot clear up. Pointing the run at a collection in
+    # your own workspace makes it disposable.
+    parent = parent_id or PARENT_ID
+    into_the_zoo = parent == PARENT_ID
     package = Path(package_dir).resolve()
     rdf_path = package / "rdf.yaml"
     if not rdf_path.exists():
@@ -448,8 +625,40 @@ async def upload_model(package_dir: str, token: str) -> str:
     }) as server:
         am = await server.get_service("public/artifact-manager")
 
+        # A RESUME IS READ FIRST, because the draft itself knows which collection it is in and
+        # this run does not.
+        #
+        # The parent used to come from the flag alone, so everything downstream of it was a guess
+        # about a draft that already exists. Two measured consequences, both wrong advice rather
+        # than data loss: resuming a draft in your own collection without repeating --parent read
+        # the ZOO, so the run ended by telling you to submit a throwaway for curator review; and
+        # resuming a Zoo draft WITH a stray --parent said "there is no review step" about a
+        # submission that very much has one. Nothing checked that the two agreed, either.
+        #
+        # Reading the artifact answers it: `read()` returns `parent_id`, and that is the truth
+        # about where the draft lives. An explicit --parent that disagrees is a mistake worth
+        # stopping for rather than resolving silently, because the two candidates are "your own
+        # scratch collection" and "the public Zoo".
+        resuming = bool(artifact_id)
+        existing_manifest = {}
+        if resuming:
+            existing = await am.read(artifact_id=artifact_id, stage=True)
+            existing_manifest = existing.get("manifest") or {}
+            print(f"Resuming staged artifact: {artifact_id}")
+            stored_parent = existing.get("parent_id")
+            if stored_parent:
+                if parent_id and parent_id != stored_parent:
+                    raise RuntimeError(
+                        f"--parent says {parent_id} but {artifact_id} is in {stored_parent}. "
+                        f"A resume uploads into the draft that already exists, so the collection "
+                        f"is not this run's to choose. Drop --parent, or pass "
+                        f"--parent {stored_parent}."
+                    )
+                parent = stored_parent
+                into_the_zoo = parent == PARENT_ID
+
         # Read the collection to resolve the reviewer set for the permission grant.
-        collection = await am.read(artifact_id=PARENT_ID)
+        collection = await am.read(artifact_id=parent)
         reviewer_permissions = build_reviewer_permissions(collection.get("config") or {})
         permissions = dict(reviewer_permissions)
         # Grant the uploader's ACCOUNT, by email, at `rd+` and nothing more.
@@ -476,31 +685,70 @@ async def upload_model(package_dir: str, token: str) -> str:
         if email:
             permissions[email] = "rd+"
 
-        artifact = await am.create(
-            parent_id=PARENT_ID,
-            alias=alias_pattern,
-            type=model_type,
-            manifest={**manifest, "status": "draft"},  # app-level manifest only
-            config={"permissions": permissions, **_download_weights_config(manifest)},
-            stage=True,           # staged = not publicly visible; awaits curator review
-            overwrite=False,
-        )
-        artifact_id = artifact["id"]
-        print(f"Created staged artifact: {artifact_id}")
-        print(f"  granted rw+ to {len(reviewer_permissions)} reviewer(s)")
+        # RESUMING an existing draft, or creating a new one.
+        #
+        # WHY A RESUME PATH EXISTS AT ALL. Every run used to create() a NEW staged artifact, so a
+        # failure half way through a large package left the user with a partial draft and a message
+        # telling them to re-upload the missing files by hand. That is the one thing the request
+        # forbids, and a plain re-run was no remedy either: it abandoned the first draft, which
+        # contradicts this skill's own rule about not leaving a model staged.
+        if resuming:
+            # Trust the artifact's own id and emoji rather than minting new ones: they are already
+            # in its stored rdf.yaml, and the editor refuses any edit where the two disagree.
+            short_id = (existing_manifest.get("id")
+                        or str(artifact_id).split("/")[-1])
+            id_emoji = existing_manifest.get("id_emoji")
+            # BUT A DRAFT MAY NEVER HAVE BEEN GIVEN THEM, and then trusting it is trusting
+            # nothing. The id and emoji are written by the `edit()` below, which happens AFTER
+            # `create()`, so a run that died in between, or during that edit itself, leaves a
+            # draft whose manifest carries neither. Measured by the reviewer: the resume then
+            # uploaded an rdf.yaml saying `id_emoji: null` and never set them on the manifest at
+            # all, which is exactly the id-versus-emoji disagreement the resume branch exists to
+            # avoid, reached from the other side.
+            ids_missing = not existing_manifest.get("id") or not id_emoji
+        else:
+            artifact = await am.create(
+                parent_id=parent,
+                alias=alias_pattern,
+                type=model_type,
+                manifest={**manifest, "status": "draft"},  # app-level manifest only
+                config={"permissions": permissions, **_download_weights_config(manifest)},
+                stage=True,           # staged = not publicly visible; awaits curator review
+                overwrite=False,
+            )
+            artifact_id = artifact["id"]
+            print(f"Created staged artifact: {artifact_id}")
+            print(f"  granted rw+ to {len(reviewer_permissions)} reviewer(s)")
+            short_id = artifact_id.split("/")[-1]
+            id_emoji = None
+            ids_missing = True          # a draft created a moment ago has neither yet
 
-        # The alias is only known now, so set id / id_emoji after create(), in both
-        # the manifest and the uploaded rdf.yaml, as Upload.tsx does. The editor
-        # (Edit.tsx validateRdfContent) rejects any RDF edit until both match.
-        short_id = artifact_id.split("/")[-1]
-        id_emoji = find_id_emoji(collection.get("config") or {}, model_type, short_id)
-        await am.edit(
-            artifact_id=artifact_id,
-            manifest={**manifest, "id": short_id, "id_emoji": id_emoji, "status": "draft"},
-            stage=True,
-        )
+        # The alias is only known after create(), so set id / id_emoji here, in both the manifest
+        # and the uploaded rdf.yaml, as Upload.tsx does. The editor (Edit.tsx validateRdfContent)
+        # rejects any RDF edit until both match.
+        #
+        # NOT SKIPPED WHOLESALE ON A RESUME ANY MORE, which is the fix, but the reason the skip
+        # existed still holds and is why the emoji is derived from the STORED id: find_id_emoji
+        # maps a noun to an emoji, so asking it about the alias the draft already has gives the
+        # answer the draft already has. Deriving it from a NEWLY minted alias is what would hand
+        # the same draft a different emoji and make the editor refuse every later edit. A resume
+        # that finds both fields present therefore writes nothing.
+        if ids_missing:
+            if not id_emoji:
+                id_emoji = find_id_emoji(collection.get("config") or {}, model_type, short_id)
+            await am.edit(
+                artifact_id=artifact_id,
+                manifest={**manifest, "id": short_id, "id_emoji": id_emoji, "status": "draft"},
+                stage=True,
+            )
         rdf_bytes = set_rdf_ids(rdf_path.read_text(encoding="utf-8"), short_id, id_emoji).encode("utf-8")
         print(f"  id: {short_id}  id_emoji: {id_emoji}")
+
+        # WHAT TO APPEND TO EVERY PRINTED RESUME COMMAND. A command that names the draft but not
+        # its collection is wrong for any collection except the Zoo, and these messages are
+        # printed exactly when someone is going to copy them verbatim. Empty for a Zoo draft, so
+        # the common case stays as short as it was.
+        resume_parent = "" if into_the_zoo else f" --parent {parent}"
 
         # Upload every file in the package (skip build junk).
         files = [
@@ -508,32 +756,149 @@ async def upload_model(package_dir: str, token: str) -> str:
             if f.is_file() and "__pycache__" not in f.parts
         ]
         weight_paths = _weight_file_paths(manifest)
+
+        # Sizes computed BEFORE anything is sent, so progress can be reported against the whole
+        # package rather than per file. Without a total, "uploaded weights.pt (812 MiB)" tells a
+        # user nothing about whether they are a tenth or nine tenths of the way through, which is
+        # the difference between waiting and giving up.
+        plan = []
+        for file_path in files:
+            rel_path = str(file_path.relative_to(package))
+            is_rdf = file_path == rdf_path
+            plan.append((
+                file_path,
+                rel_path,
+                is_rdf,
+                len(rdf_bytes) if is_rdf else file_path.stat().st_size,
+            ))
+        package_bytes = sum(size for _, _, _, size in plan)
+        print(f"  {len(plan)} file(s), {package_bytes / (1024 * 1024):.1f} MiB in total")
+
+        # On a resume, ask what is already there and skip anything stored at the right size. The
+        # size check is the same one verify_upload uses, so a file that arrived TRUNCATED earlier
+        # is re-sent rather than skipped; a hash check cannot be used here because the service
+        # will not hash a stored object, and downloading every file back to decide what to skip
+        # would cost more than re-uploading it.
+        already = await _stored_sizes(am, artifact_id) if resuming else {}
+        if resuming:
+            intact = sum(1 for _, rel, _, size in plan if already.get(rel) == size)
+            print(f"  {intact} of {len(plan)} file(s) already stored at the right size, skipping those")
+
+        # What was sent, so it can be checked against what arrived once everything is up.
+        expected_sizes = {}
+        sent_bytes = 0
         async with httpx.AsyncClient(timeout=_timeout_for(PART_SIZE)) as client:
-            for file_path in files:
-                rel_path = str(file_path.relative_to(package))
+            for index, (file_path, rel_path, is_rdf, size) in enumerate(plan, start=1):
+                megabytes = size / (1024 * 1024)
+                # Every file is recorded as expected whether or not it is sent this run: the
+                # verification below is about the ARTIFACT's contents, not about this run's work.
+                expected_sizes[rel_path] = size
+
+                if resuming and already.get(rel_path) == size:
+                    sent_bytes += size
+                    print(f"  [{index}/{len(plan)}] skipped {rel_path} ({megabytes:.1f} MiB), already stored")
+                    continue
+
                 # EXACTLY the descriptor's weight files, by stored path. Matching on the
                 # extension counted a sample input or a docs archive as a weight.
                 weight = 1 if rel_path in weight_paths else 0
-                is_rdf = file_path == rdf_path
-                size = len(rdf_bytes) if is_rdf else file_path.stat().st_size
-                megabytes = size / (1024 * 1024)
-
                 if size >= MULTIPART_THRESHOLD:
-                    print(f"  uploading {rel_path} ({megabytes:.1f} MiB)")
-                await _upload_file(
-                    client, am, artifact_id, rel_path,
-                    rdf_bytes if is_rdf else file_path, weight,
+                    print(f"  [{index}/{len(plan)}] uploading {rel_path} ({megabytes:.1f} MiB)")
+                try:
+                    await _upload_file(
+                        client, am, artifact_id, rel_path,
+                        rdf_bytes if is_rdf else file_path, weight,
+                    )
+                except Exception as exc:
+                    # THE ID HAS TO SURVIVE THE FAILURE, or --artifact-id is unreachable.
+                    #
+                    # A dropped connection part way through a large package is the case the
+                    # resume path exists for, and it is the one case that used to lose the only
+                    # thing a resume needs. The two verification failures below already printed
+                    # the artifact and the resume command. A failure HERE did not: the exception
+                    # from the transfer propagated untouched, so the contributor saw a traceback
+                    # ending in a timeout or a 500, with no id anywhere in it, and the only
+                    # option left was to start again and abandon the draft. Measured on a live
+                    # run against a throwaway collection before this was added.
+                    #
+                    # The original exception is chained rather than replaced: the reason the
+                    # upload died is what tells someone whether resuming is even worth trying.
+                    print(f"  artifact: {artifact_id}")
+                    raise RuntimeError(
+                        f"The upload failed on {rel_path} ({megabytes:.1f} MiB), file {index} of "
+                        f"{len(plan)}, after {sent_bytes / (1024 * 1024):.1f} of "
+                        f"{package_bytes / (1024 * 1024):.1f} MiB. The draft is kept. Re-run with "
+                        f"--artifact-id {artifact_id}{resume_parent} to finish it: the files already stored at "
+                        f"the right size are skipped and only the rest are sent. Do not start a "
+                        f"new upload, which would leave this draft behind in the staging area."
+                    ) from exc
+                sent_bytes += size
+                print(
+                    f"  [{index}/{len(plan)}] uploaded {rel_path} ({megabytes:.1f} MiB)"
+                    f", {sent_bytes / (1024 * 1024):.1f} of {package_bytes / (1024 * 1024):.1f} MiB so far"
                 )
-                print(f"  uploaded {rel_path} ({megabytes:.1f} MiB)")
+
+        # Check that everything arrived whole BEFORE telling anyone the upload is complete.
+        print(f"\nVerifying {len(expected_sizes)} uploaded file(s)...")
+        problems = await verify_upload(am, artifact_id, expected_sizes)
+        if problems:
+            # Raised rather than warned. A truncated weight file publishes a model that loads and
+            # returns nonsense, and the artifact id is printed first so the upload can be repaired
+            # instead of being started again from nothing.
+            print(f"  artifact: {artifact_id}")
+            for problem in problems:
+                print(f"  PROBLEM: {problem}")
+            raise RuntimeError(
+                f"{len(problems)} of {len(expected_sizes)} uploaded file(s) did not arrive intact. "
+                f"Re-run with --artifact-id {artifact_id}{resume_parent} to finish this draft: it keeps the files "
+                f"that are already stored at the right size and re-sends only the rest. Do not "
+                f"start a new upload, which would abandon this draft in the staging area."
+            )
+        print(f"  all {len(expected_sizes)} file(s) match their local size")
+
+        # The checksum pass the request asked for, opt-in because it transfers everything again.
+        if verify_hashes:
+            declared = _weight_sha256s(manifest)
+            unchecked = [p for p in _weight_file_paths(manifest) if p not in declared]
+            if not declared:
+                print("\n--verify-sha256: the descriptor declares no weight sha256, nothing to check")
+            else:
+                total = sum(expected_sizes.get(path, 0) for path in declared)
+                print(
+                    f"\nVerifying {len(declared)} weight file(s) by sha256, "
+                    f"{total / (1024 * 1024):.1f} MiB to download back..."
+                )
+                async with httpx.AsyncClient(timeout=_timeout_for(PART_SIZE),
+                                             follow_redirects=True) as client:
+                    hash_problems = await verify_sha256(am, artifact_id, declared, client)
+                for path in unchecked:
+                    print(f"  NOT CHECKED: {path} has no sha256 in the descriptor")
+                if hash_problems:
+                    print(f"  artifact: {artifact_id}")
+                    for problem in hash_problems:
+                        print(f"  PROBLEM: {problem}")
+                    raise RuntimeError(
+                        f"{len(hash_problems)} weight file(s) do not match the sha256 in the "
+                        f"descriptor. Re-run with --artifact-id {artifact_id}{resume_parent} to replace them."
+                    )
+                print(f"  all {len(declared)} weight file(s) match the descriptor's sha256")
 
         # NO commit: the model stays a staged draft for curator review.
-        staging_url = f"https://bioimage.io/#/upload?artifact_id={artifact_id}&stage=true"
         print("\nUpload complete (staged draft, not yet submitted for review).")
         print(f"Artifact ID: {artifact_id}")
-        # Same caveat as submit_for_review.py: this reopens the upload form on the
-        # draft, it is not a preview of a published model page.
-        print(f"Resume editing: {staging_url}")
-        print(f"\nNext: python submit_for_review.py {artifact_id}")
+        # THE CLOSING ADVICE IS ONLY TRUE FOR A ZOO DRAFT, so it is not printed for any other
+        # collection. The website's upload form reads drafts of the Zoo collection, and
+        # submit_for_review.py asks the Zoo's curators to look at one. Printing either line
+        # after an upload into somebody's own workspace would hand them a link that opens
+        # nothing and tell them to request a review that no one is going to receive.
+        if into_the_zoo:
+            staging_url = f"https://bioimage.io/#/upload?artifact_id={artifact_id}&stage=true"
+            # Same caveat as submit_for_review.py: this reopens the upload form on the
+            # draft, it is not a preview of a published model page.
+            print(f"Resume editing: {staging_url}")
+            print(f"\nNext: python submit_for_review.py {artifact_id}")
+        else:
+            print(f"Collection: {parent} (not the Zoo, so there is no review step)")
         return artifact_id
 
 
@@ -541,15 +906,49 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Upload a model package to the BioImage Model Zoo.")
     parser.add_argument("package_dir", help="Path to the validated model package directory")
     parser.add_argument(
-        "--token",
-        default=os.environ.get("HYPHA_TOKEN"),
-        help="Hypha token (default: $HYPHA_TOKEN). Get one with hypha_login.py.",
+        "--artifact-id",
+        help="Finish an existing staged draft instead of creating a new one. Files already "
+             "stored at the right size are skipped, the rest are re-sent. Use the id printed "
+             "by the run that failed.",
+    )
+    parser.add_argument(
+        "--verify-sha256",
+        action="store_true",
+        help="After uploading, download every weight file back and check it against the sha256 "
+             "in the descriptor. Catches a changed byte, which the size check cannot. Costs a "
+             "second transfer of every weight file.",
+    )
+    parser.add_argument(
+        "--parent",
+        metavar="COLLECTION_ID",
+        help="Upload into this collection instead of the Model Zoo. For trying the upload out, "
+             f"or testing a resume, against a collection in your own workspace, where you can "
+             f"delete what you create. Every run makes a real artifact, and one created in "
+             f"{PARENT_ID} can only be removed by that workspace's owner. Default: "
+             f"{PARENT_ID}.",
     )
     args = parser.parse_args()
-    if not args.token:
-        print("No Hypha token. Set $HYPHA_TOKEN (run hypha_login.py) or pass --token.", file=sys.stderr)
+    # Environment only. A `--token` option used to be accepted here, and taking a credential as a
+    # command-line argument puts it in the process list, where any other user on the machine can
+    # read it. hypha_login.py already refuses its own token that way, so accepting one here
+    # contradicted the script it tells people to use.
+    token = os.environ.get("HYPHA_TOKEN")
+    if not token:
+        print(
+            "No Hypha token. Run `python hypha_login.py` to write ./.env, then load it:\n"
+            "    set -a; . ./.env; set +a\n"
+            "Passing the token as an argument is not supported: arguments are readable "
+            "from the process list by other users.",
+            file=sys.stderr,
+        )
         sys.exit(1)
-    asyncio.run(upload_model(args.package_dir, args.token))
+    asyncio.run(upload_model(
+        args.package_dir,
+        token,
+        artifact_id=args.artifact_id,
+        verify_hashes=args.verify_sha256,
+        parent_id=args.parent,
+    ))
 
 
 if __name__ == "__main__":

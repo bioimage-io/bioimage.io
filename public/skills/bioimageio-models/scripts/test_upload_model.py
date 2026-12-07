@@ -479,8 +479,21 @@ with tempfile.TemporaryDirectory() as td:
 
     recorded = {}
 
+    # What the stub "stored", so the post-upload verification has something to read back. The size
+    # is derived from `source` exactly as `_upload_file` derives it, so the happy path agrees by
+    # construction. That makes the verification step in THIS test a pass-through rather than a real
+    # check, which is fine because this case is about download_weight. The cases below prove
+    # verify_upload actually discriminates.
+    stored_by_stub = {}
+    # Bytes to drop from a file's REPORTED stored size, so the second run below has a truncated
+    # upload for the verification to catch. Empty for the clean run.
+    CORRUPT = {}
+
     async def recording_upload(client, am, artifact_id, rel_path, source, weight):
         recorded[rel_path] = weight
+        stored_by_stub[rel_path] = (
+            len(source) if isinstance(source, (bytes, bytearray)) else source.stat().st_size
+        )
 
     class _AM:
         async def read(self, *a, **kw):
@@ -494,6 +507,28 @@ with tempfile.TemporaryDirectory() as td:
 
         async def list_children(self, *a, **kw):
             return []
+
+        async def list_files(self, artifact_id=None, dir_path=None, stage=False, limit=None):
+            # The post-upload verification reads this. Replays what the stub "stored", and
+            # presents a nested path as a DIRECTORY entry so the recursive walk is exercised
+            # rather than only the root listing.
+            prefix = f"{dir_path}/" if dir_path else ""
+            entries = []
+            seen_dirs = set()
+            for path, size in stored_by_stub.items():
+                if not path.startswith(prefix):
+                    continue
+                rest = path[len(prefix):]
+                if "/" in rest:
+                    directory = rest.split("/", 1)[0]
+                    if directory not in seen_dirs:
+                        seen_dirs.add(directory)
+                        entries.append({"name": directory, "type": "directory"})
+                else:
+                    entries.append(
+                        {"name": rest, "type": "file", "size": size - CORRUPT.get(path, 0)}
+                    )
+            return entries
 
     class _Server:
         # What upload_model reads off the server: the signed-in account, for the rd+ grant.
@@ -545,6 +580,65 @@ with tempfile.TemporaryDirectory() as td:
     except Exception as exc:                                        # noqa: BLE001
         ran = False
         why = f"{type(exc).__name__}: {exc}"
+
+    # SECOND RUN, with the stub reporting one file a byte short. Without this case the raise that
+    # stops a bad upload is never exercised, and deleting it leaves every test passing: an upload
+    # that silently publishes a truncated weight file would look exactly like a healthy one.
+    corrupt_raised, corrupt_names_file, corrupt_why = False, False, ""
+    CORRUPT["weights/model.pt"] = 1
+    try:
+        run(um.upload_model(str(pkg), "token-not-used"))
+        corrupt_why = "no exception raised"
+    except RuntimeError as exc:                                     # noqa: BLE001
+        corrupt_raised = "did not arrive intact" in str(exc)
+        corrupt_names_file = "ws/probe-model" in str(exc)
+        corrupt_why = str(exc)
+    except Exception as exc:                                        # noqa: BLE001
+        corrupt_why = f"{type(exc).__name__}: {exc}"
+    finally:
+        CORRUPT.clear()
+
+    # THIRD RUN: the transfer itself dies part way through.
+    #
+    # This is the case --artifact-id exists for, and the one that used to lose the only thing a
+    # resume needs. The upload loop had no handler, so a timeout or a 500 from the transfer
+    # propagated raw: the contributor saw a traceback with no artifact id in it and the only move
+    # left was to start again, abandoning the draft. A live run against a throwaway collection is
+    # what found it. This case is here so it cannot come back silently.
+    #
+    # Note what it does NOT assert: that the resume then works. That needs a server. It asserts
+    # the one thing a contributor cannot recover without, which is the id and the instruction.
+    # `recorded` is deliberately NOT cleared. The download_weight cases below read it, and this
+    # run dies before it reaches the files after `dying_on`, so clearing it made two of those
+    # cases fail on an empty dict rather than on anything the product did.
+    stored_by_stub.clear()
+    dying_on = "docs.zip"
+
+    async def dying_upload(client, am, artifact_id, rel_path, source, weight):
+        if rel_path == dying_on:
+            raise OSError("connection reset by peer")
+        return await recording_upload(client, am, artifact_id, rel_path, source, weight)
+
+    um._upload_file = dying_upload
+    died_raised, died_names_id, died_names_file, died_chains, died_why = (
+        False, False, False, False, "",
+    )
+    try:
+        run(um.upload_model(str(pkg), "token-not-used"))
+        died_why = "no exception raised"
+    except RuntimeError as exc:                                     # noqa: BLE001
+        died_raised = True
+        died_why = str(exc)
+        died_names_id = "--artifact-id ws/probe-model" in died_why
+        died_names_file = dying_on in died_why
+        died_chains = isinstance(exc.__cause__, OSError)
+    except Exception as exc:                                        # noqa: BLE001
+        died_why = f"{type(exc).__name__}: {exc}"
+    finally:
+        um._upload_file = recording_upload
+
+    try:
+        pass
     finally:
         um._upload_file = real_upload_file
         httpx.AsyncClient = real_client
@@ -559,6 +653,348 @@ with tempfile.TemporaryDirectory() as td:
     chk("a documentation archive gets 0",
         recorded.get("docs.zip") == 0, str(recorded))
     chk("the descriptor itself gets 0", recorded.get("rdf.yaml") == 0, str(recorded))
+    chk("a truncated upload FAILS the run instead of reporting success",
+        corrupt_raised, corrupt_why)
+    chk("and the failure names the artifact so the upload can be repaired",
+        corrupt_names_file, corrupt_why)
+    chk("a transfer that dies part way raises instead of propagating raw",
+        died_raised, died_why)
+    chk("and the failure hands over the exact resume command",
+        died_names_id, died_why)
+    chk("and names the file it died on, so a reader can tell how far it got",
+        died_names_file, died_why)
+    chk("and keeps the original error as the cause, which says whether resuming is worth it",
+        died_chains, died_why)
+
+print("\n[V] the post-upload verification catches what a 200 response hides")
+
+
+class _ListAM:
+    """An artifact manager that reports exactly the stored tree it is handed."""
+
+    def __init__(self, tree):
+        self.tree = tree          # {path: size or None}
+        self.calls = []
+
+    async def list_files(self, artifact_id=None, dir_path=None, stage=False, limit=None):
+        self.calls.append(dir_path)
+        prefix = f"{dir_path}/" if dir_path else ""
+        entries, seen = [], set()
+        for path, size in self.tree.items():
+            if not path.startswith(prefix):
+                continue
+            rest = path[len(prefix):]
+            if "/" in rest:
+                directory = rest.split("/", 1)[0]
+                if directory not in seen:
+                    seen.add(directory)
+                    entries.append({"name": directory, "type": "directory"})
+            else:
+                entry = {"name": rest, "type": "file"}
+                if size is not None:
+                    entry["size"] = size
+                entries.append(entry)
+        return entries
+
+
+def _verify(stored, expected):
+    return run(um.verify_upload(_ListAM(stored), "ws/m", expected))
+
+# The happy path, so the failures below are not just "it always complains".
+chk("an intact upload reports no problems",
+    _verify({"rdf.yaml": 10, "weights/model.pt": 2048},
+            {"rdf.yaml": 10, "weights/model.pt": 2048}) == [],
+    "")
+
+truncated = _verify({"weights/model.pt": 3 * 1024 * 1024},
+                    {"weights/model.pt": 7 * 1024 * 1024})
+chk("a truncated file is caught", len(truncated) == 1, str(truncated))
+chk("and the message says it is short and gives both sizes",
+    truncated and "only 3145728" in truncated[0] and "7340032" in truncated[0],
+    str(truncated))
+
+missing = _verify({"rdf.yaml": 10}, {"rdf.yaml": 10, "weights/model.pt": 2048})
+chk("a file that never arrived is caught", len(missing) == 1, str(missing))
+chk("and it is reported as absent, not as the wrong size",
+    missing and "not in the artifact" in missing[0], str(missing))
+
+longer = _verify({"rdf.yaml": 99}, {"rdf.yaml": 10})
+chk("a file LONGER than the one sent is caught too", len(longer) == 1, str(longer))
+
+# A size the service does not report is NOT zero. `size or 0` would call an intact file empty,
+# and defaulting to the expected size would pass a file nobody checked.
+unsized = _verify({"weights/model.pt": None}, {"weights/model.pt": 2048})
+chk("a file with no reported size is reported as UNCHECKED", len(unsized) == 1, str(unsized))
+chk("and it does not claim to know the file is wrong",
+    unsized and "NOT checked" in unsized[0] and "bytes in the artifact" not in unsized[0],
+    str(unsized))
+
+# Zero really is zero, and must not read as "no size reported".
+chk("an empty file that was meant to be empty passes",
+    _verify({"empty.txt": 0}, {"empty.txt": 0}) == [], "")
+chk("an empty file that was meant to have content is caught",
+    len(_verify({"weights.pt": 0}, {"weights.pt": 2048})) == 1, "")
+
+# list_files lists ONE directory, so a verification that does not walk checks only the root and
+# reports success for everything nested. That is the failure mode worth a control.
+nested = _ListAM({"rdf.yaml": 10, "weights/sub/model.pt": 2048})
+walked = run(um.verify_upload(nested, "ws/m", {"rdf.yaml": 10, "weights/sub/model.pt": 2048}))
+chk("a file two directories deep is found and verified", walked == [], str(walked))
+chk("CONTROL the walk really did recurse rather than read one listing",
+    nested.calls == [None, "weights", "weights/sub"], str(nested.calls))
+
+chk("every problem is reported, not just the first",
+    len(_verify({"a": 1}, {"a": 2, "b": 3, "c": 4})) == 3, "")
+
+print("\n[W] the part size respects S3's ceiling as well as its floor")
+chk("a normal file uses the 16 MiB part size",
+    um._part_size_for(100 * 1024 * 1024) == um.MIN_PART_SIZE, str(um._part_size_for(100 * 1024 * 1024)))
+chk("a file past the part-count cap grows the part size",
+    um._part_size_for(um.MIN_PART_SIZE * um.MAX_PARTS * 4) > um.MIN_PART_SIZE, "")
+chk("the grown part size stays within S3's 5 GiB maximum",
+    um._part_size_for(um.MAX_PARTS * um.S3_MAX_PART) <= um.S3_MAX_PART,
+    str(um._part_size_for(um.MAX_PARTS * um.S3_MAX_PART)))
+
+_too_big_raised = False
+try:
+    um._part_size_for(um.MAX_PARTS * um.S3_MAX_PART * 2)
+except ValueError:
+    _too_big_raised = True
+chk("a file needing parts above 5 GiB is refused BEFORE anything is sent", _too_big_raised, "")
+# CONTROL: the refusal must not be refusing everything large.
+chk("CONTROL a 1 TiB file is still accepted",
+    isinstance(um._part_size_for(1024 ** 4), int), "")
+
+# ---------------------------------------------------------------------------
+# The descriptor's sha256 map, and the checksum pass behind --verify-sha256.
+# ---------------------------------------------------------------------------
+print("\nthe descriptor's weight sha256 map")
+
+_m = {
+    "type": "model",
+    "weights": {
+        "pytorch_state_dict": {"source": "./weights.pt", "sha256": "AABB"},
+        "onnx": {"source": "sub/dir/model.onnx", "sha256": "ccdd"},
+        "torchscript": {"source": "https://elsewhere/remote.pt", "sha256": "eeff"},
+        "keras_hdf5": {"source": "./nohash.h5"},
+    },
+}
+_sha = um._weight_sha256s(_m)
+chk("a ./ prefix is stripped, so the key is the STORED path", "weights.pt" in _sha, str(sorted(_sha)))
+chk("the digest is lower-cased, so a descriptor's upper-case hash still compares",
+    _sha.get("weights.pt") == "aabb", _sha.get("weights.pt"))
+chk("a nested source keeps its directories", _sha.get("sub/dir/model.onnx") == "ccdd", "")
+# CONTROLS: both of these must be ABSENT, and for different reasons.
+chk("CONTROL a remote source is dropped, it is not a file in this artifact",
+    "https://elsewhere/remote.pt" not in _sha and len(_sha) == 2, str(sorted(_sha)))
+chk("CONTROL a weight with NO sha256 is omitted rather than mapped to None, so it can be "
+    "reported as not checked", "nohash.h5" not in _sha, "")
+chk("CONTROL a non-model declares no weight hashes",
+    um._weight_sha256s({"type": "dataset", "weights": {"a": {"source": "w.pt", "sha256": "11"}}}) == {}, "")
+
+print("\nverify_sha256 against a stored object")
+
+class _HashResp:
+    def __init__(self, chunks): self._chunks = chunks
+    def raise_for_status(self): pass
+    async def aiter_bytes(self, n):
+        for c in self._chunks:
+            yield c
+
+class _HashClient:
+    """Streams fixed bytes back, like a download of the stored object."""
+    def __init__(self, payload): self.payload = payload
+    def stream(self, method, url):
+        chunks = [self.payload[i:i + 3] for i in range(0, len(self.payload), 3)] or [b""]
+        resp = _HashResp(chunks)
+        class _Ctx:
+            async def __aenter__(self_inner): return resp
+            async def __aexit__(self_inner, *a): return False
+        return _Ctx()
+
+class _AM:
+    async def get_file(self, artifact_id=None, file_path=None): return "http://example.invalid/f"
+
+import hashlib as _hl
+_payload = b"the stored bytes, streamed in several chunks"
+_good = _hl.sha256(_payload).hexdigest()
+
+_probs = asyncio.run(um.verify_sha256(_AM(), "ws/a", {"weights.pt": _good}, _HashClient(_payload)))
+chk("a matching sha256 reports no problem", _probs == [], str(_probs))
+# The half that matters: it must FAIL when the bytes differ. Hashing in chunks is exactly where
+# a verifier stops discriminating, so this is asserted rather than assumed.
+_probs_bad = asyncio.run(um.verify_sha256(_AM(), "ws/a", {"weights.pt": "0" * 64}, _HashClient(_payload)))
+chk("a mismatching sha256 IS reported", len(_probs_bad) == 1 and "weights.pt" in _probs_bad[0],
+    str(_probs_bad)[:70])
+chk("the problem names both hashes, so a reader can tell which end is wrong",
+    bool(_probs_bad) and _good in _probs_bad[0] and "0" * 64 in _probs_bad[0], "")
+
+print("\n[P] which collection a run uploads into, and what a resume re-sends")
+#
+# WHY THESE EXIST. A review mutated two lines and the whole suite stayed green at 98 of 98:
+#   upload_model.py  `parent = parent_id or PARENT_ID`     -> a fixed foreign collection
+#   upload_model.py  `already.get(rel_path) == size`       -> `rel_path in already`
+# The first silently sends every real submission somewhere other than the Zoo. The second skips a
+# TRUNCATED file, so a resume completes while leaving a damaged upload in place. Both are exactly
+# the kind of defect a test suite is for, and neither was reachable from any existing case,
+# because nothing here drove the parent or the skip rule through the real loop.
+#
+# Like [N] above, this drives the real `upload_model()` against a stub server and records what
+# the loop ACTUALLY asked the service to do, rather than restating the rule in the test.
+with tempfile.TemporaryDirectory() as td:
+    pkg = Path(td) / "pkg"
+    pkg.mkdir()
+    (pkg / "rdf.yaml").write_text("name: parent probe\ntype: model\n", encoding="utf-8")
+    (pkg / "data.bin").write_bytes(b"0123456789")          # 10 bytes
+
+    sent, created, edited = [], [], []
+    stored = {}                 # what the stub reports as ALREADY stored, for a resume
+    draft_manifest = {}         # the manifest the stub returns for the draft being resumed
+    draft_parent = {}           # artifact id -> its parent, so a read can answer truthfully
+
+    async def _recording_upload(client, am, artifact_id, rel_path, source, weight):
+        sent.append(rel_path)
+        stored[rel_path] = (
+            len(source) if isinstance(source, (bytes, bytearray)) else source.stat().st_size
+        )
+
+    class _ParentAM:
+        async def read(self, artifact_id=None, stage=False, **kw):
+            # A draft the test has registered, or else the collection.
+            if artifact_id in draft_parent:
+                return {"manifest": dict(draft_manifest),
+                        "parent_id": draft_parent[artifact_id],
+                        "config": {}}
+            return {"config": {"permissions": {}}, "manifest": {}}
+
+        async def create(self, **kw):
+            created.append(kw)
+            return {"id": "ws/probe-thing", "alias": "probe-thing"}
+
+        async def edit(self, **kw):
+            edited.append(kw)
+
+        async def list_files(self, artifact_id=None, dir_path=None, stage=False, limit=None):
+            prefix = f"{dir_path}/" if dir_path else ""
+            out = []
+            for path, size in stored.items():
+                if not path.startswith(prefix):
+                    continue
+                rest = path[len(prefix):]
+                if "/" not in rest:
+                    out.append({"name": rest, "type": "file", "size": size})
+            return out
+
+    class _ParentServer:
+        config = {"user": {"email": "probe@example.org", "id": "probe-id"}}
+
+        async def get_service(self, name):
+            return _ParentAM()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+    _saved_rpc = sys.modules.get("hypha_rpc")
+    _saved_yaml = sys.modules.get("yaml")
+    _fake_rpc = types.ModuleType("hypha_rpc")
+    _fake_rpc.connect_to_server = lambda config: _ParentServer()
+    sys.modules["hypha_rpc"] = _fake_rpc
+    _y = types.ModuleType("yaml")
+    _y.safe_load = lambda f: {"name": "parent probe", "type": "model"}
+    sys.modules["yaml"] = _y
+
+    _saved_upload_file = um._upload_file
+    _saved_client = httpx.AsyncClient
+
+    class _NoClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+    um._upload_file = _recording_upload
+    httpx.AsyncClient = _NoClient
+    try:
+        # 1. A PLAIN RUN GOES TO THE ZOO. The mutant that hard-codes another collection dies here.
+        run(um.upload_model(str(pkg), "token-not-used"))
+        chk("a plain run creates the draft in the Zoo collection",
+            len(created) == 1 and created[0].get("parent_id") == um.PARENT_ID,
+            str([c.get("parent_id") for c in created]))
+
+        # 2. --parent SENDS IT SOMEWHERE ELSE, and only an explicit flag can.
+        created.clear(); sent.clear(); stored.clear()
+        run(um.upload_model(str(pkg), "token-not-used", parent_id="ws-mine/scratch"))
+        chk("--parent is the only thing that moves a run off the Zoo",
+            len(created) == 1 and created[0].get("parent_id") == "ws-mine/scratch",
+            str([c.get("parent_id") for c in created]))
+
+        # 3. A RESUME RE-SENDS A WRONG-SIZE FILE. The mutant that skips on presence dies here:
+        # data.bin is reported as stored at 3 bytes when the package has 10.
+        created.clear(); sent.clear(); stored.clear(); edited.clear()
+        draft_parent["ws/half-done"] = um.PARENT_ID
+        draft_manifest.clear()
+        draft_manifest.update({"id": "half-done", "id_emoji": "\U0001F994"})
+        stored["data.bin"] = 3
+        # CAUGHT, NOT LET FLY. Skipping a truncated file makes the post-upload verification raise,
+        # and an uncaught raise here ends the whole suite at this line: the cases below would never
+        # run and would be counted as neither passed nor failed. The mutant has to produce a named
+        # failure, not a traceback that hides how much was left unmeasured.
+        resume_error = ""
+        try:
+            run(um.upload_model(str(pkg), "token-not-used", artifact_id="ws/half-done"))
+        except Exception as exc:                                    # noqa: BLE001
+            resume_error = f"{type(exc).__name__}: {exc}"
+        chk("a resume RE-SENDS a file stored at the wrong size",
+            "data.bin" in sent, f"sent={sent} err={resume_error[:60]}")
+        chk("and that resume then passes its own verification",
+            resume_error == "", resume_error[:90])
+        chk("CONTROL and a resume creates no second draft", created == [], str(created))
+        chk("CONTROL a resume with both ids already set writes no manifest edit",
+            edited == [], str(edited)[:80])
+
+        # 4. A RESUME WHOSE DRAFT NEVER GOT ITS ID AND EMOJI REPAIRS THEM, rather than uploading
+        # an rdf.yaml that says `id_emoji: null`.
+        sent.clear(); stored.clear(); edited.clear()
+        draft_manifest.clear()                     # the draft died before the id edit ran
+        ids_error = ""
+        try:
+            run(um.upload_model(str(pkg), "token-not-used", artifact_id="ws/half-done"))
+        except Exception as exc:                                    # noqa: BLE001
+            ids_error = f"{type(exc).__name__}: {exc}"
+        chk("CONTROL that repair run completed", ids_error == "", ids_error[:90])
+        chk("a resume with no stored id/emoji writes them instead of leaving them null",
+            len(edited) == 1
+            and edited[0]["manifest"].get("id")
+            and edited[0]["manifest"].get("id_emoji"),
+            str(edited)[:100])
+
+        # 5. A --parent THAT DISAGREES WITH THE DRAFT IS REFUSED, because the two candidates are
+        # a scratch collection and the public Zoo, and guessing between them is not acceptable.
+        sent.clear(); stored.clear(); edited.clear()
+        draft_manifest.update({"id": "half-done", "id_emoji": "\U0001F994"})
+        refused = ""
+        try:
+            run(um.upload_model(str(pkg), "token-not-used",
+                                artifact_id="ws/half-done", parent_id="ws-mine/scratch"))
+            refused = "no exception raised"
+        except RuntimeError as exc:
+            refused = str(exc)
+        chk("a --parent disagreeing with the draft's own collection is REFUSED",
+            "is in" in refused and um.PARENT_ID in refused, refused[:90])
+    finally:
+        um._upload_file = _saved_upload_file
+        httpx.AsyncClient = _saved_client
+        if _saved_rpc is not None:
+            sys.modules["hypha_rpc"] = _saved_rpc
+        if _saved_yaml is not None:
+            sys.modules["yaml"] = _saved_yaml
 
 print(f"\n{len(PASS)} passed, {len(FAIL)} failed, {len(PASS)+len(FAIL)} cases ran")
 if FAIL:

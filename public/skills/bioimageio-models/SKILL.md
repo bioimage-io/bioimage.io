@@ -61,7 +61,7 @@ In short: the checks are proxies for real qualities users depend on — **reprod
 
 The public model grid on bioimage.io is ordered by a **score** the BioEngine test computes for every model, so the qualities below directly control how far up the browse list a model appears. They are listed in descending weight — put your effort in this order:
 
-1. **Reproducibility (weighted highest).** The model actually runs on the BioEngine GPU runtime and its declared `(test_input, test_output)` pair reproduces. Inference passing, and then the full test suite passing, are the two biggest score jumps — far above a merely `valid-format` result.
+1. **Reproducibility (weighted highest).** The model actually runs on the BioEngine GPU runtime and its declared `(test_input, test_output)` pair reproduces. Going from a merely `valid-format` result to a passing test is the single biggest jump in the score, worth twice as much as getting inference to pass. Both are worth more than any amount of metadata: see [Step 6c](#step-6c--after-the-model-is-published-re-test-it-and-read-its-score) for the measured weights and for how to read the number off a published model.
 2. **Standard-runtime compatibility.** The model can be *served* on the shared BioEngine runtime via `infer()` — i.e. a TorchScript/ONNX export, or a `pytorch_state_dict` whose architecture imports only the fixed runtime packages. Test-only models that require a custom conda environment (`dependencies: environment.yaml`) still validate and can be published, but they cannot be served on the shared runtime, so they rank below servable models.
 3. **Metadata completeness (0..1).** Authors, license, documentation, tags, covers, citations, and the other RDF fields filled in with real information.
 
@@ -70,6 +70,143 @@ The public model grid on bioimage.io is ordered by a **score** the BioEngine tes
 Raise all three **honestly** (see the integrity rules above). The score is a proxy for "will this model be useful and trustworthy to the next person" — gaming it produces a model that ranks high but disappoints its first real user.
 
 > **How to load the linked reference files.** Every `references/...` and `scripts/...` link below resolves to a raw file served from this same site (e.g. `https://bioimage.io/skills/bioimageio-models/references/example-rdf.yaml`). **Always fetch them with raw HTTP** — `curl -sSL <url>` for AI agents, or read directly if you have a local clone of the repo. **Do not use WebFetch / WebSearch** for these links: those tools return an AI-summarised digest that strips the exact YAML fields, SHA256 lines, and code you need to copy verbatim. Treat each reference file as canonical source, not as a webpage.
+
+## Finding and downloading models
+
+Everything in this section works **without a token**. All of it was run against the live collection
+on 2026-12-02 and the numbers below are what came back.
+
+### Searching
+
+One endpoint answers every search:
+
+```bash
+BASE=https://hypha.aicell.io/bioimage-io/artifacts/bioimage.io/children
+
+# Free text, models only, newest first, with a count
+curl -sS -G "$BASE" \
+  --data-urlencode 'filters={"type":"model"}' \
+  --data-urlencode 'keywords=nucleus segmentation' \
+  --data-urlencode 'stage=false' \
+  --data-urlencode 'order_by=created_at>' \
+  --data-urlencode 'pagination=true' --data-urlencode 'limit=10'
+```
+
+`pagination=true` is what turns the bare list into `{items, total, offset, limit}`. Without it you
+get an array and no way to tell a complete answer from a truncated one. The collection held **185**
+models when this was written.
+
+**Tags and partner names are keywords, not filters.** This is the one thing that is easy to get
+wrong, and it fails loudly rather than quietly:
+
+```bash
+# WRONG -> HTTP 500  {"detail":"An unexpected error occurred: Invalid filter key: tags"}
+--data-urlencode 'filters={"tags":["cellpose"]}'
+
+# RIGHT: a tag is just a keyword
+--data-urlencode 'keywords=cellpose'                 # 16 models
+
+# A partner is a keyword too, matched against the model's links
+--data-urlencode 'keywords=ilastik/ilastik'          # 29 models
+```
+
+`filters` takes `type` and `manifest.*` fields. Anything else is rejected with that 500.
+
+**Several keywords are ANDed**, comma-separated. Measured, because guessing this wrong silently
+returns the wrong set rather than failing:
+
+| keywords | total |
+|---|---|
+| `cellpose` | 16 |
+| `segmentation` | 141 |
+| `cellpose,segmentation` | 16 |
+| `cellpose,zzzznotathing` | 0 |
+
+If it were OR, the third row would be at least 141 and the fourth would be 16. So build one comma
+list from the search text, the tags and the partner, and expect it to narrow. That is exactly what
+the website does with its search box and filter chips, so a search run this way and the same search
+run on bioimage.io agree.
+
+Two things to note about the results. `stage=false` keeps unpublished drafts out, and you want it:
+drafts are listable without a token. And `type` is worth setting, because the collection holds
+datasets and applications too. A search for "nucleus segmentation" without it returns
+`spicy-cucumber`, which is a training dataset.
+
+### Downloading
+
+```bash
+A=https://hypha.aicell.io/bioimage-io/artifacts/affable-shark
+
+curl -sS "$A"                      # the record: manifest, versions, permissions
+curl -sS "$A/files/"               # what is in it
+curl -sSL -o rdf.yaml "$A/files/rdf.yaml"
+curl -sSL -o model.zip "$A/create-zip-file"
+```
+
+**Ask for one file unless you genuinely need all of them.** `affable-shark` has 29 files, its
+`rdf.yaml` is 4,656 bytes, and `create-zip-file` returns **620 MB**. If you are reading metadata,
+checking a licence or looking at the documentation, fetch that file.
+
+**A named version, and the two numbers that are not the same thing.** The record carries both:
+
+```
+versions:         ['v0']     <- the artifact's versions, what ?version= accepts
+manifest.version: 1.2        <- the author's own release number, NOT addressable
+```
+
+Append `?version=v0` to a file or to `create-zip-file` to pin one. Leave it off for the latest
+published version. Asking for one that does not exist fails plainly rather than falling back:
+
+```
+curl "$A/files/rdf.yaml?version=v999"
+-> HTTP 500  {"detail":"Internal server error: Artifact version 'v999' does not exist."}
+```
+
+Do not pass `1.2` to `?version=`. It is not a version name and you will get that error, which
+reads as if the model were missing. See "Two version numbers, and which one moves" below.
+
+### Which models are mine
+
+```bash
+python "$SKILL_DIR"/scripts/my_models.py            # everything that names you
+python "$SKILL_DIR"/scripts/my_models.py --type model --json
+```
+
+Needs `HYPHA_TOKEN`. An artifact is yours if **any** of these hold: `created_by` is your account
+id, `manifest.uploader.email` is your email, or your name or email appears in `manifest.authors`,
+`manifest.maintainers` or `manifest.uploader`.
+
+That last signal is the one that matters and the one a naive query misses. Author entries often
+carry a `github_user` and a null `email`, while a Google session carries an email and no GitHub
+handle, so the two never meet: for one author on the live collection, matching authors by email
+alone finds **0** of their 74 authored artifacts, while the union finds 80. The display name is the
+only field that bridges a session and a manifest.
+
+**Being able to edit a model is deliberately not a signal.** "Everything I can write to" looks like
+the right rule and is badly wrong: the collection grants each of its reviewers write access on
+every model, so for a reviewer that query returns essentially the whole zoo. The script never reads
+permissions.
+
+These are the same rules the My Artifacts page applies, so the two agree. Checked, not assumed:
+over the same 80 real collection records the script and the website's own matcher return the
+identical set of ids, and a name nobody carries returns 0 of the 80.
+
+Three things that will cost you an afternoon otherwise:
+
+- **A token session's `id` is not your account id.** Signed in with a token, which is what any
+  script is, `user.id` is ephemeral (`waiting-elderberry-19327878`) and your real account is in
+  `user.parent` (`github|12345678`). Filtering `created_by` by `user.id` returns an empty list, not
+  an error. The website filters by `id` and is right to: a browser session signs in directly, so
+  there `id` IS the account.
+- **Pass keyword arguments, not a dict.** `am.list({...})` from Python sends one positional
+  argument and the server answers `"Artifact ID must be a string"`. The `_rkwargs` marker you will
+  see in the website's TypeScript is a JavaScript-side convention. In Python write
+  `am.list(parent_id=..., limit=...)`.
+- **One keyword per query.** Hypha ANDs a keyword list, so `[email, name]` returns only artifacts
+  carrying both, which for an author whose entries have a null email is none of them. Issue the
+  queries separately and merge.
+
+---
 
 ## Full Process Overview
 
@@ -243,6 +380,125 @@ about 156 GiB, and larger files get larger parts rather than more of them. If th
 already published somewhere stable, prefer referencing them by URL instead of packaging the
 bytes at all (see "A weights `source` may be a remote URL" above).
 
+### A 200 response does not mean the file arrived whole
+
+**`upload_model.py` now checks every file it uploaded before it tells you the upload is complete,
+and raises if anything is wrong.** You get a `Verifying N uploaded file(s)...` line and then either
+`all N file(s) match their local size` or a list of problems and a non-zero exit.
+
+**For the stronger check, pass `--verify-sha256`.** The size comparison catches truncation and a
+file that never arrived, which are the realistic corruptions, but it cannot catch a byte that
+changed without changing the length. `--verify-sha256` downloads every weight file back and hashes
+it against the sha256 in the descriptor, which is the only way to see that. It is opt-in because it
+transfers every weight file a second time, and the run tells you how many MiB that will be before
+it starts. A weight the descriptor gives no sha256 for is reported as `NOT CHECKED` rather than
+passed.
+
+**If an upload fails part way, resume it: do not start again.** The failure message names the
+draft, and `--artifact-id <id>` finishes that draft instead of creating a new one. Files already
+stored at the right size are skipped and only the rest are re-sent, so a 900 MiB package that died
+on its last file costs one file to finish rather than the whole package. Starting a fresh upload
+instead leaves the first draft behind in the staging area, which is the thing this skill tells you
+not to do a few sections down.
+
+**"Stored at the right size" is a size comparison, so know what it does not catch.** A file you
+edited between the failed run and the resume, which kept the same length, counts as already
+stored and is kept stale. Nothing in the resume can see that. If anything in the package changed
+in between, upload it fresh rather than resuming, and in any case pass `--verify-sha256` on the
+resume: it hashes the weight files and so catches a changed byte that the size check cannot. That
+covers the weights with a declared sha256, not every file.
+
+```bash
+python "$SKILL_DIR"/scripts/upload_model.py <model_package_dir> --verify-sha256
+# and if it fails part way, with the id the failure printed:
+python "$SKILL_DIR"/scripts/upload_model.py <model_package_dir> --artifact-id bioimage-io/<alias> --verify-sha256
+```
+
+The failure message prints the exact resume command to use, including `--parent` when the draft
+is not in the Zoo, so copy it from there rather than retyping it. A resume takes the collection
+from the draft itself, and refuses rather than guessing if a `--parent` you pass disagrees with
+where the draft actually lives.
+
+**To try an upload out first, send it to a collection of your own with `--parent`.** Every run
+creates a real artifact, and one created in `bioimage-io/bioimage.io` can only be deleted by that
+workspace's owner, so a rehearsal there leaves a draft behind that you cannot clear up yourself.
+A collection in your own workspace is disposable. Create one (`type="collection"`), copy the Zoo
+collection's `config.id_parts` into it so the generated nickname still resolves, then point the
+upload at it. Nothing about the upload changes, and the closing lines about the review step are
+left out, because the review step belongs to the Zoo.
+
+```bash
+python "$SKILL_DIR"/scripts/upload_model.py <model_package_dir> --parent <your-workspace>/<your-collection>
+```
+
+Progress is reported over the whole package rather than per file, as `[3/12] uploaded weights.pt
+(812.0 MiB), 410.2 of 900.4 MiB so far`, so a long upload says where it is rather than only what it
+just did.
+
+The reason it is worth a check at all: **an interrupted upload usually does not fail loudly.** The
+request finishes, the status is 200, and the stored object is a truncated copy of the file on disk.
+Nothing notices, the descriptor still declares the sha256 of the whole file, and a model gets
+published whose weights are a prefix of the weights that were tested. It turns up much later as an
+inference error with nothing pointing back at the upload.
+
+What the check does and does not prove, stated plainly rather than left to be assumed:
+
+- It compares the SIZE the service reports against the size on disk, which was measured to be the
+  size that ARRIVED and not the size that was intended. A file whose upload sent 3 MiB of an
+  intended 7 MiB is reported as `3145728` bytes.
+- So it catches truncation and a file that never arrived, which are the realistic corruptions.
+- It does NOT catch a byte that changed without changing the length. That would need the stored
+  object's checksum, and there is no call that returns one: the only honest way is to download the
+  file back and hash it, which doubles the transfer of every upload.
+- A file whose size the service does not report is reported as `NOT checked`, not as empty and not
+  as fine. Those are three different things.
+
+If you are not using the script, do the same thing yourself. `list_files` reports a `size` per
+entry, and it lists ONE directory rather than a tree, so walk it: a verification that reads only
+the root reports success for everything in a subdirectory, which is worse than no verification.
+
+```python
+stored = await am.list_files(artifact_id=artifact_id, dir_path=None, stage=True)
+# entries are {"name", "type", "size"}; recurse into type == "directory"
+```
+
+⚠ **Do not use the artifact's `file_count` for this.** It reads `0` for a staged draft that holds
+several files and megabytes of data, measured on the deployed service.
+
+### Multipart upload is available to you and not to the website
+
+Worth knowing because it explains an asymmetry you will otherwise trip over. The service exposes
+`put_file_start_multipart(artifact_id, file_path, part_count, expires_in=3600)`, which returns
+`{"upload_id", "parts": [{"part_number", "url"}]}` with parts numbered from 1, and
+`put_file_complete_multipart(artifact_id, upload_id, parts)` taking `[{"part_number", "etag"}]`.
+
+The etag of each part comes back in the part PUT's `ETag` **response header**. A Python client reads
+that header normally. **A browser cannot**, because the deployment does not list `ETag` in
+`Access-Control-Expose-Headers`, so page JavaScript has no etags to complete an upload with. That
+was measured against the live service with a real part upload, not inferred. It is why the website's
+upload page sends each file in a single request while this script uses multipart.
+
+Three limits interact, and every one of them fails late:
+
+| limit | whose | what happens |
+|---|---|---|
+| 5 MiB minimum per part, last part exempt | S3 | rejected when the upload is COMPLETED, after every byte has been sent |
+| 5 GiB maximum per part | S3 | same, and reachable by growing the part size to dodge the limit below |
+| 10,000 parts maximum | the service | refused before anything is signed |
+
+The part count is what is capped, not the part size, so `upload_model.py` grows the part size for a
+very large file rather than refusing: 16 MiB parts cover files to about 156 GiB, and above that the
+size grows. Past 10,000 parts of 5 GiB there is no legal part size at all, and the script now says
+so before sending anything instead of discovering it at completion.
+
+⚠ **There is no abort call.** Nothing in the artifact manager tears down a multipart upload, under
+any spelling. An upload started and not completed leaves its parts in the bucket with no way for a
+client to clean them up, so prefer a single PUT whenever one part would do.
+
+⚠ **Part URLs are signed once.** They all come from the one `expires_in` on the start call, and
+there is no way to re-sign a single part, so an upload slower than the expiry can only be restarted.
+Size `expires_in` to the upload rather than taking the 3600 second default for a large file.
+
 ### Spec 0.5.11+ packaging notes
 
 - Use `format_version: 0.5.11` or the latest released model spec supported by `bioimageio.core`.
@@ -367,18 +623,56 @@ details that are easy to get wrong (reviewer-permission grant at creation, `stat
 RDF file, staged-not-committed). [references/submission-guide.md](https://bioimage.io/skills/bioimageio-models/references/submission-guide.md)
 documents what they do and the underlying `am.*` calls if you need to adapt them.
 
-1. **Get a Hypha token** — run the login helper (it opens a browser and saves the token to `.env`):
+1. **Get a Hypha token.** Skip this entirely if `HYPHA_TOKEN` is already in the environment.
+
    ```bash
    pip install -q hypha-rpc httpx pyyaml
-   python https://bioimage.io/skills/bioimageio-models/scripts/hypha_login.py
-   # or if running from the local repo:
-   python "$SKILL_DIR"/scripts/hypha_login.py
+   # Fetch the helper, then run it. `python <url>` does NOT work: python treats
+   # the argument as a path on disk and reports that no such file exists.
+   curl -fsSL -o hypha_login.py https://bioimage.io/skills/bioimageio-models/scripts/hypha_login.py
+   python hypha_login.py --expires-in 30d
+   # or, from a local checkout:
+   python "$SKILL_DIR"/scripts/hypha_login.py --expires-in 30d
    ```
+
+   It opens a browser, and writes the token to `.env` with mode `0600`. It never prints the token.
+   Already have one? `pbpaste | python hypha_login.py --token-from-stdin` keeps it off the command
+   line, where other users on the machine can read it out of the process list.
+
    Then load it:
    ```bash
-   export HYPHA_TOKEN=$(grep HYPHA_TOKEN .env | cut -d= -f2)
+   set -a; . ./.env; set +a
    ```
-   If `HYPHA_TOKEN` is already set in the environment, skip this step.
+   Not `export HYPHA_TOKEN=$(grep HYPHA_TOKEN .env | cut -d= -f2)`: `cut -d= -f2` returns only the
+   part before the second `=`, so a padded token is silently truncated and every later call fails
+   authentication for a reason that looks nothing like the cause.
+
+   **What the token is, and how long to ask for.** It carries your identity and your rights, so
+   anyone holding it can do anything you can until it expires. Measured against `hypha.aicell.io`
+   on 2026-12-02:
+
+   | asked for | granted |
+   |---|---|
+   | nothing (the default) | 1 hour |
+   | 30 days | exactly 30 days |
+   | 365 days | exactly 365 days |
+   | 3 years | exactly 3 years |
+
+   So the default is an hour, which will expire in the middle of a large upload, and **the server
+   enforces no maximum at all**. The only limit on how long-lived your credential is, is the number
+   you type. 30 days is the recommendation here for that reason, not because anything would stop
+   you asking for more.
+
+   The token `generate_token()` issues is scoped `rw` on **your own** workspace. That is enough for
+   everything in this skill, and asking for a wider scope gains you nothing: your rights on a model
+   in the `bioimage-io` collection do not come from the token's scope at all. They come from that
+   model's own permission entry for your account, which is why signing in with a different provider
+   can leave you unable to edit a model you own. There is no read-only variant to choose between,
+   so there is no decision to make here beyond the lifetime.
+
+   One trap if you adapt the login call yourself: the server builds its login URL with the
+   workspace argument **or** `expires_in`, never both. Pass a workspace as well and the expiry is
+   dropped with no error and you are handed the one-hour default.
 2. **Upload the package** with `upload_model.py`. It creates a *staged draft* (not committed, not
    published) and grants the collection's reviewers `rw+` on the model from creation:
    ```bash
@@ -426,6 +720,29 @@ test tensors you provided. Use the `bioimage-io/model-runner` service with `stag
 `get_test_status(test_run_id)` until the run finishes. The report is **auto-published** to the
 `bioimage-io/test-reports` collection (the `staged/` slot when `stage=True`) — there is no
 `attach_test_report` parameter, and contributors do not write to that collection themselves.
+
+⚠ **The auto-publish is for models in the Zoo collection. Do not expect it for a draft parked
+elsewhere.** Measured on a staged draft in another collection in the same workspace: the test ran
+and returned `status: "passed"` in about 24 seconds, and no `test-report-<alias>` artifact was
+created at all. The newest artifact in `test-reports` was still two days old. So for a draft
+outside the Zoo the verdict is only what `get_test_status` hands back, and since the score is a
+field on the report artifact's manifest (see Step 6c), **a model tested outside the Zoo has no
+score to read**. Take the verdict from `status["result"]` and do not go looking in the collection
+for it.
+
+⚠ **Selecting the least loaded replica needs a recent `hypha_rpc`.** The
+`{"mode": "select:min:get_load"}` second argument below is a client feature, and on an older
+client all three ways of asking for it fail before the model is ever reached. Measured on 0.1.12:
+
+| call | result |
+|---|---|
+| `get_service(id, {"mode": "select:min:get_load"})` | fails in the client, `webrtc must be true, false or 'auto'` (the second positional parameter is `webrtc` there) |
+| `get_service("id?_mode=select:min:get_load")` | fails in the server, `Service id must contain at most one ':'` |
+| `get_service("id?_mode=random")` and `first`, `last` | fails in the client, `Service not found: ...?_mode=random@*` |
+| `get_service("id")` | works, and resolves to a concrete worker replica |
+
+If the mode argument raises, drop it. The plain id reaches a worker, so the only thing lost is the
+load balancing.
 
 ```python
 import asyncio
@@ -657,6 +974,130 @@ python "$SKILL_DIR"/scripts/submit_for_review.py <artifact_id>   # e.g. bioimage
 
 **Typical review time:** 1–5 business days.
 
+### Step 6c — After the model is published: re-test it and read its score
+
+A curator's accept gives the model a published version. The test you ran in Step 6a tested the
+**staged** model, and its verdict went into a staged slot. The number the website shows, and the
+number that decides where the model appears in the browse list, comes from a test of the
+**published** model. Run one now.
+
+It is the same call as Step 6a with `stage=False`, which is the default:
+
+```python
+report = asyncio.run(run_bioengine_test_published("bioimage-io/affable-shark", token=TOKEN))
+```
+
+```python
+# identical to run_bioengine_test in Step 6a except for this one argument
+test_run_id = await runner.test(model_id=model_id, stage=False, cache="skip")
+```
+
+> **A re-run REPLACES the previous verdict, and there is no history.** Each slot holds exactly one
+> file, so the report you just produced is the only one that remains. Re-test a model you maintain,
+> and expect its score and its position in the browse list to move. The staged and published slots
+> are independent: a staged test never changes the published verdict, and this published test never
+> changes the staged one.
+
+#### Where the report and the score actually live
+
+**The model's own artifact carries no score.** Reading `bioimage-io/<alias>` and looking for one is
+a dead end. The verdict lives in a *separate* artifact in the `bioimage-io/test-reports` collection,
+and its id is the model's alias with a prefix:
+
+```
+bioimage-io/test-report-<model-alias>        e.g. bioimage-io/test-report-affable-shark
+```
+
+Note the shape: `test-report-<alias>` is a *child of* the `test-reports` collection. It is **not**
+`bioimage-io/test-reports/<alias>`, which does not resolve.
+
+That artifact holds two slots, one file each:
+
+```
+published/test_report.json      the verdict for the published model
+staged/test_report.json         the verdict for the staged model, from Step 6a
+```
+
+**And the score is not in either file.** The report JSON has no `score` field at all. The score is a
+field on the report *artifact's manifest*, beside a thumbnail copy of the model's name, tags and
+covers:
+
+```python
+art = await am.read(artifact_id=f"bioimage-io/test-report-{alias}")
+score = art["manifest"]["score"]              # e.g. 7.536585365853659
+completeness = art["manifest"]["metadata_completeness"]
+gpu = art["manifest"].get("gpu_memory")       # peak_mb, device_name, method, ...
+```
+
+The detailed per-check results are in the file, which you fetch separately:
+
+```python
+url = await am.get_file(artifact_id=f"bioimage-io/test-report-{alias}",
+                        file_path="published/test_report.json")
+rep = json.loads(urllib.request.urlopen(url).read())
+rep["status"]                 # passed | valid-format | failed
+rep["inference_check"]        # {"status": passed | failed | skipped, "error": ...}
+rep["report_is_trustworthy"]  # see below: false means the run did not really happen
+rep["details"]                # the named checks, each with status, errors and warnings
+rep["tested_at"]              # a UNIX timestamp as a float, not an ISO string
+```
+
+> **`report_is_trustworthy: false` is not a warning about the model, it is a warning about the
+> report.** The runner's own description for the field is that such a report "records a run that did
+> not really happen", and it refuses to serve one as the answer once it is more than six hours old,
+> re-running the test instead. So a `false` here means: do not read the status, and do not change
+> the model on the strength of it. Re-run with `cache="skip"`, which forces a complete package
+> re-download and a fresh test rather than reusing anything.
+
+> **`stage` defaults to `False`, which is the right default here and the wrong one in Step 6a.**
+> Omitting the argument after publishing is correct and tests the published model. Omitting it in
+> Step 6a tests the *published* model while you believe you are testing your staged edit. On a
+> first submission that just fails, because there is nothing published to load. On an edit of an
+> existing model it is worse: it tests the version that was already there and reports a pass, so
+> you take a green for work the runner never looked at. The published report also
+> feeds the runner's cache: when its local cache is gone it reuses the report from the
+> `bioimage-io/test-reports` collection rather than re-running, so a stale published verdict can be
+> handed back to you until you pass `cache="skip"`.
+
+#### How to read the score
+
+The score is a single number whose two halves mean different things: **the integer part is a quality
+tier, and the fraction is how complete the metadata is.**
+
+The tiers come from two fields of the report, and only five values occur:
+
+| `status` | `inference_check` | tier | what it means |
+|---|---|---|---|
+| `failed` | anything | **0** | the model did not test |
+| `valid-format` | not `passed` | **1** | the descriptor is valid, nothing ran |
+| `valid-format` | `passed` | **3** | it serves, but the test outputs were not reproduced |
+| `passed` | `skipped` or `failed` | **5** | the test passed, but it is not servable on the shared runtime |
+| `passed` | `passed` | **7** | the test passed and it serves |
+
+So the two jumps worth working for are `valid-format` to `passed`, which is worth **4**, and making
+`inference_check` pass, which is worth **2**. No model scores 2, 4 or 6.
+
+The fraction is the `metadata_completeness` **from the report file**, added to the tier. A model at
+tier 7 with richer metadata outranks another at tier 7, and no amount of metadata moves a model past
+a higher tier.
+
+> **Two different completeness numbers, and the one in the score is not the one on the manifest.**
+> The report artifact's manifest also has a `metadata_completeness` field, and it is a *separate*
+> value written at a different moment: across the published collection it differs from the file's in
+> most models. Only the file's number is in the score. The browse list ranks by the report
+> manifest's `score`, and breaks a tie on download count and then on name, so the manifest's own
+> `metadata_completeness` does not move a model in the listing at all. Completeness reaches the
+> order through the score's fraction and nowhere else. Do not expect one number to predict the
+> other, and do not compute a score from the manifest field.
+
+**Measured on 2026-12-02** against the live collection, so that none of the above is a guess: of 198
+report artifacts, 189 carry a numeric score. The tier rule above reproduces the integer part for
+**187 of 187** reports whose published slot could be read, with no counterexample, and the two that
+could not be read are not evidence either way. Among those 187 the tiers present are 0 (6 models),
+1 (11), 3 (38), 5 (12) and 7 (120), which is every one of them and no other value. The score's
+fraction equals the report file's `metadata_completeness` in **186 of
+186** reports that carry the field, while the manifest's own field differs from it in **90 of 147**.
+
 ---
 
 ## Phase 7 — Audit & Report Improvements
@@ -810,6 +1251,110 @@ directory new-dir                      None
 ```
 
 The **trailing slash matters**: `files/` returns the listing, `files` without it returns `404 File not found`. Entries of type `directory` are not walked for you, so a nested path needs another request for that subdirectory.
+
+### A new release keeps ONLY the files you upload into it
+
+This is the single most expensive thing to get wrong in the release cycle, because it does not
+fail. It publishes.
+
+A staged new release starts **empty**. `commit` publishes exactly what you put into it, so every
+file whose bytes did not change still has to be re-uploaded, or it is simply not in the new
+release. Measured on a throwaway artifact, two files, a new version re-uploading only one of them:
+
+```
+v0 (committed)                               ['alpha.txt', 'beta.txt']
+v1, after re-uploading ONLY alpha.txt        ['alpha.txt']
+```
+
+`beta.txt` did not survive, and nothing warned. The earlier release still holds both, so the file
+is not destroyed, but the model people now download has lost it. For a real model that is the
+documentation, the covers, the sample images or a second weight format quietly disappearing from
+the release that becomes latest.
+
+So before you commit a new release, list what the previous one holds (the `files/` request above)
+and make sure every entry is either re-uploaded or deliberately dropped. Weights are the painful
+part: carrying a 100 MB file means downloading and re-uploading it, because there is no server-side
+copy between versions. `put_file` takes no source argument, `duplicate` copies whole artifacts
+rather than files between versions, and the only tree-copying code in the server is in the
+git-storage path, which these S3-backed artifacts do not use.
+
+If you only need to change the description, the covers or the documentation, do not open a new
+release at all. Edit in place, below.
+
+### Do not leave a model staged
+
+A staged edit is not a neutral resting state, and leaving one open is the most common way to make
+a mess somebody else has to clean up.
+
+Finish every edit you start, with `commit` to publish it or `discard` to drop it. Two reasons, both
+specific to this collection rather than general tidiness:
+
+- **An in-place stage is already public.** The bytes you uploaded are served to everyone reading
+  the published model from the moment you save them, as measured in "What Save and Discard actually
+  expose" below. A half-finished in-place edit left open is a half-finished model in front of users.
+- **A draft nobody owns blocks the next person.** The website offers an editor who finds a model
+  already staged a way to publish or discard it, precisely because somebody left one behind. The
+  reviewer flow and the duplicate scans also have to reason about it.
+
+If a run of yours fails part way through, discard rather than abandoning it:
+
+```
+discard(artifact_id=...)       returns the artifact to its last committed state
+```
+
+And check before you walk away. The check is `staging`, which is `null` when there is no draft and
+a list when there is, but **it has to be a STAGED read, or the check always says "nothing staged"**:
+
+```python
+st = (await am.read(artifact_id=..., stage=True))["staging"]     # or version="stage"
+if st is not None:
+    raise SystemExit(f"a draft is still open: {st}")
+```
+
+A plain `am.read(artifact_id=...)` returns the published record, and that record reports
+`staging: null` whether or not a draft is open. Measured across nine states on a throwaway
+artifact, the plain read said `None` in all nine, including with an in-place draft open and a file
+already uploaded into it. So the obvious version of this check is not a weak check, it is no check
+at all: it passes every time, including the one time you needed it to stop you.
+
+The staged read also tells you WHICH kind of draft you left open, in the marker entry:
+
+```
+created staged, no files          [{'_intent': 'new_version'}]
+staged, one file put              [{'path': 'alpha.txt'}, {'_intent': 'new_version'}]
+committed, no draft               None
+in-place draft open, no files     [{'_intent': 'edit_version'}]
+in-place draft, one file put      [{'path': 'alpha.txt'}, {'_intent': 'edit_version'}]
+after discard                     None
+```
+
+`edit_version` is the in-place kind, the one that is already public, so a leftover
+`edit_version` draft is the urgent one. See the note below about `staging` being a list rather
+than a mapping.
+
+On the RPC both `stage=True` and `version="stage"` select the draft and agree entry for entry. Do
+not carry that over to the HTTP route, where `?stage=true` is ignored and only `?version=stage`
+selects it, as the reads at the top of this skill show.
+
+### The website is the other route, and the rules it enforces are the same ones
+
+A maintainer can edit through this API or through the model's page on bioimage.io. The guarantees
+that matter are the same either way, and it is worth knowing them before you choose:
+
+- **A new release is for what the model does.** New or changed weight files mean a new release.
+  Descriptions, documentation, covers, tags, authors and links are in-place changes.
+- **Publishing is not reversible.** There is no undo after a commit. The previous release remains
+  in the version list, but the model people fetch as latest has changed, and anyone who pulled it
+  in between has those bytes. Confirm before committing rather than after.
+- **Discard is the only way back, and only before the commit.** See the caution below: for an
+  in-place edit of a published model, treat it as immediately public and not reliably undoable, and
+  use a new release for anything you would want to take back.
+
+Where the website's edit page differs is in how it gets there, not in what it guarantees: it holds
+your changes in the browser until you save, so nothing reaches the server while you are still
+working. A script has no equivalent. Every `put_file` you make is a write, so sequence your uploads
+so the descriptor goes last and the model is never published referring to files that are not there
+yet.
 
 ### Changes that need no new release
 

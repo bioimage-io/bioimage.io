@@ -3,9 +3,12 @@
 submit_for_review.py — Submit a staged model for curator review.
 
 Usage:
-    export HYPHA_TOKEN=...            # from `python hypha_login.py`
-    python submit_for_review.py <artifact_id>
-    python submit_for_review.py bioimage-io/affable-shark --token <hypha_token>
+    python hypha_login.py             # writes ./.env, mode 0600
+    set -a; . ./.env; set +a          # puts HYPHA_TOKEN in the environment
+    python submit_for_review.py bioimage-io/affable-shark
+
+The token is read from $HYPHA_TOKEN only, never from a command-line argument:
+arguments are readable from the process list by other users on the machine.
 
 What it does:
   1. Reads the staged artifact's current manifest.
@@ -77,16 +80,20 @@ async def submit_for_review(artifact_id: str, token: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Submit a staged model for curator review.")
     parser.add_argument("artifact_id", help="Full artifact id, e.g. bioimage-io/affable-shark")
-    parser.add_argument(
-        "--token",
-        default=os.environ.get("HYPHA_TOKEN"),
-        help="Hypha token (default: $HYPHA_TOKEN). Get one with hypha_login.py.",
-    )
     args = parser.parse_args()
-    if not args.token:
-        print("No Hypha token. Set $HYPHA_TOKEN (run hypha_login.py) or pass --token.", file=sys.stderr)
+    # Environment only, for the same reason as upload_model.py: a credential passed as an argument
+    # is visible in the process list to every other user on the machine.
+    token = os.environ.get("HYPHA_TOKEN")
+    if not token:
+        print(
+            "No Hypha token. Run `python hypha_login.py` to write ./.env, then load it:\n"
+            "    set -a; . ./.env; set +a\n"
+            "Passing the token as an argument is not supported: arguments are readable "
+            "from the process list by other users.",
+            file=sys.stderr,
+        )
         sys.exit(1)
-    asyncio.run(submit_for_review(args.artifact_id, args.token))
+    asyncio.run(submit_for_review(args.artifact_id, token))
 
 
 if __name__ == "__main__":
