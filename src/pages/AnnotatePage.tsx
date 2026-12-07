@@ -22,6 +22,7 @@ import { openImageSource, ImageSourceHandle } from '../components/colab/imageSou
 import { imageSourceRefFor } from '../components/colab/brokerApi';
 import { materialiseImage } from '../components/colab/materialise';
 import { useCellposeMaskGen } from '../components/annotate/hooks/useCellposeMaskGen';
+import { useRestoreSavedAnnotation } from '../components/annotate/hooks/useRestoreSavedAnnotation';
 import { useMicroSamDecoder } from '../components/annotate/hooks/useMicroSamDecoder';
 import { MICRO_SAM_MODEL_TYPE } from '../utils/microSamService';
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
@@ -536,25 +537,6 @@ print('CLAHE packages ready')
   const setLabels = useAnnotationStore((s) => s.setLabels);
 
   /**
-   * The active label for code that must NOT re-run when it changes.
-   *
-   * `activeLabel` used to be a constant, because nothing ever replaced the
-   * store's hardcoded default. It is now set from the dataset, so it changes
-   * after mount, and anything holding it as a hook dependency gets a new
-   * identity when it does. `restoreSavedAnnotation` did, `loadImageByStem`
-   * depends on that, and the no-deep-link effect depends on THAT and only sets
-   * `hasLoadedOnce` once an image has opened. So a label arriving while a
-   * large image was still opening re-fired the effect, which picked another
-   * image at random and abandoned the first load. A review caught it.
-   *
-   * The same pattern, for the same reason, as useDrawInteraction's own
-   * `activeLabelRef`: a feature must be stamped with whatever the label is at
-   * the moment it is drawn, without that value driving when anything re-runs.
-   */
-  const activeLabelRef = useRef(activeLabel);
-  activeLabelRef.current = activeLabel;
-
-  /**
    * Put the DATASET's labels into the store, and make the session's one active.
    *
    * Two steps on purpose, and the order is the point. The label from `?label=`
@@ -959,72 +941,17 @@ print('CLAHE packages ready')
   }, []);
 
   // Fetch the caller's own latest annotation for (label, stem) and put it
-  // back on the canvas. `get_my_annotation_url` has existed in the service
-  // layer since broker v0.5.0 with no call site, which is why saved masks
-  // were invisible on reopening an image.
-  //
-  // A failure here is deliberately loud rather than silent: an empty canvas
-  // over an image that already has a saved annotation looks exactly like an
-  // unannotated image, and saving from that state replaces the real
-  // annotation with whatever is drawn now.
-  const restoreSavedAnnotation = useCallback(
-    async (stem: string, imageHeightPx: number, mySeq: number) => {
-      if (!service) {
-        console.warn('[AnnotatePage] restore skipped: no annotation service yet');
-        return;
-      }
-      try {
-        const saved = await service.getMyAnnotationUrl(stem);
-        if (mySeq !== imageLoadSeqRef.current) return;
-        if (!saved || !saved.exists) {
-          console.log('[AnnotatePage] No saved annotation of yours for', stem);
-          return;
-        }
-
-        const res = await fetch(saved.geojson_read_url);
-        if (!res.ok) throw new Error(`HTTP ${res.status} reading the saved annotation`);
-        const data = await res.json();
-        if (mySeq !== imageLoadSeqRef.current) return;
-
-        const vs = await waitForVectorSource();
-        if (mySeq !== imageLoadSeqRef.current) return;
-        if (!vs) throw new Error('the annotation canvas never became ready');
-        vs.clear();
-        // No overlap trimming: this has to reproduce what was stored, not
-        // re-resolve it like a fresh draw would. With trimming on, reloading
-        // and saving rewrites the user's masks a little on every cycle.
-        // Through the ref, so this callback's identity does not depend on the
-        // label. See the note on `activeLabelRef`.
-        importGeoJSON(vs, data, imageHeightPx, activeLabelRef.current, { trimOverlaps: false });
-        // The restored state is the baseline, so an undo must not be able to
-        // step back past it into the empty canvas, and it is not unsaved work.
-        useAnnotationStore.setState({ undoStack: [], canUndo: false });
-        hasUnsavedRef.current = false;
-        const count = vs.getFeatures().length;
-        console.log('[AnnotatePage] Restored', count, 'saved masks for', stem);
-        addBanner(
-          `Loaded your saved annotation for this image (${count} mask${count === 1 ? '' : 's'}). Saving replaces it.`,
-          'info',
-          8000,
-        );
-      } catch (err: any) {
-        const detail = err?.message || String(err);
-        console.error('[AnnotatePage] restoreSavedAnnotation failed:', detail);
-        if (mySeq !== imageLoadSeqRef.current) return;
-        addBanner(
-          'Could not load your saved annotation for this image. It is still stored, but it is not shown here, and saving now would replace it.',
-          'warning',
-          0,
-          detail,
-        );
-      }
-    },
-    // `activeLabel` is deliberately absent: it is read through
-    // `activeLabelRef` above. Listing it here puts this callback, and
-    // `loadImageByStem` with it, in the no-deep-link effect's dependencies,
-    // so a label arriving mid-load re-picks and re-fetches the image.
-    [service, waitForVectorSource, addBanner],
-  );
+  // back on the canvas, through a hook so the identity rule that the image
+  // loader relies on lives beside the reason for it, and is testable. See
+  // `useRestoreSavedAnnotation`.
+  const restoreSavedAnnotation = useRestoreSavedAnnotation({
+    service,
+    waitForVectorSource,
+    addBanner,
+    activeLabel,
+    imageLoadSeqRef,
+    hasUnsavedRef,
+  });
 
   // Load one image by stem: fetches a fresh presigned read url for just this
   // image (broker v0.5.0's `get_image_url`, public-min role) instead of
