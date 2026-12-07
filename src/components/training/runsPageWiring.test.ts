@@ -697,11 +697,26 @@ describe('/training is not a dead end', () => {
     expect(trainingPage).toContain("import TrainingLanding from './TrainingLanding'");
   });
 
-  it('lists the datasets that CAN be trained on, and the recent runs', () => {
-    expect(landing).toMatch(/listMyDatasets\(server\)/);
-    // Only datasets with labels: a dataset with none cannot be trained on, so
-    // offering it is the same dead end one click further in.
-    expect(landing).toMatch(/\(d\.labels \?\? \[\]\)\.length > 0/);
+  /**
+   * WHAT THIS ARM USED TO BE, AND WHY IT IS A NEGATIVE ONE NOW.
+   *
+   * It read `expect(landing).toMatch(/listMyDatasets\(server\)/)`, and that
+   * call is the measured defect: the broker's export is CALLED `listMyDatasets`
+   * and answers "shared WITH you", so the page showed an owner with 13 labelled
+   * datasets none of them. The arm did not merely miss the defect, it required
+   * it, and no tightening of a grep could have helped: a grep over a file
+   * cannot tell a right source from a wrong one.
+   *
+   * The oracle for what this page lists is `trainingLandingSources.test.tsx`,
+   * which renders it against both sources. What is left here is a cheap
+   * backstop in the other direction: the single-source read must not come back,
+   * and both readers must be present. It is deliberately not the only
+   * protection, and it claims nothing about behaviour.
+   */
+  it('does not go back to reading one source for the reader\'s datasets', () => {
+    expect(landing).not.toMatch(/listMyDatasets\(server\)/);
+    expect(landing).toMatch(/listMyDatasetsBasic\(artifactManager, user\)/);
+    expect(landing).toMatch(/listSharedDatasets\(server\)/);
     expect(landing).toMatch(/list_training_sessions/);
     expect(landing).toMatch(/recentRunsForMyDatasets/);
   });
@@ -713,8 +728,10 @@ describe('/training is not a dead end', () => {
 
   it('tells an unreadable section from an empty one', () => {
     // "You have no runs" and "we could not ask" are different sentences, and
-    // the old page could only say the first.
-    expect(landing).toMatch(/datasetsError/);
+    // the old page could only say the first. One error state per source, since
+    // either can fail while the other answers.
+    expect(landing).toMatch(/ownError/);
+    expect(landing).toMatch(/sharedError/);
     expect(landing).toMatch(/runsError/);
   });
 });
