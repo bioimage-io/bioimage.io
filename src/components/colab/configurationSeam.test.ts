@@ -50,18 +50,29 @@ describe('the configuration seam', () => {
     expect(SRC).toMatch(/\{!configuring && \(\s*\n\s*<>\s*\n\s*\{\/\* Header \*\/\}/);
   });
 
-  it('makes Back LEAVE the page rather than close a panel', () => {
-    // The distinction the comment in the source is about: closing the panel
-    // would leave the host page's URL saying /finetune while showing a
-    // dataset, which no reload reproduces.
-    expect(SRC).toMatch(/if \(configuring\) navigate\(`\/colab\/\$\{toAlias\(artifactId\)\}`\)/);
+  it('has NO configuring arm in the Back handler, because it could not run', () => {
+    // Round 1's finding, kept as a guard rather than only as a fix. The
+    // header does not render in configuration mode, and the Back button is
+    // inside the header, so any `configuring` branch in its handler is
+    // unreachable. The previous version of this file ASSERTED such a branch
+    // and passed, which is what a source guard does to dead code.
+    const handler = SRC.slice(
+      SRC.indexOf('onClick={() => (finetuneViewOpen'),
+      SRC.indexOf('onClick={() => (finetuneViewOpen') + 160,
+    );
+    expect(handler).not.toMatch(/configuring/);
+    // And the dataset page's own two arms are untouched.
+    expect(SRC).toMatch(/finetuneViewOpen \? setFinetuneViewOpen\(false\) : navigate\('\/colab'\)/);
   });
 
-  it('leaves the dataset page itself alone when the prop is absent', () => {
-    // The other half, and the one that stops this seam becoming a rewrite:
-    // with no `finetuneLabel`, Back still closes an open finetune view and
-    // otherwise returns to Colab, exactly as before.
-    expect(SRC).toMatch(/else if \(finetuneViewOpen\) setFinetuneViewOpen\(false\);/);
-    expect(SRC).toMatch(/else navigate\('\/colab'\);/);
+  it('does not fall back to another label when the host named one', () => {
+    // The second finding: `reloadLabels` dropping to `found[0]` meant the
+    // host's breadcrumb said one label while the split builder edited
+    // another, with no event to notice it by.
+    expect(SRC).toMatch(/if \(configuring\) return finetuneLabel as string;/);
+    expect(SRC).toMatch(/setLabelMissing\(configuring && !found\.some/);
+    // The callback has to see the current values, or it decides against the
+    // ones it was created with.
+    expect(SRC).toMatch(/\}, \[artifactManager, artifactId, configuring, finetuneLabel\]\);/);
   });
 });

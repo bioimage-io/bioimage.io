@@ -85,8 +85,9 @@ export interface DatasetOverviewProps {
   onOpenGuide?: () => void;
   /**
    * Render as the CONFIGURATION view for this label, rather than as the
-   * dataset page: the header is suppressed because the host page draws its
-   * own, and Back leaves for the dataset instead of closing a panel.
+   * dataset page: NO header and NO Back button, because the host page draws
+   * its own breadcrumb and title and owns navigating away. The image list,
+   * the label stats and the split builder are what remain.
    *
    * NOTHING IN THIS REPOSITORY PASSES IT YET, and that is the point rather
    * than dead code. It is the seam the TRAINING PAGE mounts this component
@@ -312,6 +313,8 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   const [showFinetuneLabelDialog, setShowFinetuneLabelDialog] = useState(false);
   /** True when this component IS the configuration page rather than the dataset page. */
   const configuring = !!finetuneLabel;
+  /** Set when the host asked to configure a label this dataset does not have. */
+  const [labelMissing, setLabelMissing] = useState(false);
 
   // Open from the FIRST render, not after an effect: the split and stats
   // effects key off `finetuneViewOpen` and `selectedLabel`, so a frame
@@ -660,7 +663,20 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
     try {
       const found = await discoverLabels(artifactManager, artifactId);
       setLabels(found);
-      setSelectedLabel((prev) => (prev && found.some((l) => l.name === prev) ? prev : found[0]?.name ?? ''));
+      // IN CONFIGURATION MODE THERE IS NO FALLBACK. The dataset page may
+      // sensibly drop to the first label when the selected one disappears,
+      // because the user is browsing. The configuration view is addressed
+      // BY label from the host's URL, so falling back silently configures a
+      // different one: the breadcrumb still says `nuclei`, the split
+      // builder is editing `cells`, the follow-the-prop effect does not
+      // fire again because the prop never changed, and a user can save a
+      // split or start a run against the wrong label. A review caught this.
+      // Keep the requested label and let the view say it is not there.
+      setSelectedLabel((prev) => {
+        if (configuring) return finetuneLabel as string;
+        return prev && found.some((l) => l.name === prev) ? prev : found[0]?.name ?? '';
+      });
+      setLabelMissing(configuring && !found.some((l) => l.name === finetuneLabel));
 
       const limit = pLimit(4);
       await Promise.all(
@@ -678,7 +694,11 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
     } catch (err) {
       setError((err as Error).message || 'Failed to load labels.');
     }
-  }, [artifactManager, artifactId]);
+    // `configuring` and `finetuneLabel` are read inside, so they belong
+    // here: without them this callback keeps the values it was created
+    // with, and a host that changes the label would get the no-fallback
+    // decision made against the previous one.
+  }, [artifactManager, artifactId, configuring, finetuneLabel]);
 
   useEffect(() => {
     if (!canManage) return;
@@ -1870,6 +1890,21 @@ print("Service registered successfully", end='')
         </div>
       )}
 
+      {/* SAID, not just recorded. The host asked to configure a label this
+          dataset does not have, usually a renamed or deleted one or a typo
+          in a shared link. Without this the page would quietly configure
+          nothing while the host's breadcrumb named the label, which is the
+          same silent wrongness as configuring the wrong one. */}
+      {labelMissing && (
+        <div
+          data-testid="configure-label-missing"
+          className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-sm text-amber-800"
+        >
+          This dataset has no label called "{finetuneLabel}". It may have been renamed or
+          removed. Pick a label on the dataset page to set up a run.
+        </div>
+      )}
+
       {/* THE HOST PAGE OWNS THE HEADER in configuration mode: it draws
           its own breadcrumb and title, and a second Back button with a
           second heading under them reads as two pages stacked. */}
@@ -1879,16 +1914,14 @@ print("Service registered successfully", end='')
       <div className="flex items-center justify-between mb-5 gap-4">
         <div className="flex items-center min-w-0">
           <button
-            onClick={() => {
-              // On the configuration ROUTE there is no local flag to clear:
-              // the view IS the page, so Back is navigation. Closing the
-              // panel instead would leave the host page's URL saying
-              // /finetune while showing a dataset, a state no reload
-              // reproduces.
-              if (configuring) navigate(`/colab/${toAlias(artifactId)}`);
-              else if (finetuneViewOpen) setFinetuneViewOpen(false);
-              else navigate('/colab');
-            }}
+            // No `configuring` arm here, deliberately. This button lives
+            // inside the header, and the header does not render in
+            // configuration mode, so any such branch would be unreachable.
+            // The host page's own breadcrumb owns going back. A review
+            // caught a version of this file that had the branch anyway,
+            // with a source guard asserting it: dead code pinned by a test
+            // that could only read it.
+            onClick={() => (finetuneViewOpen ? setFinetuneViewOpen(false) : navigate('/colab'))}
             className="flex items-center text-blue-600 hover:text-blue-800 transition-colors duration-200 mr-4 shrink-0"
             title={finetuneViewOpen ? 'Back to dataset overview' : 'Back to Colab'}
           >
