@@ -649,13 +649,28 @@ docker run --rm ghcr.io/aicell-lab/bioengine-worker:<version> python -m bioengin
 | `--serve-port PORT` | Ray default | Ray Serve HTTP port. |
 | `--dashboard-port PORT` | Ray default | Ray dashboard port. |
 | `--client-server-port PORT` | Ray default | Ray Client server port (used by `external-cluster`). |
-| `--head-num-cpus N` | autodetect | CPUs the head reports. Set to `0` for coordination-only (recommended on SLURM login nodes). |
+| `--head-num-cpus N` | `0` | CPUs the head reports. `0` is coordination-only (right on a SLURM login node). ⚠ **Required above 0 in `--mode single-machine`** — see below. |
 | `--head-num-gpus N` | `0` | GPUs the head reports. Single-machine: set to your GPU count. SLURM: keep `0`. |
 | `--head-memory-in-gb GB` | autodetect | Head memory advertised to Ray. |
 | `--head-memory-budget-fraction FRACTION` | `0.9` | Fraction of the host's total memory that `--head-memory-in-gb` plus the memory already held by **other tenants of the same host** may occupy before a warning is logged at startup. `0` disables the check. Warns only — it never prevents the worker from starting. |
 | `--runtime-env-pip-cache-size-gb GB` | `30` | Cap on Ray's runtime_env pip cache. Bigger cache = faster re-deploys. The worker applies it by exporting `RAY_RUNTIME_ENV_PIP_CACHE_SIZE_GB` for the Ray processes it starts itself, and Ray reads that cap **per node**, so which nodes it reaches depends on the mode. `single-machine`: the whole cluster. `slurm`: **the head node only** — the compute-node raylets start under `apptainer exec --cleanenv`, which is not given this variable, so they keep Ray's own default of 10 GB, and 10 is the figure to size compute-node scratch from. `external-cluster`: **inert**, because the Ray pods are created by the cluster operator; set the cap on the pod spec instead. Where it applies, a value of `0` or less is refused at startup. |
 | `--no-ray-cleanup` |  | Skip clean-up of previous Ray cluster processes/data. Use with caution. |
 | `--enable-container-runtime` |  | Opt-in: allow apps declared with `@bioengine.app(container_image=…)` to run inside a prebuilt container image as their Ray Serve runtime. **`single-machine` mode only.** Requires a rootful worker with podman + nvidia-container-toolkit; the worker generates a podman-compatible CDI spec at startup for GPU passthrough. Pip remains the default runtime. |
+
+⚠ **`--mode single-machine` refuses its own default for `--head-num-cpus`, so
+you must pass the flag.** In that mode the head node is the only node there is,
+so 0 CPUs means nothing can run. From **<WORKER_VERSION>** the worker says which flag to
+pass; before that it refused with `When running on a single machine,
+'head_num_cpus' must be greater than 0`, which names an attribute rather than a
+flag. `--head-num-cpus 2` is enough to start. The other two modes get their
+workers elsewhere and are unaffected.
+
+The default really is `0`, not autodetect, and the chain is worth knowing if you
+construct the worker in Python: the argument parser yields `None` when the flag
+is omitted, that `None` is dropped rather than forwarded, and `RayCluster`'s own
+`head_num_cpus: int = 0` applies. Measured on <WORKER_VERSION>. Constructing
+`RayCluster` directly hits the same refusal, which is why its message names
+`head_num_cpus=` as well as the flag.
 
 ### SLURM Job options (mode = `slurm`)
 
