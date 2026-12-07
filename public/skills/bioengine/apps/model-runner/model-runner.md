@@ -4,7 +4,7 @@ Inference and discovery service for [BioImage.IO Model Zoo](https://bioimage.io)
 
 > **One runner serves every model, Cellpose-3 included.** From **model-runner 2.11.2** this runner loads Cellpose-3-and-earlier architectures from a separate internal environment, alongside Cellpose-4 (Cellpose-SAM / Cellpose-DINO) and micro-SAM. `bioimage-io/model-runner` is the only service id you need; there is no separate runner to resolve ids against.
 >
-> On **older workers** (before 2.11.2) this runner's runtime shipped Cellpose 4 only and rejected Cellpose-3 models, which were served by a separate `cellpose3-runner` app. Workers are pinned and roll independently, so check the worker's deployed version before assuming which behaviour you get.
+> On **older workers** (before 2.11.2) this runner's runtime shipped Cellpose 4 only and rejected Cellpose-3 models. Workers are pinned and roll independently, so check the worker's deployed version before assuming which behaviour you get.
 >
 > **A grayscale image is refused by Cellpose-SAM — replicate the channel before sending.** Cellpose-4 / Cellpose-SAM declares its channel axis as `min=3, max=3`, so a single-channel array is rejected before inference starts, at any image size. A large share of real microscopy is single-channel, so this is the most common input failure, and it is a *different* axis from the size gotcha below — the size can be perfectly fine. Fix it on your side, because the runner will not reshape your array for you:
 >
@@ -2166,7 +2166,7 @@ The blob was used so that neither group's identification rests on reading value 
 **The Cellpose-3 zoo models are in neither group, and they do not all return the same thing.** They declare no ops, so there is nothing to drop, and what you get back is whatever their RDF names. Measured live 2026-12-01:
 
 - `famous-fish`, `happy-elephant`, `merry-gorilla` and `thoughtful-chipmunk` declare a single `masks` output, so for these there is nothing to slice.
-- **`philosophical-panda` is a third raw-maps case and belongs to neither group above.** It declares `flow` with `channel_names: ["flow1", "flow2", "flow3"]`, plus a 256-feature `style` output and `downsampled_0` to `downsampled_3`. It has **no `masks` output at all**, so it hands you the raw Cellpose head and leaves the flow-dynamics step to you, which [cellpose3-runner.md](../cellpose3-runner.md) also says. **What `flow1`, `flow2` and `flow3` mean in that order is NOT measured**, here or anywhere else in this skill. Do not assume it matches either group above: the two groups are already opposites of each other, so a third naming scheme is as likely to be a third order. Measure it before you rely on it.
+- **`philosophical-panda` is a third raw-maps case and belongs to neither group above.** It declares `flow` with `channel_names: ["flow1", "flow2", "flow3"]`, plus a 256-feature `style` output and `downsampled_0` to `downsampled_3`. It has **no `masks` output at all**, so it hands you the raw Cellpose head and leaves the flow-dynamics step to you. **What `flow1`, `flow2` and `flow3` mean in that order is NOT measured**, here or anywhere else in this skill. Do not assume it matches either group above: the two groups are already opposites of each other, so a third naming scheme is as likely to be a third order. Measure it before you rely on it.
 
 ## Deploying and updating the model-runner app
 
