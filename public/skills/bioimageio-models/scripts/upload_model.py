@@ -641,6 +641,7 @@ async def upload_model(
         # scratch collection" and "the public Zoo".
         resuming = bool(artifact_id)
         existing_manifest = {}
+        ids_missing = True          # a draft that does not exist yet has neither
         if resuming:
             existing = await am.read(artifact_id=artifact_id, stage=True)
             existing_manifest = existing.get("manifest") or {}
@@ -656,11 +657,28 @@ async def upload_model(
                     )
                 parent = stored_parent
                 into_the_zoo = parent == PARENT_ID
+            # Whether this draft still needs its id and emoji. Decided here, where the stored
+            # manifest is in hand, because it also decides whether the collection has to be read
+            # at all.
+            ids_missing = (not existing_manifest.get("id")
+                           or not existing_manifest.get("id_emoji"))
 
-        # Read the collection to resolve the reviewer set for the permission grant.
-        collection = await am.read(artifact_id=parent)
-        reviewer_permissions = build_reviewer_permissions(collection.get("config") or {})
-        permissions = dict(reviewer_permissions)
+        # THE COLLECTION IS READ ONLY WHEN SOMETHING ACTUALLY NEEDS IT, and on a resume usually
+        # nothing does.
+        #
+        # It answers two questions: the reviewer set for the permission grant, which only a
+        # create() uses, and the emoji for an id, which only a draft missing one needs. Reading it
+        # unconditionally turned a read the run did not need into a requirement, and that is an
+        # ACCESS REGRESSION rather than a wasted call: a co-maintainer can hold write access to a
+        # draft while having no read on the collection it sits in, and such a person could resume
+        # an upload before and could not afterwards. Raised by review on exactly that ground.
+        collection = {}
+        reviewer_permissions = {}
+        permissions = {}
+        if not resuming or ids_missing:
+            collection = await am.read(artifact_id=parent)
+            reviewer_permissions = build_reviewer_permissions(collection.get("config") or {})
+            permissions = dict(reviewer_permissions)
         # Grant the uploader's ACCOUNT, by email, at `rd+` and nothing more.
         #
         # Why a grant is needed at all: `create()` gives `*` to the id of the
@@ -680,10 +698,10 @@ async def upload_model(
         # themselves, which is what keeps the curator review in the path. A `*`
         # grant here would let any contributor commit their own model and skip
         # review entirely.
-        user = server.config.get("user") or {}
-        email = user.get("email")
-        if email:
-            permissions[email] = "rd+"
+            user = server.config.get("user") or {}
+            email = user.get("email")
+            if email:
+                permissions[email] = "rd+"
 
         # RESUMING an existing draft, or creating a new one.
         #
@@ -698,14 +716,14 @@ async def upload_model(
             short_id = (existing_manifest.get("id")
                         or str(artifact_id).split("/")[-1])
             id_emoji = existing_manifest.get("id_emoji")
-            # BUT A DRAFT MAY NEVER HAVE BEEN GIVEN THEM, and then trusting it is trusting
-            # nothing. The id and emoji are written by the `edit()` below, which happens AFTER
-            # `create()`, so a run that died in between, or during that edit itself, leaves a
-            # draft whose manifest carries neither. Measured by the reviewer: the resume then
-            # uploaded an rdf.yaml saying `id_emoji: null` and never set them on the manifest at
-            # all, which is exactly the id-versus-emoji disagreement the resume branch exists to
-            # avoid, reached from the other side.
-            ids_missing = not existing_manifest.get("id") or not id_emoji
+            # A DRAFT MAY NEVER HAVE BEEN GIVEN THEM, and then trusting it is trusting nothing.
+            # The id and emoji are written by the `edit()` below, which happens AFTER `create()`,
+            # so a run that died in between, or during that edit itself, leaves a draft whose
+            # manifest carries neither. Measured by review: the resume then uploaded an rdf.yaml
+            # saying `id_emoji: null` and never set them on the manifest at all, which is exactly
+            # the id-versus-emoji disagreement the resume branch exists to avoid, reached from the
+            # other side. `ids_missing` is decided further up, where it also governs whether the
+            # collection is read.
         else:
             artifact = await am.create(
                 parent_id=parent,

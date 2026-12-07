@@ -858,8 +858,11 @@ with tempfile.TemporaryDirectory() as td:
             len(source) if isinstance(source, (bytes, bytearray)) else source.stat().st_size
         )
 
+    reads = []
+
     class _ParentAM:
         async def read(self, artifact_id=None, stage=False, **kw):
+            reads.append(artifact_id)
             # A draft the test has registered, or else the collection.
             if artifact_id in draft_parent:
                 return {"manifest": dict(draft_manifest),
@@ -974,6 +977,71 @@ with tempfile.TemporaryDirectory() as td:
             and edited[0]["manifest"].get("id")
             and edited[0]["manifest"].get("id_emoji"),
             str(edited)[:100])
+
+        # 4a-bis. A STORED EMOJI IS KEPT even when the id is missing, which is the last of the
+        # review's surviving mutants and a real difference rather than an equivalent one: with the
+        # id gone, `short_id` falls back to the tail of the artifact id, so re-deriving the emoji
+        # from THAT can hand the draft a different emoji than the one its rdf.yaml already has,
+        # and the editor then refuses every later edit because the two disagree.
+        sent.clear(); stored.clear(); edited.clear()
+        draft_manifest.clear()
+        draft_manifest.update({"id_emoji": "\U0001F994"})        # emoji present, id absent
+        with __import__("contextlib").redirect_stdout(__import__("io").StringIO()):
+            run(um.upload_model(str(pkg), "token-not-used", artifact_id="ws/half-done"))
+        chk("a stored emoji is kept, not re-derived from a fallback id",
+            len(edited) == 1 and edited[0]["manifest"].get("id_emoji") == "\U0001F994",
+            str(edited[0]["manifest"].get("id_emoji") if edited else None))
+
+        # 4b. A RESUME TAKES ITS COLLECTION FROM THE DRAFT, which is the main point of the fix and
+        # was covered by nothing: three mutations of that path survived the whole suite. No
+        # --parent is passed, the draft lives in a non-Zoo collection, and what the run SAYS is
+        # the oracle, because that is what a contributor acts on.
+        import io, contextlib
+        sent.clear(); stored.clear(); edited.clear()
+        draft_parent["ws/elsewhere-thing"] = "ws-mine/coll"
+        draft_manifest.clear()
+        draft_manifest.update({"id": "elsewhere-thing", "id_emoji": "\U0001F994"})
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            run(um.upload_model(str(pkg), "token-not-used", artifact_id="ws/elsewhere-thing"))
+        said = buf.getvalue()
+        chk("a resume with no --parent reports the draft's OWN collection",
+            "Collection: ws-mine/coll" in said,
+            said.strip().splitlines()[-1][:70] if said.strip() else "(no output)")
+        chk("and offers no Zoo review step for a draft that is not in the Zoo",
+            "submit_for_review" not in said and "there is no review step" in said,
+            "submit_for_review mentioned" if "submit_for_review" in said else "no review-step line")
+
+        # 4c. AND THE RESUME COMMAND IT PRINTS ON FAILURE CARRIES --parent, since that message is
+        # printed exactly when someone is about to copy it. A transfer failure is injected to get
+        # the message at all.
+        sent.clear(); stored.clear(); edited.clear()
+
+        async def _failing_upload(client, am, artifact_id, rel_path, source, weight):
+            raise RuntimeError("injected transfer failure")
+
+        um._upload_file = _failing_upload
+        failure = ""
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                run(um.upload_model(str(pkg), "token-not-used", artifact_id="ws/elsewhere-thing"))
+        except RuntimeError as exc:
+            failure = str(exc)
+        finally:
+            um._upload_file = _recording_upload
+        chk("the resume command printed on a failure names the collection too",
+            "--artifact-id ws/elsewhere-thing --parent ws-mine/coll" in failure,
+            failure[:100])
+
+        # 4d. AND A RESUME THAT NEEDS NOTHING FROM THE COLLECTION DOES NOT READ IT. A draft can be
+        # writable by someone who cannot read the collection it sits in, so requiring that read
+        # would lock them out of their own resume.
+        sent.clear(); stored.clear(); edited.clear()
+        reads.clear()
+        with contextlib.redirect_stdout(io.StringIO()):
+            run(um.upload_model(str(pkg), "token-not-used", artifact_id="ws/elsewhere-thing"))
+        chk("a resume with both ids present reads the draft and NOT its collection",
+            reads == ["ws/elsewhere-thing"], str(reads))
 
         # 5. A --parent THAT DISAGREES WITH THE DRAFT IS REFUSED, because the two candidates are
         # a scratch collection and the public Zoo, and guessing between them is not acceptable.
