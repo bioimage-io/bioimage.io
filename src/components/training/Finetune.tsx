@@ -1,6 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { buildAnnotateQuery } from '../colab/datasetApi';
 import {
   BrokerAccessError,
   BrokerErrorCode,
@@ -9,7 +8,6 @@ import {
   getDataset,
   getDatasetIndex,
   getTrainingUrls,
-  listSplits,
   setSplitCheckpoint,
   SplitSummary,
 } from '../colab/brokerApi';
@@ -30,12 +28,8 @@ import {
 import { resolveInitCheckpointUrl } from '../../utils/finetuneCheckpoints';
 import { readinessFor, RunReadiness } from '../../utils/runReadiness';
 import { ForegroundProbe, probeTrainForeground } from '../../utils/trainForeground';
-import { createSessionPoller, Poller } from '../../utils/sessionPoller';
 import { buildStartTrainingImages, unresolvableCount } from '../../utils/startTrainingCall';
-import { epochProgressOf, outcomeForStatus } from '../../utils/trainingProgress';
-import EpochProgress from '../colab/EpochProgress';
 import LoginButton from '../LoginButton';
-import ExportModelDialog from '../colab/ExportModelDialog';
 import TrainingServicePicker from './TrainingServicePicker';
 
 export interface FinetuneProps {
@@ -122,30 +116,6 @@ export interface TrainingSessionStatus {
   n_epochs_completed_basis?: string | null;
 }
 
-const TERMINAL_STATUSES: TrainingStatusValue[] = ['COMPLETED', 'FAILED', 'STOPPED'];
-
-const STATUS_BADGE: Record<TrainingStatusValue, string> = {
-  PREPARING: 'bg-blue-50 text-blue-700 border-blue-200',
-  TRAINING: 'bg-blue-50 text-blue-700 border-blue-200',
-  COMPLETED: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  FAILED: 'bg-red-50 text-red-700 border-red-200',
-  STOPPED: 'bg-gray-100 text-gray-600 border-gray-200',
-  UNKNOWN: 'bg-gray-100 text-gray-600 border-gray-200',
-};
-
-const formatElapsed = (seconds?: number): string => {
-  if (seconds == null) return '';
-  if (seconds < 60) return `${Math.round(seconds)}s`;
-  const m = Math.floor(seconds / 60);
-  const s = Math.round(seconds % 60);
-  return `${m}m ${s}s`;
-};
-
-const formatUnixTime = (seconds?: number): string => {
-  if (!seconds) return '';
-  return new Date(seconds * 1000).toLocaleString();
-};
-
 export const Spinner: React.FC<{ className?: string }> = ({ className = 'w-8 h-8 text-purple-600' }) => (
   <svg className={`animate-spin ${className}`} fill="none" viewBox="0 0 24 24">
     <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
@@ -213,25 +183,12 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
   const [guardError, setGuardError] = useState<string | null>(null);
   const [guardErrorCode, setGuardErrorCode] = useState<BrokerErrorCode | null>(null);
 
-  const [sessions, setSessions] = useState<Record<string, TrainingSessionStatus>>({});
-  const [sessionsLoading, setSessionsLoading] = useState(false);
-  const [sessionsError, setSessionsError] = useState<string | null>(null);
-  const [stoppingSessionId, setStoppingSessionId] = useState<string | null>(null);
-  const [confirmStopId, setConfirmStopId] = useState<string | null>(null);
-
-  const [exportTarget, setExportTarget] = useState<{
-    session: TrainingSessionStatus;
-    annotationLabel: string;
-    // Undefined when the run could not be attributed to a split. The export
-    // still runs, it just carries no split name in its provenance.
-    splitName?: string;
-    // True only while the split still points at THIS run, which is the one
-    // case where stamping the exported model onto it cannot clobber a newer
-    // run's pointer.
-    ownsSplitPointer: boolean;
-    checkpoint: Record<string, any> | null;
-  } | null>(null);
-  const [resolvingExportSessionId, setResolvingExportSessionId] = useState<string | null>(null);
+  // This page no longer owns a runs list. It kept one (state, a poll loop,
+  // Stop, Refresh and Export handlers, and an export dialog) after the list
+  // itself moved to the runs page, and nothing rendered any of it: the three
+  // handlers were each declared and referenced nowhere, and `sessions` was
+  // read only by a `sortedSessions` that was itself unused. The runs page owns
+  // all of it now, in `TrainingRunsPanel`.
 
   // --- New run, configured from step 1's query string ---
   const [searchParams, setSearchParams] = useSearchParams();
@@ -482,40 +439,15 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
       // so staying here would leave the user looking at an empty
       // configuration form wondering whether anything started.
       setSearchParams({}, { replace: true });
+      // The runs page starts its own poll loop when it mounts, so the run just
+      // started is picked up there. This page used to refresh and restart a
+      // loop of its own here, for a list it no longer shows.
       navigate(`/training/${artifactAlias}/runs`);
-      await refreshSessions();
-      // Polling stops itself once nothing is running, which is the normal state
-      // of a page that has been open a while. The run just started is exactly
-      // the thing it needs to track, so bring the loop back explicitly rather
-      // than leaving the new card frozen on its first value.
-      pollerRef.current?.start();
     } catch (err) {
       setStartError((err as Error).message || 'Failed to start training.');
     } finally {
       setStarting(false);
     }
-  };
-
-  const handleOpenExport = async (s: TrainingSessionStatus, annotationLabel: string) => {
-    setResolvingExportSessionId(s.session_id);
-    let resolved: ResolvedExportSplit = null;
-    try {
-      const splits = await listSplits(server, artifactId, annotationLabel);
-      resolved = resolveExportSplit(splits, s.session_id);
-    } catch (err) {
-      // Attribution is provenance, not a precondition. A broker hiccup here
-      // must not cost the user a finished checkpoint.
-      console.error('resolveExportSplit: listSplits failed', err);
-    } finally {
-      setResolvingExportSessionId(null);
-    }
-    setExportTarget({
-      session: s,
-      annotationLabel,
-      splitName: resolved?.split.name,
-      ownsSplitPointer: !!resolved?.exact,
-      checkpoint: resolved?.split.checkpoint ?? null,
-    });
   };
 
   const role: BrokerRole | undefined = dataset?.role;
@@ -544,106 +476,6 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
       active = false;
     };
   }, [server, user, artifactId]);
-
-  // --- Sessions list, polled while any tracked session is non-terminal ---
-  const refreshSessions = useCallback(async (): Promise<Record<string, TrainingSessionStatus>> => {
-    const svc = await resolvePinnedTrainingService(server);
-    const all: Record<string, TrainingSessionStatus> = await svc.list_training_sessions({ _rkwargs: true });
-    const tag = sessionTag(artifactAlias, '');
-    const mine: Record<string, TrainingSessionStatus> = {};
-    Object.values(all || {}).forEach((s) => {
-      if (s?.label?.startsWith(tag)) mine[s.session_id] = s;
-    });
-    setSessions(mine);
-    return mine;
-  }, [server, artifactAlias]);
-
-  // The poll loop lives in utils/sessionPoller.ts so its scheduling can be
-  // tested. It used to be an inline closure here that rescheduled itself only
-  // on the success path, so one throwing call ended polling for good and the
-  // card froze on its last value. See that module's header for the measurement.
-  const pollerRef = useRef<Poller | null>(null);
-  // Read through a ref so the poller is built once per (server, dataset) and
-  // not torn down every time `refreshSessions` gets a new identity.
-  const refreshSessionsRef = useRef(refreshSessions);
-  refreshSessionsRef.current = refreshSessions;
-
-  useEffect(() => {
-    if (!canManage || !server) return;
-    const poller = createSessionPoller<Record<string, TrainingSessionStatus>>({
-      fetchSessions: () => refreshSessionsRef.current(),
-      hasRunning: (mine) => Object.values(mine).some((s) => !TERMINAL_STATUSES.includes(s.status)),
-      onResult: () => {
-        setSessionsError(null);
-        setSessionsLoading(false);
-      },
-      onError: (err, { willRetry }) => {
-        console.error('[Finetune] list_training_sessions failed', err);
-        setSessionsLoading(false);
-        // The giving-up message is the important one. Until then the card is
-        // still being tracked and a transient failure is not worth alarming
-        // about, but once polling stops the page must say so, because a stale
-        // card is indistinguishable from a live one.
-        setSessionsError(
-          willRetry
-            ? 'Could not reach the training service. Still trying.'
-            : 'Stopped tracking these runs because the training service kept failing. Press Refresh to start again.',
-        );
-      },
-      schedule: (fn, ms) => setTimeout(fn, ms),
-      cancel: (handle) => clearTimeout(handle),
-    });
-    pollerRef.current = poller;
-    setSessionsLoading(true);
-    poller.start();
-
-    return () => {
-      poller.stop();
-      pollerRef.current = null;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canManage, server, artifactAlias]);
-
-  const handleManualRefresh = () => {
-    const poller = pollerRef.current;
-    setSessionsError(null);
-    setSessionsLoading(true);
-    if (!poller) {
-      // The effect only builds a poller once the dataset is known to be
-      // manageable, so before then there is nothing to restart.
-      refreshSessions()
-        .catch((err) => {
-          console.error('[Finetune] manual refresh failed', err);
-          setSessionsError((err as Error).message || 'Failed to load training sessions.');
-        })
-        .finally(() => setSessionsLoading(false));
-      return;
-    }
-    // Restart the loop rather than fetching once by hand. Refresh has to bring
-    // polling back after it has stopped for ANY reason, and the hard case is
-    // that it gave up on a service still failing: a bare fetch would throw
-    // there and leave the loop dead, which is the state the button exists to
-    // get out of. Restarting also resets the failure budget, which is what
-    // pressing Refresh means. The poller reports its own result and error, so
-    // there is no completion handling to do here.
-    poller.stop();
-    poller.start();
-  };
-
-  const handleStop = async (sessionId: string) => {
-    setConfirmStopId(null);
-    setStoppingSessionId(sessionId);
-    try {
-      const svc = await resolvePinnedTrainingService(server);
-      const status: TrainingSessionStatus = await svc.stop_training({ session_id: sessionId, _rkwargs: true });
-      setSessions((prev) => ({ ...prev, [sessionId]: status }));
-    } catch (err) {
-      console.error('[Finetune] stop_training failed', err);
-      setSessionsError(readableServiceError(err, 'Failed to stop training.'));
-    } finally {
-      setStoppingSessionId(null);
-    }
-  };
 
   // --- Guard states ---
   if (!server) {
@@ -688,8 +520,6 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
       </div>
     );
   }
-
-  const sortedSessions = Object.values(sessions).sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
 
   return (
     <div className="max-w-4xl mx-auto">
@@ -912,32 +742,6 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
             </div>
           </div>
         </div>
-      )}
-      {exportTarget && (
-        <ExportModelDialog
-          open
-          onClose={() => setExportTarget(null)}
-          server={server}
-          artifactManager={artifactManager}
-          user={user}
-          datasetArtifactId={artifactId}
-          annotationLabel={exportTarget.annotationLabel}
-          session={exportTarget.session}
-          splitName={exportTarget.splitName}
-          onExported={async (exportedModelId) => {
-            // Only stamp the export onto the split while the split still
-            // points at this run. Once a newer run owns the pointer, writing
-            // here would redirect step 1's "start from the previous run"
-            // default back onto the older session.
-            if (!exportTarget.splitName || !exportTarget.ownsSplitPointer) return;
-            await setSplitCheckpoint(server, artifactId, exportTarget.annotationLabel, exportTarget.splitName, {
-              ...(exportTarget.checkpoint || {}),
-              session_id: exportTarget.session.session_id,
-              model_type: exportTarget.session.model_type || exportTarget.checkpoint?.model_type || '',
-              exported_model_id: exportedModelId,
-            });
-          }}
-        />
       )}
     </div>
   );

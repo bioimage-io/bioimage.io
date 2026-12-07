@@ -349,3 +349,64 @@ describe('training configuration is its OWN PAGE, not a toggle', () => {
     expect(finetune).toMatch(/navigate\(`\/training\/\$\{artifactAlias\}\/runs`\)/);
   });
 });
+
+describe('the run-list apparatus has ONE home, and it is the runs page', () => {
+  // Splitting the runs list onto its own page left the whole apparatus behind
+  // on the configuration page: state, a poll loop, Stop, Refresh and Export
+  // handlers, and an export dialog. None of it was reachable -- the three
+  // handlers were each declared and referenced nowhere, and `sessions` was
+  // read only by a `sortedSessions` that was itself unused -- and nothing
+  // could see that. The build compiles unreachable code, the suite never
+  // mounted it, and a copy that still LOOKS wired reads as the live one to the
+  // next person who edits it.
+  // COMMENTS STRIPPED, and that is not tidiness. The first version of these
+  // arms read the raw source, and deleting the stamp from the live path left
+  // them green: the comment above the stamp names `exported_model_id`, so the
+  // grep matched the prose that describes the write after the write was gone.
+  // Measured by mutation. Every arm below reads code only.
+  const finetune = codeOnly(read('Finetune.tsx'));
+  const panel = codeOnly(read('TrainingRunsPanel.tsx'));
+
+  it('leaves no runs list, poll loop or export dialog on the configuration page', () => {
+    // Each of these is the apparatus of listing runs, not of configuring one.
+    expect(finetune).not.toMatch(/list_training_sessions/);
+    expect(finetune).not.toMatch(/createSessionPoller/);
+    expect(finetune).not.toMatch(/ExportModelDialog/);
+    expect(finetune).not.toMatch(/stop_training/);
+  });
+
+  it('keeps the stamp that records WHICH exported model came from which run', () => {
+    // This is the arm that matters. `exported_model_id` had exactly one writer
+    // in the frontend and it sat in the dead copy, so deleting the dead code
+    // without moving this would have dropped the only record of an export's
+    // provenance, silently and with every test still green. Nothing in this
+    // repository READS the field, so no behavioural test can miss it either.
+    const root = path.join(__dirname, '..', '..');
+    const writers: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (/\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name)) {
+          if (/exported_model_id/.test(codeOnly(fs.readFileSync(full, 'utf8')))) {
+            writers.push(path.relative(root, full));
+          }
+        }
+      }
+    };
+    walk(root);
+    expect(writers).toEqual(['components/training/TrainingRunsPanel.tsx']);
+  });
+
+  it('carries the pointer GATE with the stamp, not just the stamp', () => {
+    // The stamp is only safe while the split still points at this run: once a
+    // newer run owns the pointer, writing here redirects the configuration
+    // page's "start from the previous run" default onto the older session.
+    // Moving the write without its gate would be worse than not moving it.
+    expect(panel).toMatch(/ownsSplitPointer/);
+    expect(panel).toMatch(/if \(!target\.splitName \|\| !target\.ownsSplitPointer\) return;/);
+    // And it merges rather than replaces, so the stamp cannot drop the
+    // session_history the start path writes onto the same checkpoint.
+    expect(panel).toMatch(/\.\.\.\(target\.checkpoint \|\| \{\}\)/);
+  });
+});

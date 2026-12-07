@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import ExportModelDialog from '../colab/ExportModelDialog';
 import TrainingRuns from './TrainingRuns';
 import { resolveExportSplit, ResolvedExportSplit, TrainingSessionStatus } from './Finetune';
-import { listSplits } from '../colab/brokerApi';
+import { listSplits, setSplitCheckpoint, SplitSummary } from '../colab/brokerApi';
 import { buildAnnotateQuery, toArtifactId } from '../colab/datasetApi';
 import { annotationLabelOf, isTerminalOutcome, RunSummary } from '../../utils/trainingRuns';
 import { resolvePinnedTrainingService } from '../../utils/trainingServicePin';
@@ -43,6 +43,12 @@ const TrainingRunsPanel: React.FC<TrainingRunsPanelProps> = ({
     session: TrainingSessionStatus;
     annotationLabel: string;
     splitName?: string;
+    // Both of these exist only to stamp the finished export back onto the
+    // split. `ownsSplitPointer` is the safety gate on that write and
+    // `checkpoint` is what it merges into, so dropping either turns the stamp
+    // into either a destructive write or a silently skipped one.
+    ownsSplitPointer: boolean;
+    checkpoint: SplitSummary['checkpoint'];
   } | null>(null);
   const [resolvingSessionId, setResolvingSessionId] = useState<string | null>(null);
   // Stopping a run lives here as well as on the configuration page, because
@@ -94,6 +100,8 @@ const TrainingRunsPanel: React.FC<TrainingRunsPanelProps> = ({
         session: run.doc as unknown as TrainingSessionStatus,
         annotationLabel,
         splitName: resolved?.split.name,
+        ownsSplitPointer: !!resolved?.exact,
+        checkpoint: resolved?.split.checkpoint ?? null,
       });
     },
     [server, artifactId],
@@ -222,7 +230,33 @@ const TrainingRunsPanel: React.FC<TrainingRunsPanelProps> = ({
           annotationLabel={exportTarget.annotationLabel}
           session={exportTarget.session}
           splitName={exportTarget.splitName}
-          onExported={() => setExportTarget(null)}
+          onExported={(exportedModelId) => {
+            // Record which exported model came from which run. This is the
+            // ONLY writer of `exported_model_id` in the frontend; it used to
+            // sit on the configuration page's own copy of the runs list, where
+            // no click could reach it, so moving the list here without moving
+            // this would have dropped the stamp entirely.
+            //
+            // Only stamp while the split still points at THIS run. Once a
+            // newer run owns the pointer, writing here would redirect the
+            // configuration page's "start from the previous run" default back
+            // onto the older session.
+            const target = exportTarget;
+            if (!target.splitName || !target.ownsSplitPointer) return;
+            // Provenance, not a precondition: the export has already
+            // succeeded by this point, so a failed stamp must not read as a
+            // failed export. The dialog does not await this, so an error
+            // caught anywhere but here becomes an unhandled rejection.
+            setSplitCheckpoint(server, artifactId, target.annotationLabel, target.splitName, {
+              ...(target.checkpoint || {}),
+              session_id: target.session.session_id,
+              model_type: target.session.model_type || target.checkpoint?.model_type || '',
+              exported_model_id: exportedModelId,
+            }).catch((err) => {
+              console.error('[TrainingRunsPanel] stamping the export onto the split failed', err);
+            });
+            setExportTarget(null);
+          }}
         />
       )}
     </>
