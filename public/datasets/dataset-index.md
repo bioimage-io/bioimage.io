@@ -83,17 +83,23 @@ citation:                             # optional
   - {text: "Heinrich, L. et al. ...", doi: "10.1038/s41586-021-03977-3"}
 provider: {name: "OpenOrganelle", url: "https://openorganelle.janelia.org"}   # optional
 access: {mode: public}                # required, see Access
-task_hint:                            # optional, a suggestion only
-  type: instance-segmentation         # instance-segmentation | semantic-segmentation | classification
-  labels: [mito, nuc, er]
+annotation:                           # optional: the task and label set to annotate
+  task: instance                      # instance | semantic | classification
+  labels:
+    - {id: 1, name: mito, color: "#e11d48", guide: "Outline each mitochondrion."}
+    - {id: 2, name: nuc, color: "#2563eb"}
 created: "2026-12-06T22:57:44Z"       # optional
 indexer: {name: bioimageio-index-dataset, version: "0.1.0", command: "..."}   # optional
 images: [ ... ]                       # required, at least one
 ```
 
-`task_hint` proposes a task and labels to whoever creates the annotation dataset from the index.
-The dataset's own label set is chosen in the Colab page and is stored with the annotations, not in
-the index.
+`annotation` has the same shape as an annotation dataset's task and label set, and a dataset created
+from the index starts with it. Each label's `id` is the value written into exported masks, so it
+travels with the index: everyone who creates a dataset from the same index gets the same id for the
+same class, and their exports can be compared. Ids are whole numbers from 1 to 254 (0 is background
+and 255 is the ignore value of an 8-bit mask), unique within the index, and never reused for a
+different class in a later version of the same index. `color` (`#rrggbb`) and `guide` (what to
+annotate for this label) are optional.
 
 ### An image
 
@@ -162,6 +168,7 @@ source:
     - {channel: DNA, url: "https://cellpainting-gallery.s3.amazonaws.com/.../r01c01f01p01-ch5sk1fk1fl1.tiff"}
     - {channel: ER,  url: "https://cellpainting-gallery.s3.amazonaws.com/.../r01c01f01p01-ch4sk1fk1fl1.tiff"}
   compression: lzw                    # TIFF only
+  tiled: true                         # TIFF only: present when the file is tiled (a whole-slide image)
   samples_per_file: 1                 # present when a file holds more than one sample (RGB)
   read_cost: {files: 5, raw_bytes: 11664000}
 ```
@@ -180,6 +187,7 @@ annotation experiments. Each item names one label array:
 ```yaml
 ground_truth:
   - name: mito
+    label_id: 1                       # optional: the annotation label these labels correspond to
     type: instance_segmentation       # instance_segmentation | semantic_segmentation
     encoding: {absent: 0, unknown: 255}   # optional: label values with a special meaning
     source:

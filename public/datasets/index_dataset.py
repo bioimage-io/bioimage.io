@@ -22,6 +22,7 @@ Subcommands:
     jump           fields of view of a JUMP Cell Painting plate (one TIFF per channel)
     files          2D image files (PNG, JPEG, TIFF) listed by URL or under a bucket prefix
     validate       check an index against the format, optionally re-reading every source
+    create-dataset create a Colab annotation dataset from an index (needs `pip install hypha-rpc`)
 
 It reads metadata and, per source, one small object to prove the browser can
 fetch it (HTTP 200 and a CORS header). It never decodes pixels.
@@ -78,7 +79,9 @@ DATASET_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 SOURCE_KINDS = ("ngff", "files")
 FILE_FORMATS = ("tiff", "png", "jpeg")
 ACCESS_MODES = ("public", "signed")
-TASK_TYPES = ("instance-segmentation", "semantic-segmentation", "classification")
+TASK_TYPES = ("instance", "semantic", "classification")
+# Label ids land in exported masks; 0 is background and 255 is the uint8 ignore value.
+LABEL_ID_MIN, LABEL_ID_MAX = 1, 254
 USER_AGENT = "bioimageio-index-dataset/" + INDEXER_VERSION
 
 
@@ -669,6 +672,10 @@ def files_entry(image_id, files, origin=DEFAULT_ORIGIN, preflight=True, name=Non
                      for c, u in files]}
     if first.get("compression"):
         src["compression"] = first["compression"]
+    if first.get("tiled"):
+        # A tiled TIFF (a whole-slide image) can be read a tile at a time with
+        # HTTP range requests; a stripped one is read whole.
+        src["tiled"] = True
     if first.get("samples", 1) != 1:
         src["samples_per_file"] = first["samples"]
     item = {"uint8": 1, "int8": 1, "uint16": 2, "int16": 2}.get(first["dtype"], 4)
@@ -686,8 +693,23 @@ def files_entry(image_id, files, origin=DEFAULT_ORIGIN, preflight=True, name=Non
 # The index document
 # --------------------------------------------------------------------------
 
+def annotation_block(task, label_names, colors=None):
+    """The dataset's task and label set, in the annotation schema's own shape:
+    each label has a stable integer id, which is what lands in an exported mask."""
+    if task not in TASK_TYPES:
+        raise IndexError_("task must be one of %s" % (TASK_TYPES,))
+    palette = colors or ["#e11d48", "#2563eb", "#16a34a", "#d97706", "#7c3aed", "#0891b2",
+                         "#db2777", "#65a30d", "#ea580c", "#4f46e5", "#0d9488", "#a16207"]
+    labels = []
+    for i, nm in enumerate(label_names):
+        if i + 1 > LABEL_ID_MAX:
+            raise IndexError_("at most %d labels" % LABEL_ID_MAX)
+        labels.append({"id": i + 1, "name": nm, "color": palette[i % len(palette)]})
+    return {"task": task, "labels": labels}
+
+
 def new_index(dataset_id, name, description, license_, provider=None, citation=None,
-              access=None, task_hint=None, command=None):
+              access=None, annotation=None, command=None):
     if not DATASET_ID_RE.match(dataset_id or ""):
         raise IndexError_("Dataset id %r must match ^[a-z0-9][a-z0-9._-]*$." % dataset_id)
     doc = {
@@ -703,8 +725,8 @@ def new_index(dataset_id, name, description, license_, provider=None, citation=N
     if provider:
         doc["provider"] = provider
     doc["access"] = access or {"mode": "public"}
-    if task_hint:
-        doc["task_hint"] = task_hint
+    if annotation:
+        doc["annotation"] = annotation
     doc["created"] = _dt.datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
     doc["indexer"] = {"name": "bioimageio-index-dataset", "version": INDEXER_VERSION}
     if command:
@@ -747,10 +769,34 @@ def validate_index(doc, check_remote=False, origin=DEFAULT_ORIGIN):
         for k, v in access.items():
             if k not in ("mode", "credential", "note"):
                 errs.append("access.%s: unknown key (an index never holds a secret)" % k)
-    th = doc.get("task_hint")
-    if th is not None:
-        if not isinstance(th, dict) or th.get("type") not in TASK_TYPES:
-            errs.append("task_hint.type must be one of %s" % (TASK_TYPES,))
+    label_ids = set()
+    ann = doc.get("annotation")
+    if ann is not None:
+        if not isinstance(ann, dict) or ann.get("task") not in TASK_TYPES:
+            errs.append("annotation.task must be one of %s" % (TASK_TYPES,))
+        labels = ann.get("labels") if isinstance(ann, dict) else None
+        if not isinstance(labels, list) or not labels:
+            errs.append("annotation.labels must list at least one label")
+        else:
+            names = set()
+            for j, lab in enumerate(labels):
+                lw = "annotation.labels[%d]" % j
+                if not isinstance(lab, dict) or not isinstance(lab.get("name"), str) or not lab["name"]:
+                    errs.append("%s: needs a name" % lw)
+                    continue
+                lid = lab.get("id")
+                if isinstance(lid, bool) or not isinstance(lid, int) or not LABEL_ID_MIN <= lid <= LABEL_ID_MAX:
+                    errs.append("%s.id: a whole number from %d to %d (0 is background, 255 is ignore)"
+                                % (lw, LABEL_ID_MIN, LABEL_ID_MAX))
+                elif lid in label_ids:
+                    errs.append("%s.id: %d is used twice" % (lw, lid))
+                else:
+                    label_ids.add(lid)
+                if lab["name"] in names:
+                    errs.append("%s.name: %r is used twice" % (lw, lab["name"]))
+                names.add(lab["name"])
+                if "color" in lab and not re.match(r"^#[0-9a-fA-F]{6}$", str(lab["color"])):
+                    errs.append("%s.color: a #rrggbb colour" % lw)
     images = need(doc, "images", "index", list)
     seen = set()
     for i, im in enumerate(images or []):
@@ -787,6 +833,8 @@ def validate_index(doc, check_remote=False, origin=DEFAULT_ORIGIN):
             if not isinstance(gt, dict) or not isinstance(gt.get("name"), str):
                 errs.append("%s: needs a name" % gw)
                 continue
+            if "label_id" in gt and gt["label_id"] not in label_ids:
+                errs.append("%s.label_id: %r is not an id of annotation.labels" % (gw, gt["label_id"]))
             gsrc = gt.get("source")
             if not isinstance(gsrc, dict) or gsrc.get("kind") not in SOURCE_KINDS:
                 errs.append("%s.source: needs kind ngff or files" % gw)
@@ -1129,7 +1177,7 @@ def stem_from_url(url):
 def cmd_ngff(args):
     doc = new_index(args.id, args.name or args.id, args.description or "", args.license,
                     provider=_provider(args), citation=_citation(args),
-                    access=_access(args), task_hint=_task(args), command=_command())
+                    access=_access(args), annotation=_task(args), command=_command())
     planes = parse_planes(args.plane)
     for url in args.store:
         src = open_ngff(url, args.multiscale_path)
@@ -1186,7 +1234,7 @@ def cmd_openorganelle(args):
                   "url": "https://openorganelle.janelia.org/datasets/%s" % ds},
         citation=[{"text": "Heinrich, L. et al. Whole-cell organelle segmentation in volume electron microscopy. Nature 599, 141-146 (2021)",
                    "doi": "10.1038/s41586-021-03977-3"}],
-        task_hint={"type": "instance-segmentation", "labels": classes},
+        annotation=annotation_block("instance", classes),
         command=_command())
     for crop in crops:
         avail = {u.rstrip("/").rsplit("/", 1)[-1] for kind, u, *_ in s3_list(gt_prefix + crop + "/") if kind == "prefix"}
@@ -1237,7 +1285,7 @@ def cmd_openorganelle(args):
                     "codecs": sorted(set(g["metas"][lvl]["codecs"])),
                     "content_hint": content_hint(g["attrs"]),
                 }
-                item = {"name": cls, "type": (gattrs.get("annotation_type") or {}).get("type", "instance_segmentation"),
+                item = {"name": cls, "label_id": classes.index(cls) + 1, "type": (gattrs.get("annotation_type") or {}).get("type", "instance_segmentation"),
                         "source": gsrc}
                 if enc:
                     item["encoding"] = enc
@@ -1298,7 +1346,7 @@ def cmd_jump(args):
                   "url": "https://registry.opendata.aws/cellpainting-gallery/"},
         citation=[{"text": "Chandrasekaran, S. N. et al. JUMP Cell Painting dataset: morphological impact of 136,000 chemical and genetic perturbations. bioRxiv (2023)",
                    "doi": "10.1101/2023.03.23.534023"}],
-        task_hint={"type": "instance-segmentation", "labels": ["cell", "nucleus"]},
+        annotation=annotation_block("instance", ["cell", "nucleus"]),
         command=_command())
     for n, r in enumerate(rows):
         files = []
@@ -1336,7 +1384,7 @@ def cmd_jump(args):
 def cmd_files(args):
     doc = new_index(args.id, args.name or args.id, args.description or "", args.license,
                     provider=_provider(args), citation=_citation(args), access=_access(args),
-                    task_hint=_task(args), command=_command())
+                    annotation=_task(args), command=_command())
     urls = []
     for u in args.url:
         if u.endswith("/"):
@@ -1357,6 +1405,119 @@ def cmd_files(args):
     return doc
 
 
+# --------------------------------------------------------------------------
+# create-dataset: make a Colab annotation dataset from an index (needs hypha-rpc)
+# --------------------------------------------------------------------------
+
+HYPHA_SERVER = "https://hypha.aicell.io"
+COLAB_COLLECTION = "bioimage-io/colab-annotations"
+BROKER_SERVICE = "bioimage-io/annotation-broker"
+
+
+def cmd_create_dataset(args):
+    """Create an annotation dataset the Colab page opens, holding the index.
+
+    The same two steps as the page's Create button (an artifact in the Colab
+    collection, then registration with the annotation service), then one
+    import per OME-Zarr image. Nothing is copied: the service records where
+    each image lives. Returns the outcome per image."""
+    import asyncio
+    import os
+    try:
+        from hypha_rpc import connect_to_server
+    except ImportError:
+        raise IndexError_("create-dataset needs the Hypha client: pip install hypha-rpc")
+    token = os.environ.get(args.token_env)
+    if not token:
+        raise IndexError_(
+            "No token in $%s. Log in at https://hypha.aicell.io (or bioimage.io), copy a token, "
+            "and export %s=<token>. It must be YOUR user token: the dataset is created as yours."
+            % (args.token_env, args.token_env))
+    doc = load_index(args.index)
+    errs = validate_index(doc)
+    if errs:
+        raise IndexError_("the index is invalid: " + "; ".join(errs[:5]))
+    if args.index.startswith(("http://", "https://", "s3://")):
+        index_text = to_yaml(doc)
+    else:
+        with open(args.index, encoding="utf-8") as fh:
+            index_text = fh.read()
+
+    async def run():
+        server = await connect_to_server({"server_url": args.server, "token": token})
+        try:
+            am = await server.get_service("public/artifact-manager")
+            broker = await server.get_service(BROKER_SERVICE)
+            user = server.config.get("user") if hasattr(server, "config") else None
+            user = dict(user or {})
+            uid, email = user.get("id"), user.get("email")
+            if not uid or uid == "anonymous":
+                raise IndexError_("the token is anonymous; a dataset needs a logged-in owner")
+            if args.dataset:
+                artifact_id = args.dataset if "/" in args.dataset else "bioimage-io/" + args.dataset
+            else:
+                import random
+                import string
+                alias = "annotation-%s-%s" % (
+                    _base36(int(time.time() * 1000)), "".join(random.choice(string.ascii_lowercase + string.digits) for _ in range(4)))
+                artifact_id = "bioimage-io/" + alias
+                manifest = {"name": args.name or doc["name"], "description": doc.get("description", ""),
+                            "created_by": uid, "owner": {"id": uid, "email": email},
+                            "dataset_index": {"id": doc["id"], "format_version": doc["format_version"],
+                                              "license": doc.get("license")}}
+                await am.create(parent_id=COLAB_COLLECTION, alias=alias, manifest=manifest, type="dataset",
+                                stage=True, config={"permissions": {uid: "*"}})
+                # The index travels with the dataset, so the dataset says where its pixels live.
+                put_url = await am.put_file(artifact_id=artifact_id, file_path="dataset-index.yaml")
+                req = urllib.request.Request(put_url, data=index_text.encode("utf-8"), method="PUT")
+                urllib.request.urlopen(req, timeout=60).read()
+                await broker.register_dataset(artifact_id=artifact_id)
+                print("created %s" % artifact_id, file=sys.stderr)
+            outcomes = []
+            for n, im in enumerate(doc["images"]):
+                src = im["source"]
+                if src["kind"] != "ngff":
+                    outcomes.append((im["id"], "skipped", "per-file images cannot be linked yet"))
+                    continue
+                kwargs = {"artifact_id": artifact_id, "store_root": src["store_root"], "stem": im["id"],
+                          "multiscale_path": src.get("multiscale_path"), "region": src.get("region"),
+                          "origin": args.origin}
+                if src.get("planes"):
+                    kwargs["planes"] = src["planes"]
+                try:
+                    await broker.import_ngff_image(**kwargs)
+                    outcomes.append((im["id"], "imported", ""))
+                except Exception as exc:  # report and keep going
+                    msg = str(exc).strip().splitlines()[-1] if str(exc).strip() else repr(exc)
+                    status = "already" if "already an image of this dataset" in msg else "failed"
+                    outcomes.append((im["id"], status, msg))
+                print("[%d/%d] %s %s" % (n + 1, len(doc["images"]), outcomes[-1][1], im["id"]), file=sys.stderr)
+            return artifact_id, outcomes
+        finally:
+            await server.disconnect()
+
+    artifact_id, outcomes = asyncio.run(run())
+    alias = artifact_id.split("/", 1)[1]
+    counts = {}
+    for _i, st, _m in outcomes:
+        counts[st] = counts.get(st, 0) + 1
+    for i, st, m in outcomes:
+        if st == "failed":
+            print("FAILED %s: %s" % (i, m))
+    print("dataset %s: %s" % (artifact_id, ", ".join("%d %s" % (v, k) for k, v in sorted(counts.items()))))
+    print("open it: https://bioimage.io/#/colab/%s" % alias)
+    return 1 if counts.get("failed") else 0
+
+
+def _base36(n):
+    chars = "0123456789abcdefghijklmnopqrstuvwxyz"
+    out = ""
+    while n:
+        n, r = divmod(n, 36)
+        out = chars[r] + out
+    return out or "0"
+
+
 def _provider(a):
     return {"name": a.provider, "url": a.provider_url} if getattr(a, "provider", None) else None
 
@@ -1373,10 +1534,7 @@ def _access(a):
 
 def _task(a):
     if getattr(a, "task", None):
-        th = {"type": a.task}
-        if a.labels:
-            th["labels"] = a.labels.split(",")
-        return th
+        return annotation_block(a.task, a.labels.split(",") if a.labels else ["object"])
     return None
 
 
@@ -1419,7 +1577,7 @@ def main(argv=None):
             sp.add_argument("--doi")
             sp.add_argument("--credential", help="NAME of a credential stored with the dataset (private source)")
             sp.add_argument("--task", choices=TASK_TYPES)
-            sp.add_argument("--labels", help="comma-separated suggested labels")
+            sp.add_argument("--labels", help="comma-separated label names; ids 1, 2, ... in this order")
 
     s = sub.add_parser("ngff", help="OME-Zarr image(s)")
     s.add_argument("store", nargs="+", help="store root(s): the group holding 'multiscales'")
@@ -1462,11 +1620,21 @@ def main(argv=None):
     s.add_argument("--check-remote", action="store_true", help="re-read every source")
     s.add_argument("--origin", default=DEFAULT_ORIGIN)
 
+    s = sub.add_parser("create-dataset", help="create a Colab annotation dataset from an index (needs hypha-rpc)")
+    s.add_argument("index", help="index file or URL")
+    s.add_argument("--name", help="dataset name (default: the index's name)")
+    s.add_argument("--dataset", help="add to this existing dataset (you must manage it) instead of creating one")
+    s.add_argument("--token-env", default="HYPHA_TOKEN", help="environment variable holding your Hypha token")
+    s.add_argument("--server", default=HYPHA_SERVER)
+    s.add_argument("--origin", default=DEFAULT_ORIGIN)
+
     args = p.parse_args(argv)
     if not args.cmd:
         p.print_help()
         return 2
     try:
+        if args.cmd == "create-dataset":
+            return cmd_create_dataset(args)
         if args.cmd == "validate":
             doc = load_index(args.index)
             errs = validate_index(doc, args.check_remote, args.origin)

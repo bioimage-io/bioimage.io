@@ -63,6 +63,24 @@ export interface DatasetIndexImage {
   metadata?: Record<string, unknown>;
 }
 
+export type AnnotationTask = 'instance' | 'semantic' | 'classification';
+
+/**
+ * One label. `id` is what lands in an exported mask, so it travels with the
+ * index: two people creating a dataset from the same index get the same id
+ * for the same class, and their exports stay comparable.
+ */
+export interface IndexLabel {
+  id: number;
+  name: string;
+  color?: string;
+  guide?: string;
+}
+
+/** 0 is background and 255 the uint8 ignore value, so a label id lies between. */
+export const LABEL_ID_MIN = 1;
+export const LABEL_ID_MAX = 254;
+
 export interface DatasetIndex {
   format: typeof DATASET_INDEX_FORMAT;
   format_version: string;
@@ -71,7 +89,8 @@ export interface DatasetIndex {
   description: string;
   license: string;
   access: { mode: 'public' | 'signed'; credential?: string };
-  task_hint?: { type: string; labels?: string[] };
+  /** The dataset's task and label set, in the annotation schema's shape. */
+  annotation?: { task: AnnotationTask; labels: IndexLabel[] };
   provider?: { name: string; url?: string | null };
   citation?: { text: string; doi?: string }[];
   images: DatasetIndexImage[];
@@ -140,6 +159,7 @@ export function validateDatasetIndex(doc: unknown): string[] {
       }
     }
   }
+  if (doc.annotation !== undefined) errs.push(...validateAnnotation(doc.annotation));
   if (!Array.isArray(doc.images) || doc.images.length === 0) {
     errs.push('"images" must list at least one image.');
     return errs;
@@ -171,6 +191,37 @@ export function validateDatasetIndex(doc: unknown): string[] {
       errs.push(...validateFiles(src, where, im));
     } else {
       errs.push(`${where}: source kind ${JSON.stringify(src.kind)} is not "ngff" or "files".`);
+    }
+  });
+  return errs;
+}
+
+function validateAnnotation(ann: unknown): string[] {
+  const errs: string[] = [];
+  if (!isObj(ann) || !['instance', 'semantic', 'classification'].includes(ann.task)) {
+    errs.push('"annotation.task" must be instance, semantic or classification.');
+  }
+  const labels = isObj(ann) ? ann.labels : undefined;
+  if (!Array.isArray(labels) || labels.length === 0) return [...errs, '"annotation.labels" must list at least one label.'];
+  const ids = new Set<number>();
+  const names = new Set<string>();
+  labels.forEach((lab: any, j: number) => {
+    const where = `label ${j + 1}`;
+    if (!isObj(lab) || typeof lab.name !== 'string' || !lab.name) {
+      errs.push(`${where} has no name.`);
+      return;
+    }
+    if (!isInt(lab.id) || lab.id < LABEL_ID_MIN || lab.id > LABEL_ID_MAX) {
+      errs.push(`label "${lab.name}": id must be a whole number from ${LABEL_ID_MIN} to ${LABEL_ID_MAX}.`);
+    } else if (ids.has(lab.id)) {
+      errs.push(`label "${lab.name}": id ${lab.id} is used twice.`);
+    } else {
+      ids.add(lab.id);
+    }
+    if (names.has(lab.name)) errs.push(`label "${lab.name}" appears twice.`);
+    names.add(lab.name);
+    if (lab.color !== undefined && !/^#[0-9a-fA-F]{6}$/.test(String(lab.color))) {
+      errs.push(`label "${lab.name}": colour must be #rrggbb.`);
     }
   });
   return errs;

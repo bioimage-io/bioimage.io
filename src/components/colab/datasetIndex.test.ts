@@ -118,6 +118,29 @@ describe('validateDatasetIndex', () => {
   });
 });
 
+describe('the annotation block', () => {
+  it('carries stable integer label ids in both examples', () => {
+    for (const name of exampleNames) {
+      const index = parseDatasetIndex(example(name));
+      expect(index.annotation?.labels.map((l) => l.id)).toEqual(
+        index.annotation!.labels.map((_l, i) => i + 1),
+      );
+    }
+  });
+
+  it('refuses a reserved, duplicate or missing id', () => {
+    const doc: any = ngffIndex();
+    doc.annotation = {
+      task: 'instance',
+      labels: [{ id: 255, name: 'a' }, { id: 1, name: 'b' }, { id: 1, name: 'c' }, { name: 'd' }],
+    };
+    const errs = validateDatasetIndex(doc).join('\n');
+    expect(errs).toMatch(/label "a": id must be/);
+    expect(errs).toMatch(/id 1 is used twice/);
+    expect(errs).toMatch(/label "d": id must be/);
+  });
+});
+
 describe('imageSourceRefForIndexEntry', () => {
   it('carries the plane together with the level-0 shape it indexes', () => {
     const ref = imageSourceRefForIndexEntry(ngffIndex().images[0] as any);

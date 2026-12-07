@@ -1,99 +1,556 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://bioimage.io/datasets/dataset-index.schema.json",
-  "title": "BioImage.IO dataset index, format 0.1.x",
-  "description": "Structure only. Rules relating fields to each other are checked by `index_dataset.py validate`; see dataset-index.md.",
-  "type": "object",
-  "required": ["format", "format_version", "id", "name", "description", "license", "access", "images"],
-  "properties": {
-    "format": {"const": "bioimageio-dataset-index"},
-    "format_version": {"type": "string", "pattern": "^0\\.1\\.[0-9]+$"},
-    "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$"},
-    "name": {"type": "string"},
-    "description": {"type": "string"},
-    "license": {"type": "string"},
-    "citation": {"type": "array", "items": {"type": "object", "required": ["text"],
-      "properties": {"text": {"type": "string"}, "doi": {"type": "string"}, "url": {"type": "string"}}}},
-    "provider": {"type": "object", "required": ["name"],
-      "properties": {"name": {"type": "string"}, "url": {"type": ["string", "null"]}}},
-    "access": {"type": "object", "required": ["mode"], "additionalProperties": false,
-      "properties": {"mode": {"enum": ["public", "signed"]}, "credential": {"type": "string"}, "note": {"type": "string"}},
-      "if": {"properties": {"mode": {"const": "signed"}}}, "then": {"required": ["credential"]}},
-    "task_hint": {"type": "object", "required": ["type"],
-      "properties": {"type": {"enum": ["instance-segmentation", "semantic-segmentation", "classification"]},
-        "labels": {"type": "array", "items": {"type": "string"}}}},
-    "created": {"type": "string"},
-    "indexer": {"type": "object"},
-    "images": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/image"}}
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://bioimage.io/datasets/dataset-index.schema.json",
+ "title": "BioImage.IO dataset index, format 0.1.x",
+ "description": "Structure only. Rules relating fields to each other are checked by `index_dataset.py validate`; see dataset-index.md.",
+ "type": "object",
+ "required": [
+  "format",
+  "format_version",
+  "id",
+  "name",
+  "description",
+  "license",
+  "access",
+  "images"
+ ],
+ "properties": {
+  "format": {
+   "const": "bioimageio-dataset-index"
   },
-  "$defs": {
-    "url": {"type": "string", "pattern": "^https?://[^?#]+$"},
-    "intList": {"type": "array", "items": {"type": "integer", "minimum": 0}},
-    "region": {"type": "object", "required": ["x", "y", "width", "height"], "additionalProperties": false,
-      "properties": {"x": {"type": "integer", "minimum": 0}, "y": {"type": "integer", "minimum": 0},
-        "width": {"type": "integer", "minimum": 1}, "height": {"type": "integer", "minimum": 1}}},
-    "planes": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
-    "image": {"type": "object", "required": ["id", "width", "height", "dtype", "source"],
+  "format_version": {
+   "type": "string",
+   "pattern": "^0\\.1\\.[0-9]+$"
+  },
+  "id": {
+   "type": "string",
+   "pattern": "^[a-z0-9][a-z0-9._-]*$"
+  },
+  "name": {
+   "type": "string"
+  },
+  "description": {
+   "type": "string"
+  },
+  "license": {
+   "type": "string"
+  },
+  "citation": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": [
+     "text"
+    ],
+    "properties": {
+     "text": {
+      "type": "string"
+     },
+     "doi": {
+      "type": "string"
+     },
+     "url": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  "provider": {
+   "type": "object",
+   "required": [
+    "name"
+   ],
+   "properties": {
+    "name": {
+     "type": "string"
+    },
+    "url": {
+     "type": [
+      "string",
+      "null"
+     ]
+    }
+   }
+  },
+  "access": {
+   "type": "object",
+   "required": [
+    "mode"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "mode": {
+     "enum": [
+      "public",
+      "signed"
+     ]
+    },
+    "credential": {
+     "type": "string"
+    },
+    "note": {
+     "type": "string"
+    }
+   },
+   "if": {
+    "properties": {
+     "mode": {
+      "const": "signed"
+     }
+    }
+   },
+   "then": {
+    "required": [
+     "credential"
+    ]
+   }
+  },
+  "created": {
+   "type": "string"
+  },
+  "indexer": {
+   "type": "object"
+  },
+  "images": {
+   "type": "array",
+   "minItems": 1,
+   "items": {
+    "$ref": "#/$defs/image"
+   }
+  },
+  "annotation": {
+   "type": "object",
+   "required": [
+    "task",
+    "labels"
+   ],
+   "properties": {
+    "task": {
+     "enum": [
+      "instance",
+      "semantic",
+      "classification"
+     ]
+    },
+    "labels": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "type": "object",
+      "required": [
+       "id",
+       "name"
+      ],
       "properties": {
-        "id": {"type": "string", "pattern": "^[A-Za-z0-9._-]+$"},
-        "name": {"type": "string"},
-        "width": {"type": "integer", "minimum": 1},
-        "height": {"type": "integer", "minimum": 1},
-        "dtype": {"type": "string"},
-        "channels": {"type": ["array", "null"], "items": {"type": "string"}},
-        "pixel_size": {"type": "object", "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "unit": {"type": "string"}}},
-        "source": {"oneOf": [{"$ref": "#/$defs/ngffSource"}, {"$ref": "#/$defs/filesSource"}]},
-        "ground_truth": {"type": "array", "items": {"$ref": "#/$defs/groundTruth"}},
-        "metadata": {"type": "object"}
-      }},
-    "ngffSource": {"type": "object",
-      "required": ["kind", "store_root", "axes", "axis_roles", "level0_shape", "dataset_paths", "level_shapes", "level_chunks"],
-      "properties": {
-        "kind": {"const": "ngff"},
-        "store_root": {"allOf": [{"$ref": "#/$defs/url"}, {"pattern": "/$", "not": {"pattern": "/t/[^/]+/"}}]},
-        "multiscale_path": {"type": ["string", "null"]},
-        "region": {"oneOf": [{"$ref": "#/$defs/region"}, {"type": "null"}]},
-        "planes": {"oneOf": [{"$ref": "#/$defs/planes"}, {"type": "null"}]},
-        "axes": {"type": "array", "minItems": 2, "items": {"type": "string"}},
-        "axis_roles": {"type": "object", "required": ["y", "x"],
-          "properties": {"y": {"type": "integer"}, "x": {"type": "integer"}, "c": {"type": ["integer", "null"]}}},
-        "level0_shape": {"$ref": "#/$defs/intList"},
-        "dataset_paths": {"type": "array", "minItems": 1, "items": {"type": "string"}},
-        "level_shapes": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/intList"}},
-        "level_chunks": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/intList"}},
-        "levels": {"type": "integer", "minimum": 1},
-        "zarr_format": {"enum": [2, 3]},
-        "codecs": {"type": "array", "items": {"type": "string"}},
-        "content_hint": {"type": ["string", "null"]},
-        "read_cost": {"type": "object"}
-      }},
-    "filesSource": {"type": "object", "required": ["kind", "format", "files"],
-      "properties": {
-        "kind": {"const": "files"},
-        "format": {"enum": ["tiff", "png", "jpeg"]},
-        "files": {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["url"],
-          "properties": {"url": {"$ref": "#/$defs/url"}, "channel": {"type": "string"}}}},
-        "compression": {"type": "string"},
-        "samples_per_file": {"type": "integer", "minimum": 1},
-        "read_cost": {"type": "object"}
-      }},
-    "groundTruth": {"type": "object", "required": ["name", "source"],
-      "properties": {
-        "name": {"type": "string"},
-        "type": {"enum": ["instance_segmentation", "semantic_segmentation"]},
-        "encoding": {"type": "object", "additionalProperties": {"type": "integer"}},
-        "source": {"type": "object", "required": ["kind", "store_root", "dataset_path", "axes", "shape"],
-          "properties": {
-            "kind": {"const": "ngff"},
-            "store_root": {"$ref": "#/$defs/url"},
-            "dataset_path": {"type": "string"},
-            "axes": {"type": "array", "items": {"type": "string"}},
-            "shape": {"$ref": "#/$defs/intList"},
-            "dtype": {"type": "string"},
-            "planes": {"oneOf": [{"$ref": "#/$defs/planes"}, {"type": "null"}]},
-            "codecs": {"type": "array", "items": {"type": "string"}},
-            "content_hint": {"type": ["string", "null"]}
-          }}
-      }}
+       "id": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 254
+       },
+       "name": {
+        "type": "string",
+        "minLength": 1
+       },
+       "color": {
+        "type": "string",
+        "pattern": "^#[0-9a-fA-F]{6}$"
+       },
+       "guide": {
+        "type": "string"
+       }
+      }
+     }
+    }
+   }
   }
+ },
+ "$defs": {
+  "url": {
+   "type": "string",
+   "pattern": "^https?://[^?#]+$"
+  },
+  "intList": {
+   "type": "array",
+   "items": {
+    "type": "integer",
+    "minimum": 0
+   }
+  },
+  "region": {
+   "type": "object",
+   "required": [
+    "x",
+    "y",
+    "width",
+    "height"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "x": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "y": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "width": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "height": {
+     "type": "integer",
+     "minimum": 1
+    }
+   }
+  },
+  "planes": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "integer",
+    "minimum": 0
+   }
+  },
+  "image": {
+   "type": "object",
+   "required": [
+    "id",
+    "width",
+    "height",
+    "dtype",
+    "source"
+   ],
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9._-]+$"
+    },
+    "name": {
+     "type": "string"
+    },
+    "width": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "height": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "dtype": {
+     "type": "string"
+    },
+    "channels": {
+     "type": [
+      "array",
+      "null"
+     ],
+     "items": {
+      "type": "string"
+     }
+    },
+    "pixel_size": {
+     "type": "object",
+     "properties": {
+      "x": {
+       "type": "number"
+      },
+      "y": {
+       "type": "number"
+      },
+      "unit": {
+       "type": "string"
+      }
+     }
+    },
+    "source": {
+     "oneOf": [
+      {
+       "$ref": "#/$defs/ngffSource"
+      },
+      {
+       "$ref": "#/$defs/filesSource"
+      }
+     ]
+    },
+    "ground_truth": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/groundTruth"
+     }
+    },
+    "metadata": {
+     "type": "object"
+    }
+   }
+  },
+  "ngffSource": {
+   "type": "object",
+   "required": [
+    "kind",
+    "store_root",
+    "axes",
+    "axis_roles",
+    "level0_shape",
+    "dataset_paths",
+    "level_shapes",
+    "level_chunks"
+   ],
+   "properties": {
+    "kind": {
+     "const": "ngff"
+    },
+    "store_root": {
+     "allOf": [
+      {
+       "$ref": "#/$defs/url"
+      },
+      {
+       "pattern": "/$",
+       "not": {
+        "pattern": "/t/[^/]+/"
+       }
+      }
+     ]
+    },
+    "multiscale_path": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "region": {
+     "oneOf": [
+      {
+       "$ref": "#/$defs/region"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "planes": {
+     "oneOf": [
+      {
+       "$ref": "#/$defs/planes"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "axes": {
+     "type": "array",
+     "minItems": 2,
+     "items": {
+      "type": "string"
+     }
+    },
+    "axis_roles": {
+     "type": "object",
+     "required": [
+      "y",
+      "x"
+     ],
+     "properties": {
+      "y": {
+       "type": "integer"
+      },
+      "x": {
+       "type": "integer"
+      },
+      "c": {
+       "type": [
+        "integer",
+        "null"
+       ]
+      }
+     }
+    },
+    "level0_shape": {
+     "$ref": "#/$defs/intList"
+    },
+    "dataset_paths": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "type": "string"
+     }
+    },
+    "level_shapes": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "$ref": "#/$defs/intList"
+     }
+    },
+    "level_chunks": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "$ref": "#/$defs/intList"
+     }
+    },
+    "levels": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "zarr_format": {
+     "enum": [
+      2,
+      3
+     ]
+    },
+    "codecs": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "content_hint": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "read_cost": {
+     "type": "object"
+    }
+   }
+  },
+  "filesSource": {
+   "type": "object",
+   "required": [
+    "kind",
+    "format",
+    "files"
+   ],
+   "properties": {
+    "kind": {
+     "const": "files"
+    },
+    "format": {
+     "enum": [
+      "tiff",
+      "png",
+      "jpeg"
+     ]
+    },
+    "files": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "type": "object",
+      "required": [
+       "url"
+      ],
+      "properties": {
+       "url": {
+        "$ref": "#/$defs/url"
+       },
+       "channel": {
+        "type": "string"
+       }
+      }
+     }
+    },
+    "compression": {
+     "type": "string"
+    },
+    "samples_per_file": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "read_cost": {
+     "type": "object"
+    },
+    "tiled": {
+     "type": "boolean"
+    }
+   }
+  },
+  "groundTruth": {
+   "type": "object",
+   "required": [
+    "name",
+    "source"
+   ],
+   "properties": {
+    "name": {
+     "type": "string"
+    },
+    "type": {
+     "enum": [
+      "instance_segmentation",
+      "semantic_segmentation"
+     ]
+    },
+    "encoding": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "integer"
+     }
+    },
+    "source": {
+     "type": "object",
+     "required": [
+      "kind",
+      "store_root",
+      "dataset_path",
+      "axes",
+      "shape"
+     ],
+     "properties": {
+      "kind": {
+       "const": "ngff"
+      },
+      "store_root": {
+       "$ref": "#/$defs/url"
+      },
+      "dataset_path": {
+       "type": "string"
+      },
+      "axes": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "shape": {
+       "$ref": "#/$defs/intList"
+      },
+      "dtype": {
+       "type": "string"
+      },
+      "planes": {
+       "oneOf": [
+        {
+         "$ref": "#/$defs/planes"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "codecs": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "content_hint": {
+       "type": [
+        "string",
+        "null"
+       ]
+      }
+     }
+    },
+    "label_id": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 254
+    }
+   }
+  }
+ }
 }

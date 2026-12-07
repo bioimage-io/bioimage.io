@@ -183,3 +183,23 @@ def test_shipped_examples_are_valid(name):
     doc = ix.load_index(os.path.join(HERE, "examples", name))
     assert ix.validate_index(doc) == []
     assert "-o " not in doc["indexer"].get("command", "")
+
+
+def test_annotation_block_ids_are_stable_and_checked():
+    doc = sample_doc()
+    doc["annotation"] = ix.annotation_block("instance", ["mito", "nuc"])
+    assert [l["id"] for l in doc["annotation"]["labels"]] == [1, 2]
+    assert ix.validate_index(doc) == []
+    doc["annotation"]["labels"].append({"id": 255, "name": "bad"})
+    doc["annotation"]["labels"].append({"id": 1, "name": "dup"})
+    errs = "\n".join(ix.validate_index(doc))
+    assert "255 is ignore" in errs and "used twice" in errs
+
+
+def test_ground_truth_label_id_must_name_a_label():
+    doc = sample_doc()
+    doc["annotation"] = ix.annotation_block("instance", ["mito"])
+    doc["images"][0]["ground_truth"] = [{"name": "nuc", "label_id": 7, "source": {
+        "kind": "ngff", "store_root": "https://h/gt/", "dataset_path": "s1",
+        "axes": ["y", "x"], "shape": [100, 200], "planes": None}}]
+    assert any("not an id of annotation.labels" in e for e in ix.validate_index(doc))

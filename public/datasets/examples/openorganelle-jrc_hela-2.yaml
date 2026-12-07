@@ -10,10 +10,43 @@ citation:
     doi: "10.1038/s41586-021-03977-3"
 provider: {name: "OpenOrganelle (HHMI Janelia, COSEM / CellMap)", url: "https://openorganelle.janelia.org/datasets/jrc_hela-2"}
 access: {mode: public}
-task_hint:
-  type: instance-segmentation
-  labels: [mito, nuc, er, golgi, ves, endo, lyso, ld, pm, ecs, cell]
-created: "2026-12-06T23:02:13Z"
+annotation:
+  task: instance
+  labels:
+    - id: 1
+      name: mito
+      color: "#e11d48"
+    - id: 2
+      name: nuc
+      color: "#2563eb"
+    - id: 3
+      name: er
+      color: "#16a34a"
+    - id: 4
+      name: golgi
+      color: "#d97706"
+    - id: 5
+      name: ves
+      color: "#7c3aed"
+    - id: 6
+      name: endo
+      color: "#0891b2"
+    - id: 7
+      name: lyso
+      color: "#db2777"
+    - id: 8
+      name: ld
+      color: "#65a30d"
+    - id: 9
+      name: pm
+      color: "#ea580c"
+    - id: 10
+      name: ecs
+      color: "#4f46e5"
+    - id: 11
+      name: cell
+      color: "#0d9488"
+created: "2026-12-06T23:09:56Z"
 indexer: {name: bioimageio-index-dataset, version: "0.1.0", command: "index_dataset.py openorganelle jrc_hela-2 --max-crops 8 --slices-per-crop 3"}
 images:
   - id: jrc_hela-2_crop1_z00614
@@ -33,43 +66,19 @@ images:
       level0_shape: [6368, 1600, 12000]
       dataset_paths: [s0, s1, s2, s3, s4, s5]
       level_shapes:
-        - - 6368
-          - 1600
-          - 12000
-        - - 3184
-          - 800
-          - 6000
-        - - 1592
-          - 400
-          - 3000
-        - - 796
-          - 200
-          - 1500
-        - - 398
-          - 100
-          - 750
-        - - 199
-          - 50
-          - 375
+        - [6368, 1600, 12000]
+        - [3184, 800, 6000]
+        - [1592, 400, 3000]
+        - [796, 200, 1500]
+        - [398, 100, 750]
+        - [199, 50, 375]
       level_chunks:
-        - - 128
-          - 128
-          - 128
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
+        - [128, 128, 128]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
       levels: 6
       zarr_format: 2
       codecs: [blosc, zstd]
@@ -77,6 +86,7 @@ images:
       read_cost: {chunks: 25, raw_bytes: 52428800}
     ground_truth:
       - name: mito
+        label_id: 1
         type: instance_segmentation
         source:
           kind: ngff
@@ -90,6 +100,7 @@ images:
           content_hint: c2761c538600bb1e
         encoding: {absent: 0, unknown: 255}
       - name: nuc
+        label_id: 2
         type: instance_segmentation
         source:
           kind: ngff
@@ -103,6 +114,7 @@ images:
           content_hint: "2533076d6cca0bfb"
         encoding: {absent: 0, unknown: 255}
       - name: er
+        label_id: 3
         type: semantic_segmentation
         source:
           kind: ngff
@@ -116,6 +128,7 @@ images:
           content_hint: "40b1a7c22bdb3940"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: golgi
+        label_id: 4
         type: semantic_segmentation
         source:
           kind: ngff
@@ -129,6 +142,7 @@ images:
           content_hint: "4f4c58c2e7c91a24"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ves
+        label_id: 5
         type: instance_segmentation
         source:
           kind: ngff
@@ -142,6 +156,7 @@ images:
           content_hint: b1b699d5c2cf60b6
         encoding: {absent: 0, unknown: 255}
       - name: endo
+        label_id: 6
         type: instance_segmentation
         source:
           kind: ngff
@@ -155,6 +170,7 @@ images:
           content_hint: "55c2f715de288026"
         encoding: {absent: 0, unknown: 255}
       - name: lyso
+        label_id: 7
         type: instance_segmentation
         source:
           kind: ngff
@@ -168,6 +184,7 @@ images:
           content_hint: e8b865d16a948bb0
         encoding: {absent: 0, unknown: 255}
       - name: ld
+        label_id: 8
         type: instance_segmentation
         source:
           kind: ngff
@@ -181,6 +198,7 @@ images:
           content_hint: cf4fd473eaf48f74
         encoding: {absent: 0, unknown: 255}
       - name: pm
+        label_id: 9
         type: semantic_segmentation
         source:
           kind: ngff
@@ -194,6 +212,7 @@ images:
           content_hint: "657e042c0063a75a"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ecs
+        label_id: 10
         type: semantic_segmentation
         source:
           kind: ngff
@@ -207,6 +226,7 @@ images:
           content_hint: "5548817b2dd30fe1"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: cell
+        label_id: 11
         type: instance_segmentation
         source:
           kind: ngff
@@ -237,43 +257,19 @@ images:
       level0_shape: [6368, 1600, 12000]
       dataset_paths: [s0, s1, s2, s3, s4, s5]
       level_shapes:
-        - - 6368
-          - 1600
-          - 12000
-        - - 3184
-          - 800
-          - 6000
-        - - 1592
-          - 400
-          - 3000
-        - - 796
-          - 200
-          - 1500
-        - - 398
-          - 100
-          - 750
-        - - 199
-          - 50
-          - 375
+        - [6368, 1600, 12000]
+        - [3184, 800, 6000]
+        - [1592, 400, 3000]
+        - [796, 200, 1500]
+        - [398, 100, 750]
+        - [199, 50, 375]
       level_chunks:
-        - - 128
-          - 128
-          - 128
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
+        - [128, 128, 128]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
       levels: 6
       zarr_format: 2
       codecs: [blosc, zstd]
@@ -281,6 +277,7 @@ images:
       read_cost: {chunks: 25, raw_bytes: 52428800}
     ground_truth:
       - name: mito
+        label_id: 1
         type: instance_segmentation
         source:
           kind: ngff
@@ -294,6 +291,7 @@ images:
           content_hint: c2761c538600bb1e
         encoding: {absent: 0, unknown: 255}
       - name: nuc
+        label_id: 2
         type: instance_segmentation
         source:
           kind: ngff
@@ -307,6 +305,7 @@ images:
           content_hint: "2533076d6cca0bfb"
         encoding: {absent: 0, unknown: 255}
       - name: er
+        label_id: 3
         type: semantic_segmentation
         source:
           kind: ngff
@@ -320,6 +319,7 @@ images:
           content_hint: "40b1a7c22bdb3940"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: golgi
+        label_id: 4
         type: semantic_segmentation
         source:
           kind: ngff
@@ -333,6 +333,7 @@ images:
           content_hint: "4f4c58c2e7c91a24"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ves
+        label_id: 5
         type: instance_segmentation
         source:
           kind: ngff
@@ -346,6 +347,7 @@ images:
           content_hint: b1b699d5c2cf60b6
         encoding: {absent: 0, unknown: 255}
       - name: endo
+        label_id: 6
         type: instance_segmentation
         source:
           kind: ngff
@@ -359,6 +361,7 @@ images:
           content_hint: "55c2f715de288026"
         encoding: {absent: 0, unknown: 255}
       - name: lyso
+        label_id: 7
         type: instance_segmentation
         source:
           kind: ngff
@@ -372,6 +375,7 @@ images:
           content_hint: e8b865d16a948bb0
         encoding: {absent: 0, unknown: 255}
       - name: ld
+        label_id: 8
         type: instance_segmentation
         source:
           kind: ngff
@@ -385,6 +389,7 @@ images:
           content_hint: cf4fd473eaf48f74
         encoding: {absent: 0, unknown: 255}
       - name: pm
+        label_id: 9
         type: semantic_segmentation
         source:
           kind: ngff
@@ -398,6 +403,7 @@ images:
           content_hint: "657e042c0063a75a"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ecs
+        label_id: 10
         type: semantic_segmentation
         source:
           kind: ngff
@@ -411,6 +417,7 @@ images:
           content_hint: "5548817b2dd30fe1"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: cell
+        label_id: 11
         type: instance_segmentation
         source:
           kind: ngff
@@ -441,43 +448,19 @@ images:
       level0_shape: [6368, 1600, 12000]
       dataset_paths: [s0, s1, s2, s3, s4, s5]
       level_shapes:
-        - - 6368
-          - 1600
-          - 12000
-        - - 3184
-          - 800
-          - 6000
-        - - 1592
-          - 400
-          - 3000
-        - - 796
-          - 200
-          - 1500
-        - - 398
-          - 100
-          - 750
-        - - 199
-          - 50
-          - 375
+        - [6368, 1600, 12000]
+        - [3184, 800, 6000]
+        - [1592, 400, 3000]
+        - [796, 200, 1500]
+        - [398, 100, 750]
+        - [199, 50, 375]
       level_chunks:
-        - - 128
-          - 128
-          - 128
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
+        - [128, 128, 128]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
       levels: 6
       zarr_format: 2
       codecs: [blosc, zstd]
@@ -485,6 +468,7 @@ images:
       read_cost: {chunks: 25, raw_bytes: 52428800}
     ground_truth:
       - name: mito
+        label_id: 1
         type: instance_segmentation
         source:
           kind: ngff
@@ -498,6 +482,7 @@ images:
           content_hint: c2761c538600bb1e
         encoding: {absent: 0, unknown: 255}
       - name: nuc
+        label_id: 2
         type: instance_segmentation
         source:
           kind: ngff
@@ -511,6 +496,7 @@ images:
           content_hint: "2533076d6cca0bfb"
         encoding: {absent: 0, unknown: 255}
       - name: er
+        label_id: 3
         type: semantic_segmentation
         source:
           kind: ngff
@@ -524,6 +510,7 @@ images:
           content_hint: "40b1a7c22bdb3940"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: golgi
+        label_id: 4
         type: semantic_segmentation
         source:
           kind: ngff
@@ -537,6 +524,7 @@ images:
           content_hint: "4f4c58c2e7c91a24"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ves
+        label_id: 5
         type: instance_segmentation
         source:
           kind: ngff
@@ -550,6 +538,7 @@ images:
           content_hint: b1b699d5c2cf60b6
         encoding: {absent: 0, unknown: 255}
       - name: endo
+        label_id: 6
         type: instance_segmentation
         source:
           kind: ngff
@@ -563,6 +552,7 @@ images:
           content_hint: "55c2f715de288026"
         encoding: {absent: 0, unknown: 255}
       - name: lyso
+        label_id: 7
         type: instance_segmentation
         source:
           kind: ngff
@@ -576,6 +566,7 @@ images:
           content_hint: e8b865d16a948bb0
         encoding: {absent: 0, unknown: 255}
       - name: ld
+        label_id: 8
         type: instance_segmentation
         source:
           kind: ngff
@@ -589,6 +580,7 @@ images:
           content_hint: cf4fd473eaf48f74
         encoding: {absent: 0, unknown: 255}
       - name: pm
+        label_id: 9
         type: semantic_segmentation
         source:
           kind: ngff
@@ -602,6 +594,7 @@ images:
           content_hint: "657e042c0063a75a"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ecs
+        label_id: 10
         type: semantic_segmentation
         source:
           kind: ngff
@@ -615,6 +608,7 @@ images:
           content_hint: "5548817b2dd30fe1"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: cell
+        label_id: 11
         type: instance_segmentation
         source:
           kind: ngff
@@ -645,43 +639,19 @@ images:
       level0_shape: [6368, 1600, 12000]
       dataset_paths: [s0, s1, s2, s3, s4, s5]
       level_shapes:
-        - - 6368
-          - 1600
-          - 12000
-        - - 3184
-          - 800
-          - 6000
-        - - 1592
-          - 400
-          - 3000
-        - - 796
-          - 200
-          - 1500
-        - - 398
-          - 100
-          - 750
-        - - 199
-          - 50
-          - 375
+        - [6368, 1600, 12000]
+        - [3184, 800, 6000]
+        - [1592, 400, 3000]
+        - [796, 200, 1500]
+        - [398, 100, 750]
+        - [199, 50, 375]
       level_chunks:
-        - - 128
-          - 128
-          - 128
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
+        - [128, 128, 128]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
       levels: 6
       zarr_format: 2
       codecs: [blosc, zstd]
@@ -689,6 +659,7 @@ images:
       read_cost: {chunks: 20, raw_bytes: 41943040}
     ground_truth:
       - name: mito
+        label_id: 1
         type: instance_segmentation
         source:
           kind: ngff
@@ -702,6 +673,7 @@ images:
           content_hint: "0a2453b04f246b4e"
         encoding: {absent: 0, unknown: 255}
       - name: nuc
+        label_id: 2
         type: instance_segmentation
         source:
           kind: ngff
@@ -715,6 +687,7 @@ images:
           content_hint: "30963f7be22b5703"
         encoding: {absent: 0, unknown: 255}
       - name: er
+        label_id: 3
         type: semantic_segmentation
         source:
           kind: ngff
@@ -728,6 +701,7 @@ images:
           content_hint: "44bfcf9a7e73df66"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: golgi
+        label_id: 4
         type: semantic_segmentation
         source:
           kind: ngff
@@ -741,6 +715,7 @@ images:
           content_hint: "607e0ddd2d9152fc"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ves
+        label_id: 5
         type: instance_segmentation
         source:
           kind: ngff
@@ -754,6 +729,7 @@ images:
           content_hint: f2be660d03570754
         encoding: {absent: 0, unknown: 255}
       - name: endo
+        label_id: 6
         type: instance_segmentation
         source:
           kind: ngff
@@ -767,6 +743,7 @@ images:
           content_hint: "1aa1df18059df0a9"
         encoding: {absent: 0, unknown: 255}
       - name: lyso
+        label_id: 7
         type: instance_segmentation
         source:
           kind: ngff
@@ -780,6 +757,7 @@ images:
           content_hint: "67010201dfb60b2c"
         encoding: {absent: 0, unknown: 255}
       - name: ld
+        label_id: 8
         type: instance_segmentation
         source:
           kind: ngff
@@ -793,6 +771,7 @@ images:
           content_hint: "52c69d2672fee7b4"
         encoding: {absent: 0, unknown: 255}
       - name: pm
+        label_id: 9
         type: semantic_segmentation
         source:
           kind: ngff
@@ -806,6 +785,7 @@ images:
           content_hint: "34063aa9825e40ea"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ecs
+        label_id: 10
         type: semantic_segmentation
         source:
           kind: ngff
@@ -819,6 +799,7 @@ images:
           content_hint: cddc54bfea5b5373
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: cell
+        label_id: 11
         type: instance_segmentation
         source:
           kind: ngff
@@ -849,43 +830,19 @@ images:
       level0_shape: [6368, 1600, 12000]
       dataset_paths: [s0, s1, s2, s3, s4, s5]
       level_shapes:
-        - - 6368
-          - 1600
-          - 12000
-        - - 3184
-          - 800
-          - 6000
-        - - 1592
-          - 400
-          - 3000
-        - - 796
-          - 200
-          - 1500
-        - - 398
-          - 100
-          - 750
-        - - 199
-          - 50
-          - 375
+        - [6368, 1600, 12000]
+        - [3184, 800, 6000]
+        - [1592, 400, 3000]
+        - [796, 200, 1500]
+        - [398, 100, 750]
+        - [199, 50, 375]
       level_chunks:
-        - - 128
-          - 128
-          - 128
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
+        - [128, 128, 128]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
       levels: 6
       zarr_format: 2
       codecs: [blosc, zstd]
@@ -893,6 +850,7 @@ images:
       read_cost: {chunks: 20, raw_bytes: 41943040}
     ground_truth:
       - name: mito
+        label_id: 1
         type: instance_segmentation
         source:
           kind: ngff
@@ -906,6 +864,7 @@ images:
           content_hint: "0a2453b04f246b4e"
         encoding: {absent: 0, unknown: 255}
       - name: nuc
+        label_id: 2
         type: instance_segmentation
         source:
           kind: ngff
@@ -919,6 +878,7 @@ images:
           content_hint: "30963f7be22b5703"
         encoding: {absent: 0, unknown: 255}
       - name: er
+        label_id: 3
         type: semantic_segmentation
         source:
           kind: ngff
@@ -932,6 +892,7 @@ images:
           content_hint: "44bfcf9a7e73df66"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: golgi
+        label_id: 4
         type: semantic_segmentation
         source:
           kind: ngff
@@ -945,6 +906,7 @@ images:
           content_hint: "607e0ddd2d9152fc"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ves
+        label_id: 5
         type: instance_segmentation
         source:
           kind: ngff
@@ -958,6 +920,7 @@ images:
           content_hint: f2be660d03570754
         encoding: {absent: 0, unknown: 255}
       - name: endo
+        label_id: 6
         type: instance_segmentation
         source:
           kind: ngff
@@ -971,6 +934,7 @@ images:
           content_hint: "1aa1df18059df0a9"
         encoding: {absent: 0, unknown: 255}
       - name: lyso
+        label_id: 7
         type: instance_segmentation
         source:
           kind: ngff
@@ -984,6 +948,7 @@ images:
           content_hint: "67010201dfb60b2c"
         encoding: {absent: 0, unknown: 255}
       - name: ld
+        label_id: 8
         type: instance_segmentation
         source:
           kind: ngff
@@ -997,6 +962,7 @@ images:
           content_hint: "52c69d2672fee7b4"
         encoding: {absent: 0, unknown: 255}
       - name: pm
+        label_id: 9
         type: semantic_segmentation
         source:
           kind: ngff
@@ -1010,6 +976,7 @@ images:
           content_hint: "34063aa9825e40ea"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ecs
+        label_id: 10
         type: semantic_segmentation
         source:
           kind: ngff
@@ -1023,6 +990,7 @@ images:
           content_hint: cddc54bfea5b5373
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: cell
+        label_id: 11
         type: instance_segmentation
         source:
           kind: ngff
@@ -1053,43 +1021,19 @@ images:
       level0_shape: [6368, 1600, 12000]
       dataset_paths: [s0, s1, s2, s3, s4, s5]
       level_shapes:
-        - - 6368
-          - 1600
-          - 12000
-        - - 3184
-          - 800
-          - 6000
-        - - 1592
-          - 400
-          - 3000
-        - - 796
-          - 200
-          - 1500
-        - - 398
-          - 100
-          - 750
-        - - 199
-          - 50
-          - 375
+        - [6368, 1600, 12000]
+        - [3184, 800, 6000]
+        - [1592, 400, 3000]
+        - [796, 200, 1500]
+        - [398, 100, 750]
+        - [199, 50, 375]
       level_chunks:
-        - - 128
-          - 128
-          - 128
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
+        - [128, 128, 128]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
       levels: 6
       zarr_format: 2
       codecs: [blosc, zstd]
@@ -1097,6 +1041,7 @@ images:
       read_cost: {chunks: 20, raw_bytes: 41943040}
     ground_truth:
       - name: mito
+        label_id: 1
         type: instance_segmentation
         source:
           kind: ngff
@@ -1110,6 +1055,7 @@ images:
           content_hint: "0a2453b04f246b4e"
         encoding: {absent: 0, unknown: 255}
       - name: nuc
+        label_id: 2
         type: instance_segmentation
         source:
           kind: ngff
@@ -1123,6 +1069,7 @@ images:
           content_hint: "30963f7be22b5703"
         encoding: {absent: 0, unknown: 255}
       - name: er
+        label_id: 3
         type: semantic_segmentation
         source:
           kind: ngff
@@ -1136,6 +1083,7 @@ images:
           content_hint: "44bfcf9a7e73df66"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: golgi
+        label_id: 4
         type: semantic_segmentation
         source:
           kind: ngff
@@ -1149,6 +1097,7 @@ images:
           content_hint: "607e0ddd2d9152fc"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ves
+        label_id: 5
         type: instance_segmentation
         source:
           kind: ngff
@@ -1162,6 +1111,7 @@ images:
           content_hint: f2be660d03570754
         encoding: {absent: 0, unknown: 255}
       - name: endo
+        label_id: 6
         type: instance_segmentation
         source:
           kind: ngff
@@ -1175,6 +1125,7 @@ images:
           content_hint: "1aa1df18059df0a9"
         encoding: {absent: 0, unknown: 255}
       - name: lyso
+        label_id: 7
         type: instance_segmentation
         source:
           kind: ngff
@@ -1188,6 +1139,7 @@ images:
           content_hint: "67010201dfb60b2c"
         encoding: {absent: 0, unknown: 255}
       - name: ld
+        label_id: 8
         type: instance_segmentation
         source:
           kind: ngff
@@ -1201,6 +1153,7 @@ images:
           content_hint: "52c69d2672fee7b4"
         encoding: {absent: 0, unknown: 255}
       - name: pm
+        label_id: 9
         type: semantic_segmentation
         source:
           kind: ngff
@@ -1214,6 +1167,7 @@ images:
           content_hint: "34063aa9825e40ea"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ecs
+        label_id: 10
         type: semantic_segmentation
         source:
           kind: ngff
@@ -1227,6 +1181,7 @@ images:
           content_hint: cddc54bfea5b5373
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: cell
+        label_id: 11
         type: instance_segmentation
         source:
           kind: ngff
@@ -1257,43 +1212,19 @@ images:
       level0_shape: [6368, 1600, 12000]
       dataset_paths: [s0, s1, s2, s3, s4, s5]
       level_shapes:
-        - - 6368
-          - 1600
-          - 12000
-        - - 3184
-          - 800
-          - 6000
-        - - 1592
-          - 400
-          - 3000
-        - - 796
-          - 200
-          - 1500
-        - - 398
-          - 100
-          - 750
-        - - 199
-          - 50
-          - 375
+        - [6368, 1600, 12000]
+        - [3184, 800, 6000]
+        - [1592, 400, 3000]
+        - [796, 200, 1500]
+        - [398, 100, 750]
+        - [199, 50, 375]
       level_chunks:
-        - - 128
-          - 128
-          - 128
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
+        - [128, 128, 128]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
       levels: 6
       zarr_format: 2
       codecs: [blosc, zstd]
@@ -1301,6 +1232,7 @@ images:
       read_cost: {chunks: 9, raw_bytes: 18874368}
     ground_truth:
       - name: mito
+        label_id: 1
         type: instance_segmentation
         source:
           kind: ngff
@@ -1314,6 +1246,7 @@ images:
           content_hint: "3e480387399cd516"
         encoding: {absent: 0, unknown: 255}
       - name: nuc
+        label_id: 2
         type: instance_segmentation
         source:
           kind: ngff
@@ -1327,6 +1260,7 @@ images:
           content_hint: a2ab4df39293ec7d
         encoding: {absent: 0, unknown: 255}
       - name: er
+        label_id: 3
         type: semantic_segmentation
         source:
           kind: ngff
@@ -1340,6 +1274,7 @@ images:
           content_hint: "64fc8c028d4e2229"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: golgi
+        label_id: 4
         type: semantic_segmentation
         source:
           kind: ngff
@@ -1353,6 +1288,7 @@ images:
           content_hint: ef4a3890e7a7d832
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ves
+        label_id: 5
         type: instance_segmentation
         source:
           kind: ngff
@@ -1366,6 +1302,7 @@ images:
           content_hint: "135a363985c5fba7"
         encoding: {absent: 0, unknown: 255}
       - name: endo
+        label_id: 6
         type: instance_segmentation
         source:
           kind: ngff
@@ -1379,6 +1316,7 @@ images:
           content_hint: "4fcf919abae692ee"
         encoding: {absent: 0, unknown: 255}
       - name: lyso
+        label_id: 7
         type: instance_segmentation
         source:
           kind: ngff
@@ -1392,6 +1330,7 @@ images:
           content_hint: "59de6585afe62ea0"
         encoding: {absent: 0, unknown: 255}
       - name: ld
+        label_id: 8
         type: instance_segmentation
         source:
           kind: ngff
@@ -1405,6 +1344,7 @@ images:
           content_hint: "1090db0270434985"
         encoding: {absent: 0, unknown: 255}
       - name: pm
+        label_id: 9
         type: semantic_segmentation
         source:
           kind: ngff
@@ -1418,6 +1358,7 @@ images:
           content_hint: d8a9056b7925aa6b
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ecs
+        label_id: 10
         type: semantic_segmentation
         source:
           kind: ngff
@@ -1431,6 +1372,7 @@ images:
           content_hint: a688564e4eeacd38
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: cell
+        label_id: 11
         type: instance_segmentation
         source:
           kind: ngff
@@ -1461,43 +1403,19 @@ images:
       level0_shape: [6368, 1600, 12000]
       dataset_paths: [s0, s1, s2, s3, s4, s5]
       level_shapes:
-        - - 6368
-          - 1600
-          - 12000
-        - - 3184
-          - 800
-          - 6000
-        - - 1592
-          - 400
-          - 3000
-        - - 796
-          - 200
-          - 1500
-        - - 398
-          - 100
-          - 750
-        - - 199
-          - 50
-          - 375
+        - [6368, 1600, 12000]
+        - [3184, 800, 6000]
+        - [1592, 400, 3000]
+        - [796, 200, 1500]
+        - [398, 100, 750]
+        - [199, 50, 375]
       level_chunks:
-        - - 128
-          - 128
-          - 128
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
+        - [128, 128, 128]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
       levels: 6
       zarr_format: 2
       codecs: [blosc, zstd]
@@ -1505,6 +1423,7 @@ images:
       read_cost: {chunks: 9, raw_bytes: 18874368}
     ground_truth:
       - name: mito
+        label_id: 1
         type: instance_segmentation
         source:
           kind: ngff
@@ -1518,6 +1437,7 @@ images:
           content_hint: "3e480387399cd516"
         encoding: {absent: 0, unknown: 255}
       - name: nuc
+        label_id: 2
         type: instance_segmentation
         source:
           kind: ngff
@@ -1531,6 +1451,7 @@ images:
           content_hint: a2ab4df39293ec7d
         encoding: {absent: 0, unknown: 255}
       - name: er
+        label_id: 3
         type: semantic_segmentation
         source:
           kind: ngff
@@ -1544,6 +1465,7 @@ images:
           content_hint: "64fc8c028d4e2229"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: golgi
+        label_id: 4
         type: semantic_segmentation
         source:
           kind: ngff
@@ -1557,6 +1479,7 @@ images:
           content_hint: ef4a3890e7a7d832
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ves
+        label_id: 5
         type: instance_segmentation
         source:
           kind: ngff
@@ -1570,6 +1493,7 @@ images:
           content_hint: "135a363985c5fba7"
         encoding: {absent: 0, unknown: 255}
       - name: endo
+        label_id: 6
         type: instance_segmentation
         source:
           kind: ngff
@@ -1583,6 +1507,7 @@ images:
           content_hint: "4fcf919abae692ee"
         encoding: {absent: 0, unknown: 255}
       - name: lyso
+        label_id: 7
         type: instance_segmentation
         source:
           kind: ngff
@@ -1596,6 +1521,7 @@ images:
           content_hint: "59de6585afe62ea0"
         encoding: {absent: 0, unknown: 255}
       - name: ld
+        label_id: 8
         type: instance_segmentation
         source:
           kind: ngff
@@ -1609,6 +1535,7 @@ images:
           content_hint: "1090db0270434985"
         encoding: {absent: 0, unknown: 255}
       - name: pm
+        label_id: 9
         type: semantic_segmentation
         source:
           kind: ngff
@@ -1622,6 +1549,7 @@ images:
           content_hint: d8a9056b7925aa6b
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ecs
+        label_id: 10
         type: semantic_segmentation
         source:
           kind: ngff
@@ -1635,6 +1563,7 @@ images:
           content_hint: a688564e4eeacd38
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: cell
+        label_id: 11
         type: instance_segmentation
         source:
           kind: ngff
@@ -1665,43 +1594,19 @@ images:
       level0_shape: [6368, 1600, 12000]
       dataset_paths: [s0, s1, s2, s3, s4, s5]
       level_shapes:
-        - - 6368
-          - 1600
-          - 12000
-        - - 3184
-          - 800
-          - 6000
-        - - 1592
-          - 400
-          - 3000
-        - - 796
-          - 200
-          - 1500
-        - - 398
-          - 100
-          - 750
-        - - 199
-          - 50
-          - 375
+        - [6368, 1600, 12000]
+        - [3184, 800, 6000]
+        - [1592, 400, 3000]
+        - [796, 200, 1500]
+        - [398, 100, 750]
+        - [199, 50, 375]
       level_chunks:
-        - - 128
-          - 128
-          - 128
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
+        - [128, 128, 128]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
       levels: 6
       zarr_format: 2
       codecs: [blosc, zstd]
@@ -1709,6 +1614,7 @@ images:
       read_cost: {chunks: 9, raw_bytes: 18874368}
     ground_truth:
       - name: mito
+        label_id: 1
         type: instance_segmentation
         source:
           kind: ngff
@@ -1722,6 +1628,7 @@ images:
           content_hint: "3e480387399cd516"
         encoding: {absent: 0, unknown: 255}
       - name: nuc
+        label_id: 2
         type: instance_segmentation
         source:
           kind: ngff
@@ -1735,6 +1642,7 @@ images:
           content_hint: a2ab4df39293ec7d
         encoding: {absent: 0, unknown: 255}
       - name: er
+        label_id: 3
         type: semantic_segmentation
         source:
           kind: ngff
@@ -1748,6 +1656,7 @@ images:
           content_hint: "64fc8c028d4e2229"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: golgi
+        label_id: 4
         type: semantic_segmentation
         source:
           kind: ngff
@@ -1761,6 +1670,7 @@ images:
           content_hint: ef4a3890e7a7d832
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ves
+        label_id: 5
         type: instance_segmentation
         source:
           kind: ngff
@@ -1774,6 +1684,7 @@ images:
           content_hint: "135a363985c5fba7"
         encoding: {absent: 0, unknown: 255}
       - name: endo
+        label_id: 6
         type: instance_segmentation
         source:
           kind: ngff
@@ -1787,6 +1698,7 @@ images:
           content_hint: "4fcf919abae692ee"
         encoding: {absent: 0, unknown: 255}
       - name: lyso
+        label_id: 7
         type: instance_segmentation
         source:
           kind: ngff
@@ -1800,6 +1712,7 @@ images:
           content_hint: "59de6585afe62ea0"
         encoding: {absent: 0, unknown: 255}
       - name: ld
+        label_id: 8
         type: instance_segmentation
         source:
           kind: ngff
@@ -1813,6 +1726,7 @@ images:
           content_hint: "1090db0270434985"
         encoding: {absent: 0, unknown: 255}
       - name: pm
+        label_id: 9
         type: semantic_segmentation
         source:
           kind: ngff
@@ -1826,6 +1740,7 @@ images:
           content_hint: d8a9056b7925aa6b
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ecs
+        label_id: 10
         type: semantic_segmentation
         source:
           kind: ngff
@@ -1839,6 +1754,7 @@ images:
           content_hint: a688564e4eeacd38
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: cell
+        label_id: 11
         type: instance_segmentation
         source:
           kind: ngff
@@ -1869,43 +1785,19 @@ images:
       level0_shape: [6368, 1600, 12000]
       dataset_paths: [s0, s1, s2, s3, s4, s5]
       level_shapes:
-        - - 6368
-          - 1600
-          - 12000
-        - - 3184
-          - 800
-          - 6000
-        - - 1592
-          - 400
-          - 3000
-        - - 796
-          - 200
-          - 1500
-        - - 398
-          - 100
-          - 750
-        - - 199
-          - 50
-          - 375
+        - [6368, 1600, 12000]
+        - [3184, 800, 6000]
+        - [1592, 400, 3000]
+        - [796, 200, 1500]
+        - [398, 100, 750]
+        - [199, 50, 375]
       level_chunks:
-        - - 128
-          - 128
-          - 128
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
+        - [128, 128, 128]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
       levels: 6
       zarr_format: 2
       codecs: [blosc, zstd]
@@ -1913,6 +1805,7 @@ images:
       read_cost: {chunks: 9, raw_bytes: 18874368}
     ground_truth:
       - name: mito
+        label_id: 1
         type: instance_segmentation
         source:
           kind: ngff
@@ -1926,6 +1819,7 @@ images:
           content_hint: "2bca69b775e5a2a0"
         encoding: {absent: 0, unknown: 255}
       - name: nuc
+        label_id: 2
         type: instance_segmentation
         source:
           kind: ngff
@@ -1939,6 +1833,7 @@ images:
           content_hint: "7a78eac4caf6d624"
         encoding: {absent: 0, unknown: 255}
       - name: er
+        label_id: 3
         type: semantic_segmentation
         source:
           kind: ngff
@@ -1952,6 +1847,7 @@ images:
           content_hint: a891b931bd4499a2
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: golgi
+        label_id: 4
         type: semantic_segmentation
         source:
           kind: ngff
@@ -1965,6 +1861,7 @@ images:
           content_hint: "76ab15e6858e6f52"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ves
+        label_id: 5
         type: instance_segmentation
         source:
           kind: ngff
@@ -1978,6 +1875,7 @@ images:
           content_hint: "7a58563974a027a9"
         encoding: {absent: 0, unknown: 255}
       - name: endo
+        label_id: 6
         type: instance_segmentation
         source:
           kind: ngff
@@ -1991,6 +1889,7 @@ images:
           content_hint: "5c9646e07cee08c5"
         encoding: {absent: 0, unknown: 255}
       - name: lyso
+        label_id: 7
         type: instance_segmentation
         source:
           kind: ngff
@@ -2004,6 +1903,7 @@ images:
           content_hint: "9e2e58756f4155b9"
         encoding: {absent: 0, unknown: 255}
       - name: ld
+        label_id: 8
         type: instance_segmentation
         source:
           kind: ngff
@@ -2017,6 +1917,7 @@ images:
           content_hint: ff8eda76aa8bd8cb
         encoding: {absent: 0, unknown: 255}
       - name: pm
+        label_id: 9
         type: semantic_segmentation
         source:
           kind: ngff
@@ -2030,6 +1931,7 @@ images:
           content_hint: "9f33cb2063acdcf6"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ecs
+        label_id: 10
         type: semantic_segmentation
         source:
           kind: ngff
@@ -2043,6 +1945,7 @@ images:
           content_hint: "2a2998523dfb1732"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: cell
+        label_id: 11
         type: instance_segmentation
         source:
           kind: ngff
@@ -2073,43 +1976,19 @@ images:
       level0_shape: [6368, 1600, 12000]
       dataset_paths: [s0, s1, s2, s3, s4, s5]
       level_shapes:
-        - - 6368
-          - 1600
-          - 12000
-        - - 3184
-          - 800
-          - 6000
-        - - 1592
-          - 400
-          - 3000
-        - - 796
-          - 200
-          - 1500
-        - - 398
-          - 100
-          - 750
-        - - 199
-          - 50
-          - 375
+        - [6368, 1600, 12000]
+        - [3184, 800, 6000]
+        - [1592, 400, 3000]
+        - [796, 200, 1500]
+        - [398, 100, 750]
+        - [199, 50, 375]
       level_chunks:
-        - - 128
-          - 128
-          - 128
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
+        - [128, 128, 128]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
       levels: 6
       zarr_format: 2
       codecs: [blosc, zstd]
@@ -2117,6 +1996,7 @@ images:
       read_cost: {chunks: 9, raw_bytes: 18874368}
     ground_truth:
       - name: mito
+        label_id: 1
         type: instance_segmentation
         source:
           kind: ngff
@@ -2130,6 +2010,7 @@ images:
           content_hint: "2bca69b775e5a2a0"
         encoding: {absent: 0, unknown: 255}
       - name: nuc
+        label_id: 2
         type: instance_segmentation
         source:
           kind: ngff
@@ -2143,6 +2024,7 @@ images:
           content_hint: "7a78eac4caf6d624"
         encoding: {absent: 0, unknown: 255}
       - name: er
+        label_id: 3
         type: semantic_segmentation
         source:
           kind: ngff
@@ -2156,6 +2038,7 @@ images:
           content_hint: a891b931bd4499a2
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: golgi
+        label_id: 4
         type: semantic_segmentation
         source:
           kind: ngff
@@ -2169,6 +2052,7 @@ images:
           content_hint: "76ab15e6858e6f52"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ves
+        label_id: 5
         type: instance_segmentation
         source:
           kind: ngff
@@ -2182,6 +2066,7 @@ images:
           content_hint: "7a58563974a027a9"
         encoding: {absent: 0, unknown: 255}
       - name: endo
+        label_id: 6
         type: instance_segmentation
         source:
           kind: ngff
@@ -2195,6 +2080,7 @@ images:
           content_hint: "5c9646e07cee08c5"
         encoding: {absent: 0, unknown: 255}
       - name: lyso
+        label_id: 7
         type: instance_segmentation
         source:
           kind: ngff
@@ -2208,6 +2094,7 @@ images:
           content_hint: "9e2e58756f4155b9"
         encoding: {absent: 0, unknown: 255}
       - name: ld
+        label_id: 8
         type: instance_segmentation
         source:
           kind: ngff
@@ -2221,6 +2108,7 @@ images:
           content_hint: ff8eda76aa8bd8cb
         encoding: {absent: 0, unknown: 255}
       - name: pm
+        label_id: 9
         type: semantic_segmentation
         source:
           kind: ngff
@@ -2234,6 +2122,7 @@ images:
           content_hint: "9f33cb2063acdcf6"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ecs
+        label_id: 10
         type: semantic_segmentation
         source:
           kind: ngff
@@ -2247,6 +2136,7 @@ images:
           content_hint: "2a2998523dfb1732"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: cell
+        label_id: 11
         type: instance_segmentation
         source:
           kind: ngff
@@ -2277,43 +2167,19 @@ images:
       level0_shape: [6368, 1600, 12000]
       dataset_paths: [s0, s1, s2, s3, s4, s5]
       level_shapes:
-        - - 6368
-          - 1600
-          - 12000
-        - - 3184
-          - 800
-          - 6000
-        - - 1592
-          - 400
-          - 3000
-        - - 796
-          - 200
-          - 1500
-        - - 398
-          - 100
-          - 750
-        - - 199
-          - 50
-          - 375
+        - [6368, 1600, 12000]
+        - [3184, 800, 6000]
+        - [1592, 400, 3000]
+        - [796, 200, 1500]
+        - [398, 100, 750]
+        - [199, 50, 375]
       level_chunks:
-        - - 128
-          - 128
-          - 128
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
+        - [128, 128, 128]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
       levels: 6
       zarr_format: 2
       codecs: [blosc, zstd]
@@ -2321,6 +2187,7 @@ images:
       read_cost: {chunks: 9, raw_bytes: 18874368}
     ground_truth:
       - name: mito
+        label_id: 1
         type: instance_segmentation
         source:
           kind: ngff
@@ -2334,6 +2201,7 @@ images:
           content_hint: "2bca69b775e5a2a0"
         encoding: {absent: 0, unknown: 255}
       - name: nuc
+        label_id: 2
         type: instance_segmentation
         source:
           kind: ngff
@@ -2347,6 +2215,7 @@ images:
           content_hint: "7a78eac4caf6d624"
         encoding: {absent: 0, unknown: 255}
       - name: er
+        label_id: 3
         type: semantic_segmentation
         source:
           kind: ngff
@@ -2360,6 +2229,7 @@ images:
           content_hint: a891b931bd4499a2
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: golgi
+        label_id: 4
         type: semantic_segmentation
         source:
           kind: ngff
@@ -2373,6 +2243,7 @@ images:
           content_hint: "76ab15e6858e6f52"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ves
+        label_id: 5
         type: instance_segmentation
         source:
           kind: ngff
@@ -2386,6 +2257,7 @@ images:
           content_hint: "7a58563974a027a9"
         encoding: {absent: 0, unknown: 255}
       - name: endo
+        label_id: 6
         type: instance_segmentation
         source:
           kind: ngff
@@ -2399,6 +2271,7 @@ images:
           content_hint: "5c9646e07cee08c5"
         encoding: {absent: 0, unknown: 255}
       - name: lyso
+        label_id: 7
         type: instance_segmentation
         source:
           kind: ngff
@@ -2412,6 +2285,7 @@ images:
           content_hint: "9e2e58756f4155b9"
         encoding: {absent: 0, unknown: 255}
       - name: ld
+        label_id: 8
         type: instance_segmentation
         source:
           kind: ngff
@@ -2425,6 +2299,7 @@ images:
           content_hint: ff8eda76aa8bd8cb
         encoding: {absent: 0, unknown: 255}
       - name: pm
+        label_id: 9
         type: semantic_segmentation
         source:
           kind: ngff
@@ -2438,6 +2313,7 @@ images:
           content_hint: "9f33cb2063acdcf6"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ecs
+        label_id: 10
         type: semantic_segmentation
         source:
           kind: ngff
@@ -2451,6 +2327,7 @@ images:
           content_hint: "2a2998523dfb1732"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: cell
+        label_id: 11
         type: instance_segmentation
         source:
           kind: ngff
@@ -2481,43 +2358,19 @@ images:
       level0_shape: [6368, 1600, 12000]
       dataset_paths: [s0, s1, s2, s3, s4, s5]
       level_shapes:
-        - - 6368
-          - 1600
-          - 12000
-        - - 3184
-          - 800
-          - 6000
-        - - 1592
-          - 400
-          - 3000
-        - - 796
-          - 200
-          - 1500
-        - - 398
-          - 100
-          - 750
-        - - 199
-          - 50
-          - 375
+        - [6368, 1600, 12000]
+        - [3184, 800, 6000]
+        - [1592, 400, 3000]
+        - [796, 200, 1500]
+        - [398, 100, 750]
+        - [199, 50, 375]
       level_chunks:
-        - - 128
-          - 128
-          - 128
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
+        - [128, 128, 128]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
       levels: 6
       zarr_format: 2
       codecs: [blosc, zstd]
@@ -2525,6 +2378,7 @@ images:
       read_cost: {chunks: 16, raw_bytes: 33554432}
     ground_truth:
       - name: mito
+        label_id: 1
         type: instance_segmentation
         source:
           kind: ngff
@@ -2538,6 +2392,7 @@ images:
           content_hint: "1934aea94b933257"
         encoding: {absent: 0, unknown: 255}
       - name: nuc
+        label_id: 2
         type: instance_segmentation
         source:
           kind: ngff
@@ -2551,6 +2406,7 @@ images:
           content_hint: ca55f1380f6ef51f
         encoding: {absent: 0, unknown: 255}
       - name: er
+        label_id: 3
         type: semantic_segmentation
         source:
           kind: ngff
@@ -2564,6 +2420,7 @@ images:
           content_hint: c2462fafee0854e6
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: golgi
+        label_id: 4
         type: semantic_segmentation
         source:
           kind: ngff
@@ -2577,6 +2434,7 @@ images:
           content_hint: b000327901a39f80
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ves
+        label_id: 5
         type: instance_segmentation
         source:
           kind: ngff
@@ -2590,6 +2448,7 @@ images:
           content_hint: "093daa5ac2962c55"
         encoding: {absent: 0, unknown: 255}
       - name: endo
+        label_id: 6
         type: instance_segmentation
         source:
           kind: ngff
@@ -2603,6 +2462,7 @@ images:
           content_hint: "9702d26aa061242f"
         encoding: {absent: 0, unknown: 255}
       - name: lyso
+        label_id: 7
         type: instance_segmentation
         source:
           kind: ngff
@@ -2616,6 +2476,7 @@ images:
           content_hint: a791f3c441a59687
         encoding: {absent: 0, unknown: 255}
       - name: ld
+        label_id: 8
         type: instance_segmentation
         source:
           kind: ngff
@@ -2629,6 +2490,7 @@ images:
           content_hint: "174932319300c689"
         encoding: {absent: 0, unknown: 255}
       - name: pm
+        label_id: 9
         type: semantic_segmentation
         source:
           kind: ngff
@@ -2642,6 +2504,7 @@ images:
           content_hint: "4730abebbac41164"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ecs
+        label_id: 10
         type: semantic_segmentation
         source:
           kind: ngff
@@ -2655,6 +2518,7 @@ images:
           content_hint: "961d81ddc637cfe9"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: cell
+        label_id: 11
         type: instance_segmentation
         source:
           kind: ngff
@@ -2685,43 +2549,19 @@ images:
       level0_shape: [6368, 1600, 12000]
       dataset_paths: [s0, s1, s2, s3, s4, s5]
       level_shapes:
-        - - 6368
-          - 1600
-          - 12000
-        - - 3184
-          - 800
-          - 6000
-        - - 1592
-          - 400
-          - 3000
-        - - 796
-          - 200
-          - 1500
-        - - 398
-          - 100
-          - 750
-        - - 199
-          - 50
-          - 375
+        - [6368, 1600, 12000]
+        - [3184, 800, 6000]
+        - [1592, 400, 3000]
+        - [796, 200, 1500]
+        - [398, 100, 750]
+        - [199, 50, 375]
       level_chunks:
-        - - 128
-          - 128
-          - 128
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
+        - [128, 128, 128]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
       levels: 6
       zarr_format: 2
       codecs: [blosc, zstd]
@@ -2729,6 +2569,7 @@ images:
       read_cost: {chunks: 16, raw_bytes: 33554432}
     ground_truth:
       - name: mito
+        label_id: 1
         type: instance_segmentation
         source:
           kind: ngff
@@ -2742,6 +2583,7 @@ images:
           content_hint: "1934aea94b933257"
         encoding: {absent: 0, unknown: 255}
       - name: nuc
+        label_id: 2
         type: instance_segmentation
         source:
           kind: ngff
@@ -2755,6 +2597,7 @@ images:
           content_hint: ca55f1380f6ef51f
         encoding: {absent: 0, unknown: 255}
       - name: er
+        label_id: 3
         type: semantic_segmentation
         source:
           kind: ngff
@@ -2768,6 +2611,7 @@ images:
           content_hint: c2462fafee0854e6
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: golgi
+        label_id: 4
         type: semantic_segmentation
         source:
           kind: ngff
@@ -2781,6 +2625,7 @@ images:
           content_hint: b000327901a39f80
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ves
+        label_id: 5
         type: instance_segmentation
         source:
           kind: ngff
@@ -2794,6 +2639,7 @@ images:
           content_hint: "093daa5ac2962c55"
         encoding: {absent: 0, unknown: 255}
       - name: endo
+        label_id: 6
         type: instance_segmentation
         source:
           kind: ngff
@@ -2807,6 +2653,7 @@ images:
           content_hint: "9702d26aa061242f"
         encoding: {absent: 0, unknown: 255}
       - name: lyso
+        label_id: 7
         type: instance_segmentation
         source:
           kind: ngff
@@ -2820,6 +2667,7 @@ images:
           content_hint: a791f3c441a59687
         encoding: {absent: 0, unknown: 255}
       - name: ld
+        label_id: 8
         type: instance_segmentation
         source:
           kind: ngff
@@ -2833,6 +2681,7 @@ images:
           content_hint: "174932319300c689"
         encoding: {absent: 0, unknown: 255}
       - name: pm
+        label_id: 9
         type: semantic_segmentation
         source:
           kind: ngff
@@ -2846,6 +2695,7 @@ images:
           content_hint: "4730abebbac41164"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ecs
+        label_id: 10
         type: semantic_segmentation
         source:
           kind: ngff
@@ -2859,6 +2709,7 @@ images:
           content_hint: "961d81ddc637cfe9"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: cell
+        label_id: 11
         type: instance_segmentation
         source:
           kind: ngff
@@ -2889,43 +2740,19 @@ images:
       level0_shape: [6368, 1600, 12000]
       dataset_paths: [s0, s1, s2, s3, s4, s5]
       level_shapes:
-        - - 6368
-          - 1600
-          - 12000
-        - - 3184
-          - 800
-          - 6000
-        - - 1592
-          - 400
-          - 3000
-        - - 796
-          - 200
-          - 1500
-        - - 398
-          - 100
-          - 750
-        - - 199
-          - 50
-          - 375
+        - [6368, 1600, 12000]
+        - [3184, 800, 6000]
+        - [1592, 400, 3000]
+        - [796, 200, 1500]
+        - [398, 100, 750]
+        - [199, 50, 375]
       level_chunks:
-        - - 128
-          - 128
-          - 128
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
+        - [128, 128, 128]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
       levels: 6
       zarr_format: 2
       codecs: [blosc, zstd]
@@ -2933,6 +2760,7 @@ images:
       read_cost: {chunks: 16, raw_bytes: 33554432}
     ground_truth:
       - name: mito
+        label_id: 1
         type: instance_segmentation
         source:
           kind: ngff
@@ -2946,6 +2774,7 @@ images:
           content_hint: "1934aea94b933257"
         encoding: {absent: 0, unknown: 255}
       - name: nuc
+        label_id: 2
         type: instance_segmentation
         source:
           kind: ngff
@@ -2959,6 +2788,7 @@ images:
           content_hint: ca55f1380f6ef51f
         encoding: {absent: 0, unknown: 255}
       - name: er
+        label_id: 3
         type: semantic_segmentation
         source:
           kind: ngff
@@ -2972,6 +2802,7 @@ images:
           content_hint: c2462fafee0854e6
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: golgi
+        label_id: 4
         type: semantic_segmentation
         source:
           kind: ngff
@@ -2985,6 +2816,7 @@ images:
           content_hint: b000327901a39f80
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ves
+        label_id: 5
         type: instance_segmentation
         source:
           kind: ngff
@@ -2998,6 +2830,7 @@ images:
           content_hint: "093daa5ac2962c55"
         encoding: {absent: 0, unknown: 255}
       - name: endo
+        label_id: 6
         type: instance_segmentation
         source:
           kind: ngff
@@ -3011,6 +2844,7 @@ images:
           content_hint: "9702d26aa061242f"
         encoding: {absent: 0, unknown: 255}
       - name: lyso
+        label_id: 7
         type: instance_segmentation
         source:
           kind: ngff
@@ -3024,6 +2858,7 @@ images:
           content_hint: a791f3c441a59687
         encoding: {absent: 0, unknown: 255}
       - name: ld
+        label_id: 8
         type: instance_segmentation
         source:
           kind: ngff
@@ -3037,6 +2872,7 @@ images:
           content_hint: "174932319300c689"
         encoding: {absent: 0, unknown: 255}
       - name: pm
+        label_id: 9
         type: semantic_segmentation
         source:
           kind: ngff
@@ -3050,6 +2886,7 @@ images:
           content_hint: "4730abebbac41164"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ecs
+        label_id: 10
         type: semantic_segmentation
         source:
           kind: ngff
@@ -3063,6 +2900,7 @@ images:
           content_hint: "961d81ddc637cfe9"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: cell
+        label_id: 11
         type: instance_segmentation
         source:
           kind: ngff
@@ -3093,43 +2931,19 @@ images:
       level0_shape: [6368, 1600, 12000]
       dataset_paths: [s0, s1, s2, s3, s4, s5]
       level_shapes:
-        - - 6368
-          - 1600
-          - 12000
-        - - 3184
-          - 800
-          - 6000
-        - - 1592
-          - 400
-          - 3000
-        - - 796
-          - 200
-          - 1500
-        - - 398
-          - 100
-          - 750
-        - - 199
-          - 50
-          - 375
+        - [6368, 1600, 12000]
+        - [3184, 800, 6000]
+        - [1592, 400, 3000]
+        - [796, 200, 1500]
+        - [398, 100, 750]
+        - [199, 50, 375]
       level_chunks:
-        - - 128
-          - 128
-          - 128
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
+        - [128, 128, 128]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
       levels: 6
       zarr_format: 2
       codecs: [blosc, zstd]
@@ -3137,6 +2951,7 @@ images:
       read_cost: {chunks: 6, raw_bytes: 12582912}
     ground_truth:
       - name: mito
+        label_id: 1
         type: instance_segmentation
         source:
           kind: ngff
@@ -3150,6 +2965,7 @@ images:
           content_hint: cb16bec23de97771
         encoding: {absent: 0, unknown: 255}
       - name: nuc
+        label_id: 2
         type: instance_segmentation
         source:
           kind: ngff
@@ -3163,6 +2979,7 @@ images:
           content_hint: "69ae14f5d11b50ba"
         encoding: {absent: 0, unknown: 255}
       - name: er
+        label_id: 3
         type: semantic_segmentation
         source:
           kind: ngff
@@ -3176,6 +2993,7 @@ images:
           content_hint: cde3f3241be98f01
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: golgi
+        label_id: 4
         type: semantic_segmentation
         source:
           kind: ngff
@@ -3189,6 +3007,7 @@ images:
           content_hint: "16754bd4b4777a7d"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ves
+        label_id: 5
         type: instance_segmentation
         source:
           kind: ngff
@@ -3202,6 +3021,7 @@ images:
           content_hint: "9a55b6614f2569d0"
         encoding: {absent: 0, unknown: 255}
       - name: endo
+        label_id: 6
         type: instance_segmentation
         source:
           kind: ngff
@@ -3215,6 +3035,7 @@ images:
           content_hint: ec5f968f7efaf440
         encoding: {absent: 0, unknown: 255}
       - name: lyso
+        label_id: 7
         type: instance_segmentation
         source:
           kind: ngff
@@ -3228,6 +3049,7 @@ images:
           content_hint: "021f37f466b92745"
         encoding: {absent: 0, unknown: 255}
       - name: ld
+        label_id: 8
         type: instance_segmentation
         source:
           kind: ngff
@@ -3241,6 +3063,7 @@ images:
           content_hint: c12ef53c136a7acf
         encoding: {absent: 0, unknown: 255}
       - name: pm
+        label_id: 9
         type: semantic_segmentation
         source:
           kind: ngff
@@ -3254,6 +3077,7 @@ images:
           content_hint: "9300f53aa4b70366"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ecs
+        label_id: 10
         type: semantic_segmentation
         source:
           kind: ngff
@@ -3267,6 +3091,7 @@ images:
           content_hint: "06b1411a6cdb325d"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: cell
+        label_id: 11
         type: instance_segmentation
         source:
           kind: ngff
@@ -3297,43 +3122,19 @@ images:
       level0_shape: [6368, 1600, 12000]
       dataset_paths: [s0, s1, s2, s3, s4, s5]
       level_shapes:
-        - - 6368
-          - 1600
-          - 12000
-        - - 3184
-          - 800
-          - 6000
-        - - 1592
-          - 400
-          - 3000
-        - - 796
-          - 200
-          - 1500
-        - - 398
-          - 100
-          - 750
-        - - 199
-          - 50
-          - 375
+        - [6368, 1600, 12000]
+        - [3184, 800, 6000]
+        - [1592, 400, 3000]
+        - [796, 200, 1500]
+        - [398, 100, 750]
+        - [199, 50, 375]
       level_chunks:
-        - - 128
-          - 128
-          - 128
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
+        - [128, 128, 128]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
       levels: 6
       zarr_format: 2
       codecs: [blosc, zstd]
@@ -3341,6 +3142,7 @@ images:
       read_cost: {chunks: 6, raw_bytes: 12582912}
     ground_truth:
       - name: mito
+        label_id: 1
         type: instance_segmentation
         source:
           kind: ngff
@@ -3354,6 +3156,7 @@ images:
           content_hint: cb16bec23de97771
         encoding: {absent: 0, unknown: 255}
       - name: nuc
+        label_id: 2
         type: instance_segmentation
         source:
           kind: ngff
@@ -3367,6 +3170,7 @@ images:
           content_hint: "69ae14f5d11b50ba"
         encoding: {absent: 0, unknown: 255}
       - name: er
+        label_id: 3
         type: semantic_segmentation
         source:
           kind: ngff
@@ -3380,6 +3184,7 @@ images:
           content_hint: cde3f3241be98f01
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: golgi
+        label_id: 4
         type: semantic_segmentation
         source:
           kind: ngff
@@ -3393,6 +3198,7 @@ images:
           content_hint: "16754bd4b4777a7d"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ves
+        label_id: 5
         type: instance_segmentation
         source:
           kind: ngff
@@ -3406,6 +3212,7 @@ images:
           content_hint: "9a55b6614f2569d0"
         encoding: {absent: 0, unknown: 255}
       - name: endo
+        label_id: 6
         type: instance_segmentation
         source:
           kind: ngff
@@ -3419,6 +3226,7 @@ images:
           content_hint: ec5f968f7efaf440
         encoding: {absent: 0, unknown: 255}
       - name: lyso
+        label_id: 7
         type: instance_segmentation
         source:
           kind: ngff
@@ -3432,6 +3240,7 @@ images:
           content_hint: "021f37f466b92745"
         encoding: {absent: 0, unknown: 255}
       - name: ld
+        label_id: 8
         type: instance_segmentation
         source:
           kind: ngff
@@ -3445,6 +3254,7 @@ images:
           content_hint: c12ef53c136a7acf
         encoding: {absent: 0, unknown: 255}
       - name: pm
+        label_id: 9
         type: semantic_segmentation
         source:
           kind: ngff
@@ -3458,6 +3268,7 @@ images:
           content_hint: "9300f53aa4b70366"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ecs
+        label_id: 10
         type: semantic_segmentation
         source:
           kind: ngff
@@ -3471,6 +3282,7 @@ images:
           content_hint: "06b1411a6cdb325d"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: cell
+        label_id: 11
         type: instance_segmentation
         source:
           kind: ngff
@@ -3501,43 +3313,19 @@ images:
       level0_shape: [6368, 1600, 12000]
       dataset_paths: [s0, s1, s2, s3, s4, s5]
       level_shapes:
-        - - 6368
-          - 1600
-          - 12000
-        - - 3184
-          - 800
-          - 6000
-        - - 1592
-          - 400
-          - 3000
-        - - 796
-          - 200
-          - 1500
-        - - 398
-          - 100
-          - 750
-        - - 199
-          - 50
-          - 375
+        - [6368, 1600, 12000]
+        - [3184, 800, 6000]
+        - [1592, 400, 3000]
+        - [796, 200, 1500]
+        - [398, 100, 750]
+        - [199, 50, 375]
       level_chunks:
-        - - 128
-          - 128
-          - 128
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
+        - [128, 128, 128]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
       levels: 6
       zarr_format: 2
       codecs: [blosc, zstd]
@@ -3545,6 +3333,7 @@ images:
       read_cost: {chunks: 6, raw_bytes: 12582912}
     ground_truth:
       - name: mito
+        label_id: 1
         type: instance_segmentation
         source:
           kind: ngff
@@ -3558,6 +3347,7 @@ images:
           content_hint: cb16bec23de97771
         encoding: {absent: 0, unknown: 255}
       - name: nuc
+        label_id: 2
         type: instance_segmentation
         source:
           kind: ngff
@@ -3571,6 +3361,7 @@ images:
           content_hint: "69ae14f5d11b50ba"
         encoding: {absent: 0, unknown: 255}
       - name: er
+        label_id: 3
         type: semantic_segmentation
         source:
           kind: ngff
@@ -3584,6 +3375,7 @@ images:
           content_hint: cde3f3241be98f01
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: golgi
+        label_id: 4
         type: semantic_segmentation
         source:
           kind: ngff
@@ -3597,6 +3389,7 @@ images:
           content_hint: "16754bd4b4777a7d"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ves
+        label_id: 5
         type: instance_segmentation
         source:
           kind: ngff
@@ -3610,6 +3403,7 @@ images:
           content_hint: "9a55b6614f2569d0"
         encoding: {absent: 0, unknown: 255}
       - name: endo
+        label_id: 6
         type: instance_segmentation
         source:
           kind: ngff
@@ -3623,6 +3417,7 @@ images:
           content_hint: ec5f968f7efaf440
         encoding: {absent: 0, unknown: 255}
       - name: lyso
+        label_id: 7
         type: instance_segmentation
         source:
           kind: ngff
@@ -3636,6 +3431,7 @@ images:
           content_hint: "021f37f466b92745"
         encoding: {absent: 0, unknown: 255}
       - name: ld
+        label_id: 8
         type: instance_segmentation
         source:
           kind: ngff
@@ -3649,6 +3445,7 @@ images:
           content_hint: c12ef53c136a7acf
         encoding: {absent: 0, unknown: 255}
       - name: pm
+        label_id: 9
         type: semantic_segmentation
         source:
           kind: ngff
@@ -3662,6 +3459,7 @@ images:
           content_hint: "9300f53aa4b70366"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ecs
+        label_id: 10
         type: semantic_segmentation
         source:
           kind: ngff
@@ -3675,6 +3473,7 @@ images:
           content_hint: "06b1411a6cdb325d"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: cell
+        label_id: 11
         type: instance_segmentation
         source:
           kind: ngff
@@ -3705,43 +3504,19 @@ images:
       level0_shape: [6368, 1600, 12000]
       dataset_paths: [s0, s1, s2, s3, s4, s5]
       level_shapes:
-        - - 6368
-          - 1600
-          - 12000
-        - - 3184
-          - 800
-          - 6000
-        - - 1592
-          - 400
-          - 3000
-        - - 796
-          - 200
-          - 1500
-        - - 398
-          - 100
-          - 750
-        - - 199
-          - 50
-          - 375
+        - [6368, 1600, 12000]
+        - [3184, 800, 6000]
+        - [1592, 400, 3000]
+        - [796, 200, 1500]
+        - [398, 100, 750]
+        - [199, 50, 375]
       level_chunks:
-        - - 128
-          - 128
-          - 128
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
+        - [128, 128, 128]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
       levels: 6
       zarr_format: 2
       codecs: [blosc, zstd]
@@ -3749,6 +3524,7 @@ images:
       read_cost: {chunks: 4, raw_bytes: 8388608}
     ground_truth:
       - name: mito
+        label_id: 1
         type: instance_segmentation
         source:
           kind: ngff
@@ -3762,6 +3538,7 @@ images:
           content_hint: "8e1ac2b8fc486090"
         encoding: {absent: 0, unknown: 255}
       - name: nuc
+        label_id: 2
         type: instance_segmentation
         source:
           kind: ngff
@@ -3775,6 +3552,7 @@ images:
           content_hint: cfb7b0260df0940f
         encoding: {absent: 0, unknown: 255}
       - name: er
+        label_id: 3
         type: semantic_segmentation
         source:
           kind: ngff
@@ -3788,6 +3566,7 @@ images:
           content_hint: fc6f60d2ea96122d
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: golgi
+        label_id: 4
         type: semantic_segmentation
         source:
           kind: ngff
@@ -3801,6 +3580,7 @@ images:
           content_hint: f5a4a864a0310e18
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ves
+        label_id: 5
         type: instance_segmentation
         source:
           kind: ngff
@@ -3814,6 +3594,7 @@ images:
           content_hint: "1d319505794c273d"
         encoding: {absent: 0, unknown: 255}
       - name: endo
+        label_id: 6
         type: instance_segmentation
         source:
           kind: ngff
@@ -3827,6 +3608,7 @@ images:
           content_hint: "655255e48c0ac9ca"
         encoding: {absent: 0, unknown: 255}
       - name: lyso
+        label_id: 7
         type: instance_segmentation
         source:
           kind: ngff
@@ -3840,6 +3622,7 @@ images:
           content_hint: dd3abba711db8989
         encoding: {absent: 0, unknown: 255}
       - name: ld
+        label_id: 8
         type: instance_segmentation
         source:
           kind: ngff
@@ -3853,6 +3636,7 @@ images:
           content_hint: b499aba7f9de2e6f
         encoding: {absent: 0, unknown: 255}
       - name: pm
+        label_id: 9
         type: semantic_segmentation
         source:
           kind: ngff
@@ -3866,6 +3650,7 @@ images:
           content_hint: "3d72af7fdf26bd99"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ecs
+        label_id: 10
         type: semantic_segmentation
         source:
           kind: ngff
@@ -3879,6 +3664,7 @@ images:
           content_hint: "2ba7ec797ed7f108"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: cell
+        label_id: 11
         type: instance_segmentation
         source:
           kind: ngff
@@ -3909,43 +3695,19 @@ images:
       level0_shape: [6368, 1600, 12000]
       dataset_paths: [s0, s1, s2, s3, s4, s5]
       level_shapes:
-        - - 6368
-          - 1600
-          - 12000
-        - - 3184
-          - 800
-          - 6000
-        - - 1592
-          - 400
-          - 3000
-        - - 796
-          - 200
-          - 1500
-        - - 398
-          - 100
-          - 750
-        - - 199
-          - 50
-          - 375
+        - [6368, 1600, 12000]
+        - [3184, 800, 6000]
+        - [1592, 400, 3000]
+        - [796, 200, 1500]
+        - [398, 100, 750]
+        - [199, 50, 375]
       level_chunks:
-        - - 128
-          - 128
-          - 128
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
+        - [128, 128, 128]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
       levels: 6
       zarr_format: 2
       codecs: [blosc, zstd]
@@ -3953,6 +3715,7 @@ images:
       read_cost: {chunks: 4, raw_bytes: 8388608}
     ground_truth:
       - name: mito
+        label_id: 1
         type: instance_segmentation
         source:
           kind: ngff
@@ -3966,6 +3729,7 @@ images:
           content_hint: "8e1ac2b8fc486090"
         encoding: {absent: 0, unknown: 255}
       - name: nuc
+        label_id: 2
         type: instance_segmentation
         source:
           kind: ngff
@@ -3979,6 +3743,7 @@ images:
           content_hint: cfb7b0260df0940f
         encoding: {absent: 0, unknown: 255}
       - name: er
+        label_id: 3
         type: semantic_segmentation
         source:
           kind: ngff
@@ -3992,6 +3757,7 @@ images:
           content_hint: fc6f60d2ea96122d
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: golgi
+        label_id: 4
         type: semantic_segmentation
         source:
           kind: ngff
@@ -4005,6 +3771,7 @@ images:
           content_hint: f5a4a864a0310e18
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ves
+        label_id: 5
         type: instance_segmentation
         source:
           kind: ngff
@@ -4018,6 +3785,7 @@ images:
           content_hint: "1d319505794c273d"
         encoding: {absent: 0, unknown: 255}
       - name: endo
+        label_id: 6
         type: instance_segmentation
         source:
           kind: ngff
@@ -4031,6 +3799,7 @@ images:
           content_hint: "655255e48c0ac9ca"
         encoding: {absent: 0, unknown: 255}
       - name: lyso
+        label_id: 7
         type: instance_segmentation
         source:
           kind: ngff
@@ -4044,6 +3813,7 @@ images:
           content_hint: dd3abba711db8989
         encoding: {absent: 0, unknown: 255}
       - name: ld
+        label_id: 8
         type: instance_segmentation
         source:
           kind: ngff
@@ -4057,6 +3827,7 @@ images:
           content_hint: b499aba7f9de2e6f
         encoding: {absent: 0, unknown: 255}
       - name: pm
+        label_id: 9
         type: semantic_segmentation
         source:
           kind: ngff
@@ -4070,6 +3841,7 @@ images:
           content_hint: "3d72af7fdf26bd99"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ecs
+        label_id: 10
         type: semantic_segmentation
         source:
           kind: ngff
@@ -4083,6 +3855,7 @@ images:
           content_hint: "2ba7ec797ed7f108"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: cell
+        label_id: 11
         type: instance_segmentation
         source:
           kind: ngff
@@ -4113,43 +3886,19 @@ images:
       level0_shape: [6368, 1600, 12000]
       dataset_paths: [s0, s1, s2, s3, s4, s5]
       level_shapes:
-        - - 6368
-          - 1600
-          - 12000
-        - - 3184
-          - 800
-          - 6000
-        - - 1592
-          - 400
-          - 3000
-        - - 796
-          - 200
-          - 1500
-        - - 398
-          - 100
-          - 750
-        - - 199
-          - 50
-          - 375
+        - [6368, 1600, 12000]
+        - [3184, 800, 6000]
+        - [1592, 400, 3000]
+        - [796, 200, 1500]
+        - [398, 100, 750]
+        - [199, 50, 375]
       level_chunks:
-        - - 128
-          - 128
-          - 128
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
+        - [128, 128, 128]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
       levels: 6
       zarr_format: 2
       codecs: [blosc, zstd]
@@ -4157,6 +3906,7 @@ images:
       read_cost: {chunks: 4, raw_bytes: 8388608}
     ground_truth:
       - name: mito
+        label_id: 1
         type: instance_segmentation
         source:
           kind: ngff
@@ -4170,6 +3920,7 @@ images:
           content_hint: "8e1ac2b8fc486090"
         encoding: {absent: 0, unknown: 255}
       - name: nuc
+        label_id: 2
         type: instance_segmentation
         source:
           kind: ngff
@@ -4183,6 +3934,7 @@ images:
           content_hint: cfb7b0260df0940f
         encoding: {absent: 0, unknown: 255}
       - name: er
+        label_id: 3
         type: semantic_segmentation
         source:
           kind: ngff
@@ -4196,6 +3948,7 @@ images:
           content_hint: fc6f60d2ea96122d
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: golgi
+        label_id: 4
         type: semantic_segmentation
         source:
           kind: ngff
@@ -4209,6 +3962,7 @@ images:
           content_hint: f5a4a864a0310e18
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ves
+        label_id: 5
         type: instance_segmentation
         source:
           kind: ngff
@@ -4222,6 +3976,7 @@ images:
           content_hint: "1d319505794c273d"
         encoding: {absent: 0, unknown: 255}
       - name: endo
+        label_id: 6
         type: instance_segmentation
         source:
           kind: ngff
@@ -4235,6 +3990,7 @@ images:
           content_hint: "655255e48c0ac9ca"
         encoding: {absent: 0, unknown: 255}
       - name: lyso
+        label_id: 7
         type: instance_segmentation
         source:
           kind: ngff
@@ -4248,6 +4004,7 @@ images:
           content_hint: dd3abba711db8989
         encoding: {absent: 0, unknown: 255}
       - name: ld
+        label_id: 8
         type: instance_segmentation
         source:
           kind: ngff
@@ -4261,6 +4018,7 @@ images:
           content_hint: b499aba7f9de2e6f
         encoding: {absent: 0, unknown: 255}
       - name: pm
+        label_id: 9
         type: semantic_segmentation
         source:
           kind: ngff
@@ -4274,6 +4032,7 @@ images:
           content_hint: "3d72af7fdf26bd99"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ecs
+        label_id: 10
         type: semantic_segmentation
         source:
           kind: ngff
@@ -4287,6 +4046,7 @@ images:
           content_hint: "2ba7ec797ed7f108"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: cell
+        label_id: 11
         type: instance_segmentation
         source:
           kind: ngff
@@ -4317,43 +4077,19 @@ images:
       level0_shape: [6368, 1600, 12000]
       dataset_paths: [s0, s1, s2, s3, s4, s5]
       level_shapes:
-        - - 6368
-          - 1600
-          - 12000
-        - - 3184
-          - 800
-          - 6000
-        - - 1592
-          - 400
-          - 3000
-        - - 796
-          - 200
-          - 1500
-        - - 398
-          - 100
-          - 750
-        - - 199
-          - 50
-          - 375
+        - [6368, 1600, 12000]
+        - [3184, 800, 6000]
+        - [1592, 400, 3000]
+        - [796, 200, 1500]
+        - [398, 100, 750]
+        - [199, 50, 375]
       level_chunks:
-        - - 128
-          - 128
-          - 128
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
+        - [128, 128, 128]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
       levels: 6
       zarr_format: 2
       codecs: [blosc, zstd]
@@ -4361,6 +4097,7 @@ images:
       read_cost: {chunks: 6, raw_bytes: 12582912}
     ground_truth:
       - name: mito
+        label_id: 1
         type: instance_segmentation
         source:
           kind: ngff
@@ -4374,6 +4111,7 @@ images:
           content_hint: "17f5304323964939"
         encoding: {absent: 0, unknown: 255}
       - name: nuc
+        label_id: 2
         type: instance_segmentation
         source:
           kind: ngff
@@ -4387,6 +4125,7 @@ images:
           content_hint: "507be976a4ef6a01"
         encoding: {absent: 0, unknown: 255}
       - name: er
+        label_id: 3
         type: semantic_segmentation
         source:
           kind: ngff
@@ -4400,6 +4139,7 @@ images:
           content_hint: f4149934d656d4e7
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: golgi
+        label_id: 4
         type: semantic_segmentation
         source:
           kind: ngff
@@ -4413,6 +4153,7 @@ images:
           content_hint: "37ea09feae36dfb5"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ves
+        label_id: 5
         type: instance_segmentation
         source:
           kind: ngff
@@ -4426,6 +4167,7 @@ images:
           content_hint: "85e6c4293169cb99"
         encoding: {absent: 0, unknown: 255}
       - name: endo
+        label_id: 6
         type: instance_segmentation
         source:
           kind: ngff
@@ -4439,6 +4181,7 @@ images:
           content_hint: d18052056c879173
         encoding: {absent: 0, unknown: 255}
       - name: lyso
+        label_id: 7
         type: instance_segmentation
         source:
           kind: ngff
@@ -4452,6 +4195,7 @@ images:
           content_hint: "9d3f2276a8dd38fc"
         encoding: {absent: 0, unknown: 255}
       - name: ld
+        label_id: 8
         type: instance_segmentation
         source:
           kind: ngff
@@ -4465,6 +4209,7 @@ images:
           content_hint: "2caacb49c5f5f35d"
         encoding: {absent: 0, unknown: 255}
       - name: pm
+        label_id: 9
         type: semantic_segmentation
         source:
           kind: ngff
@@ -4478,6 +4223,7 @@ images:
           content_hint: f1fdb4bb2920fded
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ecs
+        label_id: 10
         type: semantic_segmentation
         source:
           kind: ngff
@@ -4491,6 +4237,7 @@ images:
           content_hint: "7ae8ae43b2d717ce"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: cell
+        label_id: 11
         type: instance_segmentation
         source:
           kind: ngff
@@ -4521,43 +4268,19 @@ images:
       level0_shape: [6368, 1600, 12000]
       dataset_paths: [s0, s1, s2, s3, s4, s5]
       level_shapes:
-        - - 6368
-          - 1600
-          - 12000
-        - - 3184
-          - 800
-          - 6000
-        - - 1592
-          - 400
-          - 3000
-        - - 796
-          - 200
-          - 1500
-        - - 398
-          - 100
-          - 750
-        - - 199
-          - 50
-          - 375
+        - [6368, 1600, 12000]
+        - [3184, 800, 6000]
+        - [1592, 400, 3000]
+        - [796, 200, 1500]
+        - [398, 100, 750]
+        - [199, 50, 375]
       level_chunks:
-        - - 128
-          - 128
-          - 128
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
+        - [128, 128, 128]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
       levels: 6
       zarr_format: 2
       codecs: [blosc, zstd]
@@ -4565,6 +4288,7 @@ images:
       read_cost: {chunks: 6, raw_bytes: 12582912}
     ground_truth:
       - name: mito
+        label_id: 1
         type: instance_segmentation
         source:
           kind: ngff
@@ -4578,6 +4302,7 @@ images:
           content_hint: "17f5304323964939"
         encoding: {absent: 0, unknown: 255}
       - name: nuc
+        label_id: 2
         type: instance_segmentation
         source:
           kind: ngff
@@ -4591,6 +4316,7 @@ images:
           content_hint: "507be976a4ef6a01"
         encoding: {absent: 0, unknown: 255}
       - name: er
+        label_id: 3
         type: semantic_segmentation
         source:
           kind: ngff
@@ -4604,6 +4330,7 @@ images:
           content_hint: f4149934d656d4e7
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: golgi
+        label_id: 4
         type: semantic_segmentation
         source:
           kind: ngff
@@ -4617,6 +4344,7 @@ images:
           content_hint: "37ea09feae36dfb5"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ves
+        label_id: 5
         type: instance_segmentation
         source:
           kind: ngff
@@ -4630,6 +4358,7 @@ images:
           content_hint: "85e6c4293169cb99"
         encoding: {absent: 0, unknown: 255}
       - name: endo
+        label_id: 6
         type: instance_segmentation
         source:
           kind: ngff
@@ -4643,6 +4372,7 @@ images:
           content_hint: d18052056c879173
         encoding: {absent: 0, unknown: 255}
       - name: lyso
+        label_id: 7
         type: instance_segmentation
         source:
           kind: ngff
@@ -4656,6 +4386,7 @@ images:
           content_hint: "9d3f2276a8dd38fc"
         encoding: {absent: 0, unknown: 255}
       - name: ld
+        label_id: 8
         type: instance_segmentation
         source:
           kind: ngff
@@ -4669,6 +4400,7 @@ images:
           content_hint: "2caacb49c5f5f35d"
         encoding: {absent: 0, unknown: 255}
       - name: pm
+        label_id: 9
         type: semantic_segmentation
         source:
           kind: ngff
@@ -4682,6 +4414,7 @@ images:
           content_hint: f1fdb4bb2920fded
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ecs
+        label_id: 10
         type: semantic_segmentation
         source:
           kind: ngff
@@ -4695,6 +4428,7 @@ images:
           content_hint: "7ae8ae43b2d717ce"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: cell
+        label_id: 11
         type: instance_segmentation
         source:
           kind: ngff
@@ -4725,43 +4459,19 @@ images:
       level0_shape: [6368, 1600, 12000]
       dataset_paths: [s0, s1, s2, s3, s4, s5]
       level_shapes:
-        - - 6368
-          - 1600
-          - 12000
-        - - 3184
-          - 800
-          - 6000
-        - - 1592
-          - 400
-          - 3000
-        - - 796
-          - 200
-          - 1500
-        - - 398
-          - 100
-          - 750
-        - - 199
-          - 50
-          - 375
+        - [6368, 1600, 12000]
+        - [3184, 800, 6000]
+        - [1592, 400, 3000]
+        - [796, 200, 1500]
+        - [398, 100, 750]
+        - [199, 50, 375]
       level_chunks:
-        - - 128
-          - 128
-          - 128
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
-        - - 64
-          - 64
-          - 64
+        - [128, 128, 128]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
+        - [64, 64, 64]
       levels: 6
       zarr_format: 2
       codecs: [blosc, zstd]
@@ -4769,6 +4479,7 @@ images:
       read_cost: {chunks: 6, raw_bytes: 12582912}
     ground_truth:
       - name: mito
+        label_id: 1
         type: instance_segmentation
         source:
           kind: ngff
@@ -4782,6 +4493,7 @@ images:
           content_hint: "17f5304323964939"
         encoding: {absent: 0, unknown: 255}
       - name: nuc
+        label_id: 2
         type: instance_segmentation
         source:
           kind: ngff
@@ -4795,6 +4507,7 @@ images:
           content_hint: "507be976a4ef6a01"
         encoding: {absent: 0, unknown: 255}
       - name: er
+        label_id: 3
         type: semantic_segmentation
         source:
           kind: ngff
@@ -4808,6 +4521,7 @@ images:
           content_hint: f4149934d656d4e7
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: golgi
+        label_id: 4
         type: semantic_segmentation
         source:
           kind: ngff
@@ -4821,6 +4535,7 @@ images:
           content_hint: "37ea09feae36dfb5"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ves
+        label_id: 5
         type: instance_segmentation
         source:
           kind: ngff
@@ -4834,6 +4549,7 @@ images:
           content_hint: "85e6c4293169cb99"
         encoding: {absent: 0, unknown: 255}
       - name: endo
+        label_id: 6
         type: instance_segmentation
         source:
           kind: ngff
@@ -4847,6 +4563,7 @@ images:
           content_hint: d18052056c879173
         encoding: {absent: 0, unknown: 255}
       - name: lyso
+        label_id: 7
         type: instance_segmentation
         source:
           kind: ngff
@@ -4860,6 +4577,7 @@ images:
           content_hint: "9d3f2276a8dd38fc"
         encoding: {absent: 0, unknown: 255}
       - name: ld
+        label_id: 8
         type: instance_segmentation
         source:
           kind: ngff
@@ -4873,6 +4591,7 @@ images:
           content_hint: "2caacb49c5f5f35d"
         encoding: {absent: 0, unknown: 255}
       - name: pm
+        label_id: 9
         type: semantic_segmentation
         source:
           kind: ngff
@@ -4886,6 +4605,7 @@ images:
           content_hint: f1fdb4bb2920fded
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: ecs
+        label_id: 10
         type: semantic_segmentation
         source:
           kind: ngff
@@ -4899,6 +4619,7 @@ images:
           content_hint: "7ae8ae43b2d717ce"
         encoding: {absent: 0, present: 1, unknown: 255}
       - name: cell
+        label_id: 11
         type: instance_segmentation
         source:
           kind: ngff

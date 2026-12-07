@@ -10,10 +10,16 @@ citation:
     doi: "10.1101/2023.03.23.534023"
 provider: {name: "JUMP Cell Painting Consortium, Cell Painting Gallery (cpg0016)", url: "https://registry.opendata.aws/cellpainting-gallery/"}
 access: {mode: public}
-task_hint:
-  type: instance-segmentation
-  labels: [cell, nucleus]
-created: "2026-12-06T23:05:30Z"
+annotation:
+  task: instance
+  labels:
+    - id: 1
+      name: cell
+      color: "#e11d48"
+    - id: 2
+      name: nucleus
+      color: "#2563eb"
+created: "2026-12-06T23:09:55Z"
 indexer: {name: bioimageio-index-dataset, version: "0.1.0", command: "index_dataset.py jump s3://cellpainting-gallery/cpg0016-jump/source_4/workspace/load_data_csv/2021_04_26_Batch1/BR00117035/load_data.csv --wells A01,B02,C03,D04 --max-images 24"}
 images:
   - id: BR00117035_A01_s1
