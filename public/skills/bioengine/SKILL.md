@@ -1435,9 +1435,8 @@ you have registered a trainer and the page still will not offer it, check this v
 `min_gpu_memory_mb` is `0`, the trainer is treated as fitting anywhere.
 
 ⚠ **Training is start-then-poll, not one held call.** `train` returns as soon as the job has
-started, and model-finetune then polls `status` every 30 seconds until it answers `COMPLETED`,
-`FAILED` or `STOPPED`. Three reasons it works this way, each of which a single long-held RPC got
-wrong:
+started, and model-finetune then polls `status(session_id=...)` every 30 seconds until it answers a
+terminal state. Three reasons it works this way, each of which a single long-held RPC got wrong:
 
 1. **The record.** A run's status file is swept to `STOPPED` after a period with no update, and an
    external trainer cannot write that file, so each answered poll is what keeps the run alive in the
@@ -1448,6 +1447,35 @@ wrong:
 3. No RPC is held open across Hypha for the length of a fine-tune.
 
 A trainer with no callable `status` is refused **before** any data is sent to it, not after.
+
+#### The `status` contract, which is where a trainer author trips
+
+`status` returns a dict whose `status` key is **one of five words**, case-insensitively. Anything
+else ends the run, so this is the part to get right:
+
+| your answer | what happens |
+|---|---|
+| `TRAINING` | the run continues, and the poll refreshes the record |
+| `COMPLETED` | the run succeeds — **and it must carry a non-empty `checkpoint` string**, or it ends `FAILED` with `trainer_no_checkpoint` |
+| `FAILED` | the run fails |
+| `STOPPED` | the run ends as stopped |
+| `UNKNOWN` | you do not know this session. The run ends `FAILED` with `trainer_lost_run` |
+| anything else, including `{}`, `None` and a sixth word | the run ends `FAILED` with `trainer_status_invalid` |
+
+⚠ **Answer `UNKNOWN` for a session you have lost, never `TRAINING`.** The case that matters is your
+own pod being replaced and taking its job table with it. `UNKNOWN` ends the run with a reason a user
+can read; `TRAINING` leaves it polling for ever on a job nobody is running.
+
+⚠ **`status` must already know the session by the time `train` returns**, because the first poll
+follows immediately rather than after the 30 second interval. Register the session before you return
+from `train`, not in a task that starts afterwards.
+
+Optional keys on a `TRAINING` answer are forwarded as progress: `n_epochs_completed`, `message` and
+`metrics`. Anything else is ignored.
+
+If `status` raises or the service cannot be resolved, model-finetune retries across the stale window
+before giving up with `trainer_unreachable`, so a brief restart is survivable and a long silence is
+not.
 
 ### Refusal codes are a published contract
 
@@ -1493,8 +1521,10 @@ which is why this is declared rather than assumed.
 
 ### Checklist
 
-1. Build and deploy your trainer as a BioEngine app (Task 2), exposing the six methods above.
-2. Confirm it answers `describe` and `status` on the worker you expect, using Task 4.
+1. Build and deploy your trainer as a BioEngine app (Task 2), exposing the six methods above, with
+   `status` answering one of the five words and knowing a session as soon as `train` returns.
+2. Confirm it answers `describe` and `status` on the worker you expect, using Task 4. Check the
+   unknown-session case too: `status` for a session id you never started must answer `UNKNOWN`.
 3. Add it to `MODEL_FINETUNE_TRAINERS` with a `<workspace>/<application_id>` service, model types
    nobody else owns, and the `training_params` your trainer actually honours.
 4. **Add its name to `MODEL_FINETUNE_TRAINER_ALLOWLIST`**, keeping the built-ins you still want.
