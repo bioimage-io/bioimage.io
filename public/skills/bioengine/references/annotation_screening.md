@@ -22,8 +22,22 @@ Everything below works against the deployed production stack today (annotation i
 
 **Steps 1 to 3 are the UPLOAD route, for images that exist only as local files.** If the images
 are already on a CORS-enabled remote store (OME-Zarr), do not copy them: index them instead,
-following [SKILL.md § Prepare a dataset for annotation](../SKILL.md#5-prepare-a-dataset-for-annotation-in-the-colab-page-remote-images-no-copy),
-and then rejoin this loop at Step 4. That route stores only the annotations.
+following [SKILL.md § Prepare a dataset for annotation](../SKILL.md#5-prepare-a-dataset-for-annotation-in-the-colab-page-remote-images-no-copy).
+That route stores only the annotations.
+
+**The index route rejoins at Step 5, not Step 4, and Steps 6 to 7 need care.** `create-dataset`
+has already done Step 4: it calls `register_dataset` and then `create_label` for every label the
+index declares. Running Step 4 after it registers a second time, which is harmless, but it also
+adds a `screening` label beside the ones the index declared, and Steps 5 and 6 would then annotate
+and read back that extra label instead of the user's own. So go straight to Step 5 and use the
+index's own label names.
+
+Step 6 reads each raw image from `images/<stem>.png`, and **an indexed dataset has no such file**:
+`create-dataset` links images with `import_ngff_image`, which records a remote manifest entry and
+writes nothing under `images/`. What it does write is `dataset-index.yaml` into the artifact, and
+that names the store, plane and region for every image, so that file is where an indexed dataset's
+raw pixels are described. Reading a plane out of an OME-Zarr store is not covered here, so if you
+need Steps 6 and 7 as written, use the upload route.
 
 Accept whatever the user has (png/jpg/tif). Convert each to PNG before upload — the annotation viewer serves `images/<stem>.png`. Keep stems unique and filesystem-safe.
 
@@ -174,7 +188,7 @@ async def fetch_mask(artifact_id: str, file_path: str) -> np.ndarray:
 
 > **The mask PNG is not a grayscale label image.** It is an RGB PNG with the 16-bit instance id packed as `R = high byte, G = low byte`. Reading it naively (e.g. `Image.open(...).convert("L")`) silently mangles the labels. Use the decode above; the result is a standard instance label array (`0` = background, `1..N` = objects) ready for IoU/mAP scoring.
 
-The matching raw image for each stem is `images/<stem>.png` (fetch the same way with `am.get_file(..., stage=True)`).
+The matching raw image for each stem is `images/<stem>.png` (fetch the same way with `am.get_file(..., stage=True)`). That holds for the UPLOAD route only. An indexed dataset has no `images/` files at all, and `dataset-index.yaml` in the artifact names the store, plane and region instead. See the note under Step 1.
 
 ## Step 7 — screen models against the annotations
 

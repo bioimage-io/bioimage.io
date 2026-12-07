@@ -1,6 +1,6 @@
 ---
 name: bioengine
-description: Single entry point for any BioEngine task — setting up a worker, developing a new app, deploying an existing app from a Hypha artifact, or calling a deployed app's methods. Load app subskills in apps/ when working with a specific deployed service. After finishing a non-trivial task, leave a structured feedback report in the Hypha collection `bioimage-io/issues` (see the "Leave a feedback report" section at the end of this file) so the bioengine team can patch the skill.
+description: Single entry point for any BioEngine task — setting up a worker, developing a new app, deploying an existing app from a Hypha artifact, calling a deployed app's methods, or preparing a dataset for annotation in the Colab page by indexing remote OME-Zarr images without copying them. Load app subskills in apps/ when working with a specific deployed service. After finishing a non-trivial task, leave a structured feedback report in the Hypha collection `bioimage-io/issues` (see the "Leave a feedback report" section at the end of this file) so the bioengine team can patch the skill.
 license: MIT
 metadata:
   cli-package: bioengine[cli] (pip install "bioengine[cli] @ git+https://github.com/aicell-lab/bioengine.git")
@@ -1197,8 +1197,15 @@ large image. Only annotations are stored on BioImage.IO.
 **When to use this instead of uploading.** This is the route for images that are already on a
 CORS-enabled remote store, and it is the cheaper one: nothing is copied. For images that exist only
 as local files, upload them instead, following Steps 1 to 3 of
-[references/annotation_screening.md](references/annotation_screening.md). Once the dataset exists,
-by either route, the annotate-and-screen loop in that reference continues from Step 4.
+[references/annotation_screening.md](references/annotation_screening.md).
+
+**Where this route rejoins that loop: Step 5.** Not Step 4. `create-dataset` has already done Step
+4 for you, calling `register_dataset` and then `create_label` for every label your index declares,
+so running Step 4 as well would add a `screening` label beside your own and the steps after it would
+read back the wrong one. Use your index's label names. Note too that Step 6 fetches each raw image
+from `images/<stem>.png`, which an indexed dataset does not have: images are linked, not copied, and
+`dataset-index.yaml` in the artifact names the store, plane and region instead. If you need the
+screening read-back exactly as written there, use the upload route.
 
 - Format: <https://bioimage.io/datasets/dataset-index.md> (read it before writing an index by hand)
 - Indexer: <https://bioimage.io/datasets/index_dataset.py> (Python 3.8+, standard library only)
@@ -1283,8 +1290,9 @@ OME-Zarr image without copying it. Opening the same index again into the same da
 ### A prompt you can hand the user
 
 If the images are the user's and you need them to point you at the store, this is the whole brief in
-pasteable form. It is deliberately plain text, because the Colab page shows the same wording beside
-its "Index a remote dataset" action.
+pasteable form. It is deliberately plain text, because the Colab page is meant to offer the same
+wording beside an "Index a remote dataset" action. That action is not on the page yet, so do not
+send anyone looking for it: paste the prompt yourself.
 
 ```text
 Index my images for annotation in the BioImage.IO Colab page, without copying them.
