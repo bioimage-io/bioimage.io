@@ -488,10 +488,19 @@ def ngff_entry(src, image_id, planes=None, region=None, origin=DEFAULT_ORIGIN,
     planes_by_dim = {axes.index(nm): v for nm, v in planes.items()}
     cost = read_cost(full, roles, planes_by_dim, region)
     if max_read_bytes and cost["raw_bytes"] > max_read_bytes:
+        chunks = full["chunks"] or full["shape"]
+        cy, cx = chunks[roles["y"]], chunks[roles["x"]]
+        if region:
+            # Every chunk the region crosses is fetched whole, so a region
+            # shifted off the chunk grid can cost twice as many in each axis.
+            advice = ("Shrink the region, or align it to the %dx%d (x by y) chunk grid: x and y "
+                      "multiples of %d and %d. Or raise --max-read-mib." % (cx, cy, cx, cy))
+        else:
+            advice = ("Index a region (--region x,y,width,height), ideally aligned to the %dx%d "
+                      "(x by y) chunk grid, or raise --max-read-mib." % (cx, cy))
         raise IndexError_(
-            "Showing %s at full resolution would fetch %d chunks, %.1f GiB decoded. Index a region "
-            "(--region x,y,width,height) or raise --max-read-mib." % (
-                image_id, cost["chunks"], cost["raw_bytes"] / 2.0 ** 30))
+            "Showing %s at full resolution would fetch %d chunks, %.1f GiB decoded. %s" % (
+                image_id, cost["chunks"], cost["raw_bytes"] / 2.0 ** 30, advice))
     if preflight:
         preflight_ngff(src, origin, planes, region)
     level0 = ms["datasets"][0]
@@ -1705,7 +1714,9 @@ def _command():
         if a.startswith("--output="):
             continue
         out.append(a)
-    return "index_dataset.py " + " ".join(out)
+    import shlex
+    # Quoted, so the recorded command can be pasted back into a shell.
+    return "index_dataset.py " + " ".join(shlex.quote(a) for a in out)
 
 
 def main(argv=None):

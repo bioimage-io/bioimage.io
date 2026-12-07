@@ -39,7 +39,8 @@ Not in 0.1.0, and refused by the indexer with the reason:
 - **N5.** The page reads Zarr and has no N5 reader. Use the provider's Zarr copy if there is one.
 - **Zarr arrays without OME `multiscales` metadata**, because nothing would say which axis is which.
 - **Zarr v3 sharding and codecs the browser cannot decode.** Supported codecs: blosc, lz4, zstd,
-  gzip, zlib, transpose, bytes, crc32c.
+  gzip, zlib, transpose, bytes, crc32c. `blosc` is listed once whatever compressor it wraps
+  (lz4, zstd, zlib): the browser's blosc decoder handles all of them.
 - **64-bit integer and string data types.** 8, 16 and 32-bit integers and floats are supported.
 
 ### A source must be readable by a browser
@@ -75,7 +76,19 @@ data, to show 19 megapixels. A 500 x 500 region of the same plane crosses 25 chu
 The indexer records `read_cost` for every `ngff` entry (chunks and decoded bytes to read the
 plane at full resolution) and refuses an entry above 256 MiB unless a region is given or the limit
 is raised with `--max-read-mib`. Coarser pyramid levels are always cheaper, so a viewer that shows
-a level matching the screen reads far less than `read_cost`.
+a level matching the screen reads far less than `read_cost`. A small region is read at full
+resolution anyway, so for one `read_cost` is what the annotator downloads (before compression).
+
+Align a region to the chunk grid. A 500 x 500 region of a store with 250-pixel chunks crosses
+4 chunks when its corner is a multiple of 250, and 9 when it is shifted by 100 pixels. The
+refusal names the chunk size, and `level_chunks` in the written entry records it.
+
+Choose planes and regions by looking first. Much of a whole-organ volume can be background, and
+its outline changes from plane to plane, so a region picked blindly may be empty in some planes.
+Render the coarsest pyramid level at each candidate plane (it is small) and choose a region that
+lies inside the sample in every plane you index. One `--region` applies to every plane of a run.
+For different regions per plane, run the indexer once per region and add each index to the same
+dataset with `create-dataset --dataset <id>`.
 
 ## The document
 

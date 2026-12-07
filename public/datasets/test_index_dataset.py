@@ -287,3 +287,20 @@ def test_create_dataset_refuses_a_signed_index_before_connecting(tmp_path, monke
     path.write_text(ix.to_yaml(doc))
     assert ix.validate_index(doc) == []
     assert ix.main(["create-dataset", str(path)]) != 0
+
+
+def test_an_expensive_region_is_told_about_the_chunk_grid():
+    # 128-voxel chunks: a 128x128 region on the grid costs 1 chunk, the same
+    # region shifted by 64 crosses 4, and with a tiny budget the refusal names
+    # the grid rather than asking for a region the caller already gave.
+    src = fake_src()
+    with pytest.raises(ix.IndexError_, match="align it to the 128x128"):
+        ix.ngff_entry(src, "a", planes={"z": 5}, region={"x": 64, "y": 64, "width": 128, "height": 128},
+                      max_read_bytes=128 ** 3 * 2, preflight=False)
+    ix.ngff_entry(src, "b", planes={"z": 5}, region={"x": 128, "y": 128, "width": 128, "height": 128},
+                  max_read_bytes=128 ** 3 * 2, preflight=False)
+
+
+def test_recorded_command_can_be_pasted_back(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["x", "ngff", "https://h/s/", "--name", "A name, with spaces"])
+    assert ix._command() == "index_dataset.py ngff https://h/s/ --name 'A name, with spaces'"
