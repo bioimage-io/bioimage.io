@@ -38,6 +38,9 @@ const LabelChip: React.FC<LabelChipProps> = ({ labels, activeLabel }) => {
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() !== 'g') return;
+      // Holding the key down would otherwise toggle the panel on every
+      // auto-repeat, which looks like flickering rather than a shortcut.
+      if (e.repeat) return;
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if ((e.target as HTMLElement)?.isContentEditable) return;
@@ -51,6 +54,27 @@ const LabelChip: React.FC<LabelChipProps> = ({ labels, activeLabel }) => {
 
   const others = labels.filter((l) => l.id !== activeLabel.id);
   const guide = (activeLabel.guide ?? '').trim();
+
+  /**
+   * Four outcomes, because an empty guide does not say which one it is.
+   *
+   * Claiming "nobody has written one" when the read FAILED tells the user
+   * something untrue, and that failure is the expected path for some people
+   * rather than an edge case: the guide comes straight off the artifact
+   * manager, and a screening-link holder on a non-public dataset has no read
+   * access to the artifact. A review caught that one.
+   *
+   * Claiming it "could not be loaded" while it is still LOADING is equally
+   * untrue, and a live run caught that one: the panel can be opened in the
+   * moment between first paint and discovery answering.
+   */
+  const guideBody = guide
+    ? guide
+    : activeLabel.guideState === 'loaded'
+      ? `No guidance has been written for ${activeLabel.name} yet.`
+      : activeLabel.guideState === 'unavailable'
+        ? `Guidance for ${activeLabel.name} could not be loaded.`
+        : 'Loading guidance...';
 
   return (
     <>
@@ -119,7 +143,7 @@ const LabelChip: React.FC<LabelChipProps> = ({ labels, activeLabel }) => {
           WHAT TO ANNOTATE
         </Typography>
         <Typography sx={{ fontSize: 13, lineHeight: 1.5, color: 'text.primary' }}>
-          {guide || `No guidance has been written for ${activeLabel.name} yet.`}
+          {guideBody}
         </Typography>
 
         {others.length > 0 && (

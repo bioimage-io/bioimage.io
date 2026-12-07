@@ -13,6 +13,24 @@ export interface Label {
    * hardcoded defaults below predate it.
    */
   guide?: string;
+  /**
+   * Where `guide` stands, which an empty string cannot say on its own.
+   *
+   * Three states, because collapsing any two of them makes the UI state
+   * something untrue:
+   *   'loaded'      the guide was read. Empty means nobody wrote one.
+   *   'unavailable' the read did not succeed, so the guide is unknown.
+   *   'loading'     nothing has been read yet.
+   *
+   * A boolean was tried first and was not enough: it merged 'loading' into
+   * 'unavailable', so for the moment between first paint and discovery
+   * answering, the panel told the user the guide could not be loaded while it
+   * was still loading. A live run caught that.
+   *
+   * Absent is treated as 'loading', which is the safe reading for the
+   * hardcoded defaults below.
+   */
+  guideState?: 'loading' | 'loaded' | 'unavailable';
 }
 
 const DEFAULT_LABELS: Label[] = [
@@ -20,6 +38,24 @@ const DEFAULT_LABELS: Label[] = [
   { id: 'nucleus', name: 'Nucleus', color: '#fa3c4c' },
   { id: 'background', name: 'Background', color: '#44bec7' },
 ];
+
+/**
+ * Field-by-field, so `setLabels` can keep an existing object rather than
+ * replace it with an identical one. Every field is compared: leaving one out
+ * would make a real change invisible, which is worse than an extra render.
+ */
+const sameLabel = (a: Label | null, b: Label | null): boolean =>
+  a === b ||
+  (!!a &&
+    !!b &&
+    a.id === b.id &&
+    a.name === b.name &&
+    a.color === b.color &&
+    a.guide === b.guide &&
+    a.guideState === b.guideState);
+
+const sameLabelList = (a: Label[], b: Label[]): boolean =>
+  a === b || (a.length === b.length && a.every((label, i) => sameLabel(label, b[i])));
 
 /** Snapshot of vector source state for undo */
 export interface UndoSnapshot {
@@ -214,11 +250,26 @@ export const useAnnotationStore = create<AnnotationState>((set, get) => ({
   labels: DEFAULT_LABELS,
   activeLabel: DEFAULT_LABELS[0],
   setActiveLabel: (label) => set({ activeLabel: label }),
+  // Keeps the EXISTING objects when nothing about them changed.
+  //
+  // The page calls this twice for the same label: once synchronously from the
+  // URL, then again when label discovery answers. A fresh object with
+  // identical fields is still a new identity, and `activeLabel` is a hook
+  // dependency on the page, so the second call used to invalidate a chain of
+  // callbacks and re-fire an effect that picks and loads an image. On a whole
+  // slide, which takes seconds to open, that abandoned the first load and
+  // fetched a second random image. A review caught it.
+  //
+  // So an update that says the same thing is not an update.
   setLabels: (labels, active) =>
-    set((state) => ({
-      labels: labels.length ? labels : state.labels,
-      activeLabel: active ?? state.activeLabel,
-    })),
+    set((state) => {
+      const nextLabels = labels.length ? labels : state.labels;
+      const nextActive = active ?? state.activeLabel;
+      return {
+        labels: sameLabelList(state.labels, nextLabels) ? state.labels : nextLabels,
+        activeLabel: sameLabel(state.activeLabel, nextActive) ? state.activeLabel : nextActive,
+      };
+    }),
 
   imageUrl: null,
   imageWidth: 0,

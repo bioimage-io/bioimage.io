@@ -113,3 +113,60 @@ describe('toAnnotationLabels', () => {
     expect(active?.id).toBe('cells');
   });
 });
+
+describe('an empty guide is kept apart from an unknown one', () => {
+  /**
+   * `discoverLabels` returns `description: ''` for a label that genuinely has
+   * no description AND for one whose metadata.json could not be read. Only the
+   * first of those lets the UI tell the user that no guidance exists, so the
+   * mapping has to carry which one it was. A review caught the page stating
+   * the first when it was really the second, which for a screening-link
+   * annotator on a non-public dataset is the only path there is.
+   */
+  it('calls a read description loaded, even when it is empty', () => {
+    const { active } = toAnnotationLabels([{ name: 'cells', description: '' }] as any, 'cells');
+    expect(active?.guide).toBe('');
+    expect(active?.guideState).toBe('loaded');
+  });
+
+  it('calls a description that could not be read unavailable', () => {
+    const { active } = toAnnotationLabels(
+      [{ name: 'cells', description: '', descriptionUnavailable: true }] as any,
+      'cells',
+    );
+    expect(active?.guide).toBe('');
+    // The whole point: same empty guide as the case above, different claim.
+    expect(active?.guideState).toBe('unavailable');
+  });
+
+  it('calls the URL-only label LOADING, because nothing has been read yet', () => {
+    // The first synchronous pass, before discovery answers. Saying "nobody has
+    // written one" here would be a statement about a file never opened, and
+    // saying it "could not be loaded" is a statement about a read still in
+    // flight. A live run caught the second one.
+    const { active } = toAnnotationLabels(null, 'cells');
+    expect(active?.guideState).toBe('loading');
+  });
+
+  it('calls a session label missing from a real listing unavailable', () => {
+    // Discovery ANSWERED and this label was not in it, so there is no source
+    // for a guide. That is different from the loading case above, where
+    // discovery had not answered at all.
+    const { labels } = toAnnotationLabels(
+      [{ name: 'nucleus', description: 'the other one' }] as any,
+      'cells',
+    );
+    const cells = labels.find((l) => l.id === 'cells');
+    const nucleus = labels.find((l) => l.id === 'nucleus');
+    expect(cells?.guideState).toBe('unavailable');
+    // Control: the label that WAS listed is loaded, so the assertion above is
+    // about this label and not about the mapping giving up on everything.
+    expect(nucleus?.guideState).toBe('loaded');
+  });
+
+  it('tells an empty listing apart from no listing', () => {
+    // `[]` means discovery ran and found nothing; `null` means it has not run.
+    expect(toAnnotationLabels([], 'cells').active?.guideState).toBe('unavailable');
+    expect(toAnnotationLabels(null, 'cells').active?.guideState).toBe('loading');
+  });
+});

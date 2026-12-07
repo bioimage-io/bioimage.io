@@ -73,11 +73,14 @@ export interface AnnotationLabels {
   active: Label | null;
 }
 
-const toLabel = (name: string, guide: string): Label => ({
+type GuideState = NonNullable<Label['guideState']>;
+
+const toLabel = (name: string, guide: string, guideState: GuideState): Label => ({
   id: name,
   name,
   color: colorForLabel(name),
   guide,
+  guideState,
 });
 
 /**
@@ -95,6 +98,13 @@ const toLabel = (name: string, guide: string): Label => ({
  * URL is what the save path keys on, so a label that is being annotated but is
  * missing from the listing must still appear, or the page would show a set that
  * does not contain the thing the user is doing.
+ *
+ * `guideState` carries where the guide text stands, which `guide: ''` cannot
+ * say on its own: nobody wrote one ('loaded'), the read did not succeed
+ * ('unavailable', from `descriptionUnavailable`), or nothing has been read yet
+ * ('loading', which is this function called with no listing at all). Only the
+ * first entitles the UI to say that no guidance exists, and only the second
+ * entitles it to say the guide could not be loaded.
  */
 export const toAnnotationLabels = (
   discovered: DatasetLabelRef[] | null | undefined,
@@ -107,13 +117,17 @@ export const toAnnotationLabels = (
     const name = (ref?.name ?? '').trim();
     if (!name || seen.has(name)) continue;
     seen.add(name);
-    labels.push(toLabel(name, (ref?.description ?? '').trim()));
+    labels.push(toLabel(name, (ref?.description ?? '').trim(), ref?.descriptionUnavailable ? 'unavailable' : 'loaded'));
   }
 
   const session = (sessionLabel ?? '').trim();
   if (session && !seen.has(session)) {
     seen.add(session);
-    labels.push(toLabel(session, ''));
+    // Called with no listing at all: this is the first synchronous pass, where
+    // the page has only the URL label and discovery has not answered, so the
+    // guide is still LOADING. Called with a listing that does not contain this
+    // label: there is no source for a guide, so it is unavailable.
+    labels.push(toLabel(session, '', discovered ? 'unavailable' : 'loading'));
   }
 
   return {

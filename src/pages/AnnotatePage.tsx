@@ -536,6 +536,25 @@ print('CLAHE packages ready')
   const setLabels = useAnnotationStore((s) => s.setLabels);
 
   /**
+   * The active label for code that must NOT re-run when it changes.
+   *
+   * `activeLabel` used to be a constant, because nothing ever replaced the
+   * store's hardcoded default. It is now set from the dataset, so it changes
+   * after mount, and anything holding it as a hook dependency gets a new
+   * identity when it does. `restoreSavedAnnotation` did, `loadImageByStem`
+   * depends on that, and the no-deep-link effect depends on THAT and only sets
+   * `hasLoadedOnce` once an image has opened. So a label arriving while a
+   * large image was still opening re-fired the effect, which picked another
+   * image at random and abandoned the first load. A review caught it.
+   *
+   * The same pattern, for the same reason, as useDrawInteraction's own
+   * `activeLabelRef`: a feature must be stamped with whatever the label is at
+   * the moment it is drawn, without that value driving when anything re-runs.
+   */
+  const activeLabelRef = useRef(activeLabel);
+  activeLabelRef.current = activeLabel;
+
+  /**
    * Put the DATASET's labels into the store, and make the session's one active.
    *
    * Two steps on purpose, and the order is the point. The label from `?label=`
@@ -974,7 +993,9 @@ print('CLAHE packages ready')
         // No overlap trimming: this has to reproduce what was stored, not
         // re-resolve it like a fresh draw would. With trimming on, reloading
         // and saving rewrites the user's masks a little on every cycle.
-        importGeoJSON(vs, data, imageHeightPx, activeLabel, { trimOverlaps: false });
+        // Through the ref, so this callback's identity does not depend on the
+        // label. See the note on `activeLabelRef`.
+        importGeoJSON(vs, data, imageHeightPx, activeLabelRef.current, { trimOverlaps: false });
         // The restored state is the baseline, so an undo must not be able to
         // step back past it into the empty canvas, and it is not unsaved work.
         useAnnotationStore.setState({ undoStack: [], canUndo: false });
@@ -998,7 +1019,11 @@ print('CLAHE packages ready')
         );
       }
     },
-    [service, waitForVectorSource, activeLabel, addBanner],
+    // `activeLabel` is deliberately absent: it is read through
+    // `activeLabelRef` above. Listing it here puts this callback, and
+    // `loadImageByStem` with it, in the no-deep-link effect's dependencies,
+    // so a label arriving mid-load re-picks and re-fetches the image.
+    [service, waitForVectorSource, addBanner],
   );
 
   // Load one image by stem: fetches a fresh presigned read url for just this

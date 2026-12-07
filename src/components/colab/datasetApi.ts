@@ -90,6 +90,16 @@ export interface DatasetSummaryBasic {
 export interface DatasetLabelRef {
   name: string;
   description: string;
+  /**
+   * True when the description could not be READ, as opposed to being empty.
+   *
+   * `description` is `''` in both cases, and a caller that shows the
+   * description to a user needs to tell them apart: "nobody has written one"
+   * is a statement of fact, and making it after a failed read is telling the
+   * user something untrue. A reader that only wants the text can keep
+   * ignoring this field.
+   */
+  descriptionUnavailable?: boolean;
 }
 
 export interface DatasetImage {
@@ -391,12 +401,19 @@ export async function discoverLabels(
           const response = await fetch(url);
           if (response.ok) {
             const meta = await response.json();
+            // A metadata.json that simply has no description is genuinely
+            // empty, which is not the same as the two failures below.
             return { name: label, description: meta?.description ?? '' };
           }
         } catch {
-          // metadata.json may not exist yet (label folder created out-of-band)
+          // metadata.json may not exist yet (label folder created
+          // out-of-band), or the read may have been refused: a screening-link
+          // annotator has no artifact read access on a non-public dataset.
         }
-        return { name: label, description: '' };
+        // Reached only when the read did NOT succeed, so the description is
+        // unknown rather than absent. Flagged, because a caller that shows it
+        // to a user would otherwise state that nobody has written one.
+        return { name: label, description: '', descriptionUnavailable: true };
       }),
     ),
   );
