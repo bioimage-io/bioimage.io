@@ -269,9 +269,11 @@ tile, a thumbnail, a quick shape check — and never as the way you move a datas
 
 ## Async job API — `infer()` and `test()` return job ids
 
-Both `infer()` and `test()` are **submit-and-poll**. Calling them enqueues a background job on the worker and returns a short id string right away; you then poll a status method until the job is terminal and read its `result`. That keeps the GPU free while requests queue.
+Both `infer()` and `test()` are **submit-and-poll**. Calling them enqueues a background job on the worker and returns a short id string; you then poll a status method until the job is terminal and read its `result`. That keeps the GPU free while requests queue.
 
-**What goes into the background job is the model download, the environment setup and the GPU work**, which is exactly what the `state` values below enumerate (`model_download`, `env_setup`, `running`). **Your input is not one of them.** A URL or an uploaded `file_path` is fetched and decoded *inside* your `infer` call, before it queues anything, which is why the input table above bounds that path by the entry replica's memory rather than by the queue. The one thing you get for it: a broken or expired URL raises on the submit instead of surfacing much later as a failed job.
+**What goes into the background job is the model download and the GPU work** (`model_download` and `running` in the `state` list below; `env_setup` is reached by custom-environment *test* runs only, never by `infer`). **Your input is not one of them.** A URL or an uploaded `file_path` is fetched, decoded and written to disk *inside* your `infer` call, before it queues anything, which is why the input table above bounds that path by the entry replica's memory rather than by the queue. You get one thing for it: a broken or expired URL raises on the submit instead of surfacing much later as a failed job.
+
+**So `infer` returns quickly only once the input is small or already staged.** It returns in milliseconds for an inline array or a small file, but for a large URL the submit itself carries the fetch, the decode and an RDF read, and that is time spent before you ever receive a `request_id`.
 
 **And it is not a style choice: a blocking call could not do this job.** model-runner is a BioEngine
 app, so every call to it goes through its own `ProxyDeployment`, which from BioEngine 0.16.116 wraps
@@ -279,9 +281,22 @@ each method call in `asyncio.wait_for(..., timeout=600)`, cancels the work at th
 `Method '<m>' on application 'model-runner' did not complete within 600.0 seconds.` Nothing in the
 manifest or in `deploy_app` changes that number, and raising the client's `method_timeout` does not
 move it. So **ten minutes is the hard ceiling on any single call into this app**, while a queued GPU
-job can easily take longer. Submit-and-poll sidesteps the ceiling by construction: `infer` returns
-in milliseconds and every `get_infer_status` is short. Do not wrap `infer` in a longer wait; there
-is nothing to wait for.
+job can easily take longer. Submit-and-poll keeps the *GPU* work clear of that ceiling, which is the
+part that can run for hours.
+
+⚠️ **It does not keep your input fetch clear of it.** The cap wraps the whole call, and the
+`wait_for` there bounds the work rather than only the wait, so the fetch and decode that `infer`
+performs before it queues anything are inside the ten minutes along with everything else. A URL slow
+or large enough to spend ten minutes being fetched fails the submit with that same
+`did not complete within 600.0 seconds` message, and no `request_id` comes back.
+
+`get_upload_url` moves *your* upload out of the cap, because the PUT is your own HTTP request to
+object storage and nothing times it. It does **not** move the fetch out: as the input table says, the
+`file_path` goes through the same loader, so `infer` still downloads it inside the call. What changes
+is where the bytes come from, the cluster's own object storage rather than your network. Nothing on
+either path makes the fetch free of the ten minutes, so for anything genuinely large the answer is to
+tile or pyramid rather than to pick a different input form. Do not wrap `infer` in a longer wait
+either way, since the cap is the worker's and not the client's.
 
 The shared status shape (same for infer and test):
 
