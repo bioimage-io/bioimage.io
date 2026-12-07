@@ -659,7 +659,7 @@ docker run --rm ghcr.io/aicell-lab/bioengine-worker:<version> python -m bioengin
 
 ⚠ **`--mode single-machine` refuses its own default for `--head-num-cpus`, so
 you must pass the flag.** In that mode the head node is the only node there is,
-so 0 CPUs means nothing can run. From **<WORKER_VERSION>** the worker says which flag to
+so 0 CPUs means nothing can run. From **0.16.171** the worker says which flag to
 pass; before that it refused with `When running on a single machine,
 'head_num_cpus' must be greater than 0`, which names an attribute rather than a
 flag. `--head-num-cpus 2` is enough to start. The other two modes get their
@@ -668,7 +668,7 @@ workers elsewhere and are unaffected.
 The default really is `0`, not autodetect, and the chain is worth knowing if you
 construct the worker in Python: the argument parser yields `None` when the flag
 is omitted, that `None` is dropped rather than forwarded, and `RayCluster`'s own
-`head_num_cpus: int = 0` applies. Measured on <WORKER_VERSION>. Constructing
+`head_num_cpus: int = 0` applies. Measured on 0.16.171. Constructing
 `RayCluster` directly hits the same refusal, which is why its message names
 `head_num_cpus=` as well as the flag.
 
