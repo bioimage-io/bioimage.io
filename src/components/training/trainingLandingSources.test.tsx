@@ -70,12 +70,20 @@ jest.mock('../../utils/trainingServicePin', () => ({
 const NOTHING_TO_TRAIN = /None of your datasets has an annotation label yet/;
 const NO_RUNS_YET = /You have not started a run yet/;
 
-const mount = () =>
-  render(
-    <MemoryRouter>
-      <TrainingLanding />
-    </MemoryRouter>,
-  );
+/**
+ * A FRESH element every time, and that is load-bearing for the rerender cases
+ * below. React bails out of re-rendering a subtree when handed the identical
+ * element object, so `rerender(sameElement)` never re-ran the effect: the first
+ * draft of those cases went red on the fixed component too, because the second
+ * read never happened at all.
+ */
+const view = () => (
+  <MemoryRouter>
+    <TrainingLanding />
+  </MemoryRouter>
+);
+
+const mount = () => render(view());
 
 beforeEach(() => {
   mockStoreState = {
@@ -165,6 +173,28 @@ describe('/training lists the datasets the reader actually has', () => {
     expect(screen.getAllByText('In both lists')).toHaveLength(1);
   });
 
+  it('does not offer a SHARED dataset that has no annotation label', async () => {
+    // The guard this replaces was a source grep for the filter expression
+    // `(d.labels ?? []).length > 0`, and deleting it left the shared half of
+    // that rule covered by nothing. A review caught the gap.
+    mockListShared.mockResolvedValue({
+      shared: [
+        {
+          artifact_id: 'bioimage-io/annotation-theirs-1',
+          name: 'Shared but unannotated',
+          description: '',
+          role: 'annotator',
+          labels: [],
+        },
+      ],
+    });
+
+    mount();
+
+    await waitFor(() => expect(screen.getByText(NOTHING_TO_TRAIN)).toBeTruthy());
+    expect(screen.queryByText('Shared but unannotated')).toBeNull();
+  });
+
   it('does not offer an own dataset that has no annotation label', async () => {
     mockListMyDatasetsBasic.mockResolvedValue([
       { artifact_id: 'bioimage-io/annotation-mine-1', name: 'Never annotated', description: '' },
@@ -178,6 +208,90 @@ describe('/training lists the datasets the reader actually has', () => {
     // fix from simply listing everything.
     await waitFor(() => expect(screen.getByText(NOTHING_TO_TRAIN)).toBeTruthy());
     expect(screen.queryByText('Never annotated')).toBeNull();
+  });
+});
+
+describe('/training survives the effect re-running, which it does on every reconnect', () => {
+  /**
+   * WHY THIS BLOCK EXISTS. The own list is APPENDED to, one row per label
+   * discovery, and `hyphaStore.connect` hands out a fresh server, artifact
+   * manager and user object on every reconnect and on a re-login. This page is
+   * meant to be left open (runs are watched from it) and a backgrounded tab is
+   * exactly when the store reconnects, so the effect re-runs without the
+   * component unmounting. Measured in review before the reset was added: a
+   * reconnect listed the same dataset twice with duplicate React keys, and a
+   * user switch left the previous user's dataset on the page.
+   */
+  const freshConnection = (user: Record<string, unknown>) => {
+    // New objects, not mutated ones, because that is what the store does and
+    // it is object identity that the effect's deps compare.
+    mockStoreState = {
+      server: {},
+      artifactManager: {},
+      user,
+      isLoggedIn: true,
+      isConnecting: false,
+    };
+  };
+
+  /**
+   * WHAT THE ORACLE HAD TO BE, after the obvious one turned out not to move.
+   *
+   * Counting the rendered rows does NOT discriminate: measured on the
+   * component without the reset, the own list really does hold the dataset
+   * twice, and React, handed two children with the same key, renders one of
+   * them and warns. So `getAllByText(...)` reads 1 in both cases and an arm
+   * built on it is green on the defect.
+   *
+   * The duplicate-key warning is what actually differs, so that is what this
+   * asserts, and the row count stays only as an anchor that the page reloaded
+   * rather than emptied.
+   */
+  it('does not list a dataset twice after a reconnect', async () => {
+    mockListMyDatasetsBasic.mockResolvedValue([
+      { artifact_id: 'bioimage-io/annotation-mine-1', name: 'PlantSeg', description: '' },
+    ]);
+    mockDiscoverLabels.mockResolvedValue([{ name: 'cells', description: '' }]);
+
+    const { rerender } = mount();
+    await waitFor(() => expect(screen.getAllByText('PlantSeg')).toHaveLength(1));
+
+    const errors: string[] = [];
+    const spy = jest.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(' '));
+    });
+    try {
+      freshConnection({ id: 'u1', email: 'owner@example.org' });
+      rerender(view());
+
+      // Anchored on the row coming BACK, so the assertion below is about a
+      // loaded page and not about one the reset emptied.
+      await waitFor(() => expect(mockListMyDatasetsBasic).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(screen.getAllByText('PlantSeg')).toHaveLength(1));
+      expect(errors.filter((e) => /same key/.test(e))).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("drops the previous user's datasets when the signed-in user changes", async () => {
+    mockListMyDatasetsBasic.mockResolvedValue([
+      { artifact_id: 'bioimage-io/annotation-a-1', name: 'User A data', description: '' },
+    ]);
+    mockDiscoverLabels.mockResolvedValue([{ name: 'cells', description: '' }]);
+
+    const { rerender } = mount();
+    await waitFor(() => expect(screen.getByText('User A data')).toBeTruthy());
+
+    mockListMyDatasetsBasic.mockResolvedValue([
+      { artifact_id: 'bioimage-io/annotation-b-1', name: 'User B data', description: '' },
+    ]);
+    freshConnection({ id: 'u2', email: 'other@example.org' });
+    rerender(view());
+
+    await waitFor(() => expect(screen.getByText('User B data')).toBeTruthy());
+    // The half that matters: one reader must never see another's datasets.
+    expect(screen.queryByText('User A data')).toBeNull();
   });
 });
 

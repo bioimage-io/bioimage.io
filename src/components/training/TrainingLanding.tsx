@@ -100,6 +100,21 @@ const TrainingLanding: React.FC = () => {
     let active = true;
     const limit = pLimit(LABEL_SCAN_CONCURRENCY);
 
+    // RESET FIRST, because the own list is APPENDED to and this effect re-runs.
+    // `hyphaStore.connect` hands out a fresh server, artifact manager and user
+    // on every reconnect and on a re-login, so a page left open (which this one
+    // is, since runs are watched from it) re-runs the effect without
+    // unmounting. Without this, a reconnect listed every own dataset twice with
+    // duplicate React keys, and a user switch left the previous user's datasets
+    // on the page. Both measured in review.
+    setOwn([]);
+    setOwnPending(null);
+    setOwnError(null);
+    setShared(null);
+    setSharedError(null);
+    setRecentRuns(null);
+    setRunsError(null);
+
     /** Your own datasets. Returns the plain listing, for the alias list. */
     const readOwn = async (): Promise<Array<{ artifact_id: string; name: string }> | null> => {
       let basic: Array<{ artifact_id: string; name: string }>;
