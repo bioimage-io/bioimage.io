@@ -782,6 +782,22 @@ describe('the published skill does not teach one site\'s reservation name as a g
     // it opens still joins, so (d) narrows closes only and not opens.
     const opened = ['```bash', 'srun --reservation \\', '  safe', '```'].join('\n');
     expect(reservationPairHitsIn(ALLOWED_FILE, opened)).toHaveLength(1);
+    // An info string written with a SPACE before it is not a close either. The
+    // probe above writes `bash` flush against the marker, so a rule that only
+    // looked at the character immediately after the marker would pass it; this
+    // one goes red instead.
+    const spaced = [
+      '```',
+      '``` bash',
+      '```',
+      'The reservation is chosen by the site \\',
+      'safe defaults apply otherwise.',
+    ].join('\n');
+    expect(reservationPairHitsIn(ALLOWED_FILE, spaced)).toHaveLength(0);
+    expect(logicalLines(spaced).slice(-2)).toEqual([
+      'The reservation is chosen by the site \\',
+      'safe defaults apply otherwise.',
+    ]);
   });
 
   /**
@@ -830,6 +846,47 @@ describe('the published skill does not teach one site\'s reservation name as a g
     // block content, the continuation joins, and this is 1.
     expect(reservationPairHitsIn(ALLOWED_FILE, probe)).toHaveLength(0);
     expect(logicalLines(probe).slice(-2)).toEqual([
+      'The reservation is chosen by the site \\',
+      'safe defaults apply otherwise.',
+    ]);
+  });
+
+  /**
+   * (g) What the `.trim()` in the close rule BUYS, which no case pinned.
+   *
+   * CommonMark allows a closing fence to be followed by spaces or tabs, so the
+   * rule trims before requiring emptiness. Dropping the trim — `after === ''`
+   * — reads as a tidy-up and leaves the suite green: measured, 23 of 23 still
+   * passed. It also brings back exactly the invented hit this pair exists to
+   * prevent, because an ordinary trailing space left by an editor would stop
+   * the line closing the block, and the prose below would become block content
+   * and join.
+   *
+   * (d) pins the opposite direction — a close carrying actual TEXT does not
+   * close — so between them the rule is pinned from both sides: trimmable
+   * whitespace closes, text does not.
+   */
+  it('a close followed by trailing whitespace still closes the block', () => {
+    const probe = [
+      '```',
+      'inside the block',
+      '``` ',
+      'The reservation is chosen by the site \\',
+      'safe defaults apply otherwise.',
+    ].join('\n');
+    // As written the trailing space is trimmed, the line closes the block, the
+    // prose is outside it and nothing joins. Without the trim the block stays
+    // open, the prose is block content, the continuation joins, and this is 1.
+    expect(reservationPairHitsIn(ALLOWED_FILE, probe)).toHaveLength(0);
+    expect(logicalLines(probe).slice(-2)).toEqual([
+      'The reservation is chosen by the site \\',
+      'safe defaults apply otherwise.',
+    ]);
+    // A tab is trimmable too, and is the form an editor is most likely to
+    // leave behind without showing it.
+    const tabbed = probe.replace('``` ', '```\t');
+    expect(reservationPairHitsIn(ALLOWED_FILE, tabbed)).toHaveLength(0);
+    expect(logicalLines(tabbed).slice(-2)).toEqual([
       'The reservation is chosen by the site \\',
       'safe defaults apply otherwise.',
     ]);
