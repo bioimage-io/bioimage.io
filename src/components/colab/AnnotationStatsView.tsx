@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { DatasetImage } from './datasetApi';
+import { LabelProgress } from './labelProgress';
 
 export interface AnnotationStatsViewProps {
   images: DatasetImage[];
@@ -8,6 +9,16 @@ export interface AnnotationStatsViewProps {
   highlightStem?: string | null;
   onSelectStem?: (stem: string) => void;
   loading?: boolean;
+  /**
+   * How far this label has got, computed ONCE by the parent and handed down.
+   *
+   * It would be easy to derive it here from `stats`, and that is exactly the
+   * mistake this prop exists to prevent: `stats` counts saved annotation
+   * FILES per image, so a second derivation would disagree with the labels
+   * sidebar the moment anyone saved an image twice. Absent is rendered as
+   * nothing.
+   */
+  progress?: LabelProgress | null;
 }
 
 // Per-image annotation-FILE breakdown for the selected label (count of saved
@@ -23,6 +34,7 @@ const AnnotationStatsView: React.FC<AnnotationStatsViewProps> = ({
   highlightStem,
   onSelectStem,
   loading,
+  progress,
 }) => {
   const rows = images
     .map((img) => ({ stem: img.stem, count: stats[img.stem] ?? 0 }))
@@ -55,8 +67,15 @@ const AnnotationStatsView: React.FC<AnnotationStatsViewProps> = ({
 
   return (
     <div className="w-full h-full overflow-y-auto px-1 py-2">
+      {progress?.sentence && (
+        // The same sentence the labels sidebar shows, from the same figure.
+        // Three surfaces used to answer "how far has this got" differently.
+        <p className="text-sm font-medium text-gray-800 mb-1" data-testid="stats-progress">
+          {progress.sentence}
+        </p>
+      )}
       <p className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-2">
-        Annotation files per image &middot; {label}
+        Annotation files per image, {label}
       </p>
       <div className="space-y-1.5">
         {rows.map(({ stem, count }) => (

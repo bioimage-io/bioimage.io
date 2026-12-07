@@ -1,7 +1,8 @@
 import React, { useEffect, useId, useState } from 'react';
 import Tooltip from '@mui/material/Tooltip';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
-import { annotatedCountOf, DatasetLabelRef, LabelTotals } from './datasetApi';
+import { DatasetLabelRef, LabelTotals } from './datasetApi';
+import { labelProgress } from './labelProgress';
 import { createLabel } from './brokerApi';
 import { LABEL_PALETTE } from './ImagePreview';
 
@@ -140,20 +141,18 @@ const LabelManager: React.FC<LabelManagerProps> = ({
       ) : (
         <div className="space-y-1.5 flex-1 min-h-0 overflow-y-auto -mx-1 px-1">
           {labels.map((label, i) => {
-            const totals = labelTotals[label.name];
-            const done = annotatedCountOf(totals);
-            const pct =
-              done !== null && totalImages > 0 ? Math.round((done / totalImages) * 100) : null;
+            const progress = labelProgress(labelTotals[label.name], totalImages);
             return (
               <div
                 key={label.name}
                 onClick={() => onSelectLabel(label.name)}
-                className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg cursor-pointer transition-colors ${
+                className={`px-3 py-2 rounded-lg cursor-pointer transition-colors ${
                   selectedLabel === label.name
                     ? 'bg-purple-50 border border-purple-300'
                     : 'border border-transparent hover:bg-gray-50'
                 }`}
               >
+                <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <span
                     className="w-2.5 h-2.5 rounded-full shrink-0"
@@ -170,11 +169,6 @@ const LabelManager: React.FC<LabelManagerProps> = ({
                       onClick={(e) => e.stopPropagation()}
                     />
                   </Tooltip>
-                  {totals && (
-                    <span className="text-xs text-gray-400 shrink-0">
-                      {totals.totalAnnotations} · {pct}%
-                    </span>
-                  )}
                 </div>
                 {selectedLabel === label.name && (
                   <div className="flex items-center gap-2 shrink-0">
@@ -200,6 +194,30 @@ const LabelManager: React.FC<LabelManagerProps> = ({
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                       </svg>
                     </button>
+                  </div>
+                )}
+                </div>
+                {progress.sentence && (
+                  // One sentence with its denominator and its unit, replacing
+                  // `8 · 53%`, where the two numbers answered different
+                  // questions. The bar is the same figure as the sentence and
+                  // not a second one, which is the whole point of computing it
+                  // in one place.
+                  <div className="mt-1.5 pl-[18px]" data-testid={`label-progress-${label.name}`}>
+                    <p className="text-xs text-gray-500">{progress.sentence}</p>
+                    <div className="mt-1 h-1 rounded-full bg-gray-100 overflow-hidden">
+                      <div
+                        className="h-1 rounded-full origin-left transition-transform duration-300 motion-reduce:transition-none"
+                        style={{
+                          backgroundColor: rgb(LABEL_PALETTE[i % LABEL_PALETTE.length]),
+                          // scaleX rather than width: a transform stays off
+                          // the layout path, and this is the only thing on
+                          // this row that moves.
+                          transform: `scaleX(${(progress.percent ?? 0) / 100})`,
+                          transitionTimingFunction: 'cubic-bezier(0.23, 1, 0.32, 1)',
+                        }}
+                      />
+                    </div>
                   </div>
                 )}
               </div>

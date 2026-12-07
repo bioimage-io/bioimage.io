@@ -69,6 +69,7 @@ import {
 import { ExportedCheckpoint, listExportedCheckpoints } from '../../utils/finetuneCheckpoints';
 import { supportsInitCheckpoint } from '../../utils/trainingModels';
 import AnnotationStatsView from './AnnotationStatsView';
+import { labelProgress } from './labelProgress';
 import LabelSelectDialog from './LabelSelectDialog';
 import {
   LOCAL_IMAGE_ACCEPT,
@@ -2372,6 +2373,7 @@ print("Service registered successfully", end='')
                 highlightStem={selectedStem}
                 onSelectStem={setSelectedStem}
                 loading={statsLoading}
+                progress={labelProgress(labelTotals[selectedLabel], totalImages)}
               />
             ) : selectedStem ? (
               imageRows.find((r) => r.stem === selectedStem)?.isCloud ? (
