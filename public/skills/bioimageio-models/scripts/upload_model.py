@@ -578,6 +578,55 @@ async def verify_sha256(am, artifact_id: str, declared: dict, client) -> list:
     return problems
 
 
+def refuse_resume_into_published(artifact_id: str, existing: dict) -> None:
+    """Refuse a resume whose target has committed versions.
+
+    A resume exists to finish an unpublished staged draft: one with no committed version yet.
+    An artifact that already has a committed version is a published model, and two things can
+    happen if a resume is pointed at one:
+
+    - It has an open in-place edit stage (`_intent: edit_version`). Files written into that stage
+      are served publicly before anything is committed, so this package's files would appear on a
+      published model in front of its users. This is the case the guard exists for.
+    - It has an open new-version draft (`_intent: new_version`), which is what a model in the
+      "Maintaining your model" flow carries. That draft is private until it is committed, but it is
+      somebody's release in progress, and a resume would mix this package into it.
+    - It has no open stage. The artifact manager refuses the first file write ("Artifact must be in
+      staging mode."), so nothing is written, but only after a server traceback that does not say
+      why.
+
+    Both are refused here, before any file is sent, with a message that says what was found.
+    """
+    versions = existing.get("versions") or []
+    if not versions:
+        return
+    latest = versions[-1].get("version") if isinstance(versions[-1], dict) else versions[-1]
+    staging = existing.get("staging")
+    # `staging` is a LIST of file entries plus one `{"_intent": ...}` marker, not a mapping.
+    intent = None
+    if isinstance(staging, list):
+        intent = next((e["_intent"] for e in staging
+                       if isinstance(e, dict) and "_intent" in e), None)
+    if staging is None:
+        stage = "and no open stage"
+    elif intent == "edit_version":
+        stage = "and an OPEN in-place edit stage, whose files are served publicly before a commit"
+    elif intent == "new_version":
+        stage = ("and an open new-version draft, which is private until it is committed and "
+                 "belongs to that model's release flow")
+    else:
+        stage = f"and an open stage of unrecognised kind ({intent or 'no intent marker'})"
+    found = f"{len(versions)} committed version(s), latest {latest}, {stage}"
+    raise RuntimeError(
+        f"--artifact-id {artifact_id} is not an unpublished staged draft: it has {found}. "
+        f"A resume only finishes a draft this uploader created and has not published, so nothing "
+        f"was uploaded. To release a new version of a published model, follow \"Maintaining your "
+        f"model\" in this skill or use the website's new-version flow: this uploader does not "
+        f"edit published models. If you meant to resume, use the artifact id printed by the run "
+        f"that failed."
+    )
+
+
 async def upload_model(
     package_dir: str,
     token: str,
@@ -644,6 +693,7 @@ async def upload_model(
         ids_missing = True          # a draft that does not exist yet has neither
         if resuming:
             existing = await am.read(artifact_id=artifact_id, stage=True)
+            refuse_resume_into_published(artifact_id, existing)
             existing_manifest = existing.get("manifest") or {}
             print(f"Resuming staged artifact: {artifact_id}")
             stored_parent = existing.get("parent_id")

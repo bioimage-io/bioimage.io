@@ -851,6 +851,7 @@ with tempfile.TemporaryDirectory() as td:
     stored = {}                 # what the stub reports as ALREADY stored, for a resume
     draft_manifest = {}         # the manifest the stub returns for the draft being resumed
     draft_parent = {}           # artifact id -> its parent, so a read can answer truthfully
+    draft_state = {}            # artifact id -> extra read() fields (versions, staging)
 
     async def _recording_upload(client, am, artifact_id, rel_path, source, weight):
         sent.append(rel_path)
@@ -865,9 +866,14 @@ with tempfile.TemporaryDirectory() as td:
             reads.append(artifact_id)
             # A draft the test has registered, or else the collection.
             if artifact_id in draft_parent:
-                return {"manifest": dict(draft_manifest),
-                        "parent_id": draft_parent[artifact_id],
-                        "config": {}}
+                out = {"manifest": dict(draft_manifest),
+                       "parent_id": draft_parent[artifact_id],
+                       "config": {}}
+                # What the artifact manager reports for a committed artifact, measured: a
+                # `versions` list, and `staging` that is None with no open stage or a list
+                # holding {"_intent": "edit_version"} with an in-place stage open.
+                out.update(draft_state.get(artifact_id, {}))
+                return out
             return {"config": {"permissions": {}}, "manifest": {}}
 
         async def create(self, **kw):
@@ -1132,6 +1138,96 @@ with tempfile.TemporaryDirectory() as td:
             len(edited) == 1 and edited[0]["manifest"].get("status") == "in-review",
             f"edits={len(edited)} status="
             f"{edited[0]['manifest'].get('status') if edited else None!r}")
+
+        # 7. A RESUME POINTED AT A PUBLISHED MODEL WITH AN OPEN IN-PLACE STAGE IS REFUSED before a
+        # single file is sent. Files written into that stage are served publicly before any commit,
+        # so this is the case where a mistaken paste puts a package in front of a model's users.
+        # The mutant that deletes the guard dies here: the stub accepts the write, so `sent` fills.
+        # The stored manifest has NO id and NO emoji, so the resume's manifest repair edit would
+        # run for this artifact. That pins the guard BEFORE the edit: placed after it, the run
+        # would open a stage on the published model and rewrite its public manifest, which is the
+        # harm this guard exists to prevent, and `edited` would no longer be empty.
+        sent.clear(); stored.clear(); edited.clear(); created.clear()
+        draft_parent["ws/published-model"] = um.PARENT_ID
+        draft_manifest.clear()
+        draft_state["ws/published-model"] = {
+            "versions": [{"version": "v0"}, {"version": "v1"}],
+            "staging": [{"_intent": "edit_version"}],
+        }
+        published = ""
+        try:
+            run(um.upload_model(str(pkg), "token-not-used", artifact_id="ws/published-model"))
+            published = "no exception raised"
+        except RuntimeError as exc:
+            published = str(exc)
+        chk("a resume into a published model with an OPEN edit stage is REFUSED",
+            "not an unpublished staged draft" in published, published[:90])
+        chk("and nothing was sent into that published model", sent == [], str(sent))
+        chk("and no manifest edit was written, though the stored manifest lacks its ids",
+            edited == [], str(edited)[:120])
+        chk("and the refusal says what it found: the versions and the open stage",
+            "2 committed version(s), latest v1" in published and "OPEN in-place edit stage"
+            in published, published[:140])
+
+        # 8. A PUBLISHED MODEL WITH NO OPEN STAGE IS REFUSED TOO, with its own wording. The service
+        # would refuse the first write anyway ("Artifact must be in staging mode."), but only with
+        # a traceback that does not say why.
+        # `stored` is cleared too, or the files case 7 left behind would make a run without the
+        # guard skip them as already stored, and "nothing was sent" would pass without a guard.
+        sent.clear(); stored.clear(); edited.clear()
+        draft_state["ws/published-model"] = {"versions": [{"version": "v0"}], "staging": None}
+        no_stage = ""
+        try:
+            run(um.upload_model(str(pkg), "token-not-used", artifact_id="ws/published-model"))
+            no_stage = "no exception raised"
+        except RuntimeError as exc:
+            no_stage = str(exc)
+        chk("a resume into a published model with NO open stage is refused, saying so",
+            "latest v0" in no_stage and "no open stage" in no_stage, no_stage[:120])
+        chk("CONTROL and that wording is not the open-stage wording",
+            "OPEN in-place" not in no_stage, no_stage[:120])
+        chk("and nothing was sent", sent == [], str(sent))
+        chk("and no manifest edit was written", edited == [], str(edited)[:120])
+
+        # 8b. A PUBLISHED MODEL WITH AN OPEN NEW-VERSION DRAFT, the ordinary state of a model in
+        # the "Maintaining your model" flow, is refused too, but its stage is private until
+        # committed, so the refusal must not say it is in-place or public. The marker is one entry
+        # in the `staging` LIST, next to the file entries, which is how the service reports it.
+        sent.clear(); stored.clear(); edited.clear()
+        draft_state["ws/published-model"] = {
+            "versions": [{"version": "v0"}],
+            "staging": [{"path": "rdf.yaml"}, {"_intent": "new_version"}],
+        }
+        new_version = ""
+        try:
+            run(um.upload_model(str(pkg), "token-not-used", artifact_id="ws/published-model"))
+            new_version = "no exception raised"
+        except RuntimeError as exc:
+            new_version = str(exc)
+        chk("a resume into a published model with a new-version draft is refused, naming it",
+            "not an unpublished staged draft" in new_version
+            and "new-version draft" in new_version, new_version[:140])
+        chk("and that refusal does not call the private draft in-place or public",
+            "in-place" not in new_version and "served publicly" not in new_version,
+            new_version[:160])
+        chk("and nothing was sent or edited", sent == [] and edited == [],
+            f"sent={sent} edited={str(edited)[:60]}")
+
+        # 9. CONTROL: AN UNPUBLISHED DRAFT STILL RESUMES. The read reports versions as an empty
+        # list and a new-version stage open. The open stage carries the same marker as case 8b,
+        # so the guard has to decide on committed versions, not on the kind of stage. The mutant that
+        # refuses every resume dies here.
+        sent.clear(); stored.clear(); edited.clear()
+        draft_state["ws/half-done"] = {"versions": [],
+                                       "staging": [{"path": "rdf.yaml"}, {"_intent": "new_version"}]}
+        draft_manifest.update({"id": "half-done", "id_emoji": "\U0001F994"})
+        draft_ok = ""
+        try:
+            run(um.upload_model(str(pkg), "token-not-used", artifact_id="ws/half-done"))
+        except Exception as exc:                                    # noqa: BLE001
+            draft_ok = f"{type(exc).__name__}: {exc}"
+        chk("CONTROL an unpublished draft (versions=[]) still resumes and uploads",
+            draft_ok == "" and "data.bin" in sent, f"sent={sent} err={draft_ok[:80]}")
     finally:
         um._upload_file = _saved_upload_file
         httpx.AsyncClient = _saved_client

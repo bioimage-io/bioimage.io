@@ -914,6 +914,14 @@ is not in the Zoo, so copy it from there rather than retyping it. A resume takes
 from the draft itself, and refuses rather than guessing if a `--parent` you pass disagrees with
 where the draft actually lives.
 
+A resume also refuses any target that already has a committed version, before it sends a single
+file. `--artifact-id` finishes an unpublished draft and nothing else. Pointed at a published model
+it would otherwise write into that model's open in-place edit stage, whose files are served
+publicly before any commit. The refusal names the versions it found and which kind of stage, if
+any, was open: an in-place edit (public before commit) or a new-version draft (private until
+committed, and someone's release in progress).
+To release a new version of a published model, see [Maintaining your model](#maintaining-your-model).
+
 **To try an upload out first, send it to a collection of your own with `--parent`.** Every run
 creates a real artifact, and one created in `bioimage-io/bioimage.io` can only be deleted by that
 workspace's owner, so a rehearsal there leaves a draft behind that you cannot clear up yourself.
