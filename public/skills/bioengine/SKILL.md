@@ -813,7 +813,7 @@ if info["status"] == "STATUS_UNAVAILABLE":
 sid = info["service_ids"]["websocket_service_id"]
 ```
 
-A bare `.get("service_ids", {})` is worse than the `KeyError` here: it turns "the worker could not tell us" into "this app has no services", which is the `NOT_RUNNING` conflation warned about two paragraphs up. **Before that worker version an unresponsive application hung the entire call**, so you got nothing: not a partial result, and no indication of which application was stuck.
+A bare `.get("service_ids", {})` is worse than the `KeyError` here: it turns "the worker could not tell us" into "this app has no services", which is the `NOT_RUNNING` conflation warned about above, in "Read it as unknown". **Before that worker version an unresponsive application hung the entire call**, so you got nothing: not a partial result, and no indication of which application was stuck.
 
 **And `DEPLOYING` is not guaranteed to be transient.** A replica Ray cannot place is unschedulable rather than invalid, so it queues in `DEPLOYING` with no timeout and no `DEPLOY_FAILED` — measured at 10.8 minutes before manual intervention. **Whether an over-request is refused or queues depends on the cluster, not on the mode**, and every outcome below is live. `builder.py`'s GPU sizing has **four** cases, and only one of them checks anything at deploy time:
 
