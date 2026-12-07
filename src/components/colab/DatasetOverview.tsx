@@ -72,6 +72,7 @@ import AnnotationStatsView from './AnnotationStatsView';
 import CopyId from './CopyId';
 import KernelStatusPill from './KernelStatusPill';
 import { labelProgress } from './labelProgress';
+import { stemParts } from './stemLabel';
 import LabelSelectDialog from './LabelSelectDialog';
 import {
   LOCAL_IMAGE_ACCEPT,
@@ -1736,7 +1737,13 @@ print("Service registered successfully", end='')
                 </svg>
               </button>
             )}
-            <span className="text-sm text-gray-700 truncate">{row.stem}</span>
+            {/* The head may be truncated, the tail never is. These stems
+                differ in their last characters, and truncating from the
+                right hid the only thing that told one row from the next. */}
+            <span className="text-sm text-gray-700 flex min-w-0" title={row.stem}>
+              <span className="truncate">{stemParts(row.stem).head}</span>
+              <span className="shrink-0">{stemParts(row.stem).tail}</span>
+            </span>
             {isSmallImageDims(row.width ?? 0, row.height ?? 0) && (
               // A WARNING WITH SOMETHING VISIBLE BEHIND IT. A click-through
               // found this triangle on every row of the split builder with no
@@ -1771,7 +1778,12 @@ print("Service registered successfully", end='')
           {finetuneViewOpen && row.isCloud ? (
             renderFinetuneBadge(row)
           ) : (
-            row.isCloud && annotatedStems.has(row.stem) && (
+            // The slot is always there, whether or not the tick is. Without
+            // it a row WITH a tick gives its filename less room than a row
+            // without one, so the stems clip at different points and the
+            // column reads as ragged rather than as a list.
+            <span className="w-4 shrink-0 flex justify-end">
+            {row.isCloud && annotatedStems.has(row.stem) && (
               <svg
                 className={`w-4 h-4 text-emerald-500 shrink-0 transition-opacity ${
                   row.isCloud ? 'group-hover:opacity-0' : ''
@@ -1779,10 +1791,20 @@ print("Service registered successfully", end='')
                 fill="none"
                 stroke="currentColor"
                 viewBox="0 0 24 24"
+                role="img"
+                // A bare green tick on a page that can hold several labels
+                // says "done" without saying done AT WHAT. The ticks are
+                // scoped to the selected label and always were, which is
+                // exactly the thing that was never written down.
+                aria-label={
+                  selectedLabel ? `Annotated for ${selectedLabel}` : 'Annotated'
+                }
               >
+                <title>{selectedLabel ? `Annotated for ${selectedLabel}` : 'Annotated'}</title>
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
               </svg>
-            )
+            )}
+            </span>
           )}
         </div>
         {row.isCloud && (

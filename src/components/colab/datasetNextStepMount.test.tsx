@@ -233,6 +233,48 @@ describe('the page header', () => {
     expect(printed).toEqual([]);
   });
 
+  it('keeps the distinguishing end of a stem out of the truncated part', async () => {
+    // Three wells from one plate, differing in their last two characters.
+    // The list used to truncate from the right, so all three read the same.
+    world({
+      images: [
+        'C2_0_0_0_BF_LED_matrix_full_BC',
+        'C2_0_0_0_BF_LED_matrix_full_BL',
+        'C2_0_0_0_BF_LED_matrix_full_BR',
+      ],
+      labels: ['cells'],
+      collaborators: 1,
+      annotated: ['C2_0_0_0_BF_LED_matrix_full_BC'],
+    });
+    mountIt();
+    await screen.findByTestId('dataset-danger-zone');
+    for (const suffix of ['_full_BC', '_full_BL', '_full_BR']) {
+      // The tail sits in its own non-truncating element, so each one is a
+      // text node of its own and can be found.
+      const tail = await screen.findByText((_t, node) => {
+        const text = node?.textContent ?? '';
+        return (
+          node?.tagName === 'SPAN' &&
+          node.children.length === 0 &&
+          text.endsWith(suffix) &&
+          !node.className.includes('truncate')
+        );
+      });
+      expect(tail).toBeInTheDocument();
+    }
+  });
+
+  it('says what a green tick means, rather than only that something is done', async () => {
+    world({ images: ['a', 'b'], labels: ['cells'], collaborators: 1, annotated: ['a'] });
+    mountIt();
+    await screen.findByTestId('dataset-danger-zone');
+    // Scoped to the selected label, which the tick never said out loud.
+    expect(await screen.findByLabelText('Annotated for cells')).toBeInTheDocument();
+    // The absence half: exactly one row carries it, since only one stem is
+    // annotated. Without this a tick on every row would pass.
+    expect(screen.getAllByLabelText('Annotated for cells')).toHaveLength(1);
+  });
+
   it('offers the identifier through a copy control instead', async () => {
     mountIt();
     await screen.findByTestId('dataset-danger-zone');
