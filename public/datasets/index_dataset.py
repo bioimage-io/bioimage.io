@@ -82,6 +82,8 @@ ACCESS_MODES = ("public", "signed")
 TASK_TYPES = ("instance", "semantic", "classification")
 # Label ids land in exported masks; 0 is background and 255 is the uint8 ignore value.
 LABEL_ID_MIN, LABEL_ID_MAX = 1, 254
+# The annotation service's rule for a label name: it is also a folder name.
+LABEL_NAME_RE = re.compile(r"^[a-z0-9._-]+$")
 USER_AGENT = "bioimageio-index-dataset/" + INDEXER_VERSION
 
 
@@ -702,6 +704,8 @@ def annotation_block(task, label_names, colors=None):
                          "#db2777", "#65a30d", "#ea580c", "#4f46e5", "#0d9488", "#a16207"]
     labels = []
     for i, nm in enumerate(label_names):
+        if not LABEL_NAME_RE.match(nm):
+            raise IndexError_("label name %r must match ^[a-z0-9._-]+$ (lower case, no spaces)" % nm)
         if i + 1 > LABEL_ID_MAX:
             raise IndexError_("at most %d labels" % LABEL_ID_MAX)
         labels.append({"id": i + 1, "name": nm, "color": palette[i % len(palette)]})
@@ -794,6 +798,9 @@ def validate_index(doc, check_remote=False, origin=DEFAULT_ORIGIN):
                     errs.append("%s.id: %d is used twice" % (lw, lid))
                 else:
                     label_ids.add(lid)
+                if not LABEL_NAME_RE.match(lab["name"]):
+                    errs.append("%s.name: %r must match ^[a-z0-9._-]+$ (lower case, no spaces), "
+                                "which the annotation service requires" % (lw, lab["name"]))
                 if lab["name"] in names:
                     errs.append("%s.name: %r is used twice" % (lw, lab["name"]))
                 names.add(lab["name"])
@@ -1547,6 +1554,12 @@ def cmd_create_dataset(args):
     errs = validate_index(doc)
     if errs:
         raise IndexError_("the index is invalid: " + "; ".join(errs[:5]))
+    if (doc.get("access") or {}).get("mode", "public") != "public":
+        # Nothing serves signed access yet: importing such an index as if it
+        # were public would link images that no annotator can open.
+        raise IndexError_(
+            "this index uses access mode %r, which is reserved and not served yet. "
+            "Only public sources can be made into a dataset so far." % doc["access"].get("mode"))
     if args.index.startswith(("http://", "https://", "s3://")):
         index_text = to_yaml(doc)
     else:
@@ -1583,15 +1596,15 @@ def cmd_create_dataset(args):
                 urllib.request.urlopen(req, timeout=60).read()
                 await broker.register_dataset(artifact_id=artifact_id)
                 print("created %s" % artifact_id, file=sys.stderr)
-                # Start the dataset with the index's labels, so it opens ready to annotate.
+            outcomes = []
+            # Start a new dataset with the index's labels, so it opens ready to annotate.
+            if not args.dataset:
                 for lab in (doc.get("annotation") or {}).get("labels") or []:
                     try:
                         await broker.create_label(artifact_id=artifact_id, name=lab["name"],
                                                   description=lab.get("guide", ""))
                     except Exception as exc:
-                        print("label %s not created: %s" % (lab["name"], str(exc).strip().splitlines()[-1]),
-                              file=sys.stderr)
-            outcomes = []
+                        outcomes.append(("label " + lab["name"], "failed", str(exc).strip().splitlines()[-1]))
             for n, im in enumerate(doc["images"]):
                 src = im["source"]
                 if src["kind"] != "ngff":
@@ -1603,6 +1616,15 @@ def cmd_create_dataset(args):
                 if src.get("planes"):
                     kwargs["planes"] = src["planes"]
                 try:
+                    if not args.allow_changed:
+                        # The index's layout is what the planes and region were
+                        # chosen against: refuse a store that changed since.
+                        probe = await broker.probe_ngff_source(
+                            store_root=src["store_root"], multiscale_path=src.get("multiscale_path"),
+                            origin=args.origin)
+                        changed = source_changed(src, probe)
+                        if changed:
+                            raise IndexError_(changed + " Re-index it, or pass --allow-changed.")
                     await broker.import_ngff_image(**kwargs)
                     outcomes.append((im["id"], "imported", ""))
                 except Exception as exc:  # report and keep going
@@ -1625,6 +1647,19 @@ def cmd_create_dataset(args):
     print("dataset %s: %s" % (artifact_id, ", ".join("%d %s" % (v, k) for k, v in sorted(counts.items()))))
     print("open it: https://bioimage.io/#/colab/%s" % alias)
     return 1 if counts.get("failed") else 0
+
+
+def source_changed(src, probe):
+    """A sentence when the store no longer matches the index entry, else None.
+
+    `probe` is the annotation service's reading of the store (probe_ngff_source)."""
+    if src.get("content_hint") and probe.get("content_hint") and probe["content_hint"] != src["content_hint"]:
+        return "The store's metadata changed since it was indexed (content_hint %s, the index says %s)." % (
+            probe["content_hint"], src["content_hint"])
+    shape = probe.get("level0_shape")
+    if shape and list(shape) != list(src.get("level0_shape") or []):
+        return "The store's level-0 shape is now %s, the index says %s." % (list(shape), src.get("level0_shape"))
+    return None
 
 
 def _base36(n):
@@ -1755,6 +1790,8 @@ def main(argv=None):
     s.add_argument("--token-env", default="HYPHA_TOKEN", help="environment variable holding your Hypha token")
     s.add_argument("--server", default=HYPHA_SERVER)
     s.add_argument("--origin", default=DEFAULT_ORIGIN)
+    s.add_argument("--allow-changed", action="store_true",
+                   help="link an image even if its store changed since it was indexed")
 
     args = p.parse_args(argv)
     if not args.cmd:

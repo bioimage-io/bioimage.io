@@ -1,13 +1,16 @@
 # BioImage.IO dataset index, format 0.1.0
 
 A dataset index is a small YAML file that lists the images of a dataset and says, for each one,
-exactly where and how to read it from where it already lives. No pixels are copied. The Colab
-page opens an index and the images can be browsed and annotated straight away; only the
-annotations are stored on BioImage.IO.
+exactly where and how to read it from where it already lives. No pixels are copied.
+`index_dataset.py create-dataset` turns an index into a Colab annotation dataset, whose images can
+be browsed and annotated in the page straight away. Only the annotations are stored on
+BioImage.IO.
 
 Everything a reader needs is resolved when the index is written: axes, pyramid levels, the
 chosen 2D plane of a volume, the region of a large image, channel names and pixel size. Opening
-an index asks the data provider for pixels only, never for metadata the index could have held.
+an index needs nothing more from the person who wrote it or from the data provider. The importer
+reads each store's metadata once, to check that it still matches the index, and from then on
+the page reads only pixels.
 
 - Indexer: [`index_dataset.py`](index_dataset.py) (Python 3.8+, standard library only)
 - Machine-readable schema: [`dataset-index.schema.json`](dataset-index.schema.json)
@@ -98,13 +101,17 @@ indexer: {name: bioimageio-index-dataset, version: "0.1.0", command: "..."}   # 
 images: [ ... ]                       # required, at least one
 ```
 
-`annotation` has the same shape as an annotation dataset's task and label set, and a dataset created
-from the index starts with it. Each label's `id` is the value written into exported masks, so it
-travels with the index: everyone who creates a dataset from the same index gets the same id for the
-same class, and their exports can be compared. Ids are whole numbers from 1 to 254 (0 is background
-and 255 is the ignore value of an 8-bit mask), unique within the index, and never reused for a
-different class in a later version of the same index. `color` (`#rrggbb`) and `guide` (what to
-annotate for this label) are optional.
+`annotation` has the same shape as an annotation dataset's task and label set. Each label's `id`
+is the value to write into exported masks, so it travels with the index and two exports made from
+the same index can be compared. Ids are whole numbers from 1 to 254 (0 is background and 255 is the
+ignore value of an 8-bit mask), unique within the index, and never reused for a different class in
+a later version of the same index. A label `name` is lower case, `^[a-z0-9._-]+$`, because the
+annotation service uses it as a folder name. `color` (`#rrggbb`) and `guide` (what to annotate for
+this label) are optional.
+
+A dataset created from the index starts with its label names and guides. The annotation service
+does not store a label's id or colour yet, so the index itself holds them: it is stored with the
+dataset as `dataset-index.yaml`, and an export that needs ids reads them from there, by name.
 
 ### An image
 
@@ -160,10 +167,12 @@ source:
   never has a plane; neither do y and x, which the region cuts.
 - `region` is in level-0 pixels and lies inside the plane. A reader scales it to the level it
   reads.
-- A consumer that imports an entry keeps its resolved layout (`axes`, `axis_roles`,
-  `level0_shape`, `dataset_paths`, level shapes) with the image and reads from that record. It
-  does not resolve the layout again from the store each time the image is opened, because that
-  would put the store's metadata back on the critical path of every page load.
+- At import the annotation service reads the store's metadata once and keeps the layout
+  (`axes`, `axis_roles`, `level0_shape`, `dataset_paths`) with the image, so opening the image
+  later does not resolve it again. `create-dataset` first compares that reading with the index
+  and refuses an image whose `content_hint` or `level0_shape` has changed (`--allow-changed`
+  links it anyway). `level_shapes`, `level_chunks` and `read_cost` are for readers and for the
+  person choosing planes; the importer does not need them.
 - `content_hint` is the first 16 hex digits of the SHA-256 of the group's attributes, serialised
   as JSON with sorted keys. If it changes, the store's metadata changed after indexing.
 
@@ -223,10 +232,11 @@ tool should treat as an ignore region. Its `planes` index the named level, not l
 `access` says how the sources are reached. **An index never holds a secret.**
 
 - `{mode: public}`: every URL in the index is readable by anyone.
-- `{mode: signed, credential: <name>}`: the sources are private. `credential` is the *name* of a
-  credential that the dataset's owner stores with the dataset in their own workspace. The
-  annotation service uses it to hand out short-lived read access when an image is opened, and an
-  annotator is never shown the credential itself.
+- `{mode: signed, credential: <name>}`: **reserved, not served yet.** It will mean the sources
+  are private and `credential` names a credential the dataset's owner stores with the dataset,
+  which the annotation service uses to hand out short-lived read access, never showing the
+  credential to an annotator. Nothing does that today, so `create-dataset` refuses a signed index
+  rather than linking images no annotator could open.
 
 The indexer refuses a store root that carries a credential in its path (`/t/<token>/`) and a file
 URL with a query string, so a secret cannot end up in an index by accident.

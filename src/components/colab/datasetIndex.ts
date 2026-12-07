@@ -21,6 +21,8 @@ export const DATASET_INDEX_FORMAT = 'bioimageio-dataset-index';
 const SUPPORTED_VERSION = /^0\.1\.\d+$/;
 const IMAGE_ID = /^[A-Za-z0-9._-]+$/;
 const DATASET_ID = /^[a-z0-9][a-z0-9._-]*$/;
+/** The annotation service uses a label name as a folder name, so it refuses anything else. */
+const LABEL_NAME = /^[a-z0-9._-]+$/;
 
 export interface NgffIndexSource {
   kind: 'ngff';
@@ -211,6 +213,9 @@ function validateAnnotation(ann: unknown): string[] {
       errs.push(`${where} has no name.`);
       return;
     }
+    if (!LABEL_NAME.test(lab.name)) {
+      errs.push(`label "${lab.name}": the name must be lower case letters, digits, ".", "_" or "-".`);
+    }
     if (!isInt(lab.id) || lab.id < LABEL_ID_MIN || lab.id > LABEL_ID_MAX) {
       errs.push(`label "${lab.name}": id must be a whole number from ${LABEL_ID_MIN} to ${LABEL_ID_MAX}.`);
     } else if (ids.has(lab.id)) {
@@ -367,6 +372,26 @@ export type ImportNgffFn = (
   planes: Record<string, number> | null,
 ) => Promise<unknown>;
 
+/** The annotation service's reading of a store, as far as the change check needs it. */
+export type ProbeNgffFn = (
+  storeRoot: string,
+  multiscalePath: string | undefined,
+) => Promise<{ content_hint?: string | null; level0_shape?: number[] | null }>;
+
+/** A sentence when the store no longer matches the index entry, else null. */
+export function ngffSourceChanged(
+  src: NgffIndexSource,
+  probe: { content_hint?: string | null; level0_shape?: number[] | null },
+): string | null {
+  if (src.content_hint && probe.content_hint && probe.content_hint !== src.content_hint) {
+    return 'The store changed since it was indexed (its metadata differs). Index it again.';
+  }
+  if (probe.level0_shape && JSON.stringify(probe.level0_shape) !== JSON.stringify(src.level0_shape)) {
+    return `The store changed since it was indexed (its size is now ${probe.level0_shape.join(' x ')}). Index it again.`;
+  }
+  return null;
+}
+
 /**
  * Import every image of an index into a dataset, one at a time, and report
  * each outcome. Never throws for one image: a dead source fails that image and
@@ -376,8 +401,18 @@ export type ImportNgffFn = (
 export async function importDatasetIndex(
   index: DatasetIndex,
   importNgff: ImportNgffFn,
-  options: { onProgress?: (done: number, total: number, last: ImportOutcome) => void; signal?: AbortSignal } = {},
+  options: {
+    onProgress?: (done: number, total: number, last: ImportOutcome) => void;
+    signal?: AbortSignal;
+    /** When given, each store is read once first and an image whose store changed since indexing fails. */
+    probeNgff?: ProbeNgffFn;
+  } = {},
 ): Promise<ImportOutcome[]> {
+  if (index.access?.mode !== 'public') {
+    // Nothing serves signed access yet, and linking private images as public
+    // would give a dataset that no annotator can open.
+    throw new DatasetIndexError(['this index uses private (signed) sources, which cannot be opened yet.']);
+  }
   const steps = planDatasetIndexImport(index);
   const outcomes: ImportOutcome[] = [];
   for (const step of steps) {
@@ -388,6 +423,10 @@ export async function importDatasetIndex(
     } else {
       const s = step.source;
       try {
+        if (options.probeNgff) {
+          const changed = ngffSourceChanged(s, await options.probeNgff(s.store_root, s.multiscale_path || undefined));
+          if (changed) throw new Error(changed);
+        }
         await importNgff(
           s.store_root,
           step.id,

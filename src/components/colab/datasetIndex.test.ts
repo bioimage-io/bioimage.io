@@ -4,6 +4,7 @@ import {
   DatasetIndexError,
   importDatasetIndex,
   imageSourceRefForIndexEntry,
+  ngffSourceChanged,
   parseDatasetIndex,
   planDatasetIndexImport,
   validateDatasetIndex,
@@ -206,5 +207,35 @@ describe('importDatasetIndex', () => {
     });
     const outcomes = await importDatasetIndex(doc, importNgff, { signal: controller.signal });
     expect(outcomes).toHaveLength(1);
+  });
+});
+
+describe('what the annotation service accepts', () => {
+  it('refuses a label name the service would refuse', () => {
+    const doc: any = ngffIndex();
+    doc.annotation = { task: 'instance', labels: [{ id: 1, name: 'Mito Chondria' }] };
+    expect(validateDatasetIndex(doc).join('\n')).toMatch(/lower case/);
+  });
+
+  it('refuses to import a signed index, before calling the service', async () => {
+    const doc: any = { ...ngffIndex(), access: { mode: 'signed', credential: 'lab' } };
+    expect(validateDatasetIndex(doc)).toEqual([]);
+    const importNgff = jest.fn(async () => ({}));
+    await expect(importDatasetIndex(doc, importNgff)).rejects.toThrow(DatasetIndexError);
+    expect(importNgff).not.toHaveBeenCalled();
+  });
+
+  it('fails an image whose store changed since indexing, and imports the rest', async () => {
+    const doc: any = ngffIndex({ content_hint: 'aaaa' });
+    doc.images.push({ ...doc.images[0], id: 'moved', source: { ...doc.images[0].source, store_root: 'https://example.org/moved.zarr/' } });
+    const probeNgff = jest.fn(async (root: string) => (
+      root.includes('moved') ? { content_hint: 'bbbb', level0_shape: [9, 100, 200] } : { content_hint: 'aaaa', level0_shape: [9, 100, 200] }
+    ));
+    const importNgff = jest.fn(async () => ({}));
+    const outcomes = await importDatasetIndex(doc, importNgff, { probeNgff });
+    expect(outcomes[0]).toEqual({ id: 'slice_z0004', status: 'imported' });
+    expect(outcomes[1]).toMatchObject({ id: 'moved', status: 'failed' });
+    expect(importNgff).toHaveBeenCalledTimes(1);
+    expect(ngffSourceChanged(doc.images[0].source, { level0_shape: [9, 100, 300] })).toMatch(/100 x 300/);
   });
 });

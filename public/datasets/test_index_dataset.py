@@ -251,3 +251,39 @@ def test_plane_lists_parse():
 def test_generic_store_names_take_their_parent():
     assert ix.stem_from_url("https://h/a/20200323_09_small/raw.ome.zarr/") == "20200323_09_small_raw"
     assert ix.stem_from_url("https://h/a/sample-7.ome.zarr/") == "sample-7"
+
+
+# --- what the annotation service accepts --------------------------------------
+
+def test_label_names_follow_the_annotation_service_rule():
+    doc = sample_doc()
+    doc["annotation"] = ix.annotation_block("instance", ["mito", "nuc"])
+    doc["annotation"]["labels"][0]["name"] = "Mito Chondria"
+    assert "must match ^[a-z0-9._-]+$" in "\n".join(ix.validate_index(doc))
+    with pytest.raises(ix.IndexError_, match="lower case"):
+        ix.annotation_block("instance", ["Nucleus"])
+
+
+def test_a_changed_store_is_noticed_before_linking():
+    src = {"content_hint": "aaaa", "level0_shape": [9, 100, 200]}
+    assert ix.source_changed(src, {"content_hint": "aaaa", "level0_shape": [9, 100, 200]}) is None
+    assert "content_hint" in ix.source_changed(src, {"content_hint": "bbbb", "level0_shape": [9, 100, 200]})
+    assert "level-0 shape" in ix.source_changed(src, {"content_hint": "aaaa", "level0_shape": [9, 100, 300]})
+
+
+def test_create_dataset_refuses_a_signed_index_before_connecting(tmp_path, monkeypatch):
+    import types
+    fake = types.ModuleType("hypha_rpc")
+
+    async def _never(*_a, **_k):
+        raise AssertionError("must not connect")
+
+    fake.connect_to_server = _never
+    monkeypatch.setitem(sys.modules, "hypha_rpc", fake)
+    monkeypatch.setenv("HYPHA_TOKEN", "x")
+    doc = sample_doc()
+    doc["access"] = {"mode": "signed", "credential": "lab-bucket"}
+    path = tmp_path / "signed.yaml"
+    path.write_text(ix.to_yaml(doc))
+    assert ix.validate_index(doc) == []
+    assert ix.main(["create-dataset", str(path)]) != 0
