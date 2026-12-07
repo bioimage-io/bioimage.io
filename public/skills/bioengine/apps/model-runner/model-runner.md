@@ -273,7 +273,7 @@ Both `infer()` and `test()` are **submit-and-poll**. Calling them enqueues a bac
 
 **What goes into the background job is the model download and the GPU work** (`model_download` and `running` in the `state` list below; `env_setup` is reached by custom-environment *test* runs only, never by `infer`). **Your input is not one of them.** A URL or an uploaded `file_path` is fetched, decoded and written to disk *inside* your `infer` call, before it queues anything, which is why the input table above bounds that path by the entry replica's memory rather than by the queue. You get one thing for it: a broken or expired URL raises on the submit instead of surfacing much later as a failed job.
 
-**So `infer` returns quickly only once the input is small or already staged.** It returns in milliseconds for an inline array or a small file, but for a large URL the submit itself carries the fetch, the decode and an RDF read, and that is time spent before you ever receive a `request_id`.
+**So a submit is not free, and it is not milliseconds.** Before `infer` returns a `request_id` it reads the model's RDF over the network (bounded at 5 s) and writes every input to disk, which it does for an inline array too. That is why a submit holds its admission slot for the **0.74 to 2.8 s** measured below, two orders of magnitude longer than a poll. A URL or `file_path` input adds its fetch and decode on top, with no bound other than the 600 s cap in the next paragraph.
 
 **And it is not a style choice: a blocking call could not do this job.** model-runner is a BioEngine
 app, so every call to it goes through its own `ProxyDeployment`, which from BioEngine 0.16.116 wraps
@@ -290,8 +290,9 @@ performs before it queues anything are inside the ten minutes along with everyth
 or large enough to spend ten minutes being fetched fails the submit with that same
 `did not complete within 600.0 seconds` message, and no `request_id` comes back.
 
-`get_upload_url` moves *your* upload out of the cap, because the PUT is your own HTTP request to
-object storage and nothing times it. It does **not** move the fetch out: as the input table says, the
+`get_upload_url` moves *your* upload out of the app's cap, because the PUT goes straight to object
+storage rather than through a call into the app. Whether anything else times that PUT is not
+established here. It does **not** move the fetch out: as the input table says, the
 `file_path` goes through the same loader, so `infer` still downloads it inside the call. What changes
 is where the bytes come from, the cluster's own object storage rather than your network. Nothing on
 either path makes the fetch free of the ten minutes, so for anything genuinely large the answer is to
@@ -680,7 +681,8 @@ or renamed, so existing `get_status()` callers are unaffected.
 
 **A request the service cannot place is REFUSED rather than retried for ever — and the
 refusal arrives as a FAILED JOB, not as an exception from `infer`.** `infer` still returns
-a request id in milliseconds, exactly as above; the refusal is recorded on the job:
+a request id from the submit, on the same timing as any other submit; the refusal is recorded on the
+job:
 
 ```python
 st = await mr.get_infer_status(request_id=rid)
