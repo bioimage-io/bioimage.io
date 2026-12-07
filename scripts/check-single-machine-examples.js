@@ -142,7 +142,28 @@ const INVOCATION = /(?:bioengine\s+worker\s+|python3?\s+-m\s+bioengine\.worker\b
 // `VAR=value` assignment must be a launcher this list names. English words are
 // not launchers, which is what makes the rule hold for prose nobody has
 // thought of yet -- a charset can only exclude the punctuation you remembered.
-const SHELL_WORD = /^[-<>{}~+A-Za-z0-9_][-<>{}~+A-Za-z0-9_.:/@=]*$/;
+// THE CHARSET IS GONE, and this is the paragraph above taken at its word.
+//
+// There used to be a `SHELL_WORD` charset here that every prefix token had to
+// match. It was a proxy for "this is code rather than prose", and it was wrong
+// in the way the paragraph above predicts: `$` was not in it, so
+//
+//     docker run --rm -v $HOME/.bioengine:/.bioengine img \
+//         python -m bioengine.worker --mode single-machine
+//
+// collapsed onto ONE line was not judged at all. That is not a synthetic
+// shape — it is this skill's own docker block with its continuations removed,
+// and those blocks use `$HOME` and `$(id -u):$(id -g)`. The same charset also
+// hid a quoted inner command, because `"` was not in it either.
+//
+// Widening the charset would have fixed those two and left the next punctuation
+// mark to be discovered the same way. So the proxy is replaced by a direct
+// measurement of the thing it was standing in for: a command is CODE, and
+// `isCommandStart` now requires a fenced block or an inline-code span. The
+// prefix rule is left to do only what it is good at — deciding whether
+// something LAUNCHES a process — and the four unbackticked-prose cases in
+// `--self-test` still pin that, because none of their first words is a
+// launcher.
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const LAUNCHER = new Set([
   'docker', 'podman', 'nerdctl',                  // containers
@@ -162,13 +183,76 @@ const LAUNCHER = new Set([
 function isShellPrefix(prefix) {
   const words = prefix.trim().split(/\s+/).filter(Boolean);
   if (words.length === 0) return true;
-  if (!words.every((w) => SHELL_WORD.test(w))) return false;
 
   let i = 0;
   while (i < words.length && ASSIGNMENT.test(words[i])) i += 1;
   // `HYPHA_TOKEN=… bioengine worker start …` -- assignments and nothing else.
   if (i === words.length) return true;
   return LAUNCHER.has(words[i]);
+}
+
+/**
+ * A fence line, with the marker captured so a block is closed only by its own.
+ *
+ * Matching the marker rather than toggling on any of them is deliberate: an
+ * unmatched toggle flips the state early, and a later marker then re-OPENS a
+ * phantom block over the prose below it, which would make `inCode` true for
+ * ordinary sentences — precisely the false-failure class this whole file is
+ * built to avoid. Same character, same length or longer, as CommonMark wants.
+ */
+const FENCE = /^\s*(`{3,}|~{3,})/;
+
+/**
+ * A blockquote marker, or several. Stripped before the fence test because the
+ * skill really does fence a code block INSIDE a blockquote:
+ *
+ *     > ```bash
+ *     > python -m bioengine.worker \
+ *     >     --mode single-machine \
+ *     ...
+ *
+ * Measured while writing this: without the strip, that fence never opens, the
+ * command is not code, and the count went from 9 to 8 — the widening silently
+ * narrowed real detection by one. `EXPECTED_COMMANDS` is what caught it, which
+ * is the job that count exists for.
+ */
+const QUOTE_MARKER = /^(?:\s*>)+\s?/;
+
+/**
+ * The fence state after reading `line`, given the state before it.
+ *
+ * A named function rather than a few lines inside the scan loop so a
+ * `--self-test` case can drive it: the loop reads real files, and the input
+ * that distinguishes marker-matching from toggling is a nested fence that no
+ * published page contains.
+ */
+function nextFence(fence, line) {
+  const marker = (line.replace(QUOTE_MARKER, '').match(FENCE) || [])[1];
+  if (marker === undefined) return { fence, isFenceLine: false };
+  const closes = fence !== null && marker[0] === fence[0] && marker.length >= fence.length;
+  // Opening when outside; closing on a matching marker; otherwise this line is
+  // block CONTENT that merely looks like a fence, and the state is unchanged.
+  return { fence: closes ? null : fence === null ? marker : fence, isFenceLine: true };
+}
+
+/**
+ * Is the character at `at` inside an inline-code span on this line?
+ *
+ * Needed because not every command in the skill is in a fenced block: one is
+ * written as a blockquote with the whole command in backticks. The span is
+ * located rather than guessed from "the line contains a backtick", so a
+ * sentence that merely has some other word in code does not become a command.
+ */
+function inInlineCode(line, at) {
+  const re = /(`+)([^`]*?)\1/g;
+  let m = re.exec(line);
+  while (m) {
+    const start = m.index + m[1].length;
+    const end = m.index + m[0].length - m[1].length;
+    if (at >= start && at < end) return true;
+    m = re.exec(line);
+  }
+  return false;
 }
 
 /**
@@ -203,13 +287,18 @@ function isShellPrefix(prefix) {
  *
  * Both directions are asserted in `--self-test`.
  */
-function isCommandStart(line) {
+function isCommandStart(line, { inCode }) {
   // A table row can hold any amount of flag text and is never a command.
   if (/^\s*\|/.test(line)) return false;
 
   const bare = line.replace(/^\s*>?\s*/, '').replace(/^[`$]+\s*/, '');
   const found = INVOCATION.exec(bare);
   if (!found) return false;
+
+  // Both replacements above only ever strip a PREFIX, so the number of
+  // characters they removed maps an index in `bare` back onto `line` exactly.
+  const at = line.length - bare.length + found.index;
+  if (!inCode && !inInlineCode(line, at)) return false;
 
   return isShellPrefix(bare.slice(0, found.index));
 }
@@ -250,8 +339,13 @@ function check(dir) {
 
   for (const file of files) {
     const lines = fs.readFileSync(file, 'utf8').split('\n');
+    // The marker that opened the block we are in, or null outside one.
+    let fence = null;
     for (let i = 0; i < lines.length; i += 1) {
-      if (!isCommandStart(lines[i])) continue;
+      const step = nextFence(fence, lines[i]);
+      fence = step.fence;
+      if (step.isFenceLine) continue;
+      if (!isCommandStart(lines[i], { inCode: fence !== null })) continue;
       const window = commandWindow(lines, i);
       if (!MODE.test(window.join('\n'))) continue;
       examined += 1;
@@ -304,8 +398,8 @@ function selfTest() {
   // so does it carry a usable flag? A shape the checker cannot SEE returns
   // 'not-a-command', which is how both of these passed -- not by being judged
   // and found acceptable, but by never being judged.
-  const judge = (lines, at) => {
-    if (!isCommandStart(lines[at])) return 'not-a-command';
+  const judge = (lines, at, inCode = true) => {
+    if (!isCommandStart(lines[at], { inCode })) return 'not-a-command';
     const window = commandWindow(lines, at);
     if (!MODE.test(window.join('\n'))) return 'not-single-machine';
     return carriesUsableFlag(window).ok ? 'ok' : 'missing-flag';
@@ -317,6 +411,27 @@ function selfTest() {
   const dockerOneLinerFixed = [
     'docker run --rm ghcr.io/aicell-lab/bioengine-worker:<ver> python -m bioengine.worker --mode single-machine --head-num-cpus 4',
   ];
+  // This skill's own detached docker block from
+  // `references/worker_onboarding.md`, with its backslash continuations
+  // removed. Kept verbatim rather than paraphrased: the point of shape 1 is
+  // that collapsing a REAL block produces it, so a synthetic lookalike would
+  // not be the thing the row asks to be demonstrated.
+  const dollarBlock =
+    'docker run -d --name bioengine-worker --restart unless-stopped ' +
+    '--shm-size=8g --gpus=all -v $HOME/.bioengine:/.bioengine -e HYPHA_TOKEN ' +
+    'ghcr.io/aicell-lab/model-runner:2.10.6 python -m bioengine.worker ' +
+    '--mode single-machine --head-num-cpus 4 --head-num-gpus 1';
+  // The skill's other docker form, which puts a command substitution in the
+  // prefix. No flag, so it is a defect the checker has to report.
+  const substitutionBlock =
+    'docker run --rm -it --user $(id -u):$(id -g) --shm-size=8g --gpus=all ' +
+    '-v $HOME/.bioengine:/.bioengine -e HYPHA_TOKEN ' +
+    'ghcr.io/aicell-lab/bioengine-worker:0.10.1 python -m bioengine.worker ' +
+    '--mode single-machine';
+  // Shape 2: true prose, no inline code anywhere, first word a launcher.
+  const launcherProse =
+    'docker or podman users run bioengine worker start -- --mode single-machine and it fails.';
+
   const equalsForm = ['bioengine worker start -- --mode=single-machine'];
   const equalsFormFixed = [
     'bioengine worker start -- --mode=single-machine --head-num-cpus 4',
@@ -336,29 +451,29 @@ function selfTest() {
     // clear -- which a line-scoped version of it did.
     [
       'prose that mentions the mode is not a command',
-      isCommandStart('⚠ **`--mode single-machine` refuses its own default, so'),
+      isCommandStart('⚠ **`--mode single-machine` refuses its own default, so', { inCode: true }),
       false,
     ],
     [
       'a flag-table row that mentions the mode is not a command',
-      isCommandStart('| `--head-num-cpus N` | `0` | Required above 0 in `--mode single-machine`. |'),
+      isCommandStart('| `--head-num-cpus N` | `0` | Required above 0 in `--mode single-machine`. |', { inCode: true }),
       false,
     ],
     // ...but the real example shapes in the skill must still be recognised, or
     // excluding prose would quietly exclude everything.
     [
       'a plain command line is a command',
-      isCommandStart('bioengine worker start -- --mode single-machine --head-num-cpus 4'),
+      isCommandStart('bioengine worker start -- --mode single-machine --head-num-cpus 4', { inCode: true }),
       true,
     ],
     [
       'a quoted, inline-code command is a command',
-      isCommandStart('> `bioengine worker start -- --mode single-machine --head-num-cpus 4`'),
+      isCommandStart('> `bioengine worker start -- --mode single-machine --head-num-cpus 4`', { inCode: true }),
       true,
     ],
     [
       'a python -m invocation is a command',
-      isCommandStart('python -m bioengine.worker \\'),
+      isCommandStart('python -m bioengine.worker \\', { inCode: true }),
       true,
     ],
 
@@ -386,22 +501,22 @@ function selfTest() {
     // and must still not be judged.
     [
       'prose naming the command in backticks is not a command',
-      isCommandStart('Use `bioengine worker start -- --mode single-machine` to try it locally.'),
+      isCommandStart('Use `bioengine worker start -- --mode single-machine` to try it locally.', { inCode: true }),
       false,
     ],
     [
       'a bolded prose mention is not a command',
-      isCommandStart('**`bioengine worker start`** wraps the published image for `--mode single-machine`.'),
+      isCommandStart('**`bioengine worker start`** wraps the published image for `--mode single-machine`.', { inCode: true }),
       false,
     ],
     [
       'a table row naming the command is not a command',
-      isCommandStart('| `bioengine worker start` | wrapper | Needs `--mode single-machine` and a CPU count. |'),
+      isCommandStart('| `bioengine worker start` | wrapper | Needs `--mode single-machine` and a CPU count. |', { inCode: true }),
       false,
     ],
     [
       'an indented table row is not a command either',
-      isCommandStart('   | `python -m bioengine.worker` | `--mode single-machine` | no flag here |'),
+      isCommandStart('   | `python -m bioengine.worker` | `--mode single-machine` | no flag here |', { inCode: true }),
       false,
     ],
 
@@ -414,17 +529,17 @@ function selfTest() {
     // and all four go RED.
     [
       'an unbackticked sentence is not a command',
-      isCommandStart('Then bioengine worker start -- --mode single-machine fails without a CPU count.'),
+      isCommandStart('Then bioengine worker start -- --mode single-machine fails without a CPU count.', { inCode: true }),
       false,
     ],
     [
       'an unbackticked sentence about the module form is not a command',
-      isCommandStart('Note that python -m bioengine.worker --mode single-machine refuses 0 head CPUs.'),
+      isCommandStart('Note that python -m bioengine.worker --mode single-machine refuses 0 head CPUs.', { inCode: true }),
       false,
     ],
     [
       'a numbered prose step is not a command',
-      isCommandStart('1. Run bioengine worker start -- --mode single-machine'),
+      isCommandStart('1. Run bioengine worker start -- --mode single-machine', { inCode: true }),
       false,
     ],
     [
@@ -433,7 +548,7 @@ function selfTest() {
       // `single-machine`, i.e. by luck, in a line a later edit could easily
       // simplify to the bare mode name.
       "the worker's own Usage: line is not a command",
-      isCommandStart('Usage: python -m bioengine.worker --mode {single-machine,slurm,external-cluster} [OPTIONS]'),
+      isCommandStart('Usage: python -m bioengine.worker --mode {single-machine,slurm,external-cluster} [OPTIONS]', { inCode: true }),
       false,
     ],
 
@@ -441,19 +556,88 @@ function selfTest() {
     // above would be satisfied by refusing every prefix there is.
     [
       'an environment assignment before the command is still a command',
-      isCommandStart('HYPHA_TOKEN=abc bioengine worker start -- --mode single-machine --head-num-cpus 4'),
+      isCommandStart('HYPHA_TOKEN=abc bioengine worker start -- --mode single-machine --head-num-cpus 4', { inCode: true }),
       true,
     ],
     [
       'an apptainer prefix is still a command',
-      isCommandStart('apptainer exec --nv worker.sif python -m bioengine.worker --mode single-machine --head-num-cpus 4'),
+      isCommandStart('apptainer exec --nv worker.sif python -m bioengine.worker --mode single-machine --head-num-cpus 4', { inCode: true }),
       true,
     ],
     [
       'sudo before a container launcher is still a command',
-      isCommandStart('sudo docker run --rm image python -m bioengine.worker --mode single-machine --head-num-cpus 4'),
+      isCommandStart('sudo docker run --rm image python -m bioengine.worker --mode single-machine --head-num-cpus 4', { inCode: true }),
       true,
     ],
+
+    // ── SHAPE 1: a shell expansion in the prefix. The previous `SHELL_WORD`
+    // charset had no `$`, so a one-liner carrying `$HOME` or `$(id -u)` was not
+    // judged and exited 0 whatever flag it lacked. Both directions, because a
+    // checker that simply refused every `$` line would also satisfy the first
+    // half. `dollarBlock` is this skill's OWN docker block from
+    // `references/worker_onboarding.md` with its continuations removed.
+    ['shape 1: the skill\'s own $HOME docker block on one line, flag intact, is accepted',
+      judge([dollarBlock], 0), 'ok'],
+    ['shape 1: the same block on one line with NO flag is caught',
+      judge([dollarBlock.replace(' --head-num-cpus 4', '')], 0), 'missing-flag'],
+    ['shape 1: the same block on one line with --head-num-cpus 0 is caught',
+      judge([dollarBlock.replace('--head-num-cpus 4', '--head-num-cpus 0')], 0), 'missing-flag'],
+    ['shape 1: a $(id -u) prefix, which is the skill\'s other docker form, is judged',
+      judge([substitutionBlock], 0), 'missing-flag'],
+    ['shape 1: that $(id -u) form with the flag is accepted',
+      judge([`${substitutionBlock} --head-num-cpus 4`], 0), 'ok'],
+
+    // ── SHAPE 2: unbackticked prose whose FIRST word happens to be a launcher.
+    // The launcher rule cannot save this one — `docker` really is a launcher —
+    // and it was reported as a failure no edit could clear without rewording
+    // true prose. The discriminator is the code bound, so both arms are
+    // asserted: outside code it is not a command, inside code it IS one. The
+    // second arm is what stops this passing because the text is unrecognisable.
+    ['shape 2: prose beginning with a launcher word is not a command outside code',
+      isCommandStart(launcherProse, { inCode: false }), false],
+    ['shape 2: the SAME text inside a code block IS a command',
+      isCommandStart(launcherProse, { inCode: true }), true],
+    ['shape 2: the invocation inside an inline-code span counts as code',
+      isCommandStart('Run `bioengine worker start -- --mode single-machine --head-num-cpus 4` now.', { inCode: false }),
+      false],
+    // Pins the span LOOKUP rather than "the line contains a backtick": this
+    // prose has a backtick, but not around the invocation. Replace
+    // `inInlineCode` with `line.includes('`')` and this goes red on its own.
+    ['shape 2: prose with a backtick somewhere ELSE is still not a command',
+      isCommandStart('docker or podman users run bioengine worker start -- --mode single-machine and `it` fails.', { inCode: false }),
+      false],
+    ['shape 2: a blockquoted command with the whole command in backticks is code',
+      isCommandStart('> `bioengine worker start -- --mode single-machine --head-num-cpus 4`', { inCode: false }),
+      true],
+
+    // ── SHAPE 3: the invocation inside a quoted inner command. `"` was not in
+    // the old charset either, so this was invisible for the same reason as
+    // shape 1 and is fixed by the same removal.
+    ['shape 3: a quoted inner command with no flag is caught',
+      judge(['docker run --rm image bash -c "python -m bioengine.worker --mode single-machine"'], 0),
+      'missing-flag'],
+    ['shape 3: a quoted inner command with the flag is accepted',
+      judge(['docker run --rm image bash -c "python -m bioengine.worker --mode single-machine --head-num-cpus 4"'], 0),
+      'ok'],
+
+    // ── The code bound's own state machine. Driven directly because the input
+    // that separates matching a marker from toggling on any of them is a nested
+    // fence, and no published page contains one.
+    ['a fence inside a blockquote opens a block', nextFence(null, '> ```bash').fence, '```'],
+    ['a blockquoted closing fence closes it', nextFence('```', '> ```').fence, null],
+    ['a ``` line inside a ~~~ block does NOT close it', nextFence('~~~', '```').fence, '~~~'],
+    ['a longer run of the same character closes a block', nextFence('```', '````').fence, null],
+    ['a shorter run does NOT close a block', nextFence('````', '```').fence, '````'],
+    // The two cases above are VACUOUS against a `FENCE` that matches only three
+    // characters: it truncates both the marker and the remembered fence to the
+    // same three, so both still answer correctly. MEASURED — with
+    // `/^\s*(```|~~~)/` restored, both stayed green. What separates the two is
+    // what an OPENING longer fence RECORDS, and what then fails to close it.
+    ['a four-character fence is remembered at its real length',
+      nextFence(null, '````').fence, '````'],
+    ['a three-character line does not close a four-character block',
+      nextFence(nextFence(null, '````').fence, '```').fence, '````'],
+    ['an ordinary line is not a fence line', nextFence(null, 'just prose').isFenceLine, false],
   ];
 
   let bad = 0;
