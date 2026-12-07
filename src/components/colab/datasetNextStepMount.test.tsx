@@ -1,7 +1,7 @@
 import React from 'react';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import DatasetOverview from './DatasetOverview';
 
 /**
@@ -106,6 +106,13 @@ const mountIt = () =>
       <DatasetOverview artifactId={ARTIFACT} server={{}} user={OWNER} artifactManager={{}} />
     </MemoryRouter>,
   );
+
+
+/** Reports the current path, so a navigation can be asserted. */
+const LocationProbe = () => {
+  const loc = useLocation();
+  return <span data-testid="where">{loc.pathname + loc.search}</span>;
+};
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -295,5 +302,66 @@ describe('the page header', () => {
       configurable: true,
       writable: true,
     });
+  });
+});
+
+/**
+ * The other three branches.
+ *
+ * A review found this suite clicked only two of the five, so swapping the
+ * handlers behind train, annotate and add-images left it green. Each case
+ * below establishes the ABSENCE of its target first, the way the two existing
+ * click cases do, so a handler wired to something else cannot pass by landing
+ * on a thing that was always on the page.
+ */
+describe('pressing the step does what the step says', () => {
+  it('opens the label chooser when the step is to train', async () => {
+    world({ images: ['a', 'b'], labels: ['cells'], collaborators: 1, annotated: ['a'] });
+    mountIt();
+    await screen.findByTestId('dataset-next-step-train');
+    expect(screen.queryByRole('heading', { name: /choose a label/i })).toBeNull();
+
+    await userEvent.click(screen.getByTestId('dataset-next-step-train'));
+    expect(await screen.findByRole('heading', { name: /choose a label/i })).toBeInTheDocument();
+  });
+
+  it('goes to the annotator when the step is to annotate', async () => {
+    world({ images: ['a', 'b'], labels: ['cells'], collaborators: 1, annotated: [] });
+    render(
+      <MemoryRouter>
+        <LocationProbe />
+        <DatasetOverview artifactId={ARTIFACT} server={{}} user={OWNER} artifactManager={{}} />
+      </MemoryRouter>,
+    );
+    await screen.findByTestId('dataset-next-step-annotate');
+    // Not already there, so arriving is what the click produced.
+    expect(screen.getByTestId('where').textContent).not.toMatch(/\/colab\/annotate/);
+
+    await userEvent.click(screen.getByTestId('dataset-next-step-annotate'));
+    await waitFor(() => {
+      expect(screen.getByTestId('where').textContent).toMatch(/\/colab\/annotate/);
+    });
+  });
+
+  it('opens a file picker when the step is to add images', async () => {
+    // jsdom has no File System Access API, so canMountLocalFolder() is false
+    // and this branch takes the hidden-input route rather than a mount. That
+    // is the route a Firefox or Safari user takes too.
+    world({ images: [], labels: ['cells'], collaborators: 1, annotated: [] });
+    const clicks: string[] = [];
+    const realClick = HTMLInputElement.prototype.click;
+    HTMLInputElement.prototype.click = function spy(this: HTMLInputElement) {
+      clicks.push(this.type);
+    };
+    try {
+      mountIt();
+      await screen.findByTestId('dataset-next-step-add-images');
+      expect(clicks).toHaveLength(0);
+
+      await userEvent.click(screen.getByTestId('dataset-next-step-add-images'));
+      await waitFor(() => expect(clicks).toContain('file'));
+    } finally {
+      HTMLInputElement.prototype.click = realClick;
+    }
   });
 });
