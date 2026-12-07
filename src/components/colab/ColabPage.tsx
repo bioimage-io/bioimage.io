@@ -10,6 +10,7 @@ import AnnotatePage from '../../pages/AnnotatePage';
 import LoginButton, { hasSavedToken } from '../LoginButton';
 import { SUPPORTED_IMAGE_EXTENSIONS } from './imageFormats';
 import { toArtifactId } from './datasetApi';
+import KernelStatusPill from './KernelStatusPill';
 
 const ColabPageContent: React.FC = () => {
   const location = useLocation();
@@ -56,30 +57,7 @@ const ColabPageContent: React.FC = () => {
                   </svg>
                   Guide
                 </button>
-                <div className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full border shadow-sm transition-all ${
-                  kernelStatus === 'idle' ? 'bg-emerald-50 border-emerald-200' :
-                  kernelStatus === 'busy' ? 'bg-amber-50 border-amber-200' :
-                  kernelStatus === 'starting' ? 'bg-blue-50 border-blue-200' :
-                  'bg-red-50 border-red-200'
-                }`}>
-                  <div className={`w-2 h-2 rounded-full ${
-                    kernelStatus === 'idle' ? 'bg-emerald-500 shadow-emerald-500/50 shadow-sm' :
-                    kernelStatus === 'busy' ? 'bg-amber-500 animate-pulse shadow-amber-500/50 shadow-sm' :
-                    kernelStatus === 'starting' ? 'bg-blue-500 animate-pulse shadow-blue-500/50 shadow-sm' :
-                    'bg-red-500 shadow-red-500/50 shadow-sm'
-                  }`} />
-                  <span className={`text-xs font-medium ${
-                    kernelStatus === 'idle' ? 'text-emerald-700' :
-                    kernelStatus === 'busy' ? 'text-amber-700' :
-                    kernelStatus === 'starting' ? 'text-blue-700' :
-                    'text-red-700'
-                  }`}>
-                    {kernelStatus === 'idle' ? 'Ready' :
-                     kernelStatus === 'busy' ? 'Busy' :
-                     kernelStatus === 'starting' ? 'Starting...' :
-                     'Error'}
-                  </span>
-                </div>
+                <KernelStatusPill status={kernelStatus} />
               </div>
             </div>
           </div>

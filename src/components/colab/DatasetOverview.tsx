@@ -69,6 +69,8 @@ import {
 import { ExportedCheckpoint, listExportedCheckpoints } from '../../utils/finetuneCheckpoints';
 import { supportsInitCheckpoint } from '../../utils/trainingModels';
 import AnnotationStatsView from './AnnotationStatsView';
+import CopyId from './CopyId';
+import KernelStatusPill from './KernelStatusPill';
 import { labelProgress } from './labelProgress';
 import LabelSelectDialog from './LabelSelectDialog';
 import {
@@ -1995,9 +1997,15 @@ print("Service registered successfully", end='')
             <span className="text-sm font-medium">Back</span>
           </button>
           <div className="min-w-0">
-            <h1 className="text-2xl font-bold text-gray-900 truncate">
-              {finetuneViewOpen ? `${TRAINING_ACTION}: ${selectedLabel}` : (datasetMeta?.name ?? toAlias(artifactId))}
-            </h1>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <h1 className="text-2xl font-bold text-gray-900 truncate">
+                {finetuneViewOpen ? `${TRAINING_ACTION}: ${selectedLabel}` : (datasetMeta?.name ?? toAlias(artifactId))}
+              </h1>
+              {/* The alias used to be a third line under the title. The people
+                  who need it are pasting it into an API call, so it is one
+                  click here instead of permanent furniture. */}
+              {!finetuneViewOpen && <CopyId value={toAlias(artifactId)} what="dataset identifier" />}
+            </div>
             <p
               ref={finetuneViewOpen ? undefined : setDescriptionNode}
               onClick={!finetuneViewOpen && descTruncated ? () => setDescExpanded((v) => !v) : undefined}
@@ -2010,7 +2018,6 @@ print("Service registered successfully", end='')
                 ? (datasetMeta?.name ?? toAlias(artifactId))
                 : formatDatasetDescription(datasetMeta?.description)}
             </p>
-            <p className="text-xs text-gray-400 mt-0.5">{toAlias(artifactId)}</p>
           </div>
         </div>
         {(onOpenGuide || kernelStatus) && (
@@ -2026,32 +2033,7 @@ print("Service registered successfully", end='')
                 Guide
               </button>
             )}
-            {kernelStatus && (
-              <div className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full border shadow-sm transition-all ${
-                kernelStatus === 'idle' ? 'bg-emerald-50 border-emerald-200' :
-                kernelStatus === 'busy' ? 'bg-amber-50 border-amber-200' :
-                kernelStatus === 'starting' ? 'bg-blue-50 border-blue-200' :
-                'bg-red-50 border-red-200'
-              }`}>
-                <div className={`w-2 h-2 rounded-full ${
-                  kernelStatus === 'idle' ? 'bg-emerald-500 shadow-emerald-500/50 shadow-sm' :
-                  kernelStatus === 'busy' ? 'bg-amber-500 animate-pulse shadow-amber-500/50 shadow-sm' :
-                  kernelStatus === 'starting' ? 'bg-blue-500 animate-pulse shadow-blue-500/50 shadow-sm' :
-                  'bg-red-500 shadow-red-500/50 shadow-sm'
-                }`} />
-                <span className={`text-xs font-medium ${
-                  kernelStatus === 'idle' ? 'text-emerald-700' :
-                  kernelStatus === 'busy' ? 'text-amber-700' :
-                  kernelStatus === 'starting' ? 'text-blue-700' :
-                  'text-red-700'
-                }`}>
-                  {kernelStatus === 'idle' ? 'Ready' :
-                   kernelStatus === 'busy' ? 'Busy' :
-                   kernelStatus === 'starting' ? 'Starting...' :
-                   'Error'}
-                </span>
-              </div>
-            )}
+            <KernelStatusPill status={kernelStatus} />
           </div>
         )}
       </div>

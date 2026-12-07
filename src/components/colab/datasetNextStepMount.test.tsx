@@ -214,3 +214,44 @@ describe('what the strip does NOT do', () => {
     expect(within(zone).getByRole('button', { name: /^delete$/i })).toBeInTheDocument();
   });
 });
+
+/**
+ * The header, tested here rather than in a file of its own purely to reuse
+ * the mock set above. Mounting this page costs seventy lines of kernel,
+ * broker and artifact-manager doubles, and a second copy of them would drift
+ * from this one.
+ */
+describe('the page header', () => {
+  it('no longer prints the raw identifier as a line of text', async () => {
+    mountIt();
+    // Anchored on the page being up, so the absence below is an absence from
+    // a rendered page and not from an empty document.
+    expect(await screen.findByTestId('dataset-danger-zone')).toBeInTheDocument();
+    // `toAlias` strips the workspace, so this is the string that used to sit
+    // under the title.
+    const printed = screen.queryAllByText('annotation-abc', { selector: 'p' });
+    expect(printed).toEqual([]);
+  });
+
+  it('offers the identifier through a copy control instead', async () => {
+    mountIt();
+    await screen.findByTestId('dataset-danger-zone');
+    const copy = screen.getByRole('button', { name: 'Copy dataset identifier' });
+    expect(copy).toBeInTheDocument();
+    // And it carries the right value. Without this the case passes against a
+    // button that copies the empty string.
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+      writable: true,
+    });
+    await userEvent.click(copy);
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('annotation-abc'));
+    Object.defineProperty(navigator, 'clipboard', {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    });
+  });
+});
