@@ -87,6 +87,33 @@ export function activeTrainingWorker(
   return workers.length === 1 ? workers[0] : null;
 }
 
+/**
+ * Every replica serving each site, by site id, in the shape the resolution
+ * compares a pin against.
+ *
+ * EXPORTED AND PURE so this can be tested at all. The hook around it cannot be
+ * mounted without a Hypha discovery round-trip, so while this was an inline
+ * `reduce` the only thing any test could say about it was that a call to
+ * `publishTrainingWorkers` appeared in the file, which is true of the version
+ * that published one replica per site as well.
+ *
+ * ONE ENTRY PER REPLICA, not per site. The inline version kept first-wins, with
+ * a comment claiming the sort in the hook made two replicas of one site resolve
+ * deterministically. It does not: that sort orders by SITE only and is stable,
+ * so within a site the order is whatever `discoverWorkersHttp` was handed, and
+ * that applies no sort of its own. The consequence was not a wobbly choice but
+ * a dropped pin, because the resolution compares a per-REPLICA pin against this
+ * per-SITE map: the replica that did not win was treated as if it were outside
+ * the allow-list, and a run's own replica could be abandoned mid-session.
+ */
+export function replicasBySite(workers: TrainingWorker[]): Record<string, string[]> {
+  return workers.reduce<Record<string, string[]>>((acc, w) => {
+    if (!acc[w.site.id]) acc[w.site.id] = [];
+    acc[w.site.id].push(w.serviceId);
+    return acc;
+  }, {});
+}
+
 export interface TrainingWorkersState {
   workers: TrainingWorker[];
   loading: boolean;
@@ -155,25 +182,11 @@ export function useTrainingWorkers(): TrainingWorkersState {
         // that has since been replaced. Publishing it here, where discovery
         // already is, keeps the lookup synchronous everywhere else.
         //
-        // EVERY REPLICA OF EACH SITE, not the first one. This used to keep
-        // first-wins, with a comment claiming that the sort above made two
-        // replicas of one site resolve deterministically. It does not: that
-        // sort orders by SITE only, and it is stable, so within a site the
-        // order is still whatever `discoverWorkersHttp` was handed, which
-        // applies no sort of its own. The consequence was not a wobbly choice
-        // but a dropped pin: the resolution compares a per-REPLICA pin against
-        // this per-SITE map, so the replica that did not win was treated as if
-        // it were outside the allow-list, and a run's own replica could be
-        // abandoned mid-session. The choice of which replica to use is the
-        // resolution's, made once per tab, and it needs the whole set to
-        // choose from.
-        publishTrainingWorkers(
-          workers.reduce<Record<string, string[]>>((acc, w) => {
-            if (!acc[w.site.id]) acc[w.site.id] = [];
-            acc[w.site.id].push(w.serviceId);
-            return acc;
-          }, {}),
-        );
+        // EVERY REPLICA OF EACH SITE, not the first one that answered. Which
+        // replica of a site a run uses is the resolution's choice, made once
+        // per tab, and it needs the whole set to choose from. See
+        // `replicasBySite` for what the per-site version of this cost.
+        publishTrainingWorkers(replicasBySite(workers));
         setState({ workers, loading: false, error: null });
       } catch (err) {
         if (!active || controller.signal.aborted) return;

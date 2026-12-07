@@ -159,12 +159,21 @@ let WORKER_BY_SITE: Record<string, string[]> = {};
  *    yet", and a key mapping to an empty list would answer yes while offering
  *    nothing to resolve, so layer 3 would pick that site and return
  *    `undefined`. Such keys are dropped.
- *  - DUPLICATES AND BLANKS ARE DROPPED, and the list is sorted. The sort is
- *    defensive, not the fix: within one site, discovery's order is whatever
- *    Hypha returned (`discoverWorkersHttp` applies no sort, and the stable sort
- *    in `useTrainingWorkers` orders only by site), so storing a canonical set
- *    means nothing downstream can come to depend on an order that was never
- *    promised. Membership, below, is what actually makes the pin survive.
+ *  - DUPLICATES AND BLANKS ARE DROPPED. A duplicate would double one replica's
+ *    share of the within-site draw, and a blank would resolve to an id
+ *    `getService` cannot use.
+ *
+ * THE ORDER IS LEFT ALONE, which was a decision and not an omission. An earlier
+ * version of this sorted each list, on the reasoning that discovery's order
+ * within a site is whatever Hypha returned (`discoverWorkersHttp` applies no
+ * sort, and the stable sort in `useTrainingWorkers` orders only by site) and a
+ * canonical set means nothing can come to depend on it. The mutation harness
+ * showed what that actually bought: with the list sorted, a test cannot tell
+ * "any replica of the site is honoured" from "the first listed replica is
+ * honoured", because the pinned id happened to sort first. A mutant that
+ * reduced the check back to the first element survived, with nothing red.
+ * Nothing downstream reads position, so keeping the order given costs nothing
+ * and lets the reported sequence be reproduced as reported.
  */
 export function publishTrainingWorkers(bySite: Record<string, string[]>): void {
   const next: Record<string, string[]> = {};
@@ -174,7 +183,7 @@ export function publishTrainingWorkers(bySite: Record<string, string[]>): void {
       const trimmed = typeof id === 'string' ? id.trim() : '';
       if (trimmed && replicas.indexOf(trimmed) === -1) replicas.push(trimmed);
     });
-    if (replicas.length) next[site] = replicas.sort();
+    if (replicas.length) next[site] = replicas;
   });
   WORKER_BY_SITE = next;
 }

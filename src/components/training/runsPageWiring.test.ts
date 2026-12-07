@@ -189,7 +189,12 @@ const codeOnly = (source: string) =>
  * a rename would turn these arms green instead of red.
  */
 const resolverBody = (pinSource: string): string => {
-  const marker = 'export function getEffectiveTrainingServiceId';
+  // The TRAILING PAREN matters. Without it the marker is a PREFIX of any
+  // renamed version of the function (`...ServiceIdV2`), so a rename that breaks
+  // every importer would still be extracted from happily and these arms would
+  // report green. Measured: a mutant renaming it was caught by 15 behavioural
+  // cases and by neither arm here.
+  const marker = 'export function getEffectiveTrainingServiceId(';
   const start = pinSource.indexOf(marker);
   if (start === -1) {
     throw new Error(`${marker} not found in trainingServicePin.ts`);

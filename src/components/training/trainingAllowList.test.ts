@@ -24,6 +24,7 @@ import {
   setTrainingServiceOverride,
   setTrainingSitePreference,
 } from '../../utils/trainingServicePin';
+import { replicasBySite } from '../../hooks/useTrainingWorkers';
 import { lengthForEpochs, TRAINING_LENGTHS } from './trainingLength';
 import { recentRunsForMyDatasets } from '../../utils/recentTrainingRuns';
 import {
@@ -512,7 +513,7 @@ describe('which replica a training call actually resolves to', () => {
 
   it('HONOURS a pin on the second replica of a named site, in the order that dropped it', () => {
     // THE REPORTED SEQUENCE, with the list published in the order that used to
-    // break it: the other replica first, which is what first-wins stored.
+    // break it: the other replica FIRST, which is the one first-wins stored.
     setTrainingSitePreference('denbi'); // before the pin: it clears one
     window.sessionStorage.setItem(PIN_KEY, DENBI);
     window.sessionStorage.setItem(BASE_KEY, 'site:denbi');
@@ -523,18 +524,29 @@ describe('which replica a training call actually resolves to', () => {
     for (let i = 0; i < 50; i += 1) expect(getPinnedTrainingServiceId()).toBe(DENBI);
   });
 
-  it('honours it whichever order discovery listed the two replicas in', () => {
-    // Within one site the order is Hypha's: `discoverWorkersHttp` applies no
-    // sort, and the sort in `useTrainingWorkers` orders by SITE only and is
-    // stable. Nobody has shown that the order changes between two calls, which
-    // is why this is hardening, so the fix must not depend on it either way.
-    setTrainingSitePreference('denbi');
-    window.sessionStorage.setItem(PIN_KEY, DENBI);
-    window.sessionStorage.setItem(BASE_KEY, 'site:denbi');
-    publishTrainingWorkers({ denbi: [DENBI, DENBI_2] });
-    expect(getPinnedTrainingServiceId()).toBe(DENBI);
-    publishTrainingWorkers({ denbi: [DENBI_2, DENBI] });
-    expect(getPinnedTrainingServiceId()).toBe(DENBI);
+  it('honours a pin on EITHER replica of a named site, in EITHER published order', () => {
+    // All four combinations, and the reason is a mutant rather than tidiness.
+    //
+    // The case above publishes `[DENBI_2, DENBI]`, and it was written while
+    // `publishTrainingWorkers` sorted each list. Sorted, that stores
+    // `[DENBI, DENBI_2]`, so the pinned id was the FIRST element and a mutant
+    // reducing the check to `replicasOfSite(site)[0] === pinned` survived with
+    // nothing red. The case read as a reproduction of the reported sequence
+    // and was in fact blind to the property it names. The sort is gone, and
+    // this case holds whichever replica is pinned and whichever order
+    // discovery listed them in, so no later change to either can make it
+    // vacuous again.
+    for (const pinned of [DENBI, DENBI_2]) {
+      for (const order of [[DENBI, DENBI_2], [DENBI_2, DENBI]]) {
+        window.localStorage.clear();
+        window.sessionStorage.clear();
+        setTrainingSitePreference('denbi');
+        window.sessionStorage.setItem(PIN_KEY, pinned);
+        window.sessionStorage.setItem(BASE_KEY, 'site:denbi');
+        publishTrainingWorkers({ denbi: order });
+        expect(getPinnedTrainingServiceId()).toBe(pinned);
+      }
+    }
   });
 
   it('HONOURS a pin on the second replica when the user has named no site', () => {
@@ -627,6 +639,23 @@ describe('which replica a training call actually resolves to', () => {
     // across reloads the way a site preference is.
     expect(JSON.stringify(window.localStorage)).not.toContain('ggg-hhh-iii');
     expect(JSON.stringify(window.localStorage)).not.toContain('aaa-bbb-ccc');
+  });
+
+  it('publishes EVERY replica of a site, not the first one that answered', () => {
+    // What discovery hands the resolution, at the only point of it that can be
+    // tested: the hook needs a Hypha round-trip to mount, so while this was an
+    // inline `reduce` the strongest available assertion was that the file
+    // mentioned `publishTrainingWorkers`, which the one-per-site version did
+    // too.
+    const denbi = TRAINING_SITES.find((s) => s.id === 'denbi')!;
+    const berzelius = TRAINING_SITES.find((s) => s.id === 'berzelius')!;
+    expect(
+      replicasBySite([
+        { serviceId: DENBI, site: denbi },
+        { serviceId: DENBI_2, site: denbi },
+        { serviceId: BERZ, site: berzelius },
+      ]),
+    ).toEqual({ denbi: [DENBI, DENBI_2], berzelius: [BERZ] });
   });
 
   it('ignores a duplicate and a blank entry in a published replica list', () => {
