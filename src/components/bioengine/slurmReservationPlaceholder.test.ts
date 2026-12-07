@@ -87,18 +87,52 @@ const walk = (dir: string): string[] =>
     return entry.isDirectory() ? walk(full) : [full];
   });
 
-interface Hit { file: string; line: number; match: string }
+/**
+ * The one occurrence the whole-tree arms are allowed to find, named by its
+ * CONTENT.
+ *
+ * NOT BY LINE NUMBER, and that was a real defect in the first version of these
+ * arms rather than a style preference. They asserted
+ * `['references/worker_onboarding.md:459 (\`safe)']`. A review mutated the page
+ * by inserting one blank line near the top, touching nothing about
+ * reservations, and both arms turned RED (measured: 2 failed, 9 passed) because
+ * the attributed line had become 460. worker_onboarding.md is a ~490-line page
+ * under active editing, so that guard would fail an unrelated docs change with
+ * a reservation error, and the obvious way to make it pass is to bump the
+ * number without reading why. An assertion that fires on edits it does not
+ * cover teaches people to rubber-stamp it, which costs more than it guards.
+ *
+ * So a hit is identified by the file it is in and by the attributed text on its
+ * line. Both whole-tree arms stay sensitive to the two things they exist for:
+ * an EXTRA hit anywhere reports its own text and fails the equality, and the
+ * attributed line LOSING its value empties the array, which also fails it.
+ */
+const ATTRIBUTED = 'reservation=<name>` (on Berzelius, `safe`)';
+const ALLOWED = 'references/worker_onboarding.md: the site-attributed line';
+
+interface Hit { file: string; text: string; match: string }
+
+/**
+ * `file: <the attributed line>` for the allowed hit, `file: <text>` otherwise.
+ *
+ * NOT named `describe`: that is jest's own global, and shadowing it made every
+ * arm in this file UNRUNNABLE (`Tests: 0 total`) with a TypeError from inside
+ * the suite declaration. A harness reading only the pass count would have
+ * scored thirteen mutants as not-killed and sent me looking at the arms.
+ */
+const describeHit = (hit: Hit): string =>
+  `${hit.file}: ${hit.text.includes(ATTRIBUTED) ? 'the site-attributed line' : hit.text.trim()}`;
 
 const bareValueHits = (): Hit[] => {
   const hits: Hit[] = [];
   for (const file of walk(SKILL_ROOT)) {
-    read(file).split('\n').forEach((line, index) => {
+    read(file).split('\n').forEach((line) => {
       // A fresh regex per line: a shared /g regex carries lastIndex between
       // calls and silently skips matches.
       const re = new RegExp(BARE_VALUE_SOURCE, 'g');
       let m = re.exec(line);
       while (m) {
-        hits.push({ file: path.relative(SKILL_ROOT, file), line: index + 1, match: m[0] });
+        hits.push({ file: path.relative(SKILL_ROOT, file), text: line, match: m[0] });
         m = re.exec(line);
       }
     });
@@ -128,9 +162,7 @@ describe('the published skill does not teach one site\'s reservation name as a g
   // hit. This is what makes the absence an assertion about the skill rather
   // than about two files and one spelling.
   it('across the WHOLE published tree, the only bare-value hit is the site-attributed one', () => {
-    const hits = bareValueHits();
-    const where = hits.map((h) => `${h.file}:${h.line} (${h.match})`);
-    expect(where).toEqual(['references/worker_onboarding.md:459 (`safe)']);
+    expect(bareValueHits().map(describeHit)).toEqual([ALLOWED]);
   });
 
   /**
@@ -154,15 +186,15 @@ describe('the published skill does not teach one site\'s reservation name as a g
    * never trips it because those lines say nothing about reservations.
    */
   it('no line anywhere pairs a reservation with the bare site value, except the attributed one', () => {
-    const offenders: string[] = [];
+    const offenders: Hit[] = [];
     for (const file of walk(SKILL_ROOT)) {
-      read(file).split('\n').forEach((line, index) => {
+      read(file).split('\n').forEach((line) => {
         if (/reservation/i.test(line) && /\bsafe\b/.test(line)) {
-          offenders.push(`${path.relative(SKILL_ROOT, file)}:${index + 1}`);
+          offenders.push({ file: path.relative(SKILL_ROOT, file), text: line, match: 'safe' });
         }
       });
     }
-    expect(offenders).toEqual(['references/worker_onboarding.md:459']);
+    expect(offenders.map(describeHit)).toEqual([ALLOWED]);
   });
 
   it.each(PAGES)('%s does not present the bare concrete reservation name', (page) => {
