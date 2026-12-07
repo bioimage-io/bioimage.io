@@ -1408,13 +1408,38 @@ check what you read for `*****` before you reuse it, and supply those values, wi
 prefixes, from your own records. For the two variables below this never applies: neither is a
 secret.
 
+⚠ **On an ADOPTED app the secrets are ABSENT rather than masked, so the `*****` check above sees
+nothing and the wipe is silent.** A worker adopts the applications it finds already running, which
+is what happens after it restarts. The recovery blob an adopted app is rebuilt from deliberately
+has no `_`-prefixed key and no `HYPHA_TOKEN` in it, and `get_app_status` does not report the names
+of what was dropped. So the map you read back is simply a map without those keys, it contains no
+`*****` to catch, and passing it to `deploy_app` replaces the running map with the reduced one.
+
+`deploy_app` guards this case, but only on the path this recipe does not take: it refuses an
+**omitted** `application_env_vars` on an adopted app, saying it would start it with fewer variables
+than the running replicas have. Passing the map explicitly steps around that refusal.
+
+So read `recovered_app` first. **If it is true, supply every secret the deployment needs from your
+own records whether or not you see `*****`**, because you cannot tell from the reply whether it had
+any. Note `recovered_app: false` is not a promise that nothing was dropped on some earlier update,
+only that this instance was not adopted.
+
 ```python
 import json
 
 status = await worker.get_app_status()
-current = status["model-finetune"].get("application_env_vars") or {}
+app = status["model-finetune"]
+# NOT `.get(...) or {}`. An application the worker could not read comes back as
+# {"status": "STATUS_UNAVAILABLE", "message": ...} with no variables at all, and
+# defaulting that to {} is the same silent wipe by another route.
+assert "application_env_vars" in app, \
+    f"no variables in this reply ({app.get('status')}): do not deploy from it"
+current = app["application_env_vars"]
 assert not any("*****" in v for d in current.values() for v in d.values()), \
     "a masked secret cannot be passed back: supply it from your own records"
+assert not app.get("recovered_app"), \
+    "adopted: this reply cannot show the secrets it was deployed with, and they are " \
+    "absent rather than masked. Build `current` from your own records, not from here"
 env = dict(current.get("*") or {})
 env.update({
     "MODEL_FINETUNE_TRAINERS": json.dumps([{
