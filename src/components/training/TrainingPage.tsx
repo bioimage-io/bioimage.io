@@ -34,7 +34,7 @@ const TrainingLanding: React.FC = () => (
       <h1 className="text-2xl font-bold text-gray-900">Train a model</h1>
       <p className="mt-2 max-w-2xl text-sm text-gray-600">
         Training starts from an annotated dataset. Open a dataset on the Colab page and choose{' '}
-        {FINETUNE_PAGE} on it, and you will land back here with that dataset selected.
+        {FINETUNE_PAGE} on it, and it opens here with that dataset selected.
       </p>
       <p className="mt-1 max-w-2xl text-sm text-gray-600">
         Once a dataset has runs, {RUNS_PAGE} shows their progress and loss.

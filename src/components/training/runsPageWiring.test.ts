@@ -293,11 +293,36 @@ describe('training configuration is its OWN PAGE, not a toggle', () => {
   it('renders the configuration view from the route, for the label in the URL', () => {
     expect(finetune).toMatch(/import DatasetOverview from '\.\.\/colab\/DatasetOverview'/);
     expect(finetune).toMatch(/finetuneLabel=\{pendingLabel\}/);
-    // The other half of this arm asserted that DatasetOverview takes a
-    // `finetuneLabel` prop and follows it with a useEffect, so a link to a
-    // different label moves the view. That is the Colab lane's change to a
-    // Colab-owned file and it is not in this tree, so asserting it here would
-    // fail on correct work. It belongs with that branch.
+  });
+
+  it('does not pass a prop the component it mounts does not declare', () => {
+    // THE ARM I SHOULD NOT HAVE REMOVED, and the reason it is written as a
+    // coupled assertion rather than two separate ones.
+    //
+    // Round 1 refused this branch because `Finetune.tsx` renders
+    // `<DatasetOverview finetuneLabel={pendingLabel} />` while
+    // `DatasetOverviewProps` in this tree does not declare `finetuneLabel`.
+    // React silently drops an undeclared prop, so instead of a configuration
+    // view for that label the whole Colab dataset page renders nested inside
+    // the training page, in its default state. Measured: the prop appears 8
+    // times in that file on the branch the configuration view came from, and 0
+    // times on main, which is the version this tree has.
+    //
+    // My first version of this file asserted the PASS and then deleted the
+    // DECLARE half, because the declare half failed here. That reasoning was
+    // backwards: a prop that main does not declare means the CODE passing it is
+    // broken against main, not that the test is wrong. Deleting the failing half
+    // turned the guard into something that pins a call to a prop that does not
+    // exist.
+    //
+    // So the two halves are now ONE case. It cannot be satisfied by weakening
+    // either side: it goes green when the Colab lane's `finetuneLabel` change
+    // lands, or if this tree stops passing the prop, and it stays red for as
+    // long as the mismatch exists.
+    const overview = read('../colab/DatasetOverview.tsx');
+    const passes = /finetuneLabel=\{/.test(finetune);
+    const declares = /finetuneLabel\s*\??\s*:/.test(overview);
+    expect({ passes, declares }).toEqual({ passes, declares: passes });
   });
 
   it('offers a label to configure when the URL names none', () => {

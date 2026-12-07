@@ -17,7 +17,12 @@ async function readDatasetName(
 ): Promise<string | null> {
   if (!artifactManager) return null;
   try {
-    const artifact = await withStageRetry(() =>
+    // The type parameter is not decoration. `withStageRetry` returns its
+    // callback's type, which is `any` here, so under a current TypeScript
+    // `artifact?.manifest` is an error on `{}` rather than the `any` the repo's
+    // 3.9 infers. Naming the one field this function reads says what is
+    // expected of the payload instead of leaning on `any`.
+    const artifact = await withStageRetry<{ manifest?: { name?: unknown } }>(() =>
       artifactManager.read({ artifact_id: toArtifactId(idOrAlias), stage: true, _rkwargs: true }),
     );
     const name = artifact?.manifest?.name;
