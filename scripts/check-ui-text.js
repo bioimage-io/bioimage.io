@@ -6,10 +6,16 @@
  * This replaces three paragraphs of prose in CLAUDE.md. The rule only ever
  * applied to user-visible strings -- code comments, JSDoc and console.* logs
  * are exempt -- and that exemption is exactly what makes grep useless as a
- * gate: measured 2026-11-04, `grep -rn` finds 255 em dashes under src/ and all
- * but a handful are in comments, so the grep is 250-odd false positives and
+ * gate: measured 2026-12-07, `grep -rn` finds 264 em dashes under src/ and all
+ * but a handful are in comments, so the grep is 260-odd false positives and
  * gets ignored. Parsing instead of grepping collapses it to the real surface,
  * because comments are not nodes in the AST.
+ *
+ * That number moves with every commit, and it is written down ONCE, here. It used
+ * to stand in a second place too, the test that wires this script into the suite,
+ * as 257 while this header said 255: two numbers for one measurement, differing,
+ * both presented as measured. Re-measuring gave the 264 above and the test now
+ * states the reason with no count at all.
  *
  *   node scripts/check-ui-text.js              # or: npm run check-ui-text
  *   node scripts/check-ui-text.js --self-test  # prove it can still go RED
@@ -20,10 +26,17 @@
  * which is deliberately NOT a pass.
  *
  * Run --self-test after touching the surface lists below. A scan that reports
- * clean proves nothing on its own: the self-test writes a fixture carrying 24
- * dash-bearing lines, 14 on a user-visible surface and 10 exempt, and fails
- * unless exactly the 14 are caught. That is the only thing standing between
- * this check and the silent-green failure it exists to prevent.
+ * clean proves nothing on its own: the self-test writes fixtures of dash-bearing
+ * lines, some on a user-visible surface and some exempt, and fails unless exactly
+ * the user-visible ones are caught. That is the only thing standing between this
+ * check and the silent-green failure it exists to prevent.
+ *
+ * The counts are NOT repeated here. They were, as 24 lines, 14 flagged and 10
+ * exempt, while the self-test next to the fixture asserted 28, 17 and 11: this
+ * sentence had been describing a fixture that no longer existed for long enough
+ * that a reader checking the two against each other would have trusted the wrong
+ * one. The self-test asserts the exact totals beside the lines it counts, which is
+ * the only copy that cannot drift.
  *
  * Escape hatches, for the cases where the character is the point: put
  * `// ui-text-check: allow` on the offending line, or `ui-text-check: disable`
@@ -79,11 +92,33 @@ const VISIBLE_SETTER = /^set(?:[A-Z]\w*)?(Error|Errors|Message|Status|Warning|No
 
 // A walk that half-breaks -- a changed glob, an AST shape this TypeScript stopped
 // recognising -- reads SOME files and almost no strings, and then reports clean. These
-// floors turn that into exit 2 rather than a silent green. Measured 2026-11-04: 174
-// files, 15,298 user-visible strings. Set well below that so ordinary churn does not
+// floors turn that into exit 2 rather than a silent green. Measured 2026-12-07: 198
+// files, 3,564 user-visible strings. Set well below that so ordinary churn does not
 // trip them; if src/ genuinely shrinks this far, lower them deliberately.
+//
+// THIS FIGURE FELL BY THREE QUARTERS IN ONE DAY, AND BOTH REASONS ARE CORRECTIONS, not
+// a walk that half-broke. Write them down, because that is the obvious reading. All
+// four numbers below are the same tree, measured on 2026-12-07, so they are comparable;
+// an earlier header said 15,298, which was a different tree (174 files, 2026-11-04) and
+// is not part of this chain.
+//   * 15,784 as the check first shipped. It counted a literal inside a JSX child
+//     expression twice, once in the subtree read and once in the walk. Counting each
+//     literal once gives 13,859.
+//   * 13,859 still counted the newline and indentation BETWEEN two tags, which is a
+//     JsxText node holding only whitespace. 10,240 of those 13,859, about three
+//     quarters, were layout rather than copy. Not counting them gives 3,619.
+//   * 3,564 is 3,619 with two corrections that pull in opposite directions: copy that
+//     reaches the render from inside a callback's body is read again (a block-bodied
+//     `.map`, a local assigned and then returned), and the arguments of a call nobody
+//     renders are no longer read at all (`console.log`, `parseInt`). A `.js` file is
+//     also parsed as JSX now, which added nothing here because the three `.js` modules
+//     under src/ hold no JSX.
+// The floor was re-derived from 3,564 rather than left where a number that was mostly
+// whitespace had put it. It is deliberately not scaled down by the same factor: a floor
+// exists to catch a walk that reads almost nothing, and 1,500 against 3,564 still lets
+// src/ lose more than a third of its copy before a person has to look.
 const MIN_FILES = 100;
-const MIN_STRINGS = 2000;
+const MIN_STRINGS = 1500;
 
 let ts;
 try {
@@ -93,13 +128,46 @@ try {
   process.exit(2);
 }
 
+// Declared after the require above, because it reads `ts.SyntaxKind`. These are the
+// operators whose RESULT is a boolean, so their operands are never rendered text.
+// Concatenation (`+`) and the short-circuits (`&&`, `||`, `??`) are deliberately
+// absent: each of those can yield the string that is rendered.
+const COMPARISON_OPERATORS = new Set([
+  ts.SyntaxKind.EqualsEqualsToken,
+  ts.SyntaxKind.EqualsEqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsEqualsToken,
+  ts.SyntaxKind.LessThanToken,
+  ts.SyntaxKind.LessThanEqualsToken,
+  ts.SyntaxKind.GreaterThanToken,
+  ts.SyntaxKind.GreaterThanEqualsToken,
+  ts.SyntaxKind.InKeyword,
+]);
+
 function sourceFiles(dir, acc = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       if (entry.name === '__tests__' || entry.name === '__mocks__') continue;
       sourceFiles(full, acc);
-    } else if (/\.tsx?$/.test(entry.name) && !/\.(test|spec)\.tsx?$/.test(entry.name)) {
+      // `.js` and `.jsx` are read too, not only TypeScript. The rule is about copy
+      // that renders, not about which extension it was typed in, and src/ still holds
+      // three plain-JavaScript modules (imgProcess.js, viewerControl.js, modelRun.js)
+      // that a `.tsx`-only glob never parsed. Measured when this was widened: 195
+      // files to 198, the user-visible string count UNCHANGED, and 0 new violations, so
+      // it closes the gap without moving today's result. The count itself lives beside
+      // MIN_STRINGS and is not repeated here. Re-measured after `.js` began
+      // being parsed as JSX, which is when that claim could have stopped holding: those
+      // three modules are utilities with no JSX and no status setters, so they really do
+      // contribute no user-visible string. The point of reading them is the next `.js`
+      // file somebody adds, which may well hold JSX.
+      //
+      // The ScriptKind test in `scan` decides how each extension is parsed, and it has
+      // to. The TypeScript parser does read plain JavaScript, but a `.js` holding JSX
+      // parsed as TypeScript yields nodes with no JSX in them and no error either,
+      // which is a silent green. `.jsx` is covered the same way, and there are 0 of
+      // those here today, which is exactly why that would have gone unnoticed.
+    } else if (/\.[jt]sx?$/.test(entry.name) && !/\.(test|spec)\.[jt]sx?$/.test(entry.name)) {
       // A test may hold the banned character on purpose, to assert its absence.
       acc.push(full);
     }
@@ -180,7 +248,18 @@ function scan(root, relativeTo) {
       text,
       ts.ScriptTarget.Latest,
       /* setParentNodes */ true,
-      file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+      // `.js` MUST be parsed as JSX here. Under react-scripts, JSX in a `.js` file is
+      // ordinary, and `.js` is the extension this repository actually has. Parsing it
+      // as plain TS does not error: the parser produces nodes that hold no JSX, so a
+      // `.js` file full of rendered copy reads as 0 user-visible strings and the file
+      // is counted as read. Measured: a probe `.js` holding a dash in JSX text and in
+      // a `title` gave 0 violations and "0 strings across 2 files", which is the
+      // silent-green shape this check exists to prevent.
+      /\.tsx$/.test(file)
+        ? ts.ScriptKind.TSX
+        : /\.jsx?$/.test(file)
+          ? ts.ScriptKind.JSX
+          : ts.ScriptKind.TS,
     );
     const lines = text.split('\n');
     const rel = path.relative(relativeTo, file);
@@ -207,11 +286,109 @@ function scan(root, relativeTo) {
       });
     };
 
-    /** Read every literal inside a subtree already known to be user-visible. */
+    /**
+     * The name a call is matched on: the LAST identifier in its callee, so
+     * `toast.error` and `console.error` both arrive as `error`, which is why
+     * VISIBLE_CALL_NAMES must not contain `error`. Named rather than inlined because
+     * the reduction is the subtle part and it reads once, here.
+     */
+    const calleeName = node => {
+      const callee = node.expression;
+      if (ts.isPropertyAccessExpression(callee)) return callee.name.getText(sf);
+      if (ts.isIdentifier(callee)) return callee.getText(sf);
+      return '';
+    };
+    const isVisibleCall = name => VISIBLE_CALL_NAMES.has(name) || VISIBLE_SETTER.test(name);
+
+    /**
+     * `console.anything(...)`, matched on the object. The leftmost name is used, so
+     * `window.console.log` counts and a `toast.error` does not: the distinction the
+     * `calleeName` reduction above cannot make.
+     */
+    const isConsoleCall = node => {
+      const callee = node.expression;
+      if (!ts.isPropertyAccessExpression(callee)) return false;
+      let root = callee.expression;
+      while (ts.isPropertyAccessExpression(root)) root = root.expression;
+      return ts.isIdentifier(root) && root.getText(sf) === 'console';
+    };
+
+    /**
+     * Read every literal inside a subtree already known to be user-visible.
+     *
+     * "Already known" is the whole load. Entered from a JSX child expression this
+     * subtree is arbitrary code, not a string: it can hold a nested element, a
+     * function body, a comparison. Reading EVERY literal in it reported literals
+     * the rule exempts, and reported ones `walk` reports anyway a second time. The
+     * stops below are what keeps "user-visible" meaning the surface list at the top
+     * of this file rather than "lexically inside some JSX".
+     *
+     * `walk` recurses over every node in the file unconditionally, so anything
+     * stopped here is still visited; it is just classified by `walk`'s rules
+     * instead of inheriting visibility from an enclosing expression.
+     */
     const readVisibleSubtree = (node, where) => {
-      // Do not descend into a nested component's non-visible props: a `key` or
-      // a `data-*` on an element inside rendered copy is not user-visible.
-      if (ts.isJsxAttribute(node) && !VISIBLE_ATTRS.has(attrName(node))) return;
+      // A nested element: `walk` reads its JSX text and its allow-listed
+      // attributes itself. Descending here read an allow-listed attribute a
+      // SECOND time (measured: one nested `title` reported twice, once as
+      // `title=` and once as `JSX child expression`) and left its non-visible
+      // props, a `key` or a `data-*`, exposed to the same subtree read.
+      //
+      // A `JsxExpression` is NOT in this list, and must not be: `title={...}` hands
+      // its initializer to this function AS a JsxExpression, so stopping at one
+      // stopped every templated allow-listed attribute from being read at all.
+      // Measured while writing this: the fixture's template-literal `placeholder`
+      // went from caught to missed. The only other JsxExpression reachable from here
+      // sits inside an element, which the stop below already covers.
+      if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node)) {
+        return;
+      }
+      // A CALL. Read its arguments and its callee like anything else, with exactly two
+      // carve-outs. Round 2 of review refused a version that read only
+      // function-valued arguments: it treated every helper as a sink, and most helpers
+      // pass their argument straight through to what renders. Measured against real
+      // src/, 83 literals stopped being read, including the About page's feature cards
+      // (`{[...].map(...)}`), and a copy of src/ with two em dashes planted in real copy
+      // reported "no banned dashes" and exited 0. A false positive on `parseInt('12-34')`
+      // is harmless; losing a page of rendered copy is the failure this check exists to
+      // prevent. So: no general call stop.
+      if (ts.isCallExpression(node)) {
+        // 1. A `console.*` call, matched on the OBJECT and not on the method. This is
+        // the rule's own exemption written where the rule puts it ("code comments,
+        // JSDoc and console.* logs are exempt"), rather than inferred from the
+        // statement a literal happens to sit in. Matching the method name cannot work
+        // here: the walk reduces a callee to its last name, so `console.error` and a
+        // library `toast.error` are indistinguishable by that name.
+        if (isConsoleCall(node)) return;
+        // 2. A call the WALK reports itself. `{setError('a - b')}` as a JSX child was
+        // read twice over: once here, as part of the enclosing expression, and once by
+        // the walk's own call branch. The walk reads the arguments of every visible
+        // call at any depth, so this subtree read must not.
+        if (isVisibleCall(calleeName(node))) return;
+      }
+      // A comparison evaluates to a boolean. Its operands are never the rendered
+      // text, so a dash in one of them renders to nobody.
+      if (ts.isBinaryExpression(node) && COMPARISON_OPERATORS.has(node.operatorToken.kind)) {
+        return;
+      }
+      // NOT STOPPED HERE, and the history is worth keeping because two rounds of review
+      // were spent on it:
+      //
+      // A GENERAL CALL STOP, in any form. Three were written and all three were refused.
+      // Stopping at every call hides ``{items.map(i => `${i} of ${n}`)}``. Stopping at a
+      // block hides what a block-bodied callback RETURNS. Reading only function-valued
+      // arguments hides every helper a literal is passed through, which measured as 83
+      // literals of real copy, among them a whole page of feature cards, and left a
+      // planted em dash in real copy reported as "no banned dashes". What survived is the
+      // two carve-outs above: a `console.*` callee, which is the exemption the rule
+      // itself states, and a call the walk reports, which is dedup.
+      //
+      // A CONDITIONAL, descending into the two branches only. `cond ? a : b` renders one
+      // branch and the condition is not copy, so it looks right, but the only
+      // dash-bearing conditions in practice are comparisons, which the stop above already
+      // covers. Adding it made that stop untestable: with the condition skipped, removing
+      // the comparison stop changed nothing the fixture could see. Two rules that cover
+      // each other mean neither can be shown to work.
       const value = literalText(node);
       if (value !== null) {
         stringsRead += 1;
@@ -222,6 +399,14 @@ function scan(root, relativeTo) {
 
     const walk = node => {
       if (node.kind === ts.SyntaxKind.JsxText) {
+        // The newline and indentation between two tags is a JsxText node too, and it
+        // was being counted as a user-visible string: adding two single-line elements
+        // to the self-test fixture raised the count by four, two of them pure layout.
+        // It inflates the number this check advertises and the floor derived from it,
+        // and whitespace cannot carry a dash, so nothing is given up by not counting
+        // it. Entity-only text (`&mdash;`) is NOT whitespace: `.text` holds the
+        // entity, so it still counts and is still reported.
+        if (!node.text.trim()) return;
         stringsRead += 1;
         report(node, 'JSX text', node.text);
       } else if (ts.isJsxAttribute(node) && VISIBLE_ATTRS.has(attrName(node)) && node.initializer) {
@@ -235,13 +420,8 @@ function scan(root, relativeTo) {
         // `{...}` as an element child: rendered copy.
         readVisibleSubtree(node.expression, 'JSX child expression');
       } else if (ts.isCallExpression(node)) {
-        const callee = node.expression;
-        const name = ts.isPropertyAccessExpression(callee)
-          ? callee.name.getText(sf)
-          : ts.isIdentifier(callee)
-            ? callee.getText(sf)
-            : '';
-        if (VISIBLE_CALL_NAMES.has(name) || VISIBLE_SETTER.test(name)) {
+        const name = calleeName(node);
+        if (isVisibleCall(name)) {
           node.arguments.forEach(arg => readVisibleSubtree(arg, `${name}()`));
         }
       }
@@ -275,6 +455,9 @@ export function Control() {
   setStatus('bare setter, em dash ${EM_DASH} FLAGGED');
   alert('alert copy with an em dash ${EM_DASH} FLAGGED');
   showToast('toast copy with an em dash ${EM_DASH} FLAGGED');
+  setError(formatError('visible setter, argument wrapped in a helper, em dash ${EM_DASH} FLAGGED', err));
+  alert(String('visible call, argument wrapped in a helper, em dash ${EM_DASH} FLAGGED'));
+  console.error('console.error, not just console.log, em dash ${EM_DASH} exempt');
   return (
     <div data-x="attr off the allowlist, em dash ${EM_DASH} exempt">
       <p>JSX text with an em dash ${EM_DASH} FLAGGED</p>
@@ -294,6 +477,34 @@ export function Control() {
       <div>{'escape hatch, em dash ${EM_DASH} exempt'}</div> {/* ui-text-check: allow */}
       <ul>{[1].map(i => <li key="nested-prop-em-dash${EM_DASH}exempt">{i}</li>)}</ul>
       <span title="allow-listed line, em dash ${EM_DASH} exempt" /> {/* ui-text-check: allow */}
+      <ul>{[1].map(i => { console.log('log in a block inside rendered copy, em dash ${EM_DASH} exempt'); return i; })}</ul>
+      <ul>{[1].map(i => { return \`returned from a block-bodied arrow, em dash ${EM_DASH} FLAGGED \${i}\`; })}</ul>
+      <ul>{[1].map(function (i) { return 'returned from a block-bodied function, em dash ${EM_DASH} FLAGGED'; })}</ul>
+      <ul>{[1].map(i => { if (i) { return 'returned from a nested block, em dash ${EM_DASH} FLAGGED'; } return i; })}</ul>
+      <ul>{[1].map(i => { const copy = 'reaches the render through a local, em dash ${EM_DASH} FLAGGED'; return copy; })}</ul>
+      <ul>{[1].map(i => parseInt('12${EM_DASH}34', 10))}</ul>{/* a parse input, not copy: FLAGGED anyway, see the call rule */}
+      <div>{internal && <>{'inside a fragment, em dash ${EM_DASH} FLAGGED'}</>}</div>
+      <div>{'in-operator operand, em dash ${EM_DASH} exempt' in window ? 'a' : 'b'}</div>
+      <div>{internal === 'comparison operand, em dash ${EM_DASH} exempt' ? 'a' : 'b'}</div>
+      <ul>{[1].map(i => \`template returned from map, en dash ${EN_DASH} in prose, FLAGGED \${i}\`)}</ul>
+      <ul>{[1].map(i => (
+        <li key={i} title="nested allow-listed attr in rendered copy, em dash ${EM_DASH} FLAGGED">{i}</li>
+      ))}</ul>
+      <ul>{[1].map(i => <li key={i}>nested JSX text in rendered copy, em dash ${EM_DASH} FLAGGED</li>)}</ul>
+      <div>{internal && <span title="short-circuit nested attr, em dash ${EM_DASH} FLAGGED" />}</div>
+      <div>{internal && <p>{setError('setter inside a nested element, em dash ${EM_DASH} FLAGGED')}</p>}</div>
+      <div>{'a receiver literal, em dash ${EM_DASH} FLAGGED'.toUpperCase()}</div>
+      <div>{['an array callee, em dash ${EM_DASH} FLAGGED', 'b'].join(', ')}</div>
+      <div>{t('a helper argument, em dash ${EM_DASH} FLAGGED')}</div>
+      <div>{String(internal || 'wrapped in a call nobody renders, em dash ${EM_DASH} FLAGGED')}</div>
+      <div>{\`a template receiver, em dash ${EM_DASH} FLAGGED \${internal}\`.trim()}</div>
+      <ul>{['an array callee into map, em dash ${EM_DASH} FLAGGED'].map(sx => <li key={sx}>{sx}</li>)}</ul>
+      <ul>{[1].map(i => console.error('a log in a concise arrow body, em dash ${EM_DASH} exempt') || i)}</ul>
+      <div>{internal && 'a logical-and operand, em dash ${EM_DASH} FLAGGED'}</div>
+      <div>{'a concatenated operand, em dash ${EM_DASH} FLAGGED' + internal}</div>
+      <div>{internal ?? 'a nullish-coalescing operand, em dash ${EM_DASH} FLAGGED'}</div>
+      <div>{internal || 'a logical-or operand, em dash ${EM_DASH} FLAGGED'}</div>
+      <div>{internal !== 'a strict-inequality operand, em dash ${EM_DASH} exempt' ? 'a' : 'b'}</div>
       <p>{err}</p><p>{uploadStatus}</p>
     </div>
   );
@@ -306,12 +517,66 @@ const FIXTURE_TEST = `it('a test file may hold an em dash ${EM_DASH} exempt', ()
 });
 `;
 
+// `sourceFiles` skips a `__tests__` or `__mocks__` DIRECTORY whole, which is a
+// separate exclusion from the `.test.tsx` / `.spec.tsx` filename filter above: a
+// helper or a mock component inside one is not named `*.test.tsx`, so only the
+// directory check keeps it out. That check had no fixture behind it. Measured
+// 2026-12-07: replacing its condition with `false` left every assertion green and
+// the suite reported 32 of 32 passed, so the exclusion could be deleted outright
+// without the self-test noticing.
+//
+// This file is planted in BOTH directories, under a name the filename filter does
+// not match, and carries a violation that would be FLAGGED on sight. Reading
+// either directory therefore shows up twice over: as an extra violation nothing
+// expects, and as a file count above 1.
+const FIXTURE_EXCLUDED_DIR = `export const Helper = () => (
+  <span title="a helper in an excluded directory, em dash ${EM_DASH} would be caught if read" />
+);
+`;
+const EXCLUDED_DIRS = ['__tests__', '__mocks__'];
+
+// Plain JavaScript, and a plain-JavaScript test beside it. Without these two the
+// extension glob could be narrowed back to `.tsx?` and nothing would go red: the
+// fixture above is a single `.tsx` file, so the whole `.js` surface was asserted by
+// no check at all. The `.jsx` variant is covered by the same glob and the same
+// `.(test|spec)` exclusion; it is not planted here because this repository has no
+// `.jsx` file to be wrong about.
+const FIXTURE_JS = `// A .js comment with an em dash ${EM_DASH}, exempt
+import React from 'react';
+export function LegacyStatus({ setStatusMessage }) {
+  console.log('a .js console log with an em dash ${EM_DASH}, exempt');
+  setStatusMessage('status copy from a .js module, em dash ${EM_DASH} FLAGGED');
+  return (
+    <div>
+      <p>JSX text in a .js file, em dash ${EM_DASH} FLAGGED</p>
+      <span title="title attr in a .js file, em dash ${EM_DASH} FLAGGED" />
+    </div>
+  );
+}
+`;
+const FIXTURE_JS_TEST = `it('a .test.js file may hold an em dash ${EM_DASH}', () => {
+  expect('${EM_DASH}').toBe('${EM_DASH}');
+});
+`;
+// The number of user-visible literals the fixture above holds, counted once each.
+// Asserted exactly, because a counter that reads the same literal twice is the one
+// failure a floor cannot see, and MIN_STRINGS below is derived from this counter.
+// Verified with the counter instrumented to key on node position: 55 increments,
+// 55 distinct nodes, so this is one-per-literal and not a coincidence of totals.
+const EXPECTED_FIXTURE_STRINGS = 55;
+
 function selfTest() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-text-selftest-'));
   const src = path.join(dir, 'src');
   fs.mkdirSync(src);
   fs.writeFileSync(path.join(src, 'Control.tsx'), FIXTURE);
   fs.writeFileSync(path.join(src, 'Control.test.tsx'), FIXTURE_TEST);
+  fs.writeFileSync(path.join(src, 'legacy.js'), FIXTURE_JS);
+  fs.writeFileSync(path.join(src, 'legacy.test.js'), FIXTURE_JS_TEST);
+  for (const name of EXCLUDED_DIRS) {
+    fs.mkdirSync(path.join(src, name));
+    fs.writeFileSync(path.join(src, name, 'Helper.tsx'), FIXTURE_EXCLUDED_DIR);
+  }
 
   let pass = 0;
   let fail = 0;
@@ -321,48 +586,127 @@ function selfTest() {
     console.log(`${ok ? 'ok  ' : 'FAIL'}  ${what}`);
   };
 
-  const { violations, filesRead } = scan(src, src);
-  const flaggedLines = new Set(violations.map(v => v.line));
+  const { violations, filesRead, stringsRead } = scan(src, src);
 
-  // Read the fixture's own markers rather than hardcoding line numbers, so
-  // editing the fixture cannot silently drift the assertion away from it.
-  const lines = FIXTURE.split('\n');
-  let expectFlagged = 0;
-  let expectExempt = 0;
-  lines.forEach((text, i) => {
-    const n = i + 1;
-    // ENUMERATE BY THE MARKER, NOT BY WHETHER WE CAN SEE A DASH.
-    //
-    // This filter used to be `if (!/[—–]/.test(decodeDashEntities(text))) return;`, which took
-    // its list of cases from `decodeDashEntities` -- the function under test. Measured: removing
-    // zero-padding support from DASH_ENTITIES then made the fixture's own scanner blind to the
-    // two zero-padded lines as well, so they dropped out of the enumeration, `expectFlagged`
-    // fell back to its previous value, every assertion passed and the suite reported 28 of 28.
-    // A self-test whose denominator comes from the code it is checking cannot fail for the one
-    // reason it exists.
-    //
-    // The markers are written by hand in the fixture and no production code reads them, so
-    // keying on them makes the count independent. A line with neither marker is structure
-    // (`return (`, a closing tag) and is skipped.
-    if (!/FLAGGED|exempt/.test(text)) return;
-    if (/FLAGGED/.test(text)) {
-      expectFlagged += 1;
-      say(flaggedLines.has(n), `line ${n} is caught: ${text.trim().slice(0, 62)}`);
-    } else if (/exempt/.test(text)) {
-      expectExempt += 1;
-      say(!flaggedLines.has(n), `line ${n} is exempt: ${text.trim().slice(0, 62)}`);
-    } else {
-      say(false, `line ${n} carries a dash but no FLAGGED/exempt marker -- fixture is ambiguous`);
-    }
-  });
+  /**
+   * Assert every marked line of ONE fixture file, and report its two counts.
+   *
+   * Scoped per file, which is load-bearing twice over: line numbers are only
+   * meaningful against the file they were written in, and a violation in another
+   * fixture that happened to land on the same line number would otherwise satisfy an
+   * assertion about this one.
+   */
+  const assertFixture = (text, rel) => {
+    const reported = violations.filter(v => v.at.startsWith(`${rel}:`));
+    const flaggedLines = new Set(reported.map(v => v.line));
+    let expectFlagged = 0;
+    let expectExempt = 0;
+    text.split('\n').forEach((line, i) => {
+      const n = i + 1;
+      // ENUMERATE BY THE MARKER, NOT BY WHETHER WE CAN SEE A DASH.
+      //
+      // This filter used to be `if (!/[—–]/.test(decodeDashEntities(line))) return;`,
+      // which took
+      // its list of cases from `decodeDashEntities` -- the function under test. Measured: removing
+      // zero-padding support from DASH_ENTITIES then made the fixture's own scanner blind to the
+      // two zero-padded lines as well, so they dropped out of the enumeration, `expectFlagged`
+      // fell back to its previous value, every assertion passed and the suite reported 28 of 28.
+      // A self-test whose denominator comes from the code it is checking cannot fail for the one
+      // reason it exists.
+      //
+      // The markers are written by hand in the fixture and no production code reads them, so
+      // keying on them makes the count independent. A line with neither marker is structure
+      // (`return (`, a closing tag) and is skipped.
+      if (!/FLAGGED|exempt/.test(line)) return;
+      if (/FLAGGED/.test(line)) {
+        expectFlagged += 1;
+        say(flaggedLines.has(n), `${rel}:${n} is caught: ${line.trim().slice(0, 58)}`);
+      } else {
+        expectExempt += 1;
+        say(!flaggedLines.has(n), `${rel}:${n} is exempt: ${line.trim().slice(0, 58)}`);
+      }
+    });
+    say(
+      reported.length === expectFlagged,
+      `${rel}: no violation beyond the expected ${expectFlagged} (saw ${reported.length})`,
+    );
+    return { expectFlagged, expectExempt };
+  };
 
-  say(expectFlagged === 17, `fixture still carries 17 must-be-flagged lines (saw ${expectFlagged})`);
-  say(expectExempt === 11, `fixture still carries 11 exempt lines (saw ${expectExempt})`);
+  // Both fixtures go through the same enumeration. The `.js` one used to be asserted
+  // by hand, as one violation at one computed line, which is how a `.js` file holding
+  // JSX could read as 0 user-visible strings without anything going red.
+  const tsx = assertFixture(FIXTURE, 'Control.tsx');
+  const js = assertFixture(FIXTURE_JS, 'legacy.js');
+
   say(
-    violations.length === expectFlagged,
-    `no extra violations beyond the expected ${expectFlagged} (saw ${violations.length})`,
+    tsx.expectFlagged === 40,
+    `the .tsx fixture still carries 40 must-be-flagged lines (saw ${tsx.expectFlagged})`,
   );
-  say(filesRead === 1, `the .test.tsx file was excluded, so 1 file was read (saw ${filesRead})`);
+  say(
+    tsx.expectExempt === 17,
+    `the .tsx fixture still carries 17 exempt lines (saw ${tsx.expectExempt})`,
+  );
+  say(
+    js.expectFlagged === 3,
+    `the .js fixture still carries 3 must-be-flagged lines (saw ${js.expectFlagged})`,
+  );
+  say(
+    js.expectExempt === 2,
+    `the .js fixture still carries 2 exempt lines (saw ${js.expectExempt})`,
+  );
+  say(
+    !violations.some(v => v.at.startsWith('legacy.test.js:')),
+    'legacy.test.js is excluded by extension, as Control.test.tsx is',
+  );
+
+  // The total as well as the per-file counts, so a violation reported from a file
+  // neither of them looks at still fails something.
+  const expectTotal = tsx.expectFlagged + js.expectFlagged;
+  say(
+    violations.length === expectTotal,
+    `${expectTotal} violations in total across both fixtures (saw ${violations.length})`,
+  );
+  // One literal, one report. A literal inside a JSX child expression used to be read
+  // by the subtree reader AND by `walk`, so a nested allow-listed attribute arrived
+  // twice. `violations.length === expectFlagged` above notices that only as a count;
+  // this names it, and fails even if a fixture line were ever added that happens to
+  // absorb the extra.
+  const timesReported = new Map();
+  violations.forEach(v => {
+    const key = `${v.at}|${v.sample}`;
+    timesReported.set(key, (timesReported.get(key) || 0) + 1);
+  });
+  const repeated = [...timesReported.entries()].filter(([, n]) => n > 1);
+  say(
+    repeated.length === 0,
+    `no literal is reported more than once (saw ${repeated.length} reported twice or more` +
+      `${repeated.length ? `: ${repeated[0][0].slice(0, 70)}` : ''})`,
+  );
+
+  // An EXACT count, not a floor, and the only assertion that can see the counter
+  // double-counting a literal it still reports once. Measured by hand against the
+  // fixture; re-measure it when the fixture changes, and do not settle a mismatch by
+  // copying in whatever the run printed without reading WHY it moved.
+  say(
+    stringsRead === EXPECTED_FIXTURE_STRINGS,
+    `every user-visible literal in the fixture is counted once: expected ` +
+      `${EXPECTED_FIXTURE_STRINGS} (saw ${stringsRead})`,
+  );
+
+  for (const name of EXCLUDED_DIRS) {
+    const found = violations.filter(v => v.at.startsWith(`${name}${path.sep}`));
+    say(
+      found.length === 0,
+      `src/${name}/ was skipped whole, so the violation planted in it is not reported ` +
+        `(saw ${found.length})`,
+    );
+  }
+  say(
+    filesRead === 2,
+    `the two test files and both excluded directories were skipped, so 2 files were read ` +
+      `(saw ${filesRead})`,
+  );
 
   fs.rmSync(dir, { recursive: true, force: true });
 
