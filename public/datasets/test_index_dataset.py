@@ -203,3 +203,46 @@ def test_ground_truth_label_id_must_name_a_label():
         "kind": "ngff", "store_root": "https://h/gt/", "dataset_path": "s1",
         "axes": ["y", "x"], "shape": [100, 200], "planes": None}}]
     assert any("not an id of annotation.labels" in e for e in ix.validate_index(doc))
+
+
+def test_grow_region_keeps_the_crop_inside_and_the_image_in_bounds():
+    assert ix.grow_region({"x": 100, "y": 5, "width": 160, "height": 160}, 512, 12000, 1600) == \
+        {"x": 0, "y": 0, "width": 512, "height": 512}
+    g = ix.grow_region({"x": 6000, "y": 800, "width": 160, "height": 160}, 512, 12000, 1600)
+    assert g == {"x": 5824, "y": 624, "width": 512, "height": 512}
+    assert ix.grow_region({"x": 0, "y": 0, "width": 100, "height": 100}, 512, 300, 1600)["width"] == 300
+
+
+def test_label_plane_must_fit_inside_the_image_at_its_offset():
+    src = {"kind": "ngff", "store_root": "https://h/gt/", "dataset_path": "s1", "axes": ["z", "y", "x"],
+           "shape": [10, 160, 160], "planes": {"z": 3}, "offset": {"x": 176, "y": 176}}
+    assert ix._validate_label_source(src, "gt", 512, 512) == []
+    src["offset"] = {"x": 400, "y": 0}
+    assert any("does not fit" in e for e in ix._validate_label_source(src, "gt", 512, 512))
+
+
+def test_ground_truth_on_the_same_grid_is_cut_to_the_image_region():
+    img = fake_src(shape=(5, 100, 200))
+    seg = fake_src(shape=(5, 100, 200))
+    seg["root"] = "https://example.org/seg.zarr/"
+    doc = ix.new_index("d", "d", "", "CC0-1.0", annotation=ix.annotation_block("instance", ["nucleus"]))
+    region = {"x": 10, "y": 20, "width": 50, "height": 40}
+    entry = ix.ngff_entry(img, "a", {"z": 2}, region, preflight=False)
+    entry["ground_truth"] = [ix._same_grid_gt("nucleus", seg, img, {"z": 2}, entry["source"]["region"], doc)]
+    doc["images"].append(entry)
+    gt = entry["ground_truth"][0]
+    assert gt["label_id"] == 1 and gt["source"]["region"] == region and gt["source"]["planes"] == {"z": 2}
+    assert ix.validate_index(doc) == []
+
+
+def test_ground_truth_on_another_grid_is_refused():
+    with pytest.raises(ix.IndexError_, match="share the image's grid"):
+        ix._same_grid_gt("n", fake_src(shape=(5, 250, 500)), fake_src(shape=(5, 100, 200)), {"z": 1}, None, {})
+
+
+def test_slice_picks_are_bin_midpoints():
+    assert ix.slice_picks(570, 3) == [95, 285, 475]
+
+
+def test_plane_lists_parse():
+    assert ix.parse_planes(["t=0,300", "z=21"]) == {"t": [0, 300], "z": [21]}

@@ -78,7 +78,8 @@ format_version: "0.1.0"               # required
 id: openorganelle-jrc_hela-2-gt-slices   # required, ^[a-z0-9][a-z0-9._-]*$
 name: "OpenOrganelle jrc_hela-2: slices through ground-truth crops"   # required
 description: "..."                    # required, may be empty
-license: CC-BY-4.0                    # required, SPDX id of the DATA's licence
+license: CC-BY-4.0                    # required: SPDX id of the DATA's licence, or LicenseRef-<name>
+license_url: null                     # optional: where the licence or terms are written (give it for a LicenseRef)
 citation:                             # optional
   - {text: "Heinrich, L. et al. ...", doi: "10.1038/s41586-021-03977-3"}
 provider: {name: "OpenOrganelle", url: "https://openorganelle.janelia.org"}   # optional
@@ -155,6 +156,10 @@ source:
   never has a plane; neither do y and x, which the region cuts.
 - `region` is in level-0 pixels and lies inside the plane. A reader scales it to the level it
   reads.
+- A consumer that imports an entry keeps its resolved layout (`axes`, `axis_roles`,
+  `level0_shape`, `dataset_paths`, level shapes) with the image and reads from that record. It
+  does not resolve the layout again from the store each time the image is opened, because that
+  would put the store's metadata back on the critical path of every page load.
 - `content_hint` is the first 16 hex digits of the SHA-256 of the group's attributes, serialised
   as JSON with sorted keys. If it changes, the store's metadata changed after indexing.
 
@@ -198,12 +203,16 @@ ground_truth:
       shape: [100, 500, 500]          # shape of THAT level
       dtype: uint8
       planes: {z: 25}                 # index into `shape`
+      offset: {x: 6, y: 6}            # where the label plane's top-left pixel sits in the image
       codecs: [zstd]
       content_hint: "c2761c538600bb1e"
 ```
 
-A ground-truth plane is read whole in y and x from the named level, and its y and x size equal the
-image's `width` and `height`, pixel for pixel. Its `planes` index the named level, not level 0.
+A ground-truth plane is read whole in y and x from the named level, on the image's own pixel grid.
+It may be smaller than the image: the OpenOrganelle example grows each image to at least 512 pixels
+around its labelled crop, so there is context to annotate, and `offset` places the labels inside it
+(absent means `{x: 0, y: 0}`). Outside the label plane nothing is known, which is what an annotation
+tool should treat as an ignore region. Its `planes` index the named level, not level 0.
 
 ## Access
 

@@ -162,6 +162,9 @@
      }
     }
    }
+  },
+  "license_url": {
+   "type": "string"
   }
  },
  "$defs": {
@@ -541,6 +544,33 @@
        "type": [
         "string",
         "null"
+       ]
+      },
+      "offset": {
+       "type": "object",
+       "required": [
+        "x",
+        "y"
+       ],
+       "properties": {
+        "x": {
+         "type": "integer",
+         "minimum": 0
+        },
+        "y": {
+         "type": "integer",
+         "minimum": 0
+        }
+       }
+      },
+      "region": {
+       "oneOf": [
+        {
+         "$ref": "#/$defs/region"
+        },
+        {
+         "type": "null"
+        }
        ]
       }
      }

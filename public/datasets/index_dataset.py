@@ -709,7 +709,7 @@ def annotation_block(task, label_names, colors=None):
 
 
 def new_index(dataset_id, name, description, license_, provider=None, citation=None,
-              access=None, annotation=None, command=None):
+              access=None, annotation=None, command=None, license_url=None):
     if not DATASET_ID_RE.match(dataset_id or ""):
         raise IndexError_("Dataset id %r must match ^[a-z0-9][a-z0-9._-]*$." % dataset_id)
     doc = {
@@ -720,6 +720,8 @@ def new_index(dataset_id, name, description, license_, provider=None, citation=N
         "description": description,
         "license": license_,
     }
+    if license_url:
+        doc["license_url"] = license_url
     if citation:
         doc["citation"] = citation
     if provider:
@@ -916,9 +918,21 @@ def _validate_label_source(src, where, w, h):
         return errs + ["%s: axes and shape must be lists of equal length" % where]
     if "y" not in axes or "x" not in axes:
         return errs + ["%s.axes: needs y and x" % where]
-    if (shape[axes.index("x")], shape[axes.index("y")]) != (w, h):
-        errs.append("%s: label plane is %dx%d, the image is %sx%s" % (
-            where, shape[axes.index("x")], shape[axes.index("y")], w, h))
+    off = src.get("offset") or {"x": 0, "y": 0}
+    if not (isinstance(off, dict) and isinstance(off.get("x"), int) and isinstance(off.get("y"), int)):
+        errs.append("%s.offset: integer x and y" % where)
+        return errs
+    gw_, gh_ = shape[axes.index("x")], shape[axes.index("y")]
+    reg = src.get("region")
+    if reg is not None:
+        if not all(isinstance(reg.get(k), int) for k in ("x", "y", "width", "height")) \
+                or reg["x"] < 0 or reg["y"] < 0 or reg["x"] + reg["width"] > gw_ or reg["y"] + reg["height"] > gh_:
+            errs.append("%s.region: must lie inside the %dx%d label plane" % (where, gw_, gh_))
+            return errs
+        gw_, gh_ = reg["width"], reg["height"]
+    if off["x"] < 0 or off["y"] < 0 or off["x"] + gw_ > w or off["y"] + gh_ > h:
+        errs.append("%s: label plane %dx%d at offset (%d, %d) does not fit in the %sx%s image" % (
+            where, gw_, gh_, off["x"], off["y"], w, h))
     planes = src.get("planes") or {}
     for d, nm in enumerate(axes):
         if nm in ("y", "x", "c"):
@@ -1035,8 +1049,11 @@ def load_index(path_or_url):
             raise IndexError_("%s returned HTTP %d" % (path_or_url, status))
         text = body.decode("utf-8")
     else:
-        with open(path_or_url, encoding="utf-8") as fh:
-            text = fh.read()
+        try:
+            with open(path_or_url, encoding="utf-8") as fh:
+                text = fh.read()
+        except OSError as exc:
+            raise IndexError_("cannot read %s: %s" % (path_or_url, exc.strerror or exc))
     try:
         import yaml  # optional: only needed to read YAML that is not also JSON
         return yaml.safe_load(text)
@@ -1155,12 +1172,13 @@ def parse_region(s):
 
 
 def parse_planes(items):
+    """{'z': [120], 't': [0, 300]} from ['z=120', 't=0,300']."""
     planes = {}
     for it in items or []:
         k, _, v = it.partition("=")
         if not v:
-            raise IndexError_("--plane takes axis=index, e.g. z=120")
-        planes[k.strip().lower()] = int(v)
+            raise IndexError_("--plane takes axis=index or axis=i,j,k, e.g. z=120 or t=0,300,569")
+        planes[k.strip().lower()] = [int(x) for x in v.split(",") if x.strip()]
     return planes
 
 
@@ -1174,33 +1192,87 @@ def stem_from_url(url):
     return "image"
 
 
+def slice_picks(n, k):
+    """`k` planes out of `n`: the midpoints of k equal bins, so the first and
+    last planes (often empty or out of focus) are avoided. 570 and 3 give 95, 285, 475."""
+    return sorted({int((i + 0.5) * n / k) for i in range(k)})
+
+
 def cmd_ngff(args):
     doc = new_index(args.id, args.name or args.id, args.description or "", args.license,
                     provider=_provider(args), citation=_citation(args),
-                    access=_access(args), annotation=_task(args), command=_command())
-    planes = parse_planes(args.plane)
+                    access=_access(args), annotation=_task(args), command=_command(),
+                    license_url=args.license_url)
+    plane_lists = parse_planes(args.plane)
+    region = parse_region(args.region)
     for url in args.store:
         src = open_ngff(url, args.multiscale_path)
         base = args.image_id if (args.image_id and len(args.store) == 1) else stem_from_url(src["root"])
-        z_name = args.slice_axis
+        lists = dict(plane_lists)
         if args.slices:
-            dim = src["ms"]["axes"].index(z_name) if z_name in src["ms"]["axes"] else None
-            if dim is None:
-                raise IndexError_("--slices given but the image has no %r axis" % z_name)
-            n = src["metas"][0]["shape"][dim]
-            k = args.slices
-            picks = sorted({int((i + 0.5) * n / k) for i in range(k)})
-            for z in picks:
-                p = dict(planes)
-                p[z_name] = z
-                doc["images"].append(ngff_entry(
-                    src, "%s_%s%04d" % (base, z_name, z), p, parse_region(args.region), args.origin,
-                    args.max_read_mib * 2 ** 20, not args.no_preflight))
-        else:
-            doc["images"].append(ngff_entry(
-                src, base, planes, parse_region(args.region), args.origin,
-                args.max_read_mib * 2 ** 20, not args.no_preflight))
+            axis = args.slice_axis
+            if axis not in src["ms"]["axes"]:
+                raise IndexError_("--slices given but the image has no %r axis (its axes are %s); "
+                                  "choose one with --slice-axis" % (axis, src["ms"]["axes"]))
+            if axis in lists:
+                raise IndexError_("--slices and --plane both choose axis %r; use one of them" % axis)
+            lists[axis] = slice_picks(src["metas"][0]["shape"][src["ms"]["axes"].index(axis)], args.slices)
+        gts = [_parse_gt(g) for g in args.ground_truth or []]
+        gt_srcs = [(name, open_ngff(gurl)) for name, gurl in gts]
+        names = list(lists)
+        combos = [{}]
+        for nm in names:
+            combos = [dict(c, **{nm: v}) for c in combos for v in lists[nm]]
+        for planes in combos:
+            varying = [nm for nm in names if len(lists[nm]) > 1]
+            iid = base + "".join("_%s%04d" % (nm, planes[nm]) for nm in varying)
+            entry = ngff_entry(src, iid, planes, region, args.origin, args.max_read_mib * 2 ** 20,
+                               not args.no_preflight)
+            # Labels are cut to the image's own (validated, clamped) region.
+            gt = [_same_grid_gt(name, g, src, planes, entry["source"]["region"], doc) for name, g in gt_srcs]
+            if gt:
+                entry["ground_truth"] = gt
+            doc["images"].append(entry)
+            print("indexed %s  planes %s" % (iid, planes or "-"), file=sys.stderr)
     return doc
+
+
+def _parse_gt(item):
+    name, sep, url = item.partition("=")
+    if not sep or not url:
+        raise IndexError_("--ground-truth takes name=store_url, e.g. nucleus=https://host/seg.ome.zarr/")
+    return name.strip(), url.strip()
+
+
+def _same_grid_gt(name, g, src, planes, region, doc):
+    """A label store on the image's own grid (same level-0 shape in y and x)."""
+    full, gfull = src["metas"][0], g["metas"][0]
+    r, gr = src["roles"], g["roles"]
+    if (gfull["shape"][gr["y"]], gfull["shape"][gr["x"]]) != (full["shape"][r["y"]], full["shape"][r["x"]]):
+        raise IndexError_("ground truth %r is %dx%d, the image is %dx%d: it must share the image's grid"
+                          % (name, gfull["shape"][gr["x"]], gfull["shape"][gr["y"]],
+                             full["shape"][r["x"]], full["shape"][r["y"]]))
+    gaxes = g["ms"]["axes"]
+    gplanes = {}
+    for d, nm in enumerate(gaxes):
+        if d in (gr["y"], gr["x"], gr["c"]):
+            continue
+        if nm in planes:
+            gplanes[nm] = min(planes[nm], gfull["shape"][d] - 1)
+        elif gfull["shape"][d] > 1:
+            raise IndexError_("ground truth %r has a %r axis the image's planes do not fix" % (name, nm))
+    labels = (doc.get("annotation") or {}).get("labels") or []
+    item = {"name": name}
+    match = [l["id"] for l in labels if l["name"] == name]
+    if match:
+        item["label_id"] = match[0]
+    item["source"] = {
+        "kind": "ngff", "store_root": g["root"], "dataset_path": g["ms"]["datasets"][0]["path"],
+        "axes": list(gaxes), "shape": list(gfull["shape"]),
+        "dtype": V2_TO_NAME.get(gfull["dtype"], gfull["dtype"]), "planes": gplanes or None,
+        "region": region, "codecs": sorted(set(gfull["codecs"])), "content_hint": content_hint(g["attrs"]),
+    }
+    return item
 
 
 OPENORGANELLE_BUCKET = "https://janelia-cosem-datasets.s3.amazonaws.com/"
@@ -1262,7 +1334,10 @@ def cmd_openorganelle(args):
         lshape = ref["metas"][lvl]["shape"]
         ref = {"root": ref["root"], "attrs": ref["attrs"], "ms": ref["ms"], "metas": {lvl: ref["metas"][lvl]}}
         zd, yd, xd = em_axes.index("z"), em["roles"]["y"], em["roles"]["x"]
-        region = {"x": offset[xd], "y": offset[yd], "width": lshape[xd], "height": lshape[yd]}
+        crop_box = {"x": offset[xd], "y": offset[yd], "width": lshape[xd], "height": lshape[yd]}
+        region = grow_region(crop_box, args.min_size, em["metas"][0]["shape"][xd], em["metas"][0]["shape"][yd])
+        # Where the labelled crop sits inside the (possibly larger) image.
+        gt_offset = {"x": crop_box["x"] - region["x"], "y": crop_box["y"] - region["y"]}
         k = max(1, args.slices_per_crop)
         zs = sorted({int((i + 0.5) * lshape[zd] / k) for i in range(k)})
         for zl in zs:
@@ -1282,6 +1357,7 @@ def cmd_openorganelle(args):
                     "shape": list(g["metas"][lvl]["shape"]),
                     "dtype": V2_TO_NAME.get(g["metas"][lvl]["dtype"], g["metas"][lvl]["dtype"]),
                     "planes": {"z": zl},
+                    "offset": gt_offset,
                     "codecs": sorted(set(g["metas"][lvl]["codecs"])),
                     "content_hint": content_hint(g["attrs"]),
                 }
@@ -1296,6 +1372,21 @@ def cmd_openorganelle(args):
                 metadata={"crop": crop, "crop_plane": zl}, ground_truth=gts))
         print("indexed %s: %d slices, classes %s" % (crop, len(zs), ",".join(present)), file=sys.stderr)
     return doc
+
+
+def grow_region(box, min_size, width, height):
+    """`box` grown symmetrically to at least `min_size` per side, kept inside the image.
+
+    A ground-truth crop is often smaller than a useful field of view (some are
+    100 pixels); the context around it is annotatable, and the crop itself is
+    where the labels are."""
+    out = dict(box)
+    for pos, size, limit in (("x", "width", width), ("y", "height", height)):
+        want = min(max(out[size], min_size or 0), limit)
+        grow = want - out[size]
+        start = max(0, min(out[pos] - grow // 2, limit - want))
+        out[pos], out[size] = start, want
+    return out
 
 
 def open_label_level(root, lvl):
@@ -1426,7 +1517,9 @@ def cmd_create_dataset(args):
     try:
         from hypha_rpc import connect_to_server
     except ImportError:
-        raise IndexError_("create-dataset needs the Hypha client: pip install hypha-rpc")
+        raise IndexError_(
+            "create-dataset needs the Hypha client, and it is not importable here: pip install hypha-rpc. "
+            "If it is installed but you ran python3 -I, that hides user site-packages: run this step without -I.")
     token = os.environ.get(args.token_env)
     if not token:
         raise IndexError_(
@@ -1473,6 +1566,14 @@ def cmd_create_dataset(args):
                 urllib.request.urlopen(req, timeout=60).read()
                 await broker.register_dataset(artifact_id=artifact_id)
                 print("created %s" % artifact_id, file=sys.stderr)
+                # Start the dataset with the index's labels, so it opens ready to annotate.
+                for lab in (doc.get("annotation") or {}).get("labels") or []:
+                    try:
+                        await broker.create_label(artifact_id=artifact_id, name=lab["name"],
+                                                  description=lab.get("guide", ""))
+                    except Exception as exc:
+                        print("label %s not created: %s" % (lab["name"], str(exc).strip().splitlines()[-1]),
+                              file=sys.stderr)
             outcomes = []
             for n, im in enumerate(doc["images"]):
                 src = im["source"]
@@ -1570,7 +1671,10 @@ def main(argv=None):
         sp.add_argument("--name")
         sp.add_argument("--description")
         if own_meta:
-            sp.add_argument("--license", required=True, help="SPDX id of the data's licence, e.g. CC-BY-4.0")
+            sp.add_argument("--license", required=True,
+                            help="SPDX id of the data's licence, e.g. CC-BY-4.0, or LicenseRef-<name> "
+                                 "for terms that have none (then give --license-url)")
+            sp.add_argument("--license-url", help="where the licence or terms of use are written")
             sp.add_argument("--provider")
             sp.add_argument("--provider-url")
             sp.add_argument("--citation")
@@ -1583,9 +1687,14 @@ def main(argv=None):
     s.add_argument("store", nargs="+", help="store root(s): the group holding 'multiscales'")
     s.add_argument("--multiscale-path")
     s.add_argument("--image-id")
-    s.add_argument("--plane", action="append", help="axis=index at level 0, e.g. z=120 (repeatable)")
-    s.add_argument("--slices", type=int, help="index N evenly spaced planes along --slice-axis")
-    s.add_argument("--slice-axis", default="z")
+    s.add_argument("--plane", action="append",
+                   help="axis=index at level 0, e.g. z=120, or several: t=0,300,569 (repeat per axis; "
+                        "one image per combination)")
+    s.add_argument("--slices", type=int,
+                   help="N planes along --slice-axis, the midpoints of N equal bins (570 slices, 3 -> 95,285,475)")
+    s.add_argument("--slice-axis", default="z", help="axis --slices runs along (default z)")
+    s.add_argument("--ground-truth", action="append",
+                   help="name=store_url of a label OME-Zarr on the same grid (repeatable)")
     s.add_argument("--region", help="x,y,width,height in level-0 pixels")
     common(s)
 
@@ -1596,6 +1705,8 @@ def main(argv=None):
     s.add_argument("--crops", help="comma-separated crop names (default: all)")
     s.add_argument("--max-crops", type=int)
     s.add_argument("--slices-per-crop", type=int, default=3)
+    s.add_argument("--min-size", type=int, default=512,
+                   help="grow each image around its crop to at least this many pixels per side (0 = the crop only)")
     s.add_argument("--gt-classes", help="comma-separated label classes (default: %s)" % ",".join(DEFAULT_GT_CLASSES))
     common(s, own_meta=False)
 
