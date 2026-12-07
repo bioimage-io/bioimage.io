@@ -29,6 +29,13 @@ So this REFUSES rather than skips when the CLI is missing: a check that returns
 success having examined nothing is the failure mode the rest of this directory
 is built to avoid.
 
+Exit codes, and the distinction is the point:
+  0  every command block found was compared and agrees;
+  1  a block disagrees with the CLI -- the page is wrong;
+  2  NOTHING was compared, so this run says nothing about the page: the CLI
+     would not import, the page could not be read or is not UTF-8, or it
+     yielded no command blocks at all. Never read 2 as "the page is fine".
+
 Flags are read from click itself, not from rendered `--help` text, because
 rendered help wraps long option names across lines and a text scan truncates
 them silently (measured: `--hypha-token` came out as `--hypha-`).
@@ -99,7 +106,28 @@ DEFAULT_PAGE = os.path.join(
 )
 PAGE = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_PAGE
 
-text  = open(PAGE).read()
+try:
+    with open(PAGE, encoding="utf-8") as fh:
+        text = fh.read()
+except OSError as err:
+    # Unguarded, this raised and the traceback left exit code 1 -- the code
+    # that means "the page disagrees with the CLI". A path that cannot be
+    # opened, or bytes that are not the UTF-8 this page is, is the same class
+    # of outcome as the import failure above: nothing was compared. Measured
+    # on the landed script: a path that does not exist exited 1.
+    sys.stderr.write(
+        f"REFUSED: cannot read {PAGE!r} ({err}).\n"
+        "NO command block was checked, so this run says NOTHING about the "
+        "page.\n"
+    )
+    sys.exit(2)
+except UnicodeDecodeError as err:
+    sys.stderr.write(
+        f"REFUSED: {PAGE!r} is not UTF-8 text ({err}).\n"
+        "NO command block was checked, so this run says NOTHING about the "
+        "page.\n"
+    )
+    sys.exit(2)
 lines = text.split("\n")
 
 # ── the conventions the page declares about itself
@@ -264,6 +292,32 @@ for cmd, (start, buf) in sorted(blocks.items()):
         findings.append((cmd, start, "uses an `Arguments:` section, which click never prints, without the page declaring that convention"))
 
 print(f"blocks compared: {len(blocks)}")
+if not blocks:
+    # "all 0 command blocks agree" is a true statement about an empty set and a
+    # false statement about the page, and it exited 0. Measured on this script as
+    # landed: a three-line markdown file with no fenced blocks printed
+    # "blocks compared: 0" and "OK", rc=0. Every other way this guard can be
+    # wrong is loud; this one was silent, and silent in exactly the cases where
+    # it is most needed -- the page renamed or moved while the path still
+    # resolves to something, the block format changed under the parser (a
+    # different fence, an indented block, a `Usage:` line that no longer starts
+    # with `Usage: bioengine `), or a half-written file from a generator.
+    #
+    # So this joins the import failure above: exit 2, "nothing was checked",
+    # which is the one honest answer when the subject could not be read.
+    #
+    # Known and deliberately NOT fixed here: a PARTIAL parse still passes. If
+    # the page yields some blocks but not all, the ones it yields are compared
+    # and the rest are silently absent. That needs the page's own headings or
+    # the CLI's command list as the statement of scope, which is a bigger change
+    # and belongs with the parser this script shares with the worker repo.
+    sys.stderr.write(
+        f"REFUSED: no command blocks were found in {PAGE!r}.\n"
+        "NO command block was checked, so this run does NOT say the page is "
+        "correct. Either the path is not the reference page, or its block "
+        "format changed and this parser no longer sees it.\n"
+    )
+    sys.exit(2)
 if not findings:
     print(f"OK: all {len(blocks)} command blocks agree with CLI {VER}, under the conventions the page declares.")
     sys.exit(0)
