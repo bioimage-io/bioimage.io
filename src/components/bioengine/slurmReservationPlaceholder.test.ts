@@ -140,8 +140,33 @@ const walk = (dir: string): string[] =>
  * prevent, and the failure an earlier round of this guard was refused for.
  * A closing fence must therefore use the same character and be at least as
  * long as the opening one, which is also what CommonMark requires.
+ *
+ * THE INDENT IS CAPPED AT THREE SPACES, and the capture keeps what FOLLOWS the
+ * marker so a close can be required to carry nothing. Both were measured as
+ * invented hits on prose, by the same mechanism as the mis-toggle above:
+ *
+ *   - the old `^\s*` prefix accepted a fence indented four or more spaces.
+ *     (Written without its slashes on purpose: a `*` followed by a slash ends
+ *     this comment, and doing that silently turned the rest of the block into
+ *     code and the whole suite into one "failed to run" with 0 tests.)
+ *     CommonMark reads
+ *     that as an indented code BLOCK, not a fence, so such a line opened a
+ *     phantom block over the prose below it and joined two wrapped sentences
+ *     into 1 hit. Three spaces is the real limit for an opener.
+ *   - A closing fence may carry nothing after its marker; an info string is
+ *     legal on an OPENING fence only. Without that, a ```` ```bash ```` line
+ *     inside a ``` block closed it, the next ``` re-opened a phantom fence
+ *     over the prose, and the same 1 invented hit appeared. This is the
+ *     commonest shape in these pages, since every example opens with ```bash.
+ *
+ * NOT NARROWED, so that nobody reads this as full CommonMark: a backtick
+ * fence's info string may not itself contain a backtick, and a tab counts as
+ * four columns of indentation. Neither can invent a hit here — the first only
+ * makes a line content that CommonMark would also treat as content, and the
+ * second only applies to a tab-indented fence, which these pages do not use —
+ * so both are left out rather than guessed at.
  */
-const FENCE = /^\s*(`{3,}|~{3,})/;
+const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const CONTINUED = /\\\s*$/;
 
 /**
@@ -180,14 +205,20 @@ const logicalLines = (text: string): string[] => {
   };
 
   for (const raw of text.split('\n')) {
-    const marker = raw.match(FENCE)?.[1];
+    const fenceLine = raw.match(FENCE);
+    const marker = fenceLine?.[1];
+    // What follows the marker on the same line: an info string on an opener,
+    // and nothing at all on a legal close.
+    const after = fenceLine?.[2] ?? '';
     // Outside a block any marker opens one. Inside, only the same character at
-    // the same length or longer closes it; anything else is block CONTENT.
+    // the same length or longer, carrying nothing after it, closes it;
+    // anything else is block CONTENT.
     const closes =
       marker !== undefined &&
       fence !== null &&
       marker[0] === fence[0] &&
-      marker.length >= fence.length;
+      marker.length >= fence.length &&
+      after.trim() === '';
     if (marker !== undefined && (fence === null || closes)) {
       flush();
       fence = closes ? null : marker;
@@ -719,6 +750,89 @@ describe('the published skill does not teach one site\'s reservation name as a g
     // close, so the block continues and the continuation inside it still joins.
     const longer = ['````', '```', 'srun --reservation \\', '  safe', '````'].join('\n');
     expect(reservationPairHitsIn(ALLOWED_FILE, longer)).toHaveLength(1);
+  });
+
+  /**
+   * (d) A CLOSING fence may carry nothing after its marker. CommonMark allows
+   * an info string on an OPENING fence only.
+   *
+   * Measured on the previous version, which required only the same character
+   * at the same length or longer: inside a ``` block a ```` ```bash ```` line
+   * closed it, the next ``` re-opened a phantom fence over the prose below,
+   * and the two wrapped sentences were joined into 1 invented hit. Same
+   * mechanism as (c), different trigger — and the trigger is the commonest
+   * shape in these pages, since every example block opens with ```bash.
+   */
+  it('a line with an info string does NOT close a block, so prose below stays unjoined', () => {
+    const probe = [
+      '```',
+      '```bash',
+      '```',
+      'The reservation is chosen by the site \\',
+      'safe defaults apply otherwise.',
+    ].join('\n');
+    expect(reservationPairHitsIn(ALLOWED_FILE, probe)).toHaveLength(0);
+    // The two prose lines stay two lines, which is WHY there is no hit: the
+    // assertion above could also be satisfied by the patterns missing them.
+    expect(logicalLines(probe).slice(-2)).toEqual([
+      'The reservation is chosen by the site \\',
+      'safe defaults apply otherwise.',
+    ]);
+    // Control: an info string on an OPENING fence is still legal and the block
+    // it opens still joins, so (d) narrows closes only and not opens.
+    const opened = ['```bash', 'srun --reservation \\', '  safe', '```'].join('\n');
+    expect(reservationPairHitsIn(ALLOWED_FILE, opened)).toHaveLength(1);
+  });
+
+  /**
+   * (e) A fence indented four or more spaces is not a fence. CommonMark reads
+   * that as an indented code block; the fence opener allows up to three.
+   *
+   * Same invented-hit mechanism as (d): the previous `/^\s*(...)/` accepted any
+   * leading whitespace, so an indented ``` opened a phantom block over the
+   * prose under it and joined two wrapped sentences into 1 hit.
+   */
+  it('a fence indented four spaces is not a fence, so prose under it stays unjoined', () => {
+    const probe = [
+      '    ```',
+      'The reservation is chosen by the site \\',
+      'safe defaults apply otherwise.',
+    ].join('\n');
+    expect(reservationPairHitsIn(ALLOWED_FILE, probe)).toHaveLength(0);
+    expect(logicalLines(probe).slice(-2)).toEqual([
+      'The reservation is chosen by the site \\',
+      'safe defaults apply otherwise.',
+    ]);
+    // Control at the boundary: THREE spaces is still a fence, so this is a cap
+    // at three and not a ban on indentation. Without this the same green would
+    // be produced by rejecting every indented fence.
+    const three = ['   ```', 'srun --reservation \\', '  safe', '   ```'].join('\n');
+    expect(reservationPairHitsIn(ALLOWED_FILE, three)).toHaveLength(1);
+  });
+
+  /**
+   * (f) What `marker.length >= fence.length` BUYS, which no case pinned.
+   *
+   * The arm above pins the other direction — a SHORTER run is content, so the
+   * block continues. Nothing asserted that a LONGER run closes, and changing
+   * `>=` to `===` left the suite green. This case is the one that goes red.
+   */
+  it('a block opened with three backticks is closed by four, not left open', () => {
+    const probe = [
+      '```',
+      'inside the block',
+      '````',
+      'The reservation is chosen by the site \\',
+      'safe defaults apply otherwise.',
+    ].join('\n');
+    // With `>=` the four-backtick line closes the block, the prose is outside
+    // it, and nothing joins. With `===` the block stays open, the prose is
+    // block content, the continuation joins, and this is 1.
+    expect(reservationPairHitsIn(ALLOWED_FILE, probe)).toHaveLength(0);
+    expect(logicalLines(probe).slice(-2)).toEqual([
+      'The reservation is chosen by the site \\',
+      'safe defaults apply otherwise.',
+    ]);
   });
 
   it('an unterminated continuation does not swallow the rest of the file', () => {
