@@ -232,12 +232,16 @@ Usage: bioengine apps logs [OPTIONS] APP_ID
 Options: -n/--tail N [default: 100] (0 for none; -1 documented as "all" — read on), --json
 ```
 
-**The two special values. `0` does what it says; `-1` does not, and neither does
-a big `N`.** Both commands take them, and both reach the same `logs_tail`
-parameter on the worker's `get_app_status` (whose own default is `30`, not either
-CLI default). **`-1` changed meaning in worker 0.16.166**, so read the version
-boundary before the behaviour: the four warnings below hold for **0.16.165 and
-earlier**, and what `-1` does from 0.16.166 is the separate block after them.
+**The two special values — and which worker you are talking to decides what they
+do.** Both commands take them, and both reach the same `logs_tail` parameter on
+the worker's `get_app_status` (whose own default is `30`, not either CLI default).
+**`-1` changed meaning in worker 0.16.166**: from 0.16.166 it really is the whole
+stream, while on **0.16.165 and earlier** it returns neither all of the log nor
+the end of it — and nor does a big `N`. So read the version boundary before the
+behaviour. The three ⚠ warnings below about `-1`, large `N` and decoding hold for
+**0.16.165 and earlier**, and what `-1` does from 0.16.166 is the separate block
+after them. The ⚠ warning about `0` is not one of the three: its boundary is
+**0.16.164**, two releases earlier, and it is called out on its own line.
 Check which worker you are talking to with `bioengine_version` from `get_status`,
 not with your client's version, because the two are released separately.
 
@@ -278,7 +282,9 @@ a broken replica.
 
 #### From worker 0.16.166, `-1` really is the whole stream
 
-**Every one of the four warnings above stops applying at 0.16.166.** The worker no
+**All three ⚠ warnings above about `-1`, large `N` and decoding stop applying at
+0.16.166** — the `0` warning is not one of them and stopped applying two releases
+earlier, at 0.16.164. The worker no
 longer keeps only the first chunk: it reads the stream to the end, joins the raw
 bytes and decodes **once**. So a multi-byte character split across a 64 KiB
 boundary is reconstructed intact instead of raising, and a large finite `N` keeps
@@ -293,12 +299,23 @@ avoid. A finite tail is now read correctly, so a few hundred lines is both cheap
 and accurate, and is what to reach for when you want the recent end.
 
 **A truncated stream always admits it, in its own first line.** Past 4 MiB the
-**OLDEST** bytes are dropped — you keep the newest output — the stream restarts at
-a whole line, and a notice is inserted as line one:
+**OLDEST** bytes are dropped — you keep the newest output — and a notice is
+inserted as line one:
 
 ```
 [4201984 earlier bytes of this stream were omitted: over the 4194304 byte per-stream limit. The newest output is below.]
 ```
+
+⚠ **The line after that notice is usually a whole line, but not always.** The
+worker trims to a line boundary only when the retained bytes come out *over* the
+limit, and dropping whole chunks can leave them exactly *at* it — in which case
+the trim is skipped. So a stream that is both truncated **and** stopped early (the
+next paragraph) can come back with a **fragment** as its second line, possibly
+opening with one or more U+FFFD replacement characters. Measured on 0.16.166 with
+a 15,200,000 byte stream in 64 KiB chunks broken at chunk 100: line one is the
+omitted-bytes notice and line two is a fragment carrying 3 U+FFFD, where the same
+stream read to the end gives a whole line and none. Do not rely on the first
+output line of a truncated stream being parseable.
 
 **A read that breaks partway keeps what already arrived**, with a notice appended
 as the last line instead of the whole stream being lost:
@@ -306,6 +323,12 @@ as the last line instead of the whole stream being lost:
 ```
 [Reading this stream stopped early after 1048576 bytes and the rest could not be read: ConnectionError: Connection broken. The output above did arrive.]
 ```
+
+⚠ **That byte count is what was KEPT, not what arrived.** It counts the bytes
+still held after the 4 MiB per-stream cap, so a read that pulled 6,553,600 bytes
+off the node before breaking reports `after 4194304 bytes` — measured on
+0.16.166. When both notices are present, add the `omitted` figure to this one to
+get what actually crossed the wire; neither number alone is the transfer cost.
 
 ⚠ **Both notices are the worker's text, not your application's.** They appear in
 the same `stdout`/`stderr` line lists as the replica's own output, so a parser that
