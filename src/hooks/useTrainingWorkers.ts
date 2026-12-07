@@ -10,6 +10,7 @@ import {
   TRAINING_SITES,
   TrainingSitePolicy,
 } from '../components/training/trainingAllowList';
+import { publishTrainingWorkers } from '../utils/trainingServicePin';
 
 /**
  * The workers that are ACTUALLY serving the trainer right now, narrowed to the
@@ -52,16 +53,30 @@ export interface TrainingWorker {
  * those two must not be able to disagree: a start message naming a site the
  * call will not reach is worse than no message.
  *
- * Null has one meaning and it is honest: with no override the call resolves the
- * unqualified `bioimage-io/model-finetune`, which load-balances. With exactly
- * one worker serving it that IS that worker; with several, nothing here knows
- * which will answer, so nothing is claimed.
+ * THREE ANSWERS, in the order the resolution itself uses them, so this function
+ * and `getEffectiveTrainingServiceId` cannot drift: a raw override names one
+ * replica; a site preference names a site whose current replica is looked up
+ * here from the live list; and with neither, one worker means that worker.
+ *
+ * Null is honest rather than a failure. With nothing preferred and more than
+ * one worker up, the call resolves the unqualified `bioimage-io/model-finetune`
+ * and load-balances, so nothing here knows which will answer and nothing is
+ * claimed. A review was right that this used to be relied on as if it meant
+ * "the call reaches the one allow-listed worker", which only held while no
+ * DISALLOWED replica also served the trainer.
  */
 export function activeTrainingWorker(
   workers: TrainingWorker[],
   override: string | null,
+  sitePreference?: string | null,
 ): TrainingWorker | null {
   if (override) return workers.find((w) => w.serviceId === override) ?? null;
+  if (sitePreference) {
+    // Looked up, never remembered. The preference holds a SITE id; which
+    // replica serves it is whatever discovery just said.
+    const bySite = workers.find((w) => w.site.id === sitePreference);
+    if (bySite) return bySite;
+  }
   return workers.length === 1 ? workers[0] : null;
 }
 
@@ -127,10 +142,28 @@ export function useTrainingWorkers(): TrainingWorkersState {
             TRAINING_SITES.findIndex((s) => s.id === a.site.id) -
             TRAINING_SITES.findIndex((s) => s.id === b.site.id),
         );
+        // HAND THE RESOLUTION THE LIVE MAP. This is what turns the site
+        // preference into a fully qualified id at call time, so a run reaches
+        // the site the chips show and a stored preference cannot name a pod
+        // that has since been replaced. Publishing it here, where discovery
+        // already is, keeps the lookup synchronous everywhere else.
+        publishTrainingWorkers(
+          workers.reduce<Record<string, string>>((acc, w) => {
+            // First wins, and `workers` is already sorted by allow-list order,
+            // so two replicas of one site resolve deterministically rather
+            // than by whichever answered first.
+            if (!acc[w.site.id]) acc[w.site.id] = w.serviceId;
+            return acc;
+          }, {}),
+        );
         setState({ workers, loading: false, error: null });
       } catch (err) {
         if (!active || controller.signal.aborted) return;
         console.error('[useTrainingWorkers] discovery failed', err);
+        // NOT cleared on failure. An empty map would make every call fall
+        // through to the load-balanced default, which is the behaviour the
+        // site preference exists to replace, and a failed poll is not news
+        // that the site went away.
         setState({
           workers: [],
           loading: false,

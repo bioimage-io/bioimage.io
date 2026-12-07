@@ -16,6 +16,13 @@ import {
   trainerForBackend,
   trainersFor,
 } from './trainingAllowList';
+import {
+  DEFAULT_TRAINING_SERVICE_ID,
+  getEffectiveTrainingServiceId,
+  publishTrainingWorkers,
+  setTrainingServiceOverride,
+  setTrainingSitePreference,
+} from '../../utils/trainingServicePin';
 import { lengthForEpochs, TRAINING_LENGTHS } from './trainingLength';
 import { recentRunsForMyDatasets } from '../../utils/recentTrainingRuns';
 import {
@@ -254,5 +261,100 @@ describe('a run’s configuration is shown in words', () => {
     expect(patchClampNote({ n_epochs: 5 })).toBeNull();
     expect(patchClampNote(null)).toBeNull();
     expect(patchClampNote({ patch_shape: null })).toBeNull();
+  });
+});
+
+describe('which replica a training call actually resolves to', () => {
+  // THE ONLY BEHAVIOURAL TEST OF THIS RESOLUTION, and it exists because the
+  // source-text arms next door cannot see the defect a review found here. They
+  // can assert that a line is present; they cannot assert that the candidate
+  // set is the allow-list. A mutant that keeps the shape and widens the set
+  // (`Object.keys({...WORKER_BY_SITE, any: DEFAULT_TRAINING_SERVICE_ID})`)
+  // passes every regex and sends runs to a site that does not train. These
+  // tests call the function and look at what comes back.
+  const DENBI = 'bioimage-io/bioengine-worker-denbi-aaa-bbb-ccc:model-finetune';
+  const BERZ = 'bioimage-io/bioengine-worker-berzelius-ddd-eee-fff:model-finetune';
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    publishTrainingWorkers({});
+  });
+
+  afterEach(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    publishTrainingWorkers({});
+  });
+
+  it('falls back to the app name only while discovery has published nothing', () => {
+    // Not a start path: status polling and session listing run before the
+    // first discovery answer arrives, and refusing to resolve would break
+    // them. The start BUTTON is gated separately, in Finetune.
+    expect(getEffectiveTrainingServiceId()).toBe(DEFAULT_TRAINING_SERVICE_ID);
+  });
+
+  it('never resolves the load-balanced app name once a site is known to train', () => {
+    // The whole finding in one assertion. A user who has clicked no chip is
+    // the ordinary case, and this is where the allow-list used to stop being
+    // enforced: the unqualified name picks among EVERY replica of the app.
+    publishTrainingWorkers({ denbi: DENBI, berzelius: BERZ });
+    const seen = new Set<string>();
+    for (let i = 0; i < 300; i += 1) seen.add(getEffectiveTrainingServiceId());
+    expect(seen.has(DEFAULT_TRAINING_SERVICE_ID)).toBe(false);
+    [...seen].forEach((id) => expect([DENBI, BERZ]).toContain(id));
+    // And 300 draws over 2 candidates reaching only one would mean the pick is
+    // not a pick. This is what makes the loop worth running.
+    expect(seen.size).toBe(2);
+  });
+
+  it('sends the run to the site the user named, not to a random allow-listed one', () => {
+    publishTrainingWorkers({ denbi: DENBI, berzelius: BERZ });
+    setTrainingSitePreference('berzelius');
+    for (let i = 0; i < 50; i += 1) expect(getEffectiveTrainingServiceId()).toBe(BERZ);
+  });
+
+  it('resolves a named site to its CURRENT replica, so a pod id cannot go stale', () => {
+    // R3-2 behaviourally: the click persists 'berzelius', and the replica is
+    // looked up fresh. Replacing the replica is what a restart or a redeploy
+    // does, and the next call has to follow it.
+    publishTrainingWorkers({ berzelius: BERZ });
+    setTrainingSitePreference('berzelius');
+    expect(getEffectiveTrainingServiceId()).toBe(BERZ);
+    const AFTER_RESTART = 'bioimage-io/bioengine-worker-berzelius-zzz-yyy-xxx:model-finetune';
+    publishTrainingWorkers({ berzelius: AFTER_RESTART });
+    expect(getEffectiveTrainingServiceId()).toBe(AFTER_RESTART);
+    // And what persisted is the site, never the pod.
+    expect(window.localStorage.getItem('bioimage_training_site')).toBe('berzelius');
+    expect(JSON.stringify(window.localStorage)).not.toContain('aaa-bbb-ccc');
+    expect(JSON.stringify(window.localStorage)).not.toContain('ddd-eee-fff');
+  });
+
+  it('stays inside the allow-list when the named site stops serving', () => {
+    // Berzelius drains. The preference is kept (it may come back), but the run
+    // must not escape to an unlisted replica in the meantime.
+    publishTrainingWorkers({ denbi: DENBI, berzelius: BERZ });
+    setTrainingSitePreference('berzelius');
+    publishTrainingWorkers({ denbi: DENBI });
+    for (let i = 0; i < 50; i += 1) expect(getEffectiveTrainingServiceId()).toBe(DENBI);
+    expect(window.localStorage.getItem('bioimage_training_site')).toBe('berzelius');
+  });
+
+  it('lets the Advanced override win over a named site and over the allow-list', () => {
+    const MINE = 'my-workspace/my-client:model-finetune';
+    publishTrainingWorkers({ denbi: DENBI, berzelius: BERZ });
+    setTrainingSitePreference('berzelius');
+    setTrainingServiceOverride(MINE);
+    for (let i = 0; i < 50; i += 1) expect(getEffectiveTrainingServiceId()).toBe(MINE);
+  });
+
+  it('drops the replica pin whenever the target changes', () => {
+    // Or the next call trains where the user just said not to: the pin is a
+    // fully qualified replica of the PREVIOUS target.
+    publishTrainingWorkers({ denbi: DENBI, berzelius: BERZ });
+    window.sessionStorage.setItem('bioimage_pinned_microsam_training_service_id', DENBI);
+    window.sessionStorage.setItem('bioimage_pinned_training_service_base', DENBI);
+    setTrainingSitePreference('berzelius');
+    expect(window.sessionStorage.getItem('bioimage_pinned_microsam_training_service_id')).toBeNull();
   });
 });

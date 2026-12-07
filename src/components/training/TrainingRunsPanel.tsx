@@ -242,6 +242,13 @@ const TrainingRunsPanel: React.FC<TrainingRunsPanelProps> = ({
             // configuration page's "start from the previous run" default back
             // onto the older session.
             const target = exportTarget;
+            // CLOSE FIRST, AND UNCONDITIONALLY. A review found the two
+            // skip-the-stamp cases below returning before the close, so an
+            // export that SUCCEEDED but whose stamp did not apply left the
+            // dialog sitting open with nothing left to do in it. Closing is
+            // about the export, which is already done; the stamp is a
+            // separate, optional piece of provenance.
+            setExportTarget(null);
             if (!target.splitName || !target.ownsSplitPointer) return;
             // Provenance, not a precondition: the export has already
             // succeeded by this point, so a failed stamp must not read as a
@@ -255,7 +262,6 @@ const TrainingRunsPanel: React.FC<TrainingRunsPanelProps> = ({
             }).catch((err) => {
               console.error('[TrainingRunsPanel] stamping the export onto the split failed', err);
             });
-            setExportTarget(null);
           }}
         />
       )}

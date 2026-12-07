@@ -319,10 +319,25 @@ describe('training configuration is its OWN PAGE, not a toggle', () => {
     // either side: it goes green when the Colab lane's `finetuneLabel` change
     // lands, or if this tree stops passing the prop, and it stays red for as
     // long as the mismatch exists.
-    const overview = read('../colab/DatasetOverview.tsx');
+    // THREE HALVES, not two, after a review pointed out the gap. Declaring a
+    // prop is not reading one: a component can list `finetuneLabel` in its
+    // props interface, never destructure it, and React will hand it over to
+    // nobody. From the call site that is indistinguishable from the original
+    // defect, and the two-part version of this arm would have called it fixed.
+    //
+    // `codeOnly` on both sides because the identifier is named in prose in
+    // each file, including in this very explanation, and a comment must not be
+    // able to satisfy a guard.
+    const overview = codeOnly(read('../colab/DatasetOverview.tsx'));
     const passes = /finetuneLabel=\{/.test(finetune);
     const declares = /finetuneLabel\s*\??\s*:/.test(overview);
-    expect({ passes, declares }).toEqual({ passes, declares: passes });
+    // The destructuring list, which is where a function component reads it.
+    const destructures = /^\s*finetuneLabel,\s*$/m.test(overview);
+    expect({ passes, declares, destructures }).toEqual({
+      passes,
+      declares: passes,
+      destructures: passes,
+    });
   });
 
   it('offers a label to configure when the URL names none', () => {
@@ -379,6 +394,20 @@ describe('the run-list apparatus has ONE home, and it is the runs page', () => {
     expect(finetune).not.toMatch(/createSessionPoller/);
     expect(finetune).not.toMatch(/ExportModelDialog/);
     expect(finetune).not.toMatch(/stop_training/);
+  });
+
+  it('closes the export dialog even when the stamp does not apply', () => {
+    // A review found `setExportTarget(null)` sitting AFTER the two
+    // skip-the-stamp guards, so an export that succeeded but whose split
+    // pointer had moved on left the dialog open with nothing left to do in it.
+    // The close is about the export, which is already done. The stamp is
+    // separate, optional provenance.
+    const panel = codeOnly(read('TrainingRunsPanel.tsx'));
+    const close = panel.indexOf('setExportTarget(null);');
+    const skip = panel.indexOf('if (!target.splitName || !target.ownsSplitPointer) return;');
+    expect(close).toBeGreaterThan(-1);
+    expect(skip).toBeGreaterThan(-1);
+    expect(close).toBeLessThan(skip);
   });
 
   it('keeps the stamp that records WHICH exported model came from which run', () => {
@@ -475,6 +504,26 @@ describe('the action has ONE name, and it is "Train a model"', () => {
     const trainingPage = read('TrainingPage.tsx');
     expect(trainingPage).toMatch(/path=":alias\/finetune"/);
   });
+
+  it('does not put the one name on two different actions', () => {
+    // Unifying the names surfaced a duplicate rather than creating one: the
+    // split-builder panel carried a link to the configuration page, behind a
+    // `hideFinetuneLink` prop that NOTHING ever passed, and the panel is
+    // mounted in exactly one place, the dataset page, which already has a
+    // "Train a model" button. So the same words sat twice on one screen
+    // meaning two things, and the link was the worse of the two because it
+    // dropped the split being built.
+    const view = codeOnly(read('FinetuneView.tsx'));
+    expect(view).not.toMatch(/hideFinetuneLink/);
+    expect(view).not.toMatch(/\/#\/training\/\$\{alias\}\/finetune/);
+    // The runs link stays: different question, different name.
+    expect(view).toMatch(/\/#\/training\/\$\{alias\}\/runs/);
+    // And the panel still has exactly one mount site, which is what makes the
+    // reasoning above true. If a second one appears this arm should be
+    // revisited rather than deleted.
+    const overview = codeOnly(read('../colab/DatasetOverview.tsx'));
+    expect((overview.match(/<FinetuneView/g) || []).length).toBe(1);
+  });
 });
 
 describe('the trainer and the site are picked by NAME', () => {
@@ -524,9 +573,86 @@ describe('the trainer and the site are picked by NAME', () => {
 
   it('resolves the active site ONCE, for the picker and the start message', () => {
     // Two copies of "which worker will this go to" is how a start message ends
-    // up naming a site the call does not reach.
-    expect(picker).toMatch(/activeTrainingWorker\(workers, override\)/);
-    expect(finetune).toMatch(/activeTrainingWorker\(trainingWorkers,/);
+    // up naming a site the call does not reach. Both read the SAME function
+    // with the same three inputs, override then site preference then the list.
+    expect(picker).toMatch(/activeTrainingWorker\(workers, target\.override, target\.site\)/);
+    expect(finetune).toMatch(/activeTrainingWorker\(\s*trainingWorkers,\s*trainingOverride,\s*getTrainingSitePreference\(\),\s*\)/);
+  });
+
+  it('ENFORCES the allow-list on the default path, not just displays it', () => {
+    // The defect a review found: with no override the resolution fell through
+    // to the unqualified `bioimage-io/model-finetune` with `mode: 'random'`,
+    // which picks among EVERY replica of that app in the workspace. So the
+    // page could say "Starting on Berzelius" while the run went elsewhere, and
+    // the chips were right only while exactly one replica existed.
+    const pin = codeOnly(read('../../utils/trainingServicePin.ts'));
+    // The preferred site's CURRENT replica, ahead of the load-balanced default.
+    expect(pin).toMatch(/if \(site && WORKER_BY_SITE\[site\]\) return WORKER_BY_SITE\[site\];/);
+    // And the override still wins over it, so Advanced is not overridden.
+    expect(pin).toMatch(/const override = getTrainingServiceOverride\(\);\s*if \(override\) return override;/);
+    // Discovery is what fills that map, so it is never a written-down list.
+    const hook = codeOnly(read('../../hooks/useTrainingWorkers.ts'));
+    expect(hook).toMatch(/publishTrainingWorkers\(/);
+  });
+
+  it('enforces the allow-list for a user who has named no site', () => {
+    // The HALF OF THE ABOVE THAT WAS MISSING, and the case that matters most,
+    // because naming a site is optional: nobody has to click a chip. Pinning
+    // the preferred site fixed only the users who had expressed a preference.
+    // With none, the resolution still fell through to the unqualified app name
+    // under `mode: 'random'`, which picks among every replica serving it,
+    // allow-listed or not. So for the ordinary user the allow-list stayed
+    // decoration, which is exactly what the review refused.
+    const pin = codeOnly(read('../../utils/trainingServicePin.ts'));
+    // The candidate set is the published map, not the app name.
+    expect(pin).toMatch(/const allowed = Object\.keys\(WORKER_BY_SITE\)/);
+    expect(pin).toMatch(/if \(allowed\.length\) return allowed\[Math\.floor\(Math\.random\(\) \* allowed\.length\)\];/);
+    // ORDER MATTERS: the unqualified default has to come AFTER the allow-list
+    // pick, or the pick is dead code and this arm would pass on a file that
+    // never reaches it.
+    expect(pin.indexOf('if (allowed.length)')).toBeLessThan(
+      pin.indexOf('return DEFAULT_TRAINING_SERVICE_ID;'),
+    );
+    // And the preferred-site lookup still comes first, so a named site is not
+    // traded for a random allow-listed one.
+    expect(pin.indexOf('if (site && WORKER_BY_SITE[site])')).toBeLessThan(
+      pin.indexOf('const allowed = Object.keys(WORKER_BY_SITE)'),
+    );
+  });
+
+  it('refuses to start when nothing is known to accept a run', () => {
+    // The picker said "A run started now would be refused" while Start stayed
+    // enabled. The gate is on the button, not only in the wording.
+    expect(finetune).toMatch(/const haveTrainingTarget =/);
+    expect(finetune).toMatch(/canStart =[\s\S]{0,160}&& haveTrainingTarget;/);
+    // UNREADABLE IS NOT EMPTY, the same distinction the landing page makes:
+    // a failed discovery keeps the old behaviour rather than blocking.
+    expect(finetune).toMatch(/!!trainingOverride \|\| !!workersError \|\| \(!workersLoading && trainingWorkers\.length > 0\)/);
+  });
+
+  it('persists the SITE a chip names, never that replica’s pod id', () => {
+    // `setTrainingServiceOverride(worker.serviceId)` wrote a Kubernetes pod
+    // name to localStorage with no expiry, so one ordinary click pinned one
+    // pod for good: after a restart the chips claimed a custom service and the
+    // start call threw on a dead id.
+    expect(picker).toMatch(/setTrainingSitePreference\(worker\.site\.id\)/);
+    expect(picker).not.toMatch(/setTrainingServiceOverride\(worker\.serviceId\)/);
+    const pin = codeOnly(read('../../utils/trainingServicePin.ts'));
+    // The replica map is derived, so it cannot be the thing that goes stale.
+    expect(pin).toMatch(/let WORKER_BY_SITE: Record<string, string> = \{\};/);
+    expect(pin).not.toMatch(/localStorage\.setItem\(\s*WORKER_BY_SITE/);
+    // And a site change drops the replica pin, or the run trains where the
+    // user just said not to.
+    expect(pin).toMatch(/export function setTrainingSitePreference[\s\S]{0,700}clearTrainingServicePin\(\);/);
+  });
+
+  it('keeps the derived replica map out of the change notification', () => {
+    // Waking every mounted picker on each discovery poll would re-render the
+    // UI on a timer. The notification belongs to the two things a person does.
+    const pin = codeOnly(read('../../utils/trainingServicePin.ts'));
+    const publish = pin.slice(pin.indexOf('export function publishTrainingWorkers'));
+    const body = publish.slice(0, publish.indexOf('\n}'));
+    expect(body).not.toMatch(/listeners\.forEach/);
   });
 });
 

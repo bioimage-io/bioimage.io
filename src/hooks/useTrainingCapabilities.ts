@@ -22,7 +22,7 @@ import {
   fetchTrainingCapabilities,
   TrainingCapabilities,
 } from '../utils/trainingCapabilities';
-import { subscribeTrainingServiceOverride } from '../utils/trainingServicePin';
+import { subscribeTrainingTarget } from '../utils/trainingServicePin';
 
 export interface UseTrainingCapabilitiesResult {
   capabilities: TrainingCapabilities | null;
@@ -44,7 +44,7 @@ export function useTrainingCapabilities(server: any | null): UseTrainingCapabili
   // greying models against a GPU that is no longer the one training.
   const [serviceNonce, setServiceNonce] = useState(0);
 
-  useEffect(() => subscribeTrainingServiceOverride(() => setServiceNonce((n) => n + 1)), []);
+  useEffect(() => subscribeTrainingTarget(() => setServiceNonce((n) => n + 1)), []);
 
   useEffect(() => {
     if (!server) return;

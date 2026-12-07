@@ -5,8 +5,9 @@ import { TrainerOption } from './trainingAllowList';
 import { activeTrainingWorker, TrainingWorker } from '../../hooks/useTrainingWorkers';
 import {
   getTrainingServiceOverride,
-  setTrainingServiceOverride,
-  subscribeTrainingServiceOverride,
+  getTrainingSitePreference,
+  setTrainingSitePreference,
+  subscribeTrainingTarget,
 } from '../../utils/trainingServicePin';
 import { resetTrainingCapabilitiesCache } from '../../utils/trainingCapabilities';
 
@@ -59,22 +60,35 @@ const TrainingTargetPicker: React.FC<TrainingTargetPickerProps> = ({
   // same value, so without this the chips above it would keep showing the
   // previous site after a change made two controls down. The store notifies
   // every mounted reader, which is why both of them agree.
-  const [override, setOverride] = useState<string | null>(() => getTrainingServiceOverride());
+  const [target, setTarget] = useState<{ override: string | null; site: string | null }>(() => ({
+    override: getTrainingServiceOverride(),
+    site: getTrainingSitePreference(),
+  }));
   useEffect(
-    () => subscribeTrainingServiceOverride(() => setOverride(getTrainingServiceOverride())),
+    () =>
+      subscribeTrainingTarget(() =>
+        setTarget({
+          override: getTrainingServiceOverride(),
+          site: getTrainingSitePreference(),
+        }),
+      ),
     [],
   );
 
   // WHICH WORKER WILL RUN IT, stated rather than implied, and resolved by the
   // same function the "Starting on <site>" message uses so the two cannot
   // disagree. See `activeTrainingWorker` for what null means.
-  const activeWorker = activeTrainingWorker(workers, override);
-  const overrideIsUnlisted = !!override && !activeWorker;
+  const activeWorker = activeTrainingWorker(workers, target.override, target.site);
+  const overrideIsUnlisted = !!target.override && !activeWorker;
 
   const selectWorker = (worker: TrainingWorker) => {
-    // Writing the override is what pins the run to that replica, and it
-    // deliberately drops any pin belonging to the previous target.
-    setTrainingServiceOverride(worker.serviceId);
+    // THE SITE, NOT THE REPLICA. A review found the first version of this
+    // writing `worker.serviceId` into the developer override, which is a
+    // Kubernetes pod name with no expiry: one ordinary click pinned one pod
+    // for good, and after a restart the chips told the user they were on a
+    // custom service while the start call threw on a dead id. The preference
+    // holds `worker.site.id` and the replica is looked up fresh at call time.
+    setTrainingSitePreference(worker.site.id);
     // Capabilities describe the GPU of whichever replica answered, so they are
     // wrong the moment the site changes. Same reasoning as the Advanced field's.
     resetTrainingCapabilitiesCache();
@@ -210,7 +224,7 @@ const TrainingTargetPicker: React.FC<TrainingTargetPickerProps> = ({
             />
           </svg>
           Advanced
-          {override && <span className="font-normal text-amber-600">(custom service)</span>}
+          {target.override && <span className="font-normal text-amber-600">(custom service)</span>}
         </button>
         {advancedOpen && (
           <div className="mt-2">

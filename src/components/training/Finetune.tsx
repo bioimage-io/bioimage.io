@@ -20,7 +20,10 @@ import {
 import InfoButton from './InfoButton';
 import { lengthForEpochs, TRAINING_LENGTHS } from './trainingLength';
 import { activeTrainingWorker, useTrainingWorkers } from '../../hooks/useTrainingWorkers';
-import { getTrainingServiceOverride } from '../../utils/trainingServicePin';
+import {
+  getTrainingServiceOverride,
+  getTrainingSitePreference,
+} from '../../utils/trainingServicePin';
 import TrainingBreadcrumb from './TrainingBreadcrumb';
 import DatasetOverview from '../colab/DatasetOverview';
 import { getAnnotatedStems, pLimit } from '../colab/datasetApi';
@@ -310,7 +313,51 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
     };
   }, [hasPendingRun, server, artifactId, pendingLabel, pendingSplit]);
 
-  const canStart = hasPendingRun && !trainerUnreachable && readiness.state === 'ready';
+  // Which site the run goes to, for the start message. Resolved by the same
+  // function the picker uses, so the message cannot name a site the call will
+  // not reach. See `activeTrainingWorker`.
+  const {
+    workers: trainingWorkers,
+    loading: workersLoading,
+    error: workersError,
+  } = useTrainingWorkers();
+  const trainingOverride = getTrainingServiceOverride();
+  const targetWorker = activeTrainingWorker(
+    trainingWorkers,
+    trainingOverride,
+    getTrainingSitePreference(),
+  );
+
+  /**
+   * Whether a run started now would reach a site that is allowed to take it.
+   *
+   * A review found the allow-list being SHOWN and not enforced: the picker
+   * could say "No site is accepting training runs at the moment. A run started
+   * now would be refused" while Start stayed enabled and the run went to a
+   * replica anyway, because the resolution fell through to the load-balanced
+   * unqualified name.
+   *
+   * The three cases are deliberately not one:
+   *  - an override is set: the person typed an id under Advanced and is
+   *    entitled to send a run wherever they said. Not blocked.
+   *  - discovery FAILED: not knowing which sites accept runs is not the same
+   *    as knowing that none do, so this keeps today's behaviour rather than
+   *    refusing on an unreadable list. The picker already says it could not
+   *    read the list. Same distinction the landing page makes between an
+   *    unreadable section and an empty one.
+   *  - discovery SUCCEEDED and found none, or has not answered yet: blocked,
+   *    because there is nowhere for the run to go that the page would stand
+   *    behind.
+   */
+  const haveTrainingTarget =
+    !!trainingOverride || !!workersError || (!workersLoading && trainingWorkers.length > 0);
+
+  // `haveTrainingTarget` is derived just above, from the live worker list.
+  // It is in this gate rather than only in the picker's wording because a
+  // review found the two disagreeing: the picker said no site would take a run
+  // while this button happily started one.
+  const canStart =
+    hasPendingRun && !trainerUnreachable && readiness.state === 'ready' && haveTrainingTarget;
   // Which parameters start_training accepts depends on the backend the chosen
   // architecture belongs to: micro-sam takes n_objects_per_batch and
   // patch_size, Cellpose takes diam_mean, the rest are shared. The trainer
@@ -349,12 +396,6 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
   const [startError, setStartError] = useState<string | null>(null);
   const [showEmptyTestWarning, setShowEmptyTestWarning] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
-
-  // Which site the run goes to, for the start message. Resolved by the same
-  // function the picker uses, so the message cannot name a site the call will
-  // not reach. See `activeTrainingWorker`.
-  const { workers: trainingWorkers } = useTrainingWorkers();
-  const targetWorker = activeTrainingWorker(trainingWorkers, getTrainingServiceOverride());
 
   // The epoch field, fronted by three named lengths. The field itself stays,
   // under Advanced, so a count that is none of the three is still reachable and
@@ -918,7 +959,14 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
                     ? 'Checking what this split holds.'
                     : readiness.state === 'unusable'
                       ? readiness.reason
-                      : undefined
+                      : // A disabled button with no reason is the thing a
+                        // click-through complains about, so the new gate
+                        // explains itself in both of its states.
+                        !haveTrainingTarget
+                        ? workersLoading
+                          ? 'Looking for a site that accepts training runs.'
+                          : 'No site is accepting training runs at the moment.'
+                        : undefined
               }
               className="px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 text-white rounded-lg hover:from-emerald-700 hover:to-teal-700 text-sm font-medium shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
             >

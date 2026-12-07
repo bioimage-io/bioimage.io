@@ -5,7 +5,7 @@ import {
   getPinnedTrainingServiceId,
   getTrainingServiceOverride,
   setTrainingServiceOverride,
-  subscribeTrainingServiceOverride,
+  subscribeTrainingTarget,
 } from '../../utils/trainingServicePin';
 import { resetTrainingCapabilitiesCache } from '../../utils/trainingCapabilities';
 
@@ -33,7 +33,7 @@ const TrainingServicePicker: React.FC<TrainingServicePickerProps> = ({ onChange,
 
   useEffect(
     () =>
-      subscribeTrainingServiceOverride(() => {
+      subscribeTrainingTarget(() => {
         const next = getTrainingServiceOverride();
         setOverride(next);
         setDraft(next ?? '');

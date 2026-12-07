@@ -4,7 +4,6 @@ import { splitValueFor } from './splitAssignment';
 import {
   RUNS_PAGE,
   SPLIT_LABELS,
-  TRAINING_PAGE,
   VALIDATION_FALLBACK_INFO,
 } from './trainingVocabulary';
 import InfoButton from './InfoButton';
@@ -87,12 +86,6 @@ export interface FinetuneViewProps {
   // rather than shown as a control that would fail on use.
   initCheckpointSupported: boolean;
   onContinueToTraining: () => void;
-  /**
-   * Hide the link to the fine-tuning page, for when this panel IS on it.
-   * A link to the page you are standing on is noise at best, and at worst it
-   * reads as somewhere else to go.
-   */
-  hideFinetuneLink?: boolean;
 }
 
 /**
@@ -194,7 +187,6 @@ const FinetuneView: React.FC<FinetuneViewProps> = ({
   onExportedCheckpointIdChange,
   initCheckpointSupported,
   onContinueToTraining,
-  hideFinetuneLink = false,
 }) => {
   const isNewSplit = activeSplitName === null;
 
@@ -347,17 +339,14 @@ const FinetuneView: React.FC<FinetuneViewProps> = ({
             Assign images from the list on the left, then create a split for "{label}".
           </p>
         </div>
-        {/* Two destinations, because they answer different questions:
-            configuring a run is a decision taken once, and watching runs is
-            something a user comes back to. */}
-        {!hideFinetuneLink && (
-          <a
-            href={`/#/training/${alias}/finetune`}
-            className="text-xs font-medium text-purple-600 hover:text-purple-700 shrink-0 whitespace-nowrap"
-          >
-            {TRAINING_PAGE}
-          </a>
-        )}
+        {/* ONE destination. There used to be two, and a review showed the
+            second one undoing the work of unifying the names: this panel is
+            mounted in exactly one place, the dataset page's split builder,
+            where a "Train a model" link sat beside that page's own "Train a
+            model" button. Same words, two different actions, and the link was
+            the worse of them because it left for the training page's label
+            chooser and dropped the split being built. Watching runs is a
+            different question with a different name, so that one stays. */}
         <a
           href={`/#/training/${alias}/runs`}
           className="text-xs font-medium text-purple-600 hover:text-purple-700 shrink-0 whitespace-nowrap"
