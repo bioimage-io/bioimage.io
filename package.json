@@ -66,7 +66,9 @@
     "check-agent-env": "node scripts/check-no-agent-environment.js",
     "check-doc-links": "python3 scripts/check_doc_links.py",
     "check-doc-links-self-test": "python3 scripts/check_doc_links.py --self-test",
-    "check-ui-text": "node scripts/check-ui-text.js"
+    "check-ui-text": "node scripts/check-ui-text.js",
+    "check-skill-examples": "node scripts/check-single-machine-examples.js",
+    "check-skill-examples-self-test": "node scripts/check-single-machine-examples.js --self-test"
   },
   "eslintConfig": {
     "extends": [

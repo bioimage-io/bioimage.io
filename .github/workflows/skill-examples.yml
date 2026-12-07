@@ -1,0 +1,54 @@
+name: Published skill examples still run
+
+# The BioEngine skill published from public/skills/bioengine/ is copied, by
+# readers and by agents, straight into a terminal. An example that cannot work
+# is therefore not a typo in a document — it is a command someone runs and
+# watches fail, with nothing to tell them the page was wrong rather than their
+# machine.
+#
+# The case this guards is specific and has already happened: `--mode
+# single-machine` refuses a head CPU count of 0, 0 is the default, and three
+# examples were copied verbatim out of the CLI's own help text — two of them
+# without `--head-num-cpus`. The copy is the mechanism, so the same mistake
+# arrives again the next time the help text is pulled across. A reviewer
+# noticing is not a defence against that; a check is.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      # package-manager-cache is OFF for the same reason as in
+      # agent-environment.yml: setup-node v5 enables it by default, finds
+      # pnpm-lock.yaml, and fails with "Unable to locate executable file: pnpm",
+      # which kills the job before any step runs and prints a red tick that
+      # means "could not run". The checker imports only fs and path, so this
+      # job needs no dependencies and no cache.
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      # Self-test first. A checker that can no longer go red reports a good
+      # page and a broken one identically, so prove it still discriminates
+      # before reading anything into the run below. It also asserts the
+      # opposite direction — that prose and table rows are NOT treated as
+      # commands — because a check that fails on text no edit can fix gets
+      # switched off rather than obeyed.
+      - name: The check can still fail
+        run: node scripts/check-single-machine-examples.js --self-test
+
+      - name: Every single-machine example can start a worker
+        run: node scripts/check-single-machine-examples.js

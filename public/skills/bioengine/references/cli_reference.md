@@ -555,8 +555,8 @@ A convenience wrapper that launches the published worker image for you, so you d
 
 ```bash
 bioengine worker start -- --mode single-machine --head-num-cpus 4
-bioengine worker start -d --no-gpus -- --mode single-machine
-bioengine worker start --dry-run -- --mode single-machine   # print the command, secrets masked
+bioengine worker start -d --no-gpus -- --mode single-machine --head-num-cpus 4
+bioengine worker start --dry-run -- --mode single-machine --head-num-cpus 4   # print the command, secrets masked
 bioengine worker start -- --help                            # the worker process's own flags
 ```
 
@@ -668,7 +668,8 @@ workers elsewhere and are unaffected.
 The default really is `0`, not autodetect, and the chain is worth knowing if you
 construct the worker in Python: the argument parser yields `None` when the flag
 is omitted, that `None` is dropped rather than forwarded, and `RayCluster`'s own
-`head_num_cpus: int = 0` applies. Measured on 0.16.171. Constructing
+`head_num_cpus: int = 0` applies. Measured at the head of the change that
+added the refusal, which released as 0.16.171. Constructing
 `RayCluster` directly hits the same refusal, which is why its message names
 `head_num_cpus=` as well as the flag.
 
