@@ -751,12 +751,54 @@ async def upload_model(
         # answer the draft already has. Deriving it from a NEWLY minted alias is what would hand
         # the same draft a different emoji and make the editor refuse every later edit. A resume
         # that finds both fields present therefore writes nothing.
+        #
+        # AND IT MERGES INTO THE STORED MANIFEST RATHER THAN REPLACING IT. `edit(manifest=...)`
+        # replaces the manifest wholesale, so sending only the local package's fields dropped
+        # every key that existed solely on the stored draft and forced `status` back to "draft".
+        # Neither is this run's to decide:
+        #
+        #   stored only   kept. The stored draft is the only place those keys exist, and this run
+        #                 was never given them. Said plainly, because it IS a chosen rule and not
+        #                 a neutral one: a draft whose id edit never ran was created by this same
+        #                 script from an earlier copy of the package, so a key that is stored but
+        #                 absent locally can equally be one the contributor has since DELETED from
+        #                 their rdf.yaml, and keeping it puts the manifest at odds with the
+        #                 rdf.yaml this run uploads. That is accepted, because the alternative
+        #                 drops data that exists nowhere else on the evidence of an absence.
+        #   in both       the local package wins. A resume continues the upload of THIS package,
+        #                 so its descriptor is what the user is asking to have stored.
+        #   status        the stored value wins, including over a `status` a local rdf.yaml
+        #                 carries. Where such a local status comes from is NOT claimed here: this
+        #                 script's create() writes `status` into the Hypha manifest only, and the
+        #                 rdf.yaml it uploads comes from set_rdf_ids, which writes no status. The
+        #                 precedence is pinned because it has to be decided either way, not
+        #                 because that input was shown to be common. It is not descriptor
+        #                 content, it is how far the submission has got, and every step of the
+        #                 review workflow owns a part of it and this repair owns none: create()
+        #                 above writes "draft", submit_for_review.py flips it to "in-review", and
+        #                 a curator's accept publishes.
+        #                 What was MEASURED of the old behaviour is that a draft sitting
+        #                 at "in-review" was put back to "draft" by a repair that was only meant to
+        #                 fill in an emoji. Why that matters beyond the label: a public status is
+        #                 what the BioEngine runner requires before it will test a model as
+        #                 published ("the model must have a committed version and a public
+        #                 status"). Whether this edit, which is staged, can reach a COMMITTED
+        #                 model's status was not measured and is not claimed.
+        #
+        # On a create there is no stored manifest, `existing_manifest` is empty, and the fallback
+        # keeps the "draft" this path has always written.
         if ids_missing:
             if not id_emoji:
                 id_emoji = find_id_emoji(collection.get("config") or {}, model_type, short_id)
             await am.edit(
                 artifact_id=artifact_id,
-                manifest={**manifest, "id": short_id, "id_emoji": id_emoji, "status": "draft"},
+                manifest={
+                    **existing_manifest,
+                    **manifest,
+                    "id": short_id,
+                    "id_emoji": id_emoji,
+                    "status": existing_manifest.get("status") or "draft",
+                },
                 stage=True,
             )
         rdf_bytes = set_rdf_ids(rdf_path.read_text(encoding="utf-8"), short_id, id_emoji).encode("utf-8")

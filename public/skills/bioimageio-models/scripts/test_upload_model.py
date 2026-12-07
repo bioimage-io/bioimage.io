@@ -1056,6 +1056,82 @@ with tempfile.TemporaryDirectory() as td:
             refused = str(exc)
         chk("a --parent disagreeing with the draft's own collection is REFUSED",
             "is in" in refused and um.PARENT_ID in refused, refused[:90])
+
+        # 6. THE REPAIR EDIT MUST NOT REPLACE THE STORED MANIFEST WHOLESALE.
+        #
+        # `edit(manifest=...)` REPLACES the stored manifest, it does not merge into it. The repair
+        # that fills in a draft's missing id and emoji used to send the LOCAL package's manifest,
+        # so every key only the stored manifest had was dropped, and `status` was forced back to
+        # "draft". `status` is not descriptor content, it is where the submission has got to: the
+        # BioEngine runner refuses to test a model as published unless its status is a public one
+        # (measured: "the model must have a committed version and a public status"). A repair could
+        # therefore move a submission backwards, and nothing here noticed.
+        #
+        # The rule asserted: the local package wins on the keys it carries, because the user is
+        # uploading this package; the stored artifact keeps the keys only it has, because it is the
+        # only place they exist; and `status` belongs to the service, not to this run.
+        sent.clear(); stored.clear(); edited.clear(); created.clear()
+        draft_parent["ws/stored-extras"] = um.PARENT_ID
+        draft_manifest.clear()
+        draft_manifest.update({
+            "id_emoji": "\U0001F994",                       # emoji there, id missing: repair runs
+            "status": "in-review",                          # service state, not descriptor content
+            "uploader": {"email": "someone@example.org"},   # stored only, absent from the package
+            "name": "a name the stored draft carries",      # in BOTH: the package must win
+        })
+        with contextlib.redirect_stdout(io.StringIO()):
+            run(um.upload_model(str(pkg), "token-not-used", artifact_id="ws/stored-extras"))
+        repaired = edited[0]["manifest"] if len(edited) == 1 else {}
+        chk("the repair edit keeps a key only the STORED manifest has",
+            repaired.get("uploader") == {"email": "someone@example.org"},
+            f"edits={len(edited)} uploader={repaired.get('uploader')!r}")
+        chk("the repair edit does not move a submission back to draft",
+            repaired.get("status") == "in-review", repr(repaired.get("status")))
+        chk("CONTROL the local package still wins on a key it does carry",
+            repaired.get("name") == "parent probe", repr(repaired.get("name")))
+        chk("CONTROL the repair still writes the id and keeps the stored emoji",
+            bool(repaired.get("id")) and repaired.get("id_emoji") == "\U0001F994",
+            f"id={repaired.get('id')!r} emoji={repaired.get('id_emoji')!r}")
+
+        # 6a. THE CONTROL ON THE OTHER SIDE. A brand new draft has no stored manifest to defer to,
+        # so it is still created as a draft. Without this, "keep the stored status" would also be
+        # satisfied by never setting a status at all, which would hand every new submission to the
+        # Zoo with no status and skip the review queue.
+        sent.clear(); stored.clear(); edited.clear(); created.clear()
+        with contextlib.redirect_stdout(io.StringIO()):
+            run(um.upload_model(str(pkg), "token-not-used"))
+        created_manifest = (created[0].get("manifest") or {}) if len(created) == 1 else {}
+        chk("CONTROL a brand new draft is still created with status draft",
+            created_manifest.get("status") == "draft",
+            f"creates={len(created)} status={created_manifest.get('status')!r}")
+        chk("CONTROL and its repair edit says draft too, having nothing stored to keep",
+            len(edited) == 1 and edited[0]["manifest"].get("status") == "draft",
+            f"edits={len(edited)} status="
+            f"{edited[0]['manifest'].get('status') if edited else None!r}")
+
+        # 6b. AND THE STORED STATUS WINS OVER A STATUS IN THE LOCAL PACKAGE. Nothing above puts a
+        # `status` in the package at all, so the precedence between the two was asserted by the
+        # order of keys in the call and by nothing else: a status expression that reads the local
+        # package FIRST passes every other case in this file. Found as a surviving mutant by
+        # review, reproduced at 118 of 118 before this case was written. The case feeds a local
+        # `status: draft` because the precedence has to be decided whatever the source, NOT
+        # because that input was shown to be common: create() writes `status` into the Hypha
+        # manifest only, and the rdf.yaml this script uploads comes from set_rdf_ids, which
+        # writes none. An earlier version of this comment claimed otherwise.
+        sent.clear(); stored.clear(); edited.clear(); created.clear()
+        draft_parent["ws/stored-status"] = um.PARENT_ID
+        draft_manifest.clear()
+        draft_manifest.update({"id_emoji": "\U0001F994", "status": "in-review"})
+        _y.safe_load = lambda f: {"name": "parent probe", "type": "model", "status": "draft"}
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                run(um.upload_model(str(pkg), "token-not-used", artifact_id="ws/stored-status"))
+        finally:
+            _y.safe_load = lambda f: {"name": "parent probe", "type": "model"}
+        chk("the STORED status wins over a status the local package carries",
+            len(edited) == 1 and edited[0]["manifest"].get("status") == "in-review",
+            f"edits={len(edited)} status="
+            f"{edited[0]['manifest'].get('status') if edited else None!r}")
     finally:
         um._upload_file = _saved_upload_file
         httpx.AsyncClient = _saved_client
