@@ -76,13 +76,13 @@ final = await tracker.get_tracks(session_id=sid, include=["tracks", "segments"])
 await tracker.end_session(session_id=sid, export="trackmate_xml")
 ```
 
-- **Always pass `frame=`.** With an explicit frame number, `add_frame` is safe to retry. If the reply to a call was lost, calling again with the same `frame` returns the same answer (`replayed: true`) instead of adding the frame twice.
+- **Always pass `frame=`.** Frame numbers are acquisition indices: a skipped number counts as a missing frame and uses up the `max_frame_gap` budget, as in TrackMate. With an explicit frame number, `add_frame` is safe to retry. If the reply to a call was lost, calling again with the same `frame` returns the same answer (`replayed: true`) instead of adding the frame twice.
 - With masks you already have, pass `mask=` instead of `image=`. Also passing `image=` fills `MEAN_INTENSITY`.
 - A session lives in the app's memory until `end_session`, or 6 h without a call. The app runs one replica for that reason.
 
 ### Which track ids are final
 
-With `kalman`, the ids `add_frame` returns are final. With `lap` and `simple_lap` they are **live** ids: the new frame is linked to tracks that ended in the last `max_frame_gap + 1` frames. `get_tracks` and `end_session` then solve the whole sequence globally, as TrackMate does. That solve can bridge a gap the live linker missed, attach a daughter cell to its mother, or break a live link, which splits one live track in two. A track keeps the live id of its earliest spot unless an earlier track already holds that id, in which case it gets a new id that no live track ever had. Final ids are unique per track. Every live id whose spots did not all keep it is listed in `id_changes` as `{live_id: [final ids]}`. Use the live ids to steer the next acquisition, and use `get_tracks` for anything that is recorded.
+With `kalman`, the ids `add_frame` returns are final. With `lap` and `simple_lap` they are **live** ids: the new frame is linked to tracks whose last spot is at most `max_frame_gap` frames earlier. `get_tracks` and `end_session` then solve the whole sequence globally, as TrackMate does. That solve can bridge a gap the live linker missed, attach a daughter cell to its mother, or break a live link, which splits one live track in two. A track keeps the live id of its earliest spot unless an earlier track already holds that id, in which case it gets a new id that no live track ever had. Final ids are unique per track. Every live id whose spots did not all keep it is listed in `id_changes` as `{live_id: [final ids]}`. Use the live ids to steer the next acquisition, and use `get_tracks` for anything that is recorded.
 
 ## Batch: a whole stack
 
