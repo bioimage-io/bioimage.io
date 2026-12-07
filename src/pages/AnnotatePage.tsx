@@ -17,7 +17,7 @@ import SamBoxModelDialog from '../components/annotate/SamBoxModelDialog';
 import { useHyphaService, AnnotationServiceConfig, AllAnnotatedResult, NoImagesResult, CellposeFlowsResult, maskDataToPolygons } from '../components/annotate/hooks/useHyphaService';
 import { DatasetIndex, BrokerRole, classifyBrokerError, getDataset } from '../components/colab/brokerApi';
 import { imageLoadBanner } from '../components/colab/imageLoadBanner';
-import { toArtifactId } from '../components/colab/datasetApi';
+import { toArtifactId, discoverLabels } from '../components/colab/datasetApi';
 import { openImageSource, ImageSourceHandle } from '../components/colab/imageSource';
 import { imageSourceRefFor } from '../components/colab/brokerApi';
 import { materialiseImage } from '../components/colab/materialise';
@@ -29,6 +29,8 @@ import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
 import { exportGeoJSON, renderInstanceSegmentationPNG, importGeoJSON } from '../components/annotate/exportAnnotation';
 import { useAnnotationStore } from '../store/annotationStore';
 import { useHyphaStore } from '../store/hyphaStore';
+import LabelChip from '../components/annotate/LabelChip';
+import { toAnnotationLabels } from '../components/annotate/datasetLabels';
 import { snapshotMaskPolygons, excludeAgainstMaskPolygons } from '../components/annotate/hooks/useDrawInteraction';
 import VectorSource from 'ol/source/Vector';
 import ImageLayer from 'ol/layer/Image';
@@ -138,7 +140,7 @@ const AnnotatePage: React.FC<AnnotatePageProps> = ({ backTo }) => {
   // owner or manager can see the dataset overview, so the back button leads
   // there for them and to the colab landing page for everyone else
   // (annotator, public, or logged-out visitors).
-  const { server, user } = useHyphaStore();
+  const { server, user, artifactManager } = useHyphaStore();
   const [callerRole, setCallerRole] = useState<BrokerRole | null>(null);
 
   useEffect(() => {
@@ -530,6 +532,66 @@ print('CLAHE packages ready')
   const setError = useAnnotationStore((s) => s.setError);
   const pushUndo = useAnnotationStore((s) => s.pushUndo);
   const activeLabel = useAnnotationStore((s) => s.activeLabel);
+  const labels = useAnnotationStore((s) => s.labels);
+  const setLabels = useAnnotationStore((s) => s.setLabels);
+
+  /**
+   * Put the DATASET's labels into the store, and make the session's one active.
+   *
+   * Two steps on purpose, and the order is the point. The label from `?label=`
+   * is applied FIRST, synchronously, from a string the page already holds: it
+   * is what the save path keys its directory on, so it is the one value that
+   * must be right from the first paint whatever the network does. Discovery
+   * then fills in the rest of the set and this label's guide.
+   *
+   * Before this, neither step existed. The store's labels were three hardcoded
+   * demo values, nothing could set them, and every feature a user drew was
+   * stamped with `cell` in the default blue no matter which label they had
+   * opened.
+   *
+   * A failed discovery is deliberately not surfaced: the annotator still has
+   * the right label and can still annotate, and the only thing missing is the
+   * optional guide text. An error banner here would interrupt the work to
+   * report that reference material is unavailable.
+   */
+  useEffect(() => {
+    const sessionLabel = serviceConfig?.label;
+    const artifactId = serviceConfig?.artifactId;
+    if (!sessionLabel) return;
+
+    let active = true;
+    const fromUrlOnly = toAnnotationLabels(null, sessionLabel);
+    setLabels(fromUrlOnly.labels, fromUrlOnly.active);
+
+    if (!artifactManager || !artifactId) return;
+    (async () => {
+      try {
+        // `session_id` carries the bare ALIAS (buildAnnotateQuery calls
+        // toAlias), and the artifact manager wants the qualified id, so this
+        // has to canonicalise like every other artifact call on this page
+        // does. Passing the alias through made `list_files` fail, and because
+        // the catch below is deliberately silent, the only symptom was a guide
+        // that never appeared.
+        const discovered = await discoverLabels(artifactManager, toArtifactId(artifactId));
+        if (!active) return;
+        const mapped = toAnnotationLabels(discovered, sessionLabel);
+        setLabels(mapped.labels, mapped.active);
+      } catch (err) {
+        // Keep the URL-only set above: the annotator still has the right
+        // label and can still work. Silent to the USER, never silent to a
+        // developer. During this change the call was passing the bare alias
+        // where the artifact manager wants a qualified id, and the only
+        // symptom of that was a guide that never appeared, because an empty
+        // catch cannot be told apart from a dataset whose labels carry no
+        // description.
+        console.warn('[AnnotatePage] label discovery failed, keeping the label from the URL', err);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [artifactManager, serviceConfig?.artifactId, serviceConfig?.label, setLabels]);
 
   const [isSaving, setIsSaving] = useState(false);
   const [isLoadingImage, setIsLoadingImage] = useState(false);
@@ -2255,11 +2317,7 @@ print("CLAHE_RESULT:" + result_b64)
               className="h-7 group-hover:scale-105 transition-transform duration-300"
             />
           </Link>
-          {serviceConfig?.label && (
-            <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-purple-100 text-purple-800 border border-purple-300 tracking-wide max-w-[120px] truncate sm:max-w-none">
-              {serviceConfig.label}
-            </span>
-          )}
+          {serviceConfig?.label && <LabelChip labels={labels} activeLabel={activeLabel} />}
           {serviceConfig?.microSamSession && (
             <Tooltip title={`Using the fine-tuned model from session ${serviceConfig.microSamSession.sessionId}`}>
               <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300 tracking-wide">

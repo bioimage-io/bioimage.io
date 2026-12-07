@@ -7,6 +7,12 @@ export interface Label {
   id: string;
   name: string;
   color: string;
+  /**
+   * The label's "what to annotate" note, shown on demand and never as
+   * permanent prose. Empty when the label has none. Optional because the
+   * hardcoded defaults below predate it.
+   */
+  guide?: string;
 }
 
 const DEFAULT_LABELS: Label[] = [
@@ -145,6 +151,16 @@ export interface AnnotationState {
   labels: Label[];
   activeLabel: Label;
   setActiveLabel: (label: Label) => void;
+  /**
+   * Replace the label set with the dataset's own, and say which one this
+   * session is annotating.
+   *
+   * `active` is null when the page was opened without a `?label=`, and then
+   * the current active label is LEFT ALONE rather than reset to the first of
+   * the new set. Picking one would stamp a name the user did not choose onto
+   * everything they then draw, which is the defect this setter exists to end.
+   */
+  setLabels: (labels: Label[], active: Label | null) => void;
 
   imageUrl: string | null;
   imageWidth: number;
@@ -198,6 +214,11 @@ export const useAnnotationStore = create<AnnotationState>((set, get) => ({
   labels: DEFAULT_LABELS,
   activeLabel: DEFAULT_LABELS[0],
   setActiveLabel: (label) => set({ activeLabel: label }),
+  setLabels: (labels, active) =>
+    set((state) => ({
+      labels: labels.length ? labels : state.labels,
+      activeLabel: active ?? state.activeLabel,
+    })),
 
   imageUrl: null,
   imageWidth: 0,
