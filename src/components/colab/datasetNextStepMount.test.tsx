@@ -186,6 +186,24 @@ describe('what the strip does NOT do', () => {
     expect(screen.queryByTestId('dataset-next-step')).toBeNull();
   });
 
+  it('survives a label-totals payload with no annotatedStems', async () => {
+    // A REGRESSION CASE, and it earns its place: the first version read
+    // `labelTotals[label]?.annotatedStems.size`, where the optional link stops
+    // after the index. An entry that exists with no `annotatedStems` then
+    // threw, and because this runs during render it took the whole page down,
+    // not just the strip.
+    //
+    // It was caught by a DIFFERENT suite that mounts this component with
+    // exactly that payload shape, and only after rebasing onto a tree that
+    // had it. That is too much luck to rely on, so the shape is pinned here.
+    mockLabelTotals.mockResolvedValue({ images: 2, annotations: 1 } as never);
+    mountIt();
+    // The page must still be standing: something only a rendered page has.
+    expect(await screen.findByTestId('dataset-danger-zone')).toBeInTheDocument();
+    // And the strip stays away, because the count genuinely is unknown.
+    expect(screen.queryByTestId('dataset-next-step')).toBeNull();
+  });
+
   it('keeps Delete out of the action row and puts it under its own heading', async () => {
     // The review's finding was Delete at Download's weight in a flat row.
     // Both halves are asserted: it is in the section, and the section says

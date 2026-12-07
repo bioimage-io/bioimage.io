@@ -13,6 +13,7 @@ import {
   discoverLabels,
   formatDatasetDescription,
   getAnnotatedStems,
+  annotatedCountOf,
   getLabelTotals,
   getLabelUsers,
   listAnnotationPairs,
@@ -747,9 +748,7 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
         // Scoped to the selected label, like every other count on this page.
         // Absent until that label's totals have arrived, which is a different
         // state from "this label has nothing annotated".
-        annotatedCount: selectedLabel
-          ? labelTotals[selectedLabel]?.annotatedStems.size ?? null
-          : null,
+        annotatedCount: selectedLabel ? annotatedCountOf(labelTotals[selectedLabel]) : null,
       }),
     [role, images, labels, dataset, selectedLabel, labelTotals],
   );
@@ -758,7 +757,8 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
     if (!labels) return [];
     const pct = (name: string) => {
       const t = labelTotals[name];
-      return t && totalImages > 0 ? t.annotatedStems.size / totalImages : 0;
+      const done = annotatedCountOf(t);
+      return done !== null && totalImages > 0 ? done / totalImages : 0;
     };
     return [...labels].sort((a, b) => {
       const pctDiff = pct(b.name) - pct(a.name);

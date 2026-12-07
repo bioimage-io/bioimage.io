@@ -608,6 +608,26 @@ export async function getLabelUsers(
   return users;
 }
 
+/**
+ * How many images a label has annotated, or `null` when that is not known.
+ *
+ * ONE function because the same read was written out three times, and two of
+ * the three were wrong in the same way: they tested `totals` for existence
+ * and then reached straight through to `totals.annotatedStems.size`. An entry
+ * can exist with no `annotatedStems`, and reading `.size` off undefined
+ * throws DURING RENDER, so the whole page went blank rather than one
+ * percentage going missing. A mounting test reproduced it, and only
+ * sometimes: whether the crash happens depends on which effect resolves
+ * first, so the bug was invisible two runs in three.
+ *
+ * Returning `null` rather than 0 is the other half. A caller that needs to
+ * decide something (which primary action to offer) must be able to tell
+ * "nothing is annotated" from "nobody has told me yet", and 0 answers the
+ * wrong one of those.
+ */
+export const annotatedCountOf = (totals: LabelTotals | undefined | null): number | null =>
+  totals?.annotatedStems?.size ?? null;
+
 export interface LabelTotals {
   /** Every complete png+geojson pair, across all users and all timestamps
    *  (never deduped to "latest per user" like getAnnotatedStems). */

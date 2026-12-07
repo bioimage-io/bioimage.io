@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useState } from 'react';
 import Tooltip from '@mui/material/Tooltip';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
-import { DatasetLabelRef, LabelTotals } from './datasetApi';
+import { annotatedCountOf, DatasetLabelRef, LabelTotals } from './datasetApi';
 import { createLabel } from './brokerApi';
 import { LABEL_PALETTE } from './ImagePreview';
 
@@ -141,7 +141,9 @@ const LabelManager: React.FC<LabelManagerProps> = ({
         <div className="space-y-1.5 flex-1 min-h-0 overflow-y-auto -mx-1 px-1">
           {labels.map((label, i) => {
             const totals = labelTotals[label.name];
-            const pct = totals && totalImages > 0 ? Math.round((totals.annotatedStems.size / totalImages) * 100) : null;
+            const done = annotatedCountOf(totals);
+            const pct =
+              done !== null && totalImages > 0 ? Math.round((done / totalImages) * 100) : null;
             return (
               <div
                 key={label.name}
