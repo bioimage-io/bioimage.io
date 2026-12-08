@@ -759,6 +759,7 @@ added the refusal, which released as 0.16.171. Constructing
 | `--scale-up-cooldown-seconds SECONDS` | Cooldown between scale-up actions. |
 | `--scale-down-check-interval-seconds SECONDS` | Interval between scale-down checks. |
 | `--scale-down-threshold-seconds SECONDS` | Idle time before a worker node is scaled down. |
+| `--enable-gpu-churn-brake` | Opt-in, `--mode slurm` only, **off by default and expected to stay off**. Stops re-provisioning a GPU worker for a replica that was given a GPU and never used it. The evidence that a GPU went unused is a single instantaneous power sample per monitoring turn, so a call that starts and finishes between two samples is never seen — for an interactive app that is the normal case, and with this on such an app waits at least twice `--scale-down-threshold-seconds` for its next GPU instead of about one turn. Turn it on only where every deployment is long-running. |
 
 ### Launcher-only flags (SLURM `start_hpc_worker.sh`)
 
