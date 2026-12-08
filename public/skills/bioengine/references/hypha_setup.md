@@ -72,7 +72,7 @@ token = await login({
 })
 ```
 
-The token returned is scoped to the **user's personal workspace** (`ws-user-<provider>|<uid>`, e.g. `ws-user-github|49943582`) with admin permission. That's enough to set up workers, create new workspaces, and mint scoped tokens for apps. Save it in `~/.env` as `HYPHA_TOKEN` so subsequent sessions don't re-trigger login.
+The token returned is scoped to the **user's personal workspace** (`ws-user-<provider>|<uid>`, e.g. `ws-user-github|<numeric-id>`) with admin permission. That's enough to set up workers, create new workspaces, and mint scoped tokens for apps. Save it in `~/.env` as `HYPHA_TOKEN` so subsequent sessions don't re-trigger login.
 
 > **Interactive setup wizard** — `https://bioimage.io/#/bioengine/worker-setup?mode=human` walks a human through standing up a worker, and auto-generates a token after Hypha login. `?mode=ai-agent` on the same page instead hands them a prompt to give an agent. Agents working purely in code use `login()` directly.
 

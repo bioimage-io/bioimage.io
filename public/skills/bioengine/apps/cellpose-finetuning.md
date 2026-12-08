@@ -18,7 +18,7 @@ Fine-tune Cellpose-SAM on your own annotated microscopy images — no local GPU,
 
 **Default server**: `https://hypha.aicell.io`  
 **Default service ID**: `bioimage-io/cellpose-finetuning`. **Not deployed as of 2026-11-28, so `get_service` on it fails today.** Measured: the service lookup returns 404 while the artifact `bioimage-io/cellpose-finetuning` exists as an undeployed `application`, so the id is right and the app simply is not running. Deploy it first (see [../SKILL.md](../SKILL.md)); older notes showing these calls working are out of date rather than wrong.  
-If the user has their own BioEngine worker in workspace `ws-user-github|49943582`, the service ID becomes `ws-user-github|49943582/cellpose-finetuning`. Use `bioimage-io/cellpose-finetuning` unless specified otherwise.
+If the user has their own BioEngine worker in workspace `ws-user-github|<numeric-id>`, the service ID becomes `ws-user-github|<numeric-id>/cellpose-finetuning`. Use `bioimage-io/cellpose-finetuning` unless specified otherwise.
 
 ```python
 from hypha_rpc import connect_to_server
