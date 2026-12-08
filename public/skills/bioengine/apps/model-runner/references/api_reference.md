@@ -769,9 +769,13 @@ while True:
                               # calls were rejected under load, and the service is
                               # shared. A tight loop costs you throughput, not speed.
 report = status["result"]
-print(report["status"])   # "passed", "valid-format", or "failed"
+# A refused or crashed run has NO "status" key — it is {"error": "..."} instead.
+print(report.get("status", report.get("error")))   # "passed" / "valid-format" / "failed"
 
-# Model with a custom conda env declared via the weights `dependencies` field:
+# Model with a custom conda env declared via the weights `dependencies` field.
+# Needs mamba or conda on the replica's image; since 2.11.9, refused by name when
+# neither is present, as {"error": "Cannot test '<model_id>' with
+# custom_environment=True: this model-runner image installs none of [...] ..."}.
 test_run_id = await mr.test(model_id="resourceful-lizard", custom_environment=True)
 ```
 
