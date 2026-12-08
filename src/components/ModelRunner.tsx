@@ -345,11 +345,30 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
       let tileSizes = runner.getDefaultTileSizes();
       const tileOverlaps = runner.getDefaultTileOverlaps();
       
+      // Shown ahead of every progress message, so the progress updates do not replace it.
+      let tileSizeNote = '';
+
       // Override tile sizes if tiling is enabled and custom size is set
       if (tilingEnabled && tileSize > 0) {
-        // Apply custom tile size to spatial dimensions (x, y)
-        if ('x' in tileSizes) tileSizes.x = tileSize;
-        if ('y' in tileSizes) tileSizes.y = tileSize;
+        // A fixed axis accepts exactly one extent, so a custom tile size on it produces a
+        // tile the model rejects outright. Honour the custom size only where the model
+        // actually has freedom, and say so rather than silently ignoring what was typed.
+        const fixedAxes = runner.getFixedAxes();
+        const ignored: string[] = [];
+        for (const axis of ['y', 'x']) {
+          if (!(axis in tileSizes)) continue;
+          if (fixedAxes.includes(axis)) {
+            ignored.push(axis);
+          } else {
+            (tileSizes as any)[axis] = tileSize;
+          }
+        }
+        if (ignored.length > 0) {
+          const applied = ['y', 'x'].filter(a => a in tileSizes && !ignored.includes(a));
+          tileSizeNote = applied.length > 0
+            ? `This model has a fixed size along ${ignored.join(' and ')}, so the custom tile size was applied only along ${applied.join(' and ')}. Tiles are ${tileSizes.y} by ${tileSizes.x} pixels.`
+            : `This model only accepts a fixed input size, so the custom tile size was not applied. Tiles are ${tileSizes.y} by ${tileSizes.x} pixels.`;
+        }
       }
       
       // Create parameters store object with default values
@@ -367,7 +386,7 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
         parametersStore.tileSizes,
         parametersStore.tileOverlaps,
         parametersStore.additionalParameters,
-        (msg: string) => setInfoPanel(msg, true),
+        (msg: string) => setInfoPanel(tileSizeNote ? `${tileSizeNote} ${msg}` : msg, true),
         tilingEnabled,
         (status: InferProgress) => {
           setInferProgress({

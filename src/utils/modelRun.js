@@ -40,8 +40,17 @@ export const getMinShape = (inputSpec) => {
   if (Array.isArray(inputSpec.axes)) {
     return inputSpec.axes.map(axis => {
       // For 'space' type axes, get the minimum size
-      if (axis.type === 'space' && axis.size && axis.size.min) {
-        return axis.size.min;
+      if (axis.type === 'space') {
+        // A FIXED axis spells its extent as a plain number (`size: 256`); a flexible one as
+        // a dict (`size: {min: 64, step: 16}`). Reading `.min` off a number gives undefined,
+        // which used to fall through to the 1 below and told everything downstream that a
+        // model with a hard 256x256 requirement would accept an image of any size at all.
+        if (typeof axis.size === 'number') {
+          return axis.size;
+        }
+        if (axis.size && typeof axis.size.min === 'number') {
+          return axis.size.min;
+        }
       }
       // For channel type, use default or 1
       if (axis.type === 'channel') {
@@ -76,21 +85,56 @@ export const getStepShape = (inputSpec) => {
   if (Array.isArray(inputSpec.axes)) {
     return inputSpec.axes.map(axis => {
       // For 'space' type axes, get the step size
-      if (axis.type === 'space' && axis.size && axis.size.step) {
-        return axis.size.step;
+      if (axis.type === 'space') {
+        // A fixed extent (`size: 256`) has no flexibility, and 0 is how that is encoded
+        // everywhere else: it is what 0.4.x RDFs put in `shape.step`, and it is the case
+        // ImgPadder.getPaddedShape already branches on. Returning 1 here instead made a
+        // fixed axis indistinguishable from a 1px-granular flexible one.
+        if (typeof axis.size === 'number') {
+          return 0;
+        }
+        // `step: 0` is legal and means the same thing, so test the type rather than
+        // truthiness — `axis.size.step` of 0 used to fall through to the 1 below.
+        if (axis.size && typeof axis.size.step === 'number') {
+          return axis.size.step;
+        }
       }
       return 1; // Default step size
     });
   }
   
-  // Format where axes is a string and shape is a direct array
+  // Format where axes is a string and shape is a direct array: an explicit shape is a
+  // fixed one, so every axis gets step 0. Only space axes are then treated as fixed (see
+  // SPACE_AXES), so batch and channel keep whatever extent the image has.
   if (typeof inputSpec.axes === 'string' && Array.isArray(inputSpec.shape)) {
-    // Return array of 1s (default step size) with same length as shape
-    return inputSpec.shape.map(() => 1);
+    return inputSpec.shape.map(() => 0);
   }
   
   return null;
 };
+
+// Axis letters that carry a spatial extent. Only these can be FIXED in the sense the tiler
+// and padder act on: v0.4 RDFs also put step 0 on batch and channel, and that means "take
+// what the image has", not "force this extent".
+const SPACE_AXES = 'xyz';
+
+/** Per-axis booleans: true where the input axis is a space axis with a fixed extent. */
+export const getFixedAxisMask = (inputSpec) => {
+  const axes = parseAxes(inputSpec);
+  const stepShape = getStepShape(inputSpec);
+  if (!axes || !stepShape) return null;
+  return axes.split('').map((a, i) => SPACE_AXES.includes(a) && stepShape[i] === 0);
+};
+
+/** The padder that brings an input tensor to a shape the model accepts. */
+export const createInputPadder = (inputSpec) =>
+  new ImgPadder(
+    undefined,
+    getMinShape(inputSpec),
+    getStepShape(inputSpec),
+    0,
+    getFixedAxisMask(inputSpec)
+  );
 
 // Get the data type from spec in both old and new formats
 export const getDataType = (inputSpec) => {
@@ -461,6 +505,40 @@ export class ModelRunnerEngine {
     return res;
   }
 
+  /**
+   * Per-axis step, keyed by axis letter, e.g. {b: 1, c: 1, y: 0, x: 0}.
+   * A step of 0 marks an axis the model accepts at exactly one size.
+   */
+  getInputStepShape() {
+    if (!this.rdf || !this.rdf.inputs || !this.rdf.inputs[0]) {
+      throw new Error("RDF data not loaded properly");
+    }
+
+    const inputSpec = this.rdf.inputs[0];
+    const axes = parseAxes(inputSpec);
+    if (!axes) {
+      throw new Error("Could not parse axes information from input spec");
+    }
+
+    const stepShape = getStepShape(inputSpec);
+    if (!stepShape) {
+      throw new Error("Could not get step shape from input spec");
+    }
+
+    return axes.split("").reduce((acc, cur, i) => {
+      if (i < stepShape.length) {
+        acc[cur] = stepShape[i];
+      }
+      return acc;
+    }, {});
+  }
+
+  /** Space axis letters the model accepts at exactly one size, e.g. ["y", "x"]. */
+  getFixedAxes() {
+    const stepShape = this.getInputStepShape();
+    return Object.keys(stepShape).filter((a) => SPACE_AXES.includes(a) && stepShape[a] === 0);
+  }
+
   getInputMaxShape() {
     if (!this.rdf || !this.rdf.inputs || !this.rdf.inputs[0]) {
       throw new Error("RDF data not loaded properly");
@@ -489,12 +567,15 @@ export class ModelRunnerEngine {
   getDefaultTileSizes() {
     const inputMinShape = this.getInputMinShape();
     const tileSizes = Object.assign({}, inputMinShape);
+    const fixedAxes = this.getFixedAxes();
     const xyFactor = 4;
-    // Check if x and y are defined
-    if ('x' in tileSizes) {
+    // Give a flexible model room to work in by taking tiles a few multiples above its
+    // minimum. A FIXED axis has no multiples: the model accepts exactly inputMinShape, so
+    // leave it there. Scaling it up produced a tile the model rejects outright.
+    if ('x' in tileSizes && !fixedAxes.includes('x')) {
       tileSizes.x = xyFactor * inputMinShape.x;
     }
-    if ('y' in tileSizes) {
+    if ('y' in tileSizes && !fixedAxes.includes('y')) {
       tileSizes.y = xyFactor * inputMinShape.y;
     }
     return tileSizes;
@@ -517,6 +598,9 @@ export class ModelRunnerEngine {
     const halo = getHalo(outputSpec); // Use the new helper
     
     if (halo) {
+      // Fixed axes keep the 2*halo overlap too: overlap only shifts tile starts, never a
+      // tile's shape, and ImgTile.merge splits each overlap at its midpoint, so the halo
+      // pixels at every tile edge are discarded and the merged mask has no seams.
       axes.split("").forEach((a, i) => {
         if (i < halo.length && parseAxes(outputSpec)?.includes(a) && a !== "z") {
           overlaps[a] = 2 * halo[i];
@@ -664,10 +748,60 @@ export class ModelRunnerEngine {
       throw new Error("Invalid input specification");
     }
 
-    let padder = new ImgPadder(undefined, minShape, stepShape, 0);
+    let padder = createInputPadder(inputSpec);
+
+    // A fixed axis (step 0) accepts exactly one extent, and padding can only grow an axis,
+    // never shrink it. So an image larger than that extent can be run ONLY by tiling it,
+    // whatever the tiling checkbox says. Tiling defaults to off, which is why a fixed-size
+    // model used to fail outright on any image bigger than its own input.
+    const oversizedFixedAxes = inputAxes
+      .split("")
+      .filter(
+        (a, i) => SPACE_AXES.includes(a) && stepShape[i] === 0 && tensor.shape[i] > minShape[i]
+      );
+    // Tiles can only be stitched back together when the output is an image. A classifier
+    // with a fixed input would merge to the result of one tile, so refuse instead.
+    if (!enableTiling && oversizedFixedAxes.length > 0 && !checkImg2Img(outputSpec)) {
+      const fixedSize = inputAxes
+        .split("")
+        .map((a, i) => (SPACE_AXES.includes(a) && stepShape[i] === 0 ? minShape[i] : null))
+        .filter((v) => v !== null)
+        .join(" by ");
+      throw new Error(
+        `This model only accepts images of ${fixedSize} pixels. Crop or resize the image to that size and run it again.`
+      );
+    }
+    const forceTiling = !enableTiling && oversizedFixedAxes.length > 0;
+
+    // Only a flexible model can honour a caller's custom tile geometry; when tiling is
+    // forced, the geometry is dictated by the model's fixed extent.
+    let effectiveTileSizes = tileSizes;
+    let effectiveTileOverlaps = tileOverlaps;
+    if (forceTiling) {
+      // Tile only the fixed axes. A flexible space axis (e.g. z on a 3D model) stays whole,
+      // so the model still sees the full extent there rather than minimum-size slabs.
+      const defaults = this.getDefaultTileSizes();
+      effectiveTileSizes = {};
+      inputAxes.split("").forEach((a, i) => {
+        effectiveTileSizes[a] = stepShape[i] === 0 ? defaults[a] : tensor.shape[i];
+      });
+      effectiveTileOverlaps = this.getDefaultTileOverlaps();
+      console.log(
+        "Tiling forced, fixed input axes exceeded:",
+        oversizedFixedAxes.join(", "),
+        "tensor:",
+        tensor.shape,
+        "fixed extent:",
+        minShape
+      );
+      // Keep the reason visible: the per-tile progress messages would otherwise replace it.
+      const innerReport = reportFunc;
+      reportFunc = (msg) =>
+        innerReport(`Image is larger than this model's fixed input size, so it runs in tiles. ${msg}`);
+    }
 
     // Check if tiling is disabled or if tensor is small enough to process without tiling
-    if (!enableTiling) {
+    if (!enableTiling && !forceTiling) {
       console.log("Tiling disabled - Running on whole tensor");
       reportFunc("Running the model on whole image (tiling disabled)...");
       const result = await this.runOneTensor(tensor, padder, additionalParameters, progressCallback);
@@ -676,8 +810,21 @@ export class ModelRunnerEngine {
     }
 
     // Tiling enabled - proceed with original tiling logic
-    const tileSize = inputAxes.split("").map((a) => tileSizes[a]);
-    const overlap = inputAxes.split("").map((a) => tileOverlaps[a]);
+    // Only space axes are tiled. A batch or channel axis is passed whole: a tile of the
+    // model's minimum channel count would run an RGB image once per colour channel and
+    // stack the results, instead of letting the model reject the channel mismatch.
+    const tileSize = inputAxes
+      .split("")
+      .map((a, i) => (SPACE_AXES.includes(a) ? effectiveTileSizes[a] : tensor.shape[i]));
+    // An overlap of half the tile or more leaves almost nothing new per tile (and one of
+    // the full tile or more cannot advance at all), so cap it at half the tile size.
+    const overlap = inputAxes
+      .split("")
+      .map((a, i) =>
+        SPACE_AXES.includes(a)
+          ? Math.min(effectiveTileOverlaps[a] || 0, Math.floor(tileSize[i] / 2))
+          : 0
+      );
 
     console.log("Input tensor shape:", tensor.shape, "tile size:", tileSize, "overlap:", overlap);
     const tiler = new ImgTiler(tensor.shape, tileSize, overlap);

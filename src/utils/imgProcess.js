@@ -447,11 +447,17 @@ export async function getNpyEndianness(url) {
 }
 
 export class ImgPadder {
-  constructor(fixedPaddedShape, padMin, padStep, padValue = 0) {
+  /**
+   * @param fixedAxisMask optional per-axis booleans. A step-0 axis marked true is a FIXED
+   *   space axis and is padded to exactly padMin[d]. A step-0 axis NOT marked (v0.4 RDFs put
+   *   step 0 on batch and channel too) keeps the tensor's own extent, as it always did.
+   */
+  constructor(fixedPaddedShape, padMin, padStep, padValue = 0, fixedAxisMask = undefined) {
     this.fixedPaddedShape = fixedPaddedShape;
     this.padMin = padMin;
     this.padStep = padStep;
     this.padValue = padValue;
+    this.fixedAxisMask = fixedAxisMask;
   }
 
   getPaddedShape(shape) {
@@ -465,7 +471,17 @@ export class ImgPadder {
       const min = this.padMin;
       const step = this.padStep;
       for (let d = 0; d < shape.length; d++) {
-        if (step[d] === 0) {
+        if (step[d] === 0 && this.fixedAxisMask && this.fixedAxisMask[d]) {
+          // A FIXED space axis: min[d] is the only extent the model accepts and therefore
+          // the only legal padded shape. Pushing shape[d] here made the padder an exact no-op
+          // on every fixed axis: an undersized tensor was never padded up, and an oversized
+          // one was handed to the model untouched, which is what produced
+          // "Input height (N) doesn't match model (256)".
+          paddedShape.push(min[d]);
+        } else if (step[d] === 0) {
+          // Step 0 on a batch or channel axis (the v0.4 convention) is not a size the
+          // padder may impose: padding a grayscale image to 3 channels, or splitting an RGB
+          // one per channel, would hand the model something the user never supplied.
           paddedShape.push(shape[d]);
         } else {
           const pad = Math.max(
@@ -484,8 +500,12 @@ export class ImgPadder {
     const pad = [];
     for (let d = 0; d < tensor.shape.length; d++) {
       if (paddedShape[d] < tensor.shape[d]) {
+        // ImgPadder has no `inputSpec` field, so the previous message threw a TypeError of
+        // its own while reporting this one, hiding both the shapes and the real cause.
         throw new Error(
-          `Invalid shape: ${tensor.shape} for ${this.inputSpec.shape}`
+          `Cannot pad tensor of shape [${tensor.shape}] to [${paddedShape}]: ` +
+            `axis ${d} is larger than the model accepts. Padding cannot shrink an axis, ` +
+            `so an oversized input has to be tiled instead.`
         );
       }
       const diff = paddedShape[d] - tensor.shape[d];
@@ -599,9 +619,18 @@ export class ImgTiler {
     const overlap = this.overlap;
     const tileShape = this.tileShape;
     const imgShape = this.imgShape;
+    // The fewest tiles whose last one still reaches the image edge: tile i starts at
+    // i * (s - overlap), so n tiles cover (n - 1) * (s - overlap) + s pixels. The old
+    // ceil(img / (s - overlap)) added a redundant tile whenever the image was longer than
+    // s - overlap, e.g. 2 tiles for an image no larger than one tile.
     const nTiles = tileShape.map((s, i) => {
-      const n = Math.ceil(imgShape[i] / (s - overlap[i]));
-      return n;
+      const stride = s - overlap[i];
+      if (stride <= 0) {
+        throw new Error(
+          `Tile overlap (${overlap[i]}) must be smaller than the tile size (${s}) on axis ${i}.`
+        );
+      }
+      return Math.max(1, Math.ceil((imgShape[i] - overlap[i]) / stride));
     });
     return nTiles;
   }
