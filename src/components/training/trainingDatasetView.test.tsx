@@ -1,0 +1,176 @@
+import React from 'react';
+import { render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import TrainingPage from './TrainingPage';
+
+/**
+ * The user's actual click, end to end: the training route renders the real
+ * dataset view for a real label.
+ *
+ * WHY THIS IS A SECOND FILE. `trainingKernelProvider.test.tsx` mocks the three
+ * route elements down to a probe, which is what lets it be a test about a React
+ * provider rather than about the Hypha store. The cost is that it cannot show
+ * the REAL view renders: its red is a probe calling `useSharedKernel`, so it
+ * proves a probe needs a provider. A reviewer was right to reject the claim
+ * that the committed tests covered the reported click, and this file is that
+ * coverage. The two cannot live in one file, because this one needs
+ * `FinetunePage` and `Finetune` UNMOCKED.
+ *
+ * `KernelContext` is NOT mocked here. That is the whole point: the pre-existing
+ * mount tests for this view stub the kernel module wholesale, which is exactly
+ * why they stayed green while the published page was blank. Everything stubbed
+ * below is data (the broker, the artifact layer, the training capabilities and
+ * the Hypha store), and nothing stubbed is the thing under test.
+ */
+
+const OWNER = { id: 'github|1', email: 'owner@example.org' };
+const ALIAS = 'annotation-abc';
+const ARTIFACT = `bioimage-io/${ALIAS}`;
+const LABEL = 'cells';
+
+const mockGetDataset = jest.fn();
+const mockGetDatasetIndex = jest.fn();
+const mockGetTrainingUrls = jest.fn();
+const mockListSplits = jest.fn();
+const mockGetSplit = jest.fn();
+const mockDiscoverLabels = jest.fn();
+const mockListImages = jest.fn();
+const mockLabelTotals = jest.fn();
+const mockAnnotatedStems = jest.fn();
+
+jest.mock('../colab/brokerApi', () => ({
+  ...jest.requireActual('../colab/brokerApi'),
+  getDataset: (...a: unknown[]) => mockGetDataset(...a),
+  getDatasetIndex: (...a: unknown[]) => mockGetDatasetIndex(...a),
+  getTrainingUrls: (...a: unknown[]) => mockGetTrainingUrls(...a),
+  listSplits: (...a: unknown[]) => mockListSplits(...a),
+  getSplit: (...a: unknown[]) => mockGetSplit(...a),
+}));
+
+jest.mock('../colab/datasetApi', () => ({
+  ...jest.requireActual('../colab/datasetApi'),
+  discoverLabels: (...a: unknown[]) => mockDiscoverLabels(...a),
+  listImages: (...a: unknown[]) => mockListImages(...a),
+  getLabelTotals: (...a: unknown[]) => mockLabelTotals(...a),
+  getAnnotatedStems: (...a: unknown[]) => mockAnnotatedStems(...a),
+}));
+
+jest.mock('../../hooks/useTrainingCapabilities', () => ({
+  useTrainingCapabilities: () => ({ capabilities: null, loading: false, error: null }),
+}));
+
+jest.mock('../../hooks/useTrainingWorkers', () => ({
+  ...jest.requireActual('../../hooks/useTrainingWorkers'),
+  useTrainingWorkers: () => ({ workers: [], loading: false, error: null, refresh: jest.fn() }),
+}));
+
+// The page is auth-gated on the global connection state, so the store has to
+// report a settled, connected session or `FinetunePage` renders its
+// "Restoring Session" spinner and nothing below it ever mounts.
+jest.mock('../../store/hyphaStore', () => ({
+  useHyphaStore: () => ({
+    server: {},
+    user: { id: 'github|1', email: 'owner@example.org' },
+    artifactManager: {},
+    isConnected: true,
+    isConnecting: false,
+  }),
+}));
+
+// jsdom implements no layout, so scrollIntoView is absent from Element. The
+// view scrolls the selected row into view once its list arrives, and without
+// this the tree throws AFTER the data lands, which reads as "the feature is
+// missing" rather than "the page crashed".
+beforeAll(() => {
+  Element.prototype.scrollIntoView = jest.fn();
+});
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  const labels = [{ name: LABEL, description: '' }];
+  mockGetDataset.mockResolvedValue({
+    artifact_id: ARTIFACT,
+    owner: OWNER,
+    managers: [{ id: 'github|m0' }],
+    annotators: [],
+    public: false,
+    labels,
+    role: 'owner',
+    access_requests: [],
+  });
+  mockGetDatasetIndex.mockResolvedValue({ images: [] });
+  mockGetTrainingUrls.mockResolvedValue([]);
+  mockDiscoverLabels.mockResolvedValue(labels);
+  mockListImages.mockResolvedValue([
+    { stem: 'a', format: 'tif' },
+    { stem: 'b', format: 'tif' },
+  ]);
+  mockLabelTotals.mockResolvedValue({
+    annotatedStems: new Set(['a']),
+    totalAnnotations: 1,
+    // Required on LabelTotals and always constructed by the real call.
+    // Omitting it made the view throw on render, which looks exactly like a
+    // page-blanking production crash and is not one. A fixture that cannot
+    // occur is not evidence.
+    perStemCounts: { a: 1 },
+  });
+  mockAnnotatedStems.mockResolvedValue(new Set(['a']));
+  mockListSplits.mockResolvedValue([]);
+  mockGetSplit.mockResolvedValue(null);
+});
+
+const walkTo = (search: string) =>
+  render(
+    <MemoryRouter initialEntries={[`/training/${ALIAS}/finetune${search}`]}>
+      <Routes>
+        <Route path="/training/*" element={<TrainingPage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+
+describe('the reported click: training route, dataset, label chip', () => {
+  // THE REPORTED CASE. With `TrainingPage.tsx` at its pre-fix state
+  // this fails, and it fails the way the user saw: nothing renders.
+  it('renders the real dataset view for the chosen label', async () => {
+    walkTo(`?label=${LABEL}`);
+    // Asked for by a sentence a reader actually sees, and one that NAMES the
+    // chosen label, rather than by a test id. A test id can sit on a tree that
+    // rendered nothing else, and the complaint was a blank page. This string
+    // comes from inside the dataset view's configure state, so it cannot be
+    // satisfied by the training page's own header.
+    expect(
+      await screen.findByText(
+        `Assign images from the list on the left, then create a split for "${LABEL}".`,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('reaches the parts of the view a reader needs, not just its first line', async () => {
+    // One string could survive a half-rendered tree. These are from different
+    // panels of the configure view: the split builder, the trainer choice and
+    // the step that leaves for the parameters page.
+    walkTo(`?label=${LABEL}`);
+    expect(await screen.findByText(/Split builder/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Continue to training/i)).toBeInTheDocument();
+    expect(await screen.findByText(/micro-SAM/i)).toBeInTheDocument();
+  });
+
+  it('does not go blank: the page has content, which is what was reported missing', async () => {
+    const { container } = walkTo(`?label=${LABEL}`);
+    await screen.findByText(
+      `Assign images from the list on the left, then create a split for "${LABEL}".`,
+    );
+    // The published symptom was the body at ZERO characters, so the absence is
+    // asserted and not only the presence. Measured at 822 here; the bound is
+    // well under that so ordinary copy edits do not make this case lie.
+    expect((container.textContent ?? '').length).toBeGreaterThan(400);
+  });
+
+  it('still renders the label-picker state when no label is chosen yet', async () => {
+    // The step before the click. It shares the route and must not have been
+    // broken by the provider, and unlike the case above it does not reach the
+    // dataset view at all, so it would stay green if the view were removed.
+    walkTo('');
+    expect(await screen.findByText(/Choose what to train on/i)).toBeInTheDocument();
+  });
+});
