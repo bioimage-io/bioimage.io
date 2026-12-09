@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { hyphaToken } from './hyphaToken';
 
 // Verifies the deNBI clock-skew guard in the "Run Model Test" options dialog:
 // when the deNBI runner site is selected, the "Custom environment" option is
@@ -12,7 +13,8 @@ import { test, expect } from '@playwright/test';
 // about the guard — and picks its coverage back up by itself if deNBI ever
 // serves a model-runner again.
 //
-// Requires: HYPHA_TOKEN env var; dev server (pnpm start).
+// Requires: a Hypha token, from HYPHA_TOKEN or the file named by BIOENGINE_ENV_FILE
+// (see tests/hyphaToken.ts); dev server (pnpm start).
 
 const MODEL_ID = 'bioimage-io/affable-shark';
 const MODEL_URL_ID = encodeURIComponent(MODEL_ID);
@@ -20,11 +22,11 @@ const injectToken = (token: string) => ({ tok: token, expiry: new Date(Date.now(
 
 test.describe('deNBI disables custom environment', () => {
   test('custom-env checkbox is disabled on deNBI, enabled on KTH', async ({ page }, testInfo) => {
-    const token = process.env.HYPHA_TOKEN;
-    if (!token) {
-      test.skip();
-      return;
-    }
+    // hyphaToken() THROWS, naming the remedy, when no token is reachable, which FAILS the case.
+    // Reading process.env.HYPHA_TOKEN and calling test.skip() exited 0 reporting "1 skipped"
+    // whenever the token was held in the file named by BIOENGINE_ENV_FILE, so a case that tested
+    // nothing looked exactly like a case that passed.
+    const token = hyphaToken();
     test.setTimeout(120000);
 
     await page.addInitScript(({ tok, expiry }) => {

@@ -13,7 +13,9 @@ holds a GPU slot ~12s; with 2 GPU slots, POOL=8 keeps ~2 running (pos0) and
 ran 8 concurrent cleanly).
 
 Env:
-  HYPHA_TOKEN     - hypha token
+  HYPHA_TOKEN     - hypha token, REQUIRED in this process's own environment. The
+                    Playwright spec resolves it (env or the BIOENGINE_ENV_FILE file)
+                    and passes it in explicitly; run by hand, export it first.
   FILL_SECONDS    - how long to hold pressure (default 180)
   FILL_POOL       - fixed concurrent in-flight infers (default 8)
   RUNNER_SERVICE  - service id (default: KTH 1.15.32 worker)

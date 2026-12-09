@@ -1,11 +1,13 @@
 import { test, expect } from '@playwright/test';
+import { hyphaToken } from './hyphaToken';
 
 // Integration test for the Cancel button in the model-test progress dialog
 // (TestDetailsDialog), wired to the model-runner `cancel_request` API that
 // ships in model-runner v1.15.36+.
 //
 // Requires:
-//   HYPHA_TOKEN env var — same token the user stores in localStorage after login.
+//   A Hypha token, the same one the user stores in localStorage after login, taken from
+//   HYPHA_TOKEN or from the file named by BIOENGINE_ENV_FILE (see tests/hyphaToken.ts).
 //   Dev server running: pnpm start
 //   Optional RUNNER_SITE=kth|denbi (default: kth) — which runner site to test.
 //   deNBI stopped hosting a model-runner app on 2026-09-25, so it is no longer a
@@ -37,11 +39,11 @@ const injectToken = (token: string) => ({ tok: token, expiry: new Date(Date.now(
 
 test.describe('Cancel button (model-test progress dialog)', () => {
   test('Edit page: cancel an in-flight model test', async ({ page }, testInfo) => {
-    const token = process.env.HYPHA_TOKEN;
-    if (!token) {
-      test.skip();
-      return;
-    }
+    // hyphaToken() THROWS, naming the remedy, when no token is reachable, which FAILS the case.
+    // Reading process.env.HYPHA_TOKEN and calling test.skip() exited 0 reporting "1 skipped"
+    // whenever the token was held in the file named by BIOENGINE_ENV_FILE, so a case that tested
+    // nothing looked exactly like a case that passed.
+    const token = hyphaToken();
 
     // Hypha WS connect + artifact load + queue wait + (short) run + cancel.
     test.setTimeout(300000);

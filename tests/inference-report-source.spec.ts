@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { hyphaToken } from './hyphaToken';
 
 // Verifies the ArtifactDetails "Test Run Model" badge reads its pass/fail state
 // from the per-model test-report artifact (bioimage-io/test-report-<id>) rather
@@ -19,7 +20,8 @@ import { test, expect } from '@playwright/test';
 // the message says any particular thing.
 //
 // Requires:
-//   HYPHA_TOKEN env var — auto-login makes the (login-gated) badge interactive.
+//   A Hypha token, from HYPHA_TOKEN or the file named by BIOENGINE_ENV_FILE (see
+//   tests/hyphaToken.ts). Auto-login makes the (login-gated) badge interactive.
 //   Dev server running: pnpm start
 //   The test-reports collection populated for these two models
 //   (scripts/bioengine_model_infer.py --model-ids affable-shark affectionate-cow).
@@ -40,11 +42,11 @@ const gotoArtifact = async (page: import('@playwright/test').Page, alias: string
 
 test.describe('ArtifactDetails BioEngine badge reads the test-report artifact', () => {
   test('passed model → green check badge, enabled Test Run Model button', async ({ page }) => {
-    const token = process.env.HYPHA_TOKEN;
-    if (!token) {
-      test.skip();
-      return;
-    }
+    // hyphaToken() THROWS, naming the remedy, when no token is reachable, which FAILS the case.
+    // Reading process.env.HYPHA_TOKEN and calling test.skip() exited 0 reporting "1 skipped"
+    // whenever the token was held in the file named by BIOENGINE_ENV_FILE, so a case that tested
+    // nothing looked exactly like a case that passed.
+    const token = hyphaToken();
     test.setTimeout(120000);
 
     await page.addInitScript(({ tok, expiry }) => {
@@ -64,11 +66,11 @@ test.describe('ArtifactDetails BioEngine badge reads the test-report artifact', 
   });
 
   test('failed model → cancel badge, dialog shows the full untruncated message', async ({ page }) => {
-    const token = process.env.HYPHA_TOKEN;
-    if (!token) {
-      test.skip();
-      return;
-    }
+    // hyphaToken() THROWS, naming the remedy, when no token is reachable, which FAILS the case.
+    // Reading process.env.HYPHA_TOKEN and calling test.skip() exited 0 reporting "1 skipped"
+    // whenever the token was held in the file named by BIOENGINE_ENV_FILE, so a case that tested
+    // nothing looked exactly like a case that passed.
+    const token = hyphaToken();
     test.setTimeout(120000);
 
     await page.addInitScript(({ tok, expiry }) => {

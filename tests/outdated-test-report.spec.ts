@@ -1,7 +1,9 @@
 import { test, expect } from '@playwright/test';
+import { hyphaToken } from './hyphaToken';
 import { BASE_URL } from './baseUrl';
 
-// Requires: HYPHA_TOKEN env var (same token the user stores in localStorage after login).
+// Requires: a Hypha token, the same one the user stores in localStorage after login, taken from
+// HYPHA_TOKEN or from the file named by BIOENGINE_ENV_FILE (see tests/hyphaToken.ts).
 // Requires: dev server running at E2E_BASE_URL (default http://localhost:3000).
 //
 // What this tests: when the artifact's last_modified is more recent than the
@@ -14,11 +16,11 @@ const MODEL_URL_ID = encodeURIComponent(MODEL_ID); // bioimage-io%2Faffable-shar
 
 test.describe('Outdated test report warning', () => {
   test('Edit page shows outdated indicator when artifact changed after test ran', async ({ page }) => {
-    const token = process.env.HYPHA_TOKEN;
-    if (!token) {
-      test.skip();
-      return;
-    }
+    // hyphaToken() THROWS, naming the remedy, when no token is reachable, which FAILS the case.
+    // Reading process.env.HYPHA_TOKEN and calling test.skip() exited 0 reporting "1 skipped"
+    // whenever the token was held in the file named by BIOENGINE_ENV_FILE, so a case that tested
+    // nothing looked exactly like a case that passed.
+    const token = hyphaToken();
 
     // 90 s total: Hypha WebSocket connection + artifact RPC call + test-report fetch + render
     test.setTimeout(90000);
