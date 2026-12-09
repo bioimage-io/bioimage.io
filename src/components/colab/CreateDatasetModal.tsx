@@ -173,6 +173,13 @@ const CreateDatasetModal: React.FC<CreateDatasetModalProps> = ({
   const nameId = `${fieldId}-name`;
   const descriptionId = `${fieldId}-description`;
   const folderId = `${fieldId}-folder`;
+  // The folder control is a BUTTON, so it is named by its own visible text
+  // ("Choose a folder to mount", then the folder's name). A <label> pointing
+  // at it would replace that name with the label's text, and a screen reader
+  // or a voice user would never hear what the button says. The heading and
+  // the help line describe it instead.
+  const folderHeadingId = `${fieldId}-folder-heading`;
+  const folderHelpId = `${fieldId}-folder-help`;
 
   return (
     <div
@@ -222,11 +229,12 @@ const CreateDatasetModal: React.FC<CreateDatasetModalProps> = ({
               </div>
 
               <div>
-                <label htmlFor={folderId} className="block text-sm font-medium text-gray-700 mb-1.5">
+                <p id={folderHeadingId} className="block text-sm font-medium text-gray-700 mb-1.5">
                   Local images <span className="text-gray-400 font-normal">(optional)</span>
-                </label>
+                </p>
                 <button
                   id={folderId}
+                  aria-describedby={`${folderHeadingId} ${folderHelpId}`}
                   onClick={handleFolderClick}
                   disabled={!canMountLocalFolder()}
                   title={canMountLocalFolder() ? undefined : NO_LOCAL_FOLDER_SUPPORT}
@@ -237,7 +245,7 @@ const CreateDatasetModal: React.FC<CreateDatasetModalProps> = ({
                   </svg>
                   {folderHandle ? `${folderHandle.name} (${fileCount} images)` : 'Choose a folder to mount'}
                 </button>
-                <p className="text-xs text-gray-500 mt-1.5">
+                <p id={folderHelpId} className="text-xs text-gray-500 mt-1.5">
                   {canMountLocalFolder()
                     ? 'Images are not uploaded now. You can upload them, one at a time or all at once, from the dataset page.'
                     : NO_LOCAL_FOLDER_SUPPORT}

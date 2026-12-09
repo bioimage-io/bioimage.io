@@ -58,7 +58,8 @@ describe('Create dataset dialog', () => {
     // fail, and they fail whether or not a <label> element is on screen.
     expect(screen.getByLabelText('Name')).toBeInTheDocument();
     expect(screen.getByLabelText(/Description/)).toBeInTheDocument();
-    expect(screen.getByLabelText(/Local images/)).toBeInTheDocument();
+    // The folder control is a button and is named by its own text; see the
+    // folder-button cases below.
   });
 
   it('types into the field the LABEL points at, not merely a field', async () => {
@@ -70,6 +71,56 @@ describe('Create dataset dialog', () => {
     const field = screen.getByLabelText('Name');
     await userEvent.type(field, 'plate G1');
     expect(field).toHaveValue('plate G1');
+  });
+});
+
+describe('the folder button in the Create dataset dialog', () => {
+  // A <label htmlFor> pointing at a button REPLACES the button's own name, so
+  // it was announced as "Local images (optional)" and its visible text
+  // ("Choose a folder to mount", then the folder's name) never was. WCAG 2.5.3,
+  // Label in Name. Only a name-based query can see this: a render looks fine.
+  const realPicker = (window as any).showDirectoryPicker;
+  afterEach(() => {
+    (window as any).showDirectoryPicker = realPicker;
+  });
+  const mount = () =>
+    render(
+      <CreateDatasetModal
+        server={{}}
+        user={{ id: 'github|1' }}
+        artifactManager={{}}
+        onClose={jest.fn()}
+        onCreated={jest.fn()}
+      />,
+    );
+
+  it('is named by the words it shows', () => {
+    (window as any).showDirectoryPicker = jest.fn();
+    mount();
+    const button = screen.getByRole('button', { name: /choose a folder to mount/i });
+    expect(button).toBeInTheDocument();
+    // The heading still tells a screen-reader user what the button is for,
+    // as its description rather than as its name.
+    expect(button).toHaveAccessibleDescription(/Local images/);
+  });
+
+  it('takes the folder name as its name once a folder is chosen', async () => {
+    (window as any).showDirectoryPicker = jest.fn().mockResolvedValue({
+      name: 'plate-G1',
+      // An empty folder: the name is what this case is about.
+      values: async function* values() {},
+    });
+    mount();
+    await userEvent.click(screen.getByRole('button', { name: /choose a folder to mount/i }));
+    expect(await screen.findByRole('button', { name: /plate-G1 \(0 images\)/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Local images/ })).toBeNull();
+  });
+
+  it('leaves the names of the other fields as they were (control)', () => {
+    mount();
+    expect(screen.getByLabelText('Name')).toHaveAttribute('type', 'text');
+    expect(screen.getByLabelText(/Description/).tagName).toBe('TEXTAREA');
+    expect(screen.getByRole('button', { name: 'Create dataset' })).toBeInTheDocument();
   });
 });
 
