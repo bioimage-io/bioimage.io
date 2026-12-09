@@ -1,12 +1,13 @@
 import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { toggleTag } from '../utils/modelSearch';
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { useHyphaStore } from '../store/hyphaStore';
 import { partnerService } from '../services/partnerService';
 import SearchBar from './SearchBar';
 import ArtifactCard from './ArtifactCard';
 import ArtifactCardSkeleton from './ArtifactCardSkeleton';
 import PartnerScroll from './PartnerScroll';
+import CopyAgentInstructions from './CopyAgentInstructions';
 import { Grid, LinearProgress } from '@mui/material';
 import { keyframes } from '@emotion/react';
 import TagSelection from './TagSelection';
@@ -21,6 +22,12 @@ const fadeInUp = keyframes`
 interface ResourceGridProps {
   type?: 'model' | 'application' | 'notebook' | 'dataset';
 }
+
+// The pages that offer the copy-an-AI-prompt button. Notebooks is deliberately absent: the
+// owner asked for an identical top section on Models, Datasets and Applications and did not
+// name Notebooks, so it keeps the layout it has today.
+const PAGES_WITH_AGENT_BUTTON: ReadonlySet<NonNullable<ResourceGridProps['type']>> =
+  new Set<NonNullable<ResourceGridProps['type']>>(['model', 'dataset', 'application']);
 
 // Partners whose models live under the central `bioimageio/` workspace
 // instead of their own workspace. Resource links for these partners take
@@ -170,7 +177,6 @@ export const ArtifactGrid: React.FC<ResourceGridProps> = ({ type }) => {
   const currentPage = parseInt(searchParams.get('page') || '1', 10) || 1;
 
   const location = useLocation();
-  const navigate = useNavigate();
   const {
     resources,
     resourceType,
@@ -402,8 +408,11 @@ export const ArtifactGrid: React.FC<ResourceGridProps> = ({ type }) => {
   return (
     <div className="w-full">
       <div className="max-w-[1400px] mx-auto px-2 sm:px-4 md:px-4 lg:px-4">
-        {/* Enhanced separator line with gradient and shadow */}
-        <div className="relative w-full mb-8 sm:mb-12">
+        {/* Enhanced separator line with gradient and shadow.
+            Its bottom margin collapses with PartnerScroll's top margin, so this pair is what
+            sets the gap between the navigation bar and the "BioImage Model Zoo" title. Both
+            were halved to bring the model cards closer to the fold; change them together. */}
+        <div className="relative w-full mb-4 sm:mb-6">
           <div className="w-full h-px bg-gradient-to-r from-transparent via-blue-300/50 to-transparent"></div>
           <div className="absolute inset-0 w-full h-px bg-gradient-to-r from-transparent via-purple-200/30 to-transparent transform translate-y-0.5"></div>
           {/* Subtle shadow line */}
@@ -460,64 +469,105 @@ export const ArtifactGrid: React.FC<ResourceGridProps> = ({ type }) => {
           </div>
         )}
 
-        <div className="relative mb-6 sm:mb-8">
+        <div className="relative mb-4 sm:mb-5">
+          {/* The zoo illustration sits beside the search row, with its BOTTOM edge lined up with
+              the search box. This container's height is now exactly the row's height, so
+              `bottom-0` IS that alignment, and it holds at any width without a magic offset.
+
+              It only appears from 1360px up, which is where it stops touching the row. Both the
+              row and the container are centred and capped, so the clearance is arithmetic, not
+              taste: the row is `max-w-3xl` (768px), the artwork is 256px wide pinned 8px from
+              the right of a `max-w-[1400px]` container, and the gap between them is a constant
+              36px once the container is capped. Pinning it 40px from the right instead, which is
+              what it used to be, leaves exactly 4px at every width above 1400 and a longer
+              placeholder or a wider tag button would eat it.
+
+              Below 1360 it is hidden rather than shrunk. Measured at 768 and 1024 before this
+              change, the trees were drawn straight through the search field. It is decorative,
+              so dropping it where it does not fit beats that. */}
           <div
-            className="absolute right-2 sm:right-10 -bottom-6 w-32 h-32 sm:w-64 sm:h-64 bg-contain bg-no-repeat bg-right-bottom opacity-20 pointer-events-none"
+            className="hidden min-[1360px]:block absolute right-2 bottom-0 w-64 h-64 bg-contain bg-no-repeat bg-right-bottom opacity-20 pointer-events-none"
             style={{
               backgroundImage: 'url(/static/img/zoo-background.svg)'
             }}
           />
-          <div className="max-w-3xl mx-auto w-full px-2 sm:px-0">
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-              <div className="flex-1 min-w-0">
+          <div className="relative max-w-3xl mx-auto w-full px-2 sm:px-0">
+            {/* The SEARCH BOX is the only thing in normal flow here, and it is centred, so its
+                centre is the page's centre at every width. The button and the tag filter hang
+                off its sides as absolutely positioned satellites, which is what makes "adding
+                the button must not push the search bar off centre" true by construction rather
+                than by arithmetic that a longer label could break.
+
+                They only do that from `lg` up, and the threshold is measured rather than
+                chosen. The box is 672px wide (`max-w-2xl`), so the space to its left is
+                (viewport - 672) / 2: 384px at 1440, 176px at 1024, and 48px at 768. The button
+                is 149px wide and wants 8px of gap plus 8px of viewport margin, so it needs
+                165px. It fits at 1024 with 11px to spare and cannot fit at 768.
+
+                Below `lg` only ONE satellite returns to normal flow. The button goes above the
+                box, and the FILTER STAYS BESIDE IT, sharing a row with the search input at 768
+                and at 390. Both are `h-12`, so they line up without either being told a height
+                here.
+
+                That costs a property the earlier spec asked for, and it is worth naming rather
+                than discovering later. Below `lg` the search input is no longer centred on the
+                page: the row holding it and the 48px filter plus an 8px gap is centred, so the
+                input's own centre sits 28px to the left of the page centre. The two cannot both
+                be true at once, and the shared row was chosen after seeing the alternative,
+                which put the filter on a line of its own below the box. From `lg`
+                up nothing changes: the input is the only thing in normal flow and its centre is
+                the page centre exactly. */}
+            <div className="relative mx-auto w-full max-w-2xl">
+              {/* First in the DOM as well as to the left, so it is also first in the keyboard
+                  order.
+
+                  Three of the four pages. This component renders /models, /datasets,
+                  /applications and /notebooks, and the owner asked for an identical top
+                  section on the first three. Notebooks was not named and is left as it is. */}
+              {type && PAGES_WITH_AGENT_BUTTON.has(type) && (
+                <div className="mb-2 lg:mb-0 lg:absolute lg:right-full lg:top-0 lg:mr-2">
+                  <CopyAgentInstructions />
+                </div>
+              )}
+              {/* The search box and the filter share this row below `lg`. From `lg` up it
+                  becomes a plain block again and the filter leaves the flow, so the box is
+                  alone and centred. `items-center` rather than a height: both children are
+                  already `h-12` (SearchBar's input, TagSelection's trigger), and repeating a
+                  height here would be a third place to keep in step. */}
+              <div className="flex items-center gap-2 lg:block lg:gap-0">
                 <SearchBar
                   value={searchQuery}
                   onSearchChange={handleSearchChange}
                   onSearchConfirm={handleSearchConfirm}
                   placeholder={type ? SEARCH_PLACEHOLDER[type] : undefined}
+                  // `min-w-0` is load-bearing on a flex child: without it the input's intrinsic
+                  // width wins over `flex-1` and the row overflows at 390 instead of the input
+                  // shrinking. No `mx-auto` and no vertical margin of its own: the centring is
+                  // done by the wrapper above, and the `m-4` was part of the gap above and
+                  // below the search row that this change removes.
+                  wrapperClassName="min-w-0 flex-1 lg:w-full"
                 />
-              </div>
-              <div className="flex-none self-center sm:self-auto">
-                <TagSelection
-                  onTagSelect={handleTagSelect}
-                  selectedTags={selectedTags}
-                />
+                <div className="shrink-0 lg:absolute lg:left-full lg:top-0 lg:ml-2">
+                  <TagSelection
+                    onTagSelect={handleTagSelect}
+                    selectedTags={selectedTags}
+                  />
+                </div>
               </div>
             </div>
           </div>
         </div>
 
-        {/* BioEngine Button - Only show for applications */}
-        {resourceType === 'application' && (
-          <div className="max-w-3xl mx-auto mb-6 sm:mb-8 px-2 sm:px-0">
-            <div className="bg-gradient-to-r from-blue-50 to-purple-50 border-2 border-blue-200 rounded-2xl p-4 sm:p-6 shadow-sm hover:shadow-md transition-all duration-200">
-              <div className="flex flex-col sm:flex-row items-start sm:items-center sm:justify-between gap-4">
-                <div className="flex items-center">
-                  <div className="w-12 h-12 bg-white rounded-xl flex items-center justify-center mr-4 shadow-md p-1">
-                    <img src="/static/img/bioengine-icon.svg" alt="BioEngine" className="w-10 h-10" />
-                  </div>
-                  <div>
-                    <h3 className="text-lg font-semibold text-gray-800 mb-1">
-                      Run BioImage Models with BioEngine
-                    </h3>
-                    <p className="text-sm text-gray-600">
-                      Bring bioimage models locally, on-premise or in the cloud. We support laptops, workstations, HPC clusters, and cloud platforms.
-                    </p>
-                  </div>
-                </div>
-                <button
-                  onClick={() => navigate('/bioengine')}
-                  className="w-full sm:w-auto sm:ml-2.5 px-6 py-3 bg-gradient-to-r from-blue-600 to-purple-600 text-white font-semibold rounded-xl hover:from-blue-700 hover:to-purple-700 shadow-md hover:shadow-lg transition-all duration-200 transform hover:scale-105 flex items-center justify-center"
-                >
-                  <span className="mr-2">Launch BioEngine</span>
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7l5 5m0 0l-5 5m5-5H6" />
-                  </svg>
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+        {/* The "Run BioImage Models with BioEngine" panel that used to sit here, between the
+            search row and the grid on /applications only, was removed so that Models, Datasets
+            and Applications share one identical top section. Nothing about the BioEngine route
+            or its pages is changed.
+
+            Worth knowing before this is copied elsewhere: that panel was the only control on
+            these pages that took a visitor to the BioEngine route, and the other entry point is
+            in the account menu, which needs a signed-in user. Measured after the removal: a
+            signed-out visitor has no in-page route to it from either page. That is a product
+            decision rather than an oversight, but it is not visible from this file alone. */}
 
         {/* First load with no results yet -> skeleton grid so structure appears
             instantly. Refetching with results already on screen -> keep them

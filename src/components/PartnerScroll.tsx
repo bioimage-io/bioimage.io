@@ -241,8 +241,12 @@ const PartnerScroll: React.FC<PartnerScrollProps> = ({ onPartnerClick }) => {
   }
 
   return (
-    <div 
-      className="relative max-w-[1400px] mx-auto px-2 sm:px-6 mt-8 sm:mt-12 mb-4 sm:mb-8 group"
+    // The top margin is deliberately small. It is the gap between the navigation bar and the
+    // "BioImage Model Zoo" title, and it used to be 48px of empty page above the fold. It
+    // collapses with the separator rule's bottom margin in ArtifactGrid, so the two are set
+    // together: changing only one of them moves nothing.
+    <div
+      className="relative max-w-[1400px] mx-auto px-2 sm:px-6 mt-4 sm:mt-6 mb-4 sm:mb-8 group"
       onMouseEnter={handleContainerMouseEnter}
       onMouseLeave={handleContainerMouseLeave}
     >

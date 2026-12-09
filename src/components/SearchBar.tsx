@@ -6,6 +6,15 @@ interface SearchBarProps {
   onSearchChange: (query: string) => void;
   onSearchConfirm: () => void;
   placeholder?: string;
+  /**
+   * Classes for the outer box, when the default margin and centring are wrong for the caller.
+   *
+   * The default keeps every existing caller exactly as it was. The resource grid overrides it
+   * because the search box there now shares a row with a button that has to sit directly beside
+   * it: `mx-auto` would push the input away from its neighbour, and the `m-2 sm:m-4` would add
+   * vertical space the owner asked to remove.
+   */
+  wrapperClassName?: string;
 }
 
 const SearchBar: React.FC<SearchBarProps> = ({
@@ -13,9 +22,10 @@ const SearchBar: React.FC<SearchBarProps> = ({
   onSearchChange,
   onSearchConfirm,
   placeholder = 'Search models, datasets, applications...',
+  wrapperClassName = 'max-w-2xl mx-auto m-2 sm:m-4',
 }) => {
   return (
-    <div className="max-w-2xl mx-auto m-2 sm:m-4">
+    <div className={wrapperClassName}>
       <div className="relative group">
         <SearchIcon className="absolute left-3 sm:left-4 top-1/2 transform -translate-y-1/2 text-gray-500 group-hover:text-blue-600 transition-colors duration-300 z-10" />
         <input
