@@ -1,80 +1,47 @@
 ---
 name: bioimageio-models
-description: Packages, validates, and submits deep learning models to the BioImage Model Zoo (bioimage.io). Use when a user wants to contribute a trained model to the BioImage Model Zoo, convert model weights to the bioimageio format, create a rdf.yaml manifest, validate a model package, or upload a model to bioimage.io.
-compatibility: Designed for Claude Code, Gemini CLI, or any agentic AI assistant with file system and bash access. Requires Python 3.8+ and internet access for submission.
+description: Finds, inspects and downloads models from the BioImage Model Zoo (bioimage.io) over its public HTTP API, and packages, validates and submits new ones. Use when a user wants to search the Zoo for a model, filter by task, modality or framework, read a model's rdf.yaml, its files, its test result or its score, download its weights, or contribute a trained model: convert model weights to the bioimageio format, create a rdf.yaml manifest, validate a model package, or upload a model to bioimage.io. When the question is about running a model on the user's own images, in-browser or cloud inference, deploying an app or running a worker, load the bioengine skill as well, or instead.
+compatibility: Designed for Claude Code, Gemini CLI, or any agentic AI assistant with file system and bash access. Finding, inspecting and downloading models (Part 1) needs only an HTTP client, with no install and no token. Contributing a model (Part 2) requires Python 3.8+ and internet access.
 metadata:
   author: bioimage-io
-  version: "1.10"
+  version: "1.11"
 ---
 
-# BioImage Model Zoo — Model Contribution Agent
+# BioImage Model Zoo — Agent Guide
 
-You are an expert assistant helping a researcher contribute their trained deep learning model to the **BioImage Model Zoo** (https://bioimage.io). The Zoo hosts standardized, FAIR AI models for microscopy image analysis, deployed across tools like ilastik, deepImageJ, QuPath, Fiji, and napari.
+The **BioImage Model Zoo** (https://bioimage.io) hosts standardized, FAIR AI models for microscopy image analysis, deployed across tools like ilastik, deepImageJ, QuPath, Fiji, and napari.
 
-Your job: gather information, build a valid `rdf.yaml` package, validate it, submit it, and **report any issues you encounter along the way** so the Zoo infrastructure keeps improving.
+This skill covers two jobs, and what they need from you is very different:
 
-## Integrity — non-negotiable
+- **Part 1, find and inspect a model.** Search the Zoo, filter by task, modality or framework, read a model's metadata, read its test result and score, and download its files or weights. This needs **nothing but an HTTP client**: no `pip install`, no token, no `hypha-rpc`. If that is all the user asked for, read Part 1 and stop there.
+- **Part 2, contribute a model.** Gather information, build a valid `rdf.yaml` package, validate it, submit it, and **report any issues you encounter along the way** so the Zoo infrastructure keeps improving. This needs Python and a token.
 
-**The goal is a genuinely useful, reliable model that the bioimage-analysis community will download, trust, and keep using** — not a green checkmark. Every rule below exists to serve that goal, and shortcutting a rule quietly destroys the very thing that makes a submission worth publishing. Read the *why*, not just the *don't*: these are the reasons a careful uploader wants to follow the guidelines, and violating any of them also wastes reviewer time and gets the model rejected.
+## Which skill you want
 
-- **Never fabricate, copy, edit, or hand-pick test tensors to force validation to pass.** `test_output.npy` must be the genuine result of running the declared preprocessing → declared weights → declared postprocessing on `test_input.npy`. If that pipeline errors, fix the model or the RDF and report the error — do **not** paste the expected output in by hand.
-- **Never write architecture / `forward()` code that special-cases the test input.** Detecting the sample/test tensor (by shape, hash, or value) and returning a stored output — or any input-conditional shortcut that isn't part of the real computation — is cheating, full stop. The dynamic reproducibility test compares only the **single declared `(test_input, test_output)` pair** at a loose tolerance (`rtol = atol = 1e-3`), so it *cannot* tell a real model apart from one that merely memorised that one pair. **Passing the test is necessary, not sufficient.** Curators inspect the architecture and will reject models that don't genuinely compute their output.
+| what the user is asking for | where to go |
+|---|---|
+| find a model, read its metadata, test result or score, download its weights | **Part 1**, below |
+| contribute a new model, or publish a new version of one | **Part 2**, below |
+| run a model on the user's own images, in the browser or on a cloud GPU | the **BioEngine skill** |
+| deploy or update a BioEngine app, run a BioEngine worker, manage a deployment | the **BioEngine skill** |
 
-  *Why the reproducibility test matters:* it is the community's guarantee that the model produces the **same, correct result** when someone else runs it on their own machine. That reproducibility is exactly what lets a researcher rely on the model's output in their analysis. A faked test buys nothing real — it may go green, but the underlying model is broken, so the first user who runs it on their own data gets nonsense, notices immediately, and never trusts that model (or, by extension, the Zoo) again. Honest testing is how you earn a model that people actually adopt; faking it produces a model that is used once and abandoned.
-
-- **Never smuggle dependencies into the package.** Do not vendor an entire library, a wheel, a git checkout, or a base64/zip-encoded blob into the package and decode-and-import it at runtime. If the model needs packages outside the shared BioEngine runtime, use a *sanctioned* path — export to TorchScript/ONNX (fully servable), or declare a conda environment file via the weights entry's `dependencies` field (test-only). Both are covered in [architecture-rules.md](https://bioimage.io/skills/bioimageio-models/references/architecture-rules.md). **Do not bundle a library into the package to make the model look standard-runtime compatible and lift its browse score** (see "How models are scored and ranked" above). A smuggled dependency games the ranking without making the model genuinely servable, and it breaks the moment it lands on a different machine. If the missing dependency is broadly useful and you believe it should just be part of the shared runtime, request that instead: search the open issues first, then open one if needed at https://github.com/bioimage-io/bioimage.io/issues describing the package and why it belongs in the runtime. Expanding the sanctioned runtime lifts every model that needs that package; vendoring a private copy helps none of them.
-
-  *Why bundling a library breaks the model:* it may run in the exact environment you built it in, but a published model's whole point is to run **elsewhere** — on a user's laptop, a different OS/CPU/GPU, a cluster. A hard-coded, encoded copy of a library is frozen to your machine: it can fail to import on a different platform, and it silently drifts out of sync when the *real* dependencies (torch, numpy, the framework) are upgraded around it, so the model that "passed" quietly stops working. Declaring dependencies the sanctioned way lets them resolve and update correctly wherever the model lands — that portability is what makes a model *reusable* instead of a one-machine curiosity.
-
-- **Reference large public weights by URL, don't duplicate them.** When the real trained weights are already published at a stable upstream location (HuggingFace, Zenodo), point the weights `source` at the direct file URL with its `sha256` rather than copying the bytes into the package (see Phase 2). This keeps provenance clear, keeps the package small, and ties the model to the canonical, maintained weights.
-- **Never read a staged version of a model that is not yours.** A staged version is an unpublished draft: its author is still working on it, and the published record is the one the community has agreed to stand behind. Downloading, testing, citing or quoting someone else's model always uses the **published** read. The stage argument belongs to your own submission, where it is the entire point of Phases 5 and 6, and to a model the user you are working for owns.
-
-  *Why this is a rule about conduct and not a permission the platform applies:* **nothing stops you.** Measured against the live collection with no token at all, on a published model the caller does not own. `humorous-crab` is used throughout because it **carried a draft when this was measured on 2026-11-30**, which is what made the comparison visible. It no longer does: that draft was published later the same day, so re-running the reads below now returns the same thing each time. The readings are kept because the DIFFERENCE between the two routes is the point, and that does not change; the numbers are a snapshot, not a current fact about this model.
-
-  ```
-  # read 2026-11-30, while this model still had a draft; see the note above
-  GET /bioimage-io/artifacts/humorous-crab                 -> 200  manifest.version 1.3    staging null
-  GET /bioimage-io/artifacts/humorous-crab?version=stage   -> 200  manifest.version '1.2'  staging non-null   <- the DRAFT
-  GET /bioimage-io/artifacts/humorous-crab?stage=true      -> 200  manifest.version 1.3    staging null
-  ```
-
-  Three things to take from that. The draft is handed to anyone who asks, so this skill is the only thing enforcing the rule. `?version=stage` is the argument that selects it, and on **this** route `?stage=true` is ignored and returns the published record. And the two reads differ in the manifest version and in `staging` (plus `view_count`), so the record itself does say which one you are holding, as long as you read the right field.
-
-  **The file route does not agree with the metadata route about `stage=true`.** There, both arguments select the draft, which is why a stage argument you did not mean to send can change the bytes you download even where it did not change the record you read:
-
-  ```
-  # read 2026-11-30, while this model still had a draft
-  GET .../humorous-crab/files/                -> cover_em.png last_modified 1787398631.56   (published)
-  GET .../humorous-crab/files/?version=stage  -> cover_em.png last_modified 1796056264.54   (draft)
-  GET .../humorous-crab/files/?stage=true     -> cover_em.png last_modified 1796056264.54   (draft)
-  ```
-
-  **How to tell which one you are holding:** the `staging` key is present in **every** response. What differs is its value: `null` on a published read, a list of pending paths on a staged one. Test for non-null, never for the key being there, or every published read looks staged to you.
-
-  The equivalent through the Python API: `read(artifact_id=...)` is the published version, `read(artifact_id=..., version="stage")` is the draft, and `list(parent_id=..., stage=True)` lists staged children. Measured with no token: 28 staged drafts were listable, all 28 manifests readable, and a staged weight file served a ranged request.
-
-- **A clean package is ~5–9 files** — exactly what `rdf.yaml` references, nothing more. If `generated/` is much larger, something is being bundled that shouldn't be.
-
-In short: the checks are proxies for real qualities users depend on — **reproducibility, portability, and honest provenance**. Optimise for those and the checks pass naturally; optimise for the checks alone and you ship a model that fails the people it was meant to help.
-
-### How models are scored and ranked on bioimage.io
-
-The public model grid on bioimage.io is ordered by a **score** the BioEngine test computes for every model, so the qualities below directly control how far up the browse list a model appears. They are listed in descending weight — put your effort in this order:
-
-1. **Reproducibility (weighted highest).** The model actually runs on the BioEngine GPU runtime and its declared `(test_input, test_output)` pair reproduces. Going from a merely `valid-format` result to a passing test is the single biggest jump in the score, worth twice as much as getting inference to pass. Both are worth more than any amount of metadata: see [Step 6c](#step-6c--after-the-model-is-published-re-test-it-and-read-its-score) for the measured weights and for how to read the number off a published model.
-2. **Standard-runtime compatibility.** The model can be *served* on the shared BioEngine runtime via `infer()` — i.e. a TorchScript/ONNX export, or a `pytorch_state_dict` whose architecture imports only the fixed runtime packages. Test-only models that require a custom conda environment (`dependencies: environment.yaml`) still validate and can be published, but they cannot be served on the shared runtime, so they rank below servable models.
-3. **Metadata completeness (0..1).** Authors, license, documentation, tags, covers, citations, and the other RDF fields filled in with real information.
-
-> **Do not chase a completeness of 1.0: it is not reachable, and for a single-weight-format model roughly 0.5 is the ceiling.** `bioimageio.spec` computes it as `len(given_keys) / len(full_keys)` over a full dump of the schema (`_internal/common_nodes.py:_get_metadata_completeness`). The denominator therefore contains one slot for *every* weight format (`pytorch_state_dict`, `onnx`, `torchscript`, `keras_hdf5`, `keras_v3`, `tensorflow_js`, `tensorflow_saved_model_bundle`) plus fields assigned at upload rather than by you (`parent`, `id`, `id_emoji`, `version`, `uploader`). A model that ships one weight format is counted as missing the other six. One contributor filled in every meaningful `config.bioimageio.*` field (modality, task, training data, bias and limitations, parameter count, out-of-scope use) and moved the number from 0.262 to 0.476. That is a good score. Fill the fields because the next reader needs them, not to move this number, and **never add a redundant converted weight format purely to raise it**.
-
-Raise all three **honestly** (see the integrity rules above). The score is a proxy for "will this model be useful and trustworthy to the next person" — gaming it produces a model that ranks high but disappoints its first real user.
+The BioEngine skill is served next to this one, at **https://bioimage.io/skills/bioengine/SKILL.md**. Load it *as well as* this skill when a request mixes the two (find a suitable model, then actually run it on an image), and *instead of* this skill when the request is only about running, serving or deploying. This skill stops at the Zoo's metadata and files: it does not cover inference, GPU workers or app deployment.
 
 > **How to load the linked reference files.** Every `references/...` and `scripts/...` link below resolves to a raw file served from this same site (e.g. `https://bioimage.io/skills/bioimageio-models/references/example-rdf.yaml`). **Always fetch them with raw HTTP** — `curl -sSL <url>` for AI agents, or read directly if you have a local clone of the repo. **Do not use WebFetch / WebSearch** for these links: those tools return an AI-summarised digest that strips the exact YAML fields, SHA256 lines, and code you need to copy verbatim. Treat each reference file as canonical source, not as a webpage.
 
+# Part 1 — Find and inspect models
+
 ## Finding and downloading models
 
-Everything in this section works **without a token**. All of it was run against the live collection
-on 2026-12-02 and the numbers below are what came back.
+Everything in this section works **without a token** and without installing anything: an HTTP
+client is the only requirement. Every call below was run against the live collection before it was
+written down, and the numbers are what came back. The searching and downloading readings were taken
+on **2026-12-02**; the facet, paging, ordering, weights and test-report readings on **2026-12-09**,
+when the collection held **185** published models.
+
+**Read the published version of someone else's model, never a staged one.** The platform will hand
+you an unpublished draft without a token, so nothing but this rule stops you. It is set out with
+its measurements under [Integrity](#integrity--non-negotiable) in Part 2.
 
 ### Searching
 
@@ -132,6 +99,153 @@ drafts are listable without a token. And `type` is worth setting, because the co
 datasets and applications too. A search for "nucleus segmentation" without it returns
 `spicy-cucumber`, which is a training dataset.
 
+### Filtering by task, modality, framework and the other facets
+
+The website's own filter dropdown offers **51 values in 8 categories**, and every one of them is
+just a **tag**. There is no separate task, modality or framework field to query: the categories are
+a controlled vocabulary over `manifest.tags`, so you filter by passing the value as a keyword.
+
+| category | values |
+|---|---|
+| `task` | semantic-segmentation, instance-segmentation, object-detection, image-classification, denoising, image-restoration, image-reconstruction, in-silico-labeling |
+| `modality` | electron-microscopy, cryo-electron-microscopy, fluorescence-light-microscopy, transmission-light-microscopy, super-resolution-microscopy, x-ray-microscopy, force-microscopy, high-content-imaging, whole-slide-imaging |
+| `content` | cells, nuclei, extracellular-vesicles, tissue, plant, mitochondria, vasculature, cell-membrane, brain, whole-organism |
+| `dims` | 2d, 3d, 2d-t, 3d-t |
+| `framework` | tensorflow, pytorch, tensorflow.js |
+| `network` | unet, densenet, resnet, inception, shufflenet |
+| `method` | stardist, cellpose, yolo, care, n2v, denoiseg |
+| `software` | ilastik, imagej, fiji, imjoy, deepimagej, napari |
+
+A user's own words are not in this vocabulary, so map them onto it before searching: "something to
+segment nuclei in EM" is `instance-segmentation` + `nuclei` + `electron-microscopy`.
+
+Values from different categories are comma-separated and AND together:
+
+```bash
+BASE=https://hypha.aicell.io/bioimage-io/artifacts/bioimage.io/children
+
+curl -sS -G "$BASE" \
+  --data-urlencode 'filters={"type":"model"}' \
+  --data-urlencode 'keywords=instance-segmentation,fluorescence-light-microscopy,pytorch' \
+  --data-urlencode 'stage=false' \
+  --data-urlencode 'pagination=true' --data-urlencode 'limit=100'
+```
+
+    instance-segmentation                                         79
+    fluorescence-light-microscopy                                 49
+    instance-segmentation,fluorescence-light-microscopy           25
+    instance-segmentation,fluorescence-light-microscopy,pytorch   23
+
+**Eleven of the 51 values match no model at all**: cryo-electron-microscopy,
+super-resolution-microscopy, x-ray-microscopy, force-microscopy, high-content-imaging, 2d-t, 3d-t,
+vasculature, tensorflow.js, denoiseg, shufflenet. An empty result from one of those is a real
+answer, not a broken query. Offer the user a neighbouring facet rather than retrying.
+
+#### `keywords=` matches text anywhere in the record, so a keyword total is not a tag count
+
+This is the one thing in this section that will mislead you if you skip it, because it fails
+quietly and in the direction of returning too much.
+
+| keyword | models carrying it as a TAG (case-insensitive) | keyword total |
+|---|---|---|
+| `instance-segmentation` | 79 | 79 |
+| `fluorescence-light-microscopy` | 49 | 49 |
+| `cellpose` | 15 | 16 |
+| `unet` | 71 | 124 |
+| `pytorch` | 122 | 162 |
+| `2d` | 96 | 158 |
+| `3d` | 51 | 169 |
+| `ilastik` | 10 | 33 |
+| `imjoy` | **0** | 46 |
+
+Long hyphenated vocabulary values, which is every `task` and `modality` value, come back exact.
+Short and common ones do not, and `imjoy` is on no model's tag list at all while matching 46 of
+them. Where the extra hits come from, measured rather than assumed:
+
+- **`manifest.links`, which is a feature.** All 46 `imjoy` hits and 31 of the 33 `ilastik` hits
+  match there. When the user wants a model that works in a particular tool, the keyword is the
+  right instrument precisely because it reaches links that no tag duplicates.
+- **The weights entry's key, also a feature.** 36 of the `pytorch` hits carry no `pytorch` tag but
+  genuinely do ship `pytorch_state_dict` weights.
+- **`name` and `description`.** 57 and 27 of the `2d` hits respectively.
+- **sha256 digests.** `kind-seashell` comes back for `keywords=2d` although its tags are
+  `['3d', 'electron-microscopy', 'mitochondria', 'instance-segmentation', 'unet']` and neither its
+  name nor its description contains `2d`. The only `2d` in its whole record is inside two sha256
+  hashes. **So never search on a two-character keyword.**
+
+**There is no exact tag filter.** All three plausible spellings are refused outright:
+
+    filters={"type":"model","manifest.tags":"2d"}    -> HTTP 500  Invalid filter key: manifest.tags
+    filters={"type":"model","manifest.tags":["2d"]}  -> HTTP 500  Invalid filter key: manifest.tags
+    filters={"type":"model","tags":"2d"}             -> HTTP 500  Invalid filter key: tags
+
+When you need an exact facet, filter client-side. One request returns every published model's
+manifest, so this costs one call rather than 185. **Lower-case the tags as you compare them**, for
+the reason just below. (The `python3` here only counts what the one HTTP call already returned, and
+uses `json` from the standard library. Nothing in Part 1 needs anything installed.)
+
+```bash
+curl -sS -G https://hypha.aicell.io/bioimage-io/artifacts/bioimage.io/children \
+  --data-urlencode 'filters={"type":"model"}' --data-urlencode 'stage=false' \
+  --data-urlencode 'pagination=true' --data-urlencode 'limit=500' \
+| python3 -c 'import json,sys; d=json.load(sys.stdin); print(sum(1 for i in d["items"] if "2d" in [str(t).lower() for t in (i["manifest"].get("tags") or [])]))'
+# -> 96.  Drop the .lower() and the very same command answers 84.
+```
+
+**Tags are stored as the contributor typed them, and nothing normalises them.** The `2d` facet is
+spelled `2d` on 84 models and `2D` on 12. Across the 185 models, 33 distinct tag spellings are not
+already lower-case, 90 occurrences in all, among them `UNet`, `Cellpose`, `Plants`, and
+`Instance segmentation` with a space where the vocabulary uses a hyphen. The table above is
+therefore a convention the website offers, not a constraint the collection enforces, so expect
+off-vocabulary spellings and do not treat a local count as complete.
+
+The server side is kinder: `keywords=` is case-insensitive, so `2d` and `2D` both return 158, and
+`unet` and `UNet` both return 124. Hold on to that asymmetry. **Use a keyword for recall and a
+local filter for precision**, and when precision is what you need, normalise case first.
+
+The local filter is also the only honest way to answer "how many models can I run in PyTorch":
+the `pytorch` **tag** is on 122 models, while the `pytorch_state_dict` **weights key** is on 137.
+
+### Paging, and the default limit that silently truncates
+
+`limit` defaults to **100**. Omitting it on a 185-model collection returns 100 items and a `total`
+of 185, with no error and no flag of any kind:
+
+    limit omitted   returned 100   total 185      <- silently short
+    limit=500       returned 185   total 185
+    limit=1000      returned 185   total 185
+
+`limit` is echoed back in the response exactly as you sent it, so it never tells you it capped
+anything. **Compare `len(items)` against `total` on every search**, which is the real reason
+`pagination=true` matters. To walk a collection larger than one page, move `offset`:
+
+```bash
+curl -sS -G "$BASE" --data-urlencode 'filters={"type":"model"}' \
+  --data-urlencode 'stage=false' --data-urlencode 'pagination=true' \
+  --data-urlencode 'limit=100' --data-urlencode 'offset=100'
+```
+
+    offset=0   limit=100  -> 100 items, first affable-shark, last fearless-deer
+    offset=100 limit=100  ->  85 items, first good-microbe,  last discreet-angelfish
+    union 185 of 185, 0 duplicates
+
+### Ordering, and the sort that is silently ignored
+
+`order_by` takes a field name with a trailing `>` for descending or `<` for ascending.
+`download_count>` and `view_count>` both work, and they are what answers "what is popular".
+
+**`order_by=score>` does nothing at all.** The score is not stored on the model artifact, and an
+unsupported `order_by` key is not rejected: it falls back to the default order and still answers
+200. The control that establishes this is a deliberately nonsensical key:
+
+    order_by=created_at>      first five: discreet-angelfish, determined-bat, generous-lobster, ...
+    order_by=score>           first five: IDENTICAL to created_at>
+    order_by=zzznotafield>    first five: IDENTICAL to created_at>      <- the control
+    order_by=download_count>  first five: famous-fish, happy-elephant, ...   (genuinely different)
+
+All four returned HTTP 200 with `total` 185, so **a 200 here is not evidence that your sort
+happened**. To rank by score, read the reports collection as shown below.
+
 ### Downloading
 
 ```bash
@@ -165,48 +279,206 @@ curl "$A/files/rdf.yaml?version=v999"
 Do not pass `1.2` to `?version=`. It is not a version name and you will get that error, which
 reads as if the model were missing. See "Two version numbers, and which one moves" below.
 
-### Which models are mine
+### Downloading just the weights
+
+`rdf.yaml` names the weight file for each format the model ships, as a path relative to the model:
+
+Print the whole `weights:` block as a range, from that key to the next top-level key. **Do not use
+a fixed `grep -A<n>`**: the blocks are deep enough that any count you pick from one model silently
+truncates on another. On `affable-shark`, `grep -A12 '^weights:'` stops inside the first format's
+`kwargs` and never reaches the second format at all.
 
 ```bash
-python "$SKILL_DIR"/scripts/my_models.py            # everything that names you
-python "$SKILL_DIR"/scripts/my_models.py --type model --json
+curl -sS https://hypha.aicell.io/bioimage-io/artifacts/affable-shark/files/rdf.yaml \
+| sed -n '/^weights:/,/^[a-z]/p'
 ```
 
-Needs `HYPHA_TOKEN`. An artifact is yours if **any** of these hold: `created_by` is your account
-id, `manifest.uploader.email` is your email, or your name or email appears in `manifest.authors`,
-`manifest.maintainers` or `manifest.uploader`.
+    weights:
+      pytorch_state_dict:
+        source: weights.pt
+        sha256: 608f52cd7f5119f7a7b8272395b0c169714e8be34536eaf159820f72a1d6a5b7
+        architecture:
+          source: unet.py
+          sha256: 7f5b15948e8e2c91f78dcff34fbf30af517073e91ba487f3edb982b948d099b3
+          callable: UNet2d
+          kwargs:
+            depth: 4
+            final_activation: Sigmoid
+            gain: 2
+            in_channels: 1
+            initial_features: 64
+            out_channels: 2
+            postprocessing:
+            return_side_outputs: false
+        pytorch_version: '1.13'
+      torchscript:
+        source: weights-torchscript.pt
+        sha256: 8410950508655a300793b389c815dc30b1334062fc1dadb1e15e55a93cbb99a0
+        parent: pytorch_state_dict
+        pytorch_version: '1.13'
+    config:
 
-That last signal is the one that matters and the one a naive query misses. Author entries often
-carry a `github_user` and a null `email`, while a Google session carries an email and no GitHub
-handle, so the two never meet: for one author on the live collection, matching authors by email
-alone finds **0** of their 74 authored artifacts, while the union finds 80. The display name is the
-only field that bridges a session and a manifest.
+That is the command's real output, pasted whole. The last line is the next top-level key, which is
+where the range ends and is not part of the weights.
 
-**Being able to edit a model is deliberately not a signal.** "Everything I can write to" looks like
-the right rule and is badly wrong: the collection grants each of its reviewers write access on
-every model, so for a reviewer that query returns essentially the whole zoo. The script never reads
-permissions.
+Each format is a block, not a single line. `source` is the weight file, and for
+`pytorch_state_dict` the nested `architecture` block names the Python file (`unet.py`), its own
+`sha256`, and the class (`UNet2d`) needed to load it, so that format is **two** files rather than
+one. `torchscript` is self-contained and carries `parent: pytorch_state_dict` to say what it was
+converted from, which is why it is the easier one to consume.
 
-These are the same rules the My Artifacts page applies, so the two agree. Checked, not assumed:
-over the same 80 real collection records the script and the website's own matcher return the
-identical set of ids, and a name nobody carries returns 0 of the 80.
+Then fetch that one file. **Every size is in the directory listing, so one request tells you what
+a download will cost** before you start it:
 
-Three things that will cost you an afternoon otherwise:
+```bash
+curl -sS https://hypha.aicell.io/bioimage-io/artifacts/affable-shark/files/
+```
 
-- **A token session's `id` is not your account id.** Signed in with a token, which is what any
-  script is, `user.id` is ephemeral (`waiting-elderberry-19327878`) and your real account is in
-  `user.parent` (`github|12345678`). Filtering `created_by` by `user.id` returns an empty list, not
-  an error. The website filters by `id` and is right to: a browser session signs in directly, so
-  there `id` IS the account.
-- **Pass keyword arguments, not a dict.** `am.list({...})` from Python sends one positional
-  argument and the server answers `"Artifact ID must be a string"`. The `_rkwargs` marker you will
-  see in the website's TypeScript is a JavaScript-side convention. In Python write
-  `am.list(parent_id=..., limit=...)`.
-- **One keyword per query.** Hypha ANDs a keyword list, so `[email, name]` returns only artifacts
-  carrying both, which for an author whose entries have a null email is none of them. Issue the
-  queries separately and merge.
+    {"type":"file","name":"weights.pt",            "size":115785997, "last_modified":...}
+    {"type":"file","name":"weights-torchscript.pt","size":115899173, ...}
+    {"type":"file","name":"rdf.yaml",              "size":4656,      ...}
+    {"type":"directory","name":"new-dir"}
+
+The listing covers **one level at a time**. `affable-shark` shows 12 entries, 11 files and 1
+directory, and recursing into that directory brings the real total to the 29 files mentioned
+above. Its top-level files sum to 222 MiB, against 620 MB for the whole `create-zip-file`.
+
+A ranged request reports a size without pulling the body, which is useful when you already know
+the file name:
+
+    curl -sS -r 0-0 -D - -o /dev/null .../files/weights.pt
+    -> HTTP 206    content-range: bytes 0-0/115785997
+
+That header comes back **lower-case** as `content-range`. A case-sensitive read of `Content-Range`
+finds nothing and makes the 206 look like an empty answer.
+
+### A model's test result and score
+
+Every published model is tested on the BioEngine GPU runtime, and the result is a **separate
+artifact** in the `bioimage-io/test-reports` collection, addressed by the model's own alias. Two
+routes, carrying different things:
+
+```bash
+M=affable-shark
+R=https://hypha.aicell.io/bioimage-io/artifacts/test-report-$M
+
+curl -sS "$R"                                                   # the score
+curl -sS "$R/files/published/test_report.json?use_proxy=true"    # the full result
+```
+
+Coverage, measured over **every one of the 185 published models**: both routes answered HTTP 200
+for all 185, and all 185 scores were numeric. So there is no 404 class to work around on a
+published model today. A model that has never been tested still has no report, so branch on the
+response rather than assuming one exists.
+
+**The score is on the artifact; the detail is in the file; neither contains the other.**
+
+    GET /test-report-affable-shark             manifest.score = 7.536585365853659
+    GET .../files/published/test_report.json   status = "passed"
+                                               metadata_completeness = 0.5365853658536586
+                                               (no `score` key at all)
+
+The score is additive, so the two reads cross-check each other:
+
+    score = 1 x (valid format) + 2 x (inference runs) + 4 x (tests pass) + metadata_completeness
+    7.5366 = 1 + 2 + 4 + 0.5366            <- affable-shark, both terms read above
+
+The reachable integer parts are therefore 0, 1, 3, 5 and 7, and a score in the sevens is the top
+band. **Decode by range, never with a bit mask**: `metadata_completeness` can be a full 1.0 and
+carry into the integer part. For what the three terms mean and how a contributor raises them, see
+[How models are scored and ranked](#how-models-are-scored-and-ranked-on-bioimageio) in Part 2.
+
+**Test for a key before reading it.** Of the 185 detail files, 180 carry the same 18 keys, 3 add
+`gpu_memory`, and 1 is missing `inference_check`, `metadata_completeness`, `report_is_trustworthy`,
+`replica_accelerator` and `version` outright.
+
+**To rank models by score, read the reports collection once** rather than one request per model:
+
+```bash
+curl -sS -G https://hypha.aicell.io/bioimage-io/artifacts/test-reports/children \
+  --data-urlencode 'stage=false' --data-urlencode 'pagination=true' \
+  --data-urlencode 'limit=500'
+```
+
+    total 198, items 198, of which 189 carry a numeric manifest.score
+    highest: test-report-powerful-fish 7.7586, test-report-thoughtful-turtle 7.7586,
+             test-report-hiding-blowfish 7.7528
+
+That is 198 reports against 185 published models, so a few reports outlive the model they describe.
+Join the two collections on the alias instead of assuming they line up.
+
+**Build the report URL from the MODEL's alias, never from the report's own `manifest.id`.** That
+field holds the model id, which for older models is a DOI path
+(`10.5281/zenodo.5874741/5874742`) and for some is already prefixed (`test-report-frank-frog`).
+Interpolating it yields `test-report-10.5281/zenodo...`, which addresses nothing, and the malformed
+URL fails the same way a timeout does, so it reads as a server problem rather than as your bug.
+
+### Which models are mine: see Part 2, it needs a token
+
+Listing the models that belong to a particular account is the one inspection task that cannot be
+done over the public HTTP API: it needs `HYPHA_TOKEN` and the `hypha_rpc` Python client. So it sits
+in Part 2, under [Which models are mine](#which-models-are-mine). Everything else in Part 1 stays
+on the public API, with no install and no token.
 
 ---
+
+# Part 2 — Contribute a model
+
+## Integrity — non-negotiable
+
+**The goal is a genuinely useful, reliable model that the bioimage-analysis community will download, trust, and keep using** — not a green checkmark. Every rule below exists to serve that goal, and shortcutting a rule quietly destroys the very thing that makes a submission worth publishing. Read the *why*, not just the *don't*: these are the reasons a careful uploader wants to follow the guidelines, and violating any of them also wastes reviewer time and gets the model rejected.
+
+- **Never fabricate, copy, edit, or hand-pick test tensors to force validation to pass.** `test_output.npy` must be the genuine result of running the declared preprocessing → declared weights → declared postprocessing on `test_input.npy`. If that pipeline errors, fix the model or the RDF and report the error — do **not** paste the expected output in by hand.
+- **Never write architecture / `forward()` code that special-cases the test input.** Detecting the sample/test tensor (by shape, hash, or value) and returning a stored output — or any input-conditional shortcut that isn't part of the real computation — is cheating, full stop. The dynamic reproducibility test compares only the **single declared `(test_input, test_output)` pair** at a loose tolerance (`rtol = atol = 1e-3`), so it *cannot* tell a real model apart from one that merely memorised that one pair. **Passing the test is necessary, not sufficient.** Curators inspect the architecture and will reject models that don't genuinely compute their output.
+
+  *Why the reproducibility test matters:* it is the community's guarantee that the model produces the **same, correct result** when someone else runs it on their own machine. That reproducibility is exactly what lets a researcher rely on the model's output in their analysis. A faked test buys nothing real — it may go green, but the underlying model is broken, so the first user who runs it on their own data gets nonsense, notices immediately, and never trusts that model (or, by extension, the Zoo) again. Honest testing is how you earn a model that people actually adopt; faking it produces a model that is used once and abandoned.
+
+- **Never smuggle dependencies into the package.** Do not vendor an entire library, a wheel, a git checkout, or a base64/zip-encoded blob into the package and decode-and-import it at runtime. If the model needs packages outside the shared BioEngine runtime, use a *sanctioned* path — export to TorchScript/ONNX (fully servable), or declare a conda environment file via the weights entry's `dependencies` field (test-only). Both are covered in [architecture-rules.md](https://bioimage.io/skills/bioimageio-models/references/architecture-rules.md). **Do not bundle a library into the package to make the model look standard-runtime compatible and lift its browse score** (see "How models are scored and ranked" above). A smuggled dependency games the ranking without making the model genuinely servable, and it breaks the moment it lands on a different machine. If the missing dependency is broadly useful and you believe it should just be part of the shared runtime, request that instead: search the open issues first, then open one if needed at https://github.com/bioimage-io/bioimage.io/issues describing the package and why it belongs in the runtime. Expanding the sanctioned runtime lifts every model that needs that package; vendoring a private copy helps none of them.
+
+  *Why bundling a library breaks the model:* it may run in the exact environment you built it in, but a published model's whole point is to run **elsewhere** — on a user's laptop, a different OS/CPU/GPU, a cluster. A hard-coded, encoded copy of a library is frozen to your machine: it can fail to import on a different platform, and it silently drifts out of sync when the *real* dependencies (torch, numpy, the framework) are upgraded around it, so the model that "passed" quietly stops working. Declaring dependencies the sanctioned way lets them resolve and update correctly wherever the model lands — that portability is what makes a model *reusable* instead of a one-machine curiosity.
+
+- **Reference large public weights by URL, don't duplicate them.** When the real trained weights are already published at a stable upstream location (HuggingFace, Zenodo), point the weights `source` at the direct file URL with its `sha256` rather than copying the bytes into the package (see Phase 2). This keeps provenance clear, keeps the package small, and ties the model to the canonical, maintained weights.
+- **Never read a staged version of a model that is not yours.** A staged version is an unpublished draft: its author is still working on it, and the published record is the one the community has agreed to stand behind. Downloading, testing, citing or quoting someone else's model always uses the **published** read. The stage argument belongs to your own submission, where it is the entire point of Phases 5 and 6, and to a model the user you are working for owns.
+
+  *Why this is a rule about conduct and not a permission the platform applies:* **nothing stops you.** Measured against the live collection with no token at all, on a published model the caller does not own. `humorous-crab` is used throughout because it **carried a draft when this was measured on 2026-11-30**, which is what made the comparison visible. It no longer does: that draft was published later the same day, so re-running the reads below now returns the same thing each time. The readings are kept because the DIFFERENCE between the two routes is the point, and that does not change; the numbers are a snapshot, not a current fact about this model.
+
+  ```
+  # read 2026-11-30, while this model still had a draft; see the note above
+  GET /bioimage-io/artifacts/humorous-crab                 -> 200  manifest.version 1.3    staging null
+  GET /bioimage-io/artifacts/humorous-crab?version=stage   -> 200  manifest.version '1.2'  staging non-null   <- the DRAFT
+  GET /bioimage-io/artifacts/humorous-crab?stage=true      -> 200  manifest.version 1.3    staging null
+  ```
+
+  Three things to take from that. The draft is handed to anyone who asks, so this skill is the only thing enforcing the rule. `?version=stage` is the argument that selects it, and on **this** route `?stage=true` is ignored and returns the published record. And the two reads differ in the manifest version and in `staging` (plus `view_count`), so the record itself does say which one you are holding, as long as you read the right field.
+
+  **The file route does not agree with the metadata route about `stage=true`.** There, both arguments select the draft, which is why a stage argument you did not mean to send can change the bytes you download even where it did not change the record you read:
+
+  ```
+  # read 2026-11-30, while this model still had a draft
+  GET .../humorous-crab/files/                -> cover_em.png last_modified 1787398631.56   (published)
+  GET .../humorous-crab/files/?version=stage  -> cover_em.png last_modified 1796056264.54   (draft)
+  GET .../humorous-crab/files/?stage=true     -> cover_em.png last_modified 1796056264.54   (draft)
+  ```
+
+  **How to tell which one you are holding:** the `staging` key is present in **every** response. What differs is its value: `null` on a published read, a list of pending paths on a staged one. Test for non-null, never for the key being there, or every published read looks staged to you.
+
+  The equivalent through the Python API: `read(artifact_id=...)` is the published version, `read(artifact_id=..., version="stage")` is the draft, and `list(parent_id=..., stage=True)` lists staged children. Measured with no token: 28 staged drafts were listable, all 28 manifests readable, and a staged weight file served a ranged request.
+
+- **A clean package is ~5–9 files** — exactly what `rdf.yaml` references, nothing more. If `generated/` is much larger, something is being bundled that shouldn't be.
+
+In short: the checks are proxies for real qualities users depend on — **reproducibility, portability, and honest provenance**. Optimise for those and the checks pass naturally; optimise for the checks alone and you ship a model that fails the people it was meant to help.
+
+### How models are scored and ranked on bioimage.io
+
+The public model grid on bioimage.io is ordered by a **score** the BioEngine test computes for every model, so the qualities below directly control how far up the browse list a model appears. They are listed in descending weight — put your effort in this order:
+
+1. **Reproducibility (weighted highest).** The model actually runs on the BioEngine GPU runtime and its declared `(test_input, test_output)` pair reproduces. Going from a merely `valid-format` result to a passing test is the single biggest jump in the score, worth twice as much as getting inference to pass. Both are worth more than any amount of metadata: see [Step 6c](#step-6c--after-the-model-is-published-re-test-it-and-read-its-score) for the measured weights and for how to read the number off a published model.
+2. **Standard-runtime compatibility.** The model can be *served* on the shared BioEngine runtime via `infer()` — i.e. a TorchScript/ONNX export, or a `pytorch_state_dict` whose architecture imports only the fixed runtime packages. Test-only models that require a custom conda environment (`dependencies: environment.yaml`) still validate and can be published, but they cannot be served on the shared runtime, so they rank below servable models.
+3. **Metadata completeness (0..1).** Authors, license, documentation, tags, covers, citations, and the other RDF fields filled in with real information.
+
+> **Do not chase a completeness of 1.0: it is not reachable, and for a single-weight-format model roughly 0.5 is the ceiling.** `bioimageio.spec` computes it as `len(given_keys) / len(full_keys)` over a full dump of the schema (`_internal/common_nodes.py:_get_metadata_completeness`). The denominator therefore contains one slot for *every* weight format (`pytorch_state_dict`, `onnx`, `torchscript`, `keras_hdf5`, `keras_v3`, `tensorflow_js`, `tensorflow_saved_model_bundle`) plus fields assigned at upload rather than by you (`parent`, `id`, `id_emoji`, `version`, `uploader`). A model that ships one weight format is counted as missing the other six. One contributor filled in every meaningful `config.bioimageio.*` field (modality, task, training data, bias and limitations, parameter count, out-of-scope use) and moved the number from 0.262 to 0.476. That is a good score. Fill the fields because the next reader needs them, not to move this number, and **never add a redundant converted weight format purely to raise it**.
+
+Raise all three **honestly** (see the integrity rules above). The score is a proxy for "will this model be useful and trustworthy to the next person" — gaming it produces a model that ranks high but disappoints its first real user.
 
 ## Full Process Overview
 
@@ -1206,6 +1478,47 @@ async def submit_skill_feedback(report_md_path, slug, title, summary, tags=None)
 ```
 
 The `report.md` section structure + the full tag list live on the collection manifest — `am.read("bioimage-io/issues").manifest` — fetch from there if this section looks stale.
+
+### Which models are mine
+
+```bash
+python "$SKILL_DIR"/scripts/my_models.py            # everything that names you
+python "$SKILL_DIR"/scripts/my_models.py --type model --json
+```
+
+Needs `HYPHA_TOKEN`. An artifact is yours if **any** of these hold: `created_by` is your account
+id, `manifest.uploader.email` is your email, or your name or email appears in `manifest.authors`,
+`manifest.maintainers` or `manifest.uploader`.
+
+That last signal is the one that matters and the one a naive query misses. Author entries often
+carry a `github_user` and a null `email`, while a Google session carries an email and no GitHub
+handle, so the two never meet: for one author on the live collection, matching authors by email
+alone finds **0** of their 74 authored artifacts, while the union finds 80. The display name is the
+only field that bridges a session and a manifest.
+
+**Being able to edit a model is deliberately not a signal.** "Everything I can write to" looks like
+the right rule and is badly wrong: the collection grants each of its reviewers write access on
+every model, so for a reviewer that query returns essentially the whole zoo. The script never reads
+permissions.
+
+These are the same rules the My Artifacts page applies, so the two agree. Checked, not assumed:
+over the same 80 real collection records the script and the website's own matcher return the
+identical set of ids, and a name nobody carries returns 0 of the 80.
+
+Three things that will cost you an afternoon otherwise:
+
+- **A token session's `id` is not your account id.** Signed in with a token, which is what any
+  script is, `user.id` is ephemeral (`waiting-elderberry-19327878`) and your real account is in
+  `user.parent` (`github|12345678`). Filtering `created_by` by `user.id` returns an empty list, not
+  an error. The website filters by `id` and is right to: a browser session signs in directly, so
+  there `id` IS the account.
+- **Pass keyword arguments, not a dict.** `am.list({...})` from Python sends one positional
+  argument and the server answers `"Artifact ID must be a string"`. The `_rkwargs` marker you will
+  see in the website's TypeScript is a JavaScript-side convention. In Python write
+  `am.list(parent_id=..., limit=...)`.
+- **One keyword per query.** Hypha ANDs a keyword list, so `[email, name]` returns only artifacts
+  carrying both, which for an author whose entries have a null email is none of them. Issue the
+  queries separately and merge.
 
 ---
 
