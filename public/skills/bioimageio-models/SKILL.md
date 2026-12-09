@@ -1,19 +1,24 @@
 ---
 name: bioimageio-models
-description: Finds, inspects and downloads models from the BioImage Model Zoo (bioimage.io) over its public HTTP API, and packages, validates and submits new ones. Use when a user wants to search the Zoo for a model, filter by task, modality or framework, read a model's rdf.yaml, its files, its test result or its score, download its weights, or contribute a trained model: convert model weights to the bioimageio format, create a rdf.yaml manifest, validate a model package, or upload a model to bioimage.io. When the question is about running a model on the user's own images, in-browser or cloud inference, deploying an app or running a worker, load the bioengine skill as well, or instead.
+description: Finds, inspects and downloads models, datasets, applications and notebooks from the BioImage Model Zoo (bioimage.io) over its public HTTP API, and packages, validates and submits new models. Use when a user wants to search the Zoo for a model, a dataset, an application or a notebook, filter by task, modality or framework, read a record's rdf.yaml, its files, a model's test result or score, download weights, or find where the data behind a dataset actually lives, or contribute a trained model: convert model weights to the bioimageio format, create a rdf.yaml manifest, validate a model package, or upload a model to bioimage.io. When the question is about running a model on the user's own images, in-browser or cloud inference, deploying an app or running a worker, load the bioengine skill as well, or instead.
 compatibility: Designed for Claude Code, Gemini CLI, or any agentic AI assistant with file system and bash access. Finding, inspecting and downloading models (Part 1) needs only an HTTP client, with no install and no token. Contributing a model (Part 2) requires Python 3.8+ and internet access.
 metadata:
   author: bioimage-io
-  version: "1.11"
+  version: "1.12"
 ---
 
 # BioImage Model Zoo — Agent Guide
 
 The **BioImage Model Zoo** (https://bioimage.io) hosts standardized, FAIR AI models for microscopy image analysis, deployed across tools like ilastik, deepImageJ, QuPath, Fiji, and napari.
 
+The Zoo holds four kinds of record, and this skill reaches all of them: **185 models, 65
+applications, 50 datasets and 4 notebooks** when these numbers were taken on 2026-12-09. Every
+record says which kind it is in its own `type` field, so that is the field to read rather than
+guessing from the id or from the page it was found on.
+
 This skill covers two jobs, and what they need from you is very different:
 
-- **Part 1, find and inspect a model.** Search the Zoo, filter by task, modality or framework, read a model's metadata, read its test result and score, and download its files or weights. This needs **nothing but an HTTP client**: no `pip install`, no token, no `hypha-rpc`. If that is all the user asked for, read Part 1 and stop there.
+- **Part 1, find and inspect what the Zoo holds.** Search it, filter by task, modality or framework, read a record's metadata, read a model's test result and score, and download files or weights. Models get the most space because they carry the most: datasets and applications have their own section, which is mostly about the one way they differ, namely that their record points at the real thing rather than containing it. This needs **nothing but an HTTP client**: no `pip install`, no token, no `hypha-rpc`. If that is all the user asked for, read Part 1 and stop there.
 - **Part 2, contribute a model.** Gather information, build a valid `rdf.yaml` package, validate it, submit it, and **report any issues you encounter along the way** so the Zoo infrastructure keeps improving. This needs Python and a token.
 
 ## Which skill you want
@@ -21,6 +26,7 @@ This skill covers two jobs, and what they need from you is very different:
 | what the user is asking for | where to go |
 |---|---|
 | find a model, read its metadata, test result or score, download its weights | **Part 1**, below |
+| find a dataset or an application, read it, get at the data or the software behind it | **Part 1**, [Datasets, applications and notebooks](#datasets-applications-and-notebooks) |
 | contribute a new model, or publish a new version of one | **Part 2**, below |
 | run a model on the user's own images, in the browser or on a cloud GPU | the **BioEngine skill** |
 | deploy or update a BioEngine app, run a BioEngine worker, manage a deployment | the **BioEngine skill** |
@@ -29,7 +35,7 @@ The BioEngine skill is served next to this one, at **https://bioimage.io/skills/
 
 > **How to load the linked reference files.** Every `references/...` and `scripts/...` link below resolves to a raw file served from this same site (e.g. `https://bioimage.io/skills/bioimageio-models/references/example-rdf.yaml`). **Always fetch them with raw HTTP** — `curl -sSL <url>` for AI agents, or read directly if you have a local clone of the repo. **Do not use WebFetch / WebSearch** for these links: those tools return an AI-summarised digest that strips the exact YAML fields, SHA256 lines, and code you need to copy verbatim. Treat each reference file as canonical source, not as a webpage.
 
-# Part 1 — Find and inspect models
+# Part 1 — Find and inspect what the Zoo holds
 
 ## Finding and downloading models
 
@@ -419,6 +425,223 @@ Listing the models that belong to a particular account is the one inspection tas
 done over the public HTTP API: it needs `HYPHA_TOKEN` and the `hypha_rpc` Python client. So it sits
 in Part 2, under [Which models are mine](#which-models-are-mine). Everything else in Part 1 stays
 on the public API, with no install and no token.
+
+## Datasets, applications and notebooks
+
+The Zoo is not only models. The same endpoint, the same `filters={"type":...}` argument and the
+same `keywords` search reach every kind, so nothing in this section is a new API. What *is*
+different is where the actual thing lives, and that is where an agent gets it wrong.
+
+Counted on **2026-12-09**, published records only:
+
+| `type` | how many |
+|---|---|
+| `model` | 185 |
+| `application` | 65 |
+| `dataset` | 50 |
+| `notebook` | 4 |
+| the collection with no `type` filter at all | **305** |
+
+Those four add up to 304. The 305th is a single record of type `tracking`. So do not compute one
+count by subtracting the others, and do not assume a record you fetched is one of the four kinds
+you expected.
+
+### Telling what kind a record is
+
+Two fields carry it, and on every record checked they agreed:
+
+```bash
+curl -sS https://hypha.aicell.io/bioimage-io/artifacts/bitter-cookie \
+| python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["type"], d["manifest"]["type"])'
+```
+
+    dataset dataset
+
+Read `type`. Do not infer the kind from the id, the tags or the page you found it on.
+
+### Searching them
+
+Identical to searching models. Swap the type:
+
+```bash
+BASE=https://hypha.aicell.io/bioimage-io/artifacts/bioimage.io/children
+
+curl -sS -G "$BASE" \
+  --data-urlencode 'filters={"type":"dataset"}' \
+  --data-urlencode 'keywords=electron' \
+  --data-urlencode 'stage=false' \
+  --data-urlencode 'pagination=true' --data-urlencode 'limit=5' \
+| python3 -c 'import json,sys
+d = json.load(sys.stdin)
+print(d["total"])
+for i in d["items"]:
+    print(i["alias"], "|", i["manifest"]["name"])'
+```
+
+    8
+    zingy-mango | Platynereis EM Traning Data
+    tempting-pizza | ISBI Challenge: Segmentation of neuronal structures in EM stacks
+    gourmet-bacon | Segmented anisotropic ssTEM dataset of neural tissue
+    crunchy-cookie | CREMI: MICCAI Challenge on Circuit Reconstruction from Electron Microscopy Images
+    buttery-sandwich | MitoEM Challenge: Large-scale 3D Mitochondria Instance Segmentation
+
+`keywords=segmentation` with `"type":"application"` answers **19**.
+
+**Tags are keywords here too.** The filter key that does not exist for models does not exist for
+any other kind either, and it fails as a 500 rather than as an empty result:
+
+```
+filters={"type":"application","manifest.tags":"segmentation"}
+-> {"detail":"An unexpected error occurred: Invalid filter key: manifest.tags"}
+filters={"type":"application","tags":"segmentation"}
+-> {"detail":"An unexpected error occurred: Invalid filter key: tags"}
+```
+
+### A dataset record is a POINTER, not the data
+
+This is the one thing to take away. A dataset artifact holds its metadata and its cover images.
+It does not hold the dataset. Across all 50 published datasets, the `file_count` field reads 4
+for 35 of them and never more than 8.
+
+**`file_count` is not a count of files, so do not branch on it.** It reads **0** for 4 datasets
+(`luscious-tomato`, `delectable-eggplant`, `bountiful-paella`, `splendid-falafel`) and for 13
+applications, and those records are not empty: `luscious-tomato/files/` lists `default.png`
+(83,890 bytes) and `rdf.yaml` (1,730), and its zip is 85,868 bytes. Count with `/files/` when the
+number matters.
+
+`bitter-cookie` (SNEMI3D) is typical. Its files are `rdf.yaml`, `SNEMI3D.md`, two covers and
+their thumbnails, and an animation, and `create-zip-file` returns 13,757,111 bytes of exactly
+that. The data itself is at `https://zenodo.org/records/7142003`, which is the record's `source`.
+
+So **the route to the data is a field in the manifest**, and which field it is varies:
+
+| kind | `source` only | `download_url` only | both | neither |
+|---|---|---|---|---|
+| dataset (50) | 24 | 23 | 3 | 0 |
+| application (65) | 15 | 42 | 5 | 3 |
+
+Read **both**. An agent that reads only `source` has no route at all for 23 of 50 datasets and
+42 of 65 applications. The three applications with neither are the partner software entries
+`icy:icy`, `fiji:Fiji` and `biapy:biapy`, whose home page is in `documentation` or `git_repo`.
+
+```bash
+curl -sS https://hypha.aicell.io/bioimage-io/artifacts/bioimage.io/children \
+  -G --data-urlencode 'filters={"type":"dataset"}' \
+     --data-urlencode 'stage=false' --data-urlencode 'pagination=true' \
+     --data-urlencode 'limit=50' \
+| python3 -c '
+import json,sys
+for i in json.load(sys.stdin)["items"]:
+    m = i["manifest"]
+    print(i["alias"], m.get("source") or m.get("download_url") or "NO POINTER")'
+```
+
+    zingy-mango https://doi.org/10.5281/zenodo.3675220
+    tempting-pizza https://oc.embl.de/index.php/s/sXJzYVK0xEgowOz/download
+    velvety-paella https://zenodo.org/record/5551112
+    tangible-pepper https://zenodo.org/record/4665863
+    sweet-doughnut https://doi.org/10.5281/zenodo.3748967
+    sweet-pineapple https://zenodo.org/record/1175282#.Ynpj81xBwUG
+    ... 50 lines, 0 of them NO POINTER
+
+The 27 dataset `source` values that are URLs point at **15 different hosts**: zenodo.org for 8
+of them, osf.io for 4, doi.org and github.com for 2 each, then one each for a grand-challenge
+site, an EMBL share, Kaggle, EBI and others. There is no single download recipe, and a hardcoded
+Zenodo parser covers less than a third of the collection.
+
+### Opening one: address it by `alias`, because a record has three different ids
+
+**`id` is not the thing you put in a URL.** A listed record carries three identifiers and only
+one of them addresses it. For the application `imjoy:vizarr`:
+
+| field | value | `GET /artifacts/<value>` |
+|---|---|---|
+| `alias` | `imjoy:vizarr` | **200** |
+| `id` | `bioimage-io/imjoy:vizarr` | 404 |
+| `manifest.id` | `imjoy/vizarr` | 404 |
+| the nickname alone | `vizarr` | 404 |
+
+So read `alias`, or take the part of `id` after `bioimage-io/`. This is why every example in this
+section prints `i["alias"]`. `manifest.id` is the trap: it looks like an id, it is the one an
+agent reaches for when the record is already in hand, and it addresses nothing. The model section
+above is not an exception, it just does not show the difference: `affable-shark` happens to be
+both the alias and the whole of the id after the prefix.
+
+Models and datasets use the memorable nickname alone. **15 of the 65 applications instead carry a
+`<partner>:<name>` alias**: `imjoy:vizarr`, `imjoy:ImageJ.JS`, `ilastik:mws-segmentation`,
+`icy:icy`, `fiji:Fiji`, `hpa:HPA-Classification`, `dl4miceverywhere:DL4MicEverywhere` and more.
+Measured: **0 of 50 datasets and 0 of 185 models** have a colon. The colon is part of the alias,
+not a separator to strip: `vizarr` and `Fiji` on their own both 404.
+
+### Reading and downloading its files
+
+The [Downloading](#downloading) recipe above works unchanged for every kind. Address the record by
+its alias:
+
+```bash
+A=https://hypha.aicell.io/bioimage-io/artifacts/imjoy:vizarr
+
+curl -sS "$A"                      # the record
+curl -sS "$A/files/"               # what is in it
+curl -sSL "$A/files/rdf.yaml"      # one file
+curl -sSL -o app.zip "$A/create-zip-file"
+```
+
+The second of those, verbatim:
+
+    [{"type":"file","name":"docs","size":6194,"last_modified":1773251739.613},{"type":"file","name":"rdf.yaml","size":1324,"last_modified":1773251739.793}]
+
+So two files, and the zip of the whole record is 7,752 bytes.
+
+A dataset answers the same way. `bitter-cookie/files/` lists 8 entries, and its `create-zip-file`
+is 13,757,111 bytes. Remember what that zip contains: the record, not the dataset.
+
+### Application manifests are the least uniform of the three
+
+Three application records sampled on 2026-12-09 disagreed about which keys even exist.
+`assertive-hiking-boot` has an `icon` and a relative `source` and no `license`, `download_url` or
+`git_repo`. `whimsical-helmet` and `vibrant-scarf` have `download_url`, `git_repo`, `license` and
+`links`, and no `source`.
+
+Present on all three, and safe to read: `name`, `type`, `id`, `tags`, `description`, `authors`,
+`covers`, `documentation`, `version`, `format_version`, `badges`, `cite`, `config`, `maintainers`.
+Everything else is `.get()`, not `[...]`.
+
+### Notebooks: four of them, and all four are the same thing
+
+`filters={"type":"notebook"}` answers **4**: `silken-briefs`, `flexible-sandal`,
+`breezy-handbag` and `invigorating-lab-coat`, which are 2D and 3D UNet training notebooks. All
+four carry a `source` that is a `raw.githubusercontent.com` URL into `constantinpape/torch-em`,
+all four have `download_url: None`, and their `file_count` is 4 or 5, so the same pointer rule
+applies: the notebook lives on GitHub and the record describes it.
+
+There is not enough here to generalise from. Treat a notebook record as a dataset-shaped record
+with a `source` and check the field rather than assuming this stays true as the collection grows.
+
+### What you cannot do here
+
+Datasets and applications have **no test report and no score**. Those belong to models and come
+from running the model, so the report section above applies to `type: model` only.
+
+The two ways of asking fail differently, and the difference matters because one of them looks like
+an outage:
+
+```
+GET https://hypha.aicell.io/bioimage-io/artifacts/test-report-bitter-cookie
+-> HTTP 404  {"detail":"Artifact not found"}
+
+GET https://hypha.aicell.io/bioimage-io/artifacts/test-reports/children?keywords=bitter-cookie&pagination=true
+-> HTTP 200  {"items":[],"total":0,"offset":0,"limit":100}
+```
+
+The direct fetch the model section teaches returns a **404**, and that 404 is the expected answer
+for a non-model rather than a sign something is wrong. Only the search returns an empty list. Use
+the search when the question is "is there a report", and do not retry the 404.
+
+**Running an application is not this skill.** A record of type `application` describes a piece of
+software or an ImJoy plugin; launching it, serving it or deploying it is the
+[BioEngine skill](https://bioimage.io/skills/bioengine/SKILL.md). Part 1 stops at the record and
+its files.
 
 ---
 
