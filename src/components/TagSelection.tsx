@@ -4,6 +4,31 @@ import TuneIcon from '@mui/icons-material/Tune';
 interface TagSelectionProps {
   onTagSelect: (tag: string) => void;
   selectedTags?: string[];
+  /**
+   * Empty the whole selection in one write. Optional, because the one caller that filters by
+   * tags is not the only possible one, and a caller that leaves it out simply gets no clear
+   * control rather than a control that silently does nothing.
+   *
+   * It has to be a separate callback rather than a loop over `onTagSelect`: each call writes
+   * the URL from the `selectedTags` captured at render, so N calls in a row would each start
+   * from the same list and only the last would survive. That is the same stale-closure bug
+   * that once stopped the partner filter working.
+   */
+  onClearTags?: () => void;
+  /**
+   * Whether picking a tag closes the panel. Defaults to TRUE, which is what every caller got
+   * before this prop existed.
+   *
+   * The filter row passes `false`: its selection is a set that narrows together, so picking
+   * several tags is the ordinary case and closing on the first pick cost one reopen per tag.
+   *
+   * The model editor keeps the default on purpose. It uses this panel as a one-shot picker and
+   * passes no `selectedTags`, so nothing inside the panel would change when a tag is added.
+   * Leaving it open there would show an unchanged panel after a click, which reads as a click
+   * that did nothing. Wiring the editor's own tags through `selectedTags` would fix that and is
+   * worth doing, but it changes what the editing page shows and is not this change.
+   */
+  closeOnSelect?: boolean;
 }
 
 export const tagCategories = {
@@ -47,7 +72,12 @@ export const tagCategories = {
   ]
 };
 
-const TagSelection: React.FC<TagSelectionProps> = ({ onTagSelect, selectedTags = [] }) => {
+const TagSelection: React.FC<TagSelectionProps> = ({
+  onTagSelect,
+  selectedTags = [],
+  onClearTags,
+  closeOnSelect = true,
+}) => {
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -64,9 +94,12 @@ const TagSelection: React.FC<TagSelectionProps> = ({ onTagSelect, selectedTags =
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  // With `closeOnSelect` off, picking a tag leaves the panel open, and the three ways out are
+  // all deliberate: the Close control, the backdrop, and a click anywhere outside. Without at
+  // least one of those this would be a panel you cannot dismiss, so a test asserts each.
   const handleTagClick = (tag: string) => {
     onTagSelect(`${tag}`);
-    setIsOpen(false);
+    if (closeOnSelect) setIsOpen(false);
   };
 
   const formatCategoryName = (category: string) => {
@@ -123,16 +156,40 @@ const TagSelection: React.FC<TagSelectionProps> = ({ onTagSelect, selectedTags =
           >
             {/* Header */}
             <div className="sticky top-0 bg-white/90 backdrop-blur-lg border-b border-blue-100/50 p-4 z-10">
-              <div className="flex justify-between items-center">
+              <div className="flex justify-between items-center gap-2">
                 <h3 className="text-lg font-semibold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent">
                   Filter by Tags
                 </h3>
-                <button 
-                  onClick={() => setIsOpen(false)}
-                  className="px-3 py-1 text-sm text-gray-600 hover:text-blue-600 transition-colors duration-300 hover:bg-blue-50/50 rounded-lg"
-                >
-                  Close
-                </button>
+                {/* Clear sits beside Close and appears only when there is something to clear,
+                    which is what was asked for. Two reasons it is worth the conditional rather
+                    than a permanently disabled control: an always-present Clear invites a click
+                    that does nothing, and its appearing is itself a signal that a filter is
+                    active, which the panel otherwise only shows as highlighted tags you have to
+                    scroll to find.
+
+                    It is deliberately quieter than Close is loud: same size, same text weight,
+                    no fill. Clearing a filter is cheap and undoable by picking the tags again,
+                    so it does not need the visual weight of a destructive action, and making it
+                    the brightest thing in the header would pull the eye away from the tags. */}
+                <div className="flex items-center gap-1 shrink-0">
+                  {onClearTags && selectedTags.length > 0 && (
+                    <button
+                      data-testid="tag-filter-clear-all"
+                      onClick={onClearTags}
+                      aria-label={`Clear all ${selectedTags.length} selected tags`}
+                      className="px-3 py-1 text-sm text-gray-600 hover:text-blue-600 transition-colors duration-300 hover:bg-blue-50/50 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-300/50"
+                    >
+                      Clear all
+                    </button>
+                  )}
+                  <button
+                    data-testid="tag-filter-close"
+                    onClick={() => setIsOpen(false)}
+                    className="px-3 py-1 text-sm text-gray-600 hover:text-blue-600 transition-colors duration-300 hover:bg-blue-50/50 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-300/50"
+                  >
+                    Close
+                  </button>
+                </div>
               </div>
             </div>
 

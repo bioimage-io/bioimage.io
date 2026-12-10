@@ -403,6 +403,19 @@ export const ArtifactGrid: React.FC<ResourceGridProps> = ({ type }) => {
     applyFilters({ tags: toggleTag(selectedTags, tag), partner: '' });
   };
 
+  // Empty the whole selection in ONE write. Not a loop over handleTagSelect: every call builds
+  // its list from the `selectedTags` captured at this render, so N calls would each start from
+  // the same list and only the last would land. That is the stale-closure bug that once stopped
+  // the partner filter working, and a loop here would reproduce it exactly.
+  //
+  // `partner` is left alone rather than cleared. It cannot be set while tags are, because
+  // handleTagSelect clears it, so there is nothing to clear; writing `partner: ''` here would
+  // only make this look like it owns a filter it does not.
+  const handleClearTags = useCallback(() => {
+    setIsTyping(false);
+    applyFilters({ tags: [] });
+  }, [applyFilters]);
+
   const totalPages = Math.ceil(totalItems / itemsPerPage);
 
   return (
@@ -551,6 +564,11 @@ export const ArtifactGrid: React.FC<ResourceGridProps> = ({ type }) => {
                   <TagSelection
                     onTagSelect={handleTagSelect}
                     selectedTags={selectedTags}
+                    onClearTags={handleClearTags}
+                    // Here the panel is a multi-select, so it stays open across picks. The
+                    // model editor uses the same component as a one-shot picker and keeps the
+                    // default. See the prop's own note for why the two differ.
+                    closeOnSelect={false}
                   />
                 </div>
               </div>
