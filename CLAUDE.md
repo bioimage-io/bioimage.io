@@ -138,12 +138,62 @@ hold everywhere". Read new user-visible copy as well as running the check.
 | Styling | Tailwind CSS + Material-UI (MUI) |
 | State management | Zustand |
 | Image visualization | OpenLayers |
-| In-browser Python | web-python-kernel (Pyodide/WebAssembly) |
+| In-browser Python | `public/web-python-kernel.mjs` (Pyodide/WebAssembly), loaded at runtime |
 | Backend / services | Hypha RPC (`hypha-rpc` npm package) |
 | Artifact storage | Hypha Artifact Manager |
 | AI segmentation | Cellpose / Cellpose-SAM (via Hypha service) |
 
+Counting the table rows from the top, **rows 1, 3, 4, 5 and 7 name npm packages**, though not
+always under the name in the table: OpenLayers is `ol` and Material-UI is `@mui/*`. Row 2, `pnpm`,
+appears only as the `packageManager` field, not as a dependency. The last two rows, **Hypha
+Artifact Manager and Cellpose, are remote services with no package at all** (`grep -ci artifact
+package.json` and `grep -ci cellpose package.json` both give 0), so they are reached over
+`hypha-rpc` rather than imported.
+
+**`web-python-kernel` is not a package either**, and is a third case: it is the tracked file
+`public/web-python-kernel.mjs`, pulled in at runtime by
+``await import(/* webpackIgnore: true */ `${pageBase}web-python-kernel.mjs`)`` at
+`src/components/colab/KernelContext.tsx:71` and `src/components/colab/useColabKernel.ts:51`. So
+looking for it in `package.json` finds nothing, and turning it into a static `import` breaks the
+build, because `webpackIgnore` is what keeps the bundler out of it. Re-check with
+`git grep -n webpackIgnore -- src`.
+
 ---
+
+## The repository typecheck is broken by design: gate on the build
+
+`tsc --noEmit` is not a usable check in this repository and has never been one. Measured on
+2026-12-10:
+
+| command | exit | what it reports |
+|---|---|---|
+| `npx tsc --version` | 0 | `3.9.10`, which is what `devDependencies` declares (`^3.9.10`) |
+| `npx tsc --noEmit` | 1 | 2245 errors: 2244 in third-party `.d.ts` files under `node_modules/.pnpm/`, 1 in `tsconfig.json` itself, **0 in `src/`** |
+| `npx react-scripts build` | 0 | an optimized production build of the same tree |
+
+The single error outside `node_modules` names the cause:
+`tsconfig.json(17,12): error TS6046: Argument for '--jsx' option must be: 'preserve',
+'react-native', 'react'`. The file sets `"jsx": "react-jsx"`, which needs TypeScript 4.1 or newer,
+and the 2244 others are modern syntax in dependency type definitions that a 3.9 parser cannot read.
+`react-scripts build` **does** type-check, with that same TypeScript 3.9.10, so the reason it passes
+is not that it skips `tsc`. It runs `ForkTsCheckerWebpackPlugin`
+(`node_modules/react-scripts/config/webpack.config.js:720`, enabled by `useTypeScript` at line 69
+because a `tsconfig.json` exists) and then limits reported issues to `**/src/**/*.{ts,tsx}`
+(line 753). Every one of the 2245 errors is outside that filter: 2244 under `node_modules` and the
+`TS6046` in `tsconfig.json`. Thirty-four of them, spread over seven files, do sit under a
+`src/` directory (`zarrita` and `@zarrita/storage` ship `dist/src/*.d.ts`), and they escape the
+filter only because `**` does not cross pnpm's dot-directory `.pnpm/`. Under a flat `node_modules`
+layout those 34 would land inside it. So the build reports none of them today, while **a type error in `src/`
+would still fail it.** Re-check with
+`grep -n 'ForkTsCheckerWebpackPlugin\|src/\*\*/\*.{ts,tsx}' node_modules/react-scripts/config/webpack.config.js`
+in a checkout with dependencies installed.
+
+So **a plain `npx react-scripts build` exiting 0 is this repository's typecheck gate.** Do not
+chase `tsc --noEmit` output, do not add a `typecheck` script that runs it, and do not edit
+anything under `node_modules` to quiet it.
+
+`npm run typecheck:tests` is a different check and it does work: it runs TypeScript 5.6 against
+`tsconfig.tests.json`, covering `tests/` only.
 
 ## Environment variables these checks and specs read
 
@@ -178,24 +228,25 @@ Load these skills before touching the matching area of the codebase — they hol
 
 ## Related Repositories
 
-Working copies of the sibling libraries live under `bioimageio-resources/` in this repo (added 2026-07-07) so they can be grepped side-by-side with the frontend:
+Four sibling projects decide how this frontend behaves. **None of them is in this repository**, and
+no checkout of this repository contains them:
 
-| Repo | Path | Current release | Role |
-|---|---|---|---|
-| spec-bioimage-io | `bioimageio-resources/spec-bioimage-io` | 0.5.11.0 (2026-06-15) | RDF format spec + `bioimageio.spec` Python library |
-| core-bioimage-io-python | `bioimageio-resources/core-bioimage-io-python` | 0.10.4 (pins spec 0.5.10.2) | `bioimageio.core` — what the Test button delegates to |
-| collection | `bioimageio-resources/collection` | dev (CI-only) | Community partner registry + reviewer roster (JSON config) |
-| bioengine | `../bioengine` | co-developed sibling | Ray-Serve inference backend behind the BioEngine button |
+| Repo | Role |
+|---|---|
+| spec-bioimage-io | the RDF format spec and the `bioimageio.spec` Python library |
+| core-bioimage-io-python | `bioimageio.core`, which is what the Test button delegates to |
+| collection | community partner registry and reviewer roster (JSON config) |
+| bioengine | the Ray-Serve inference backend behind the BioEngine button |
 
-The spec ↔ core versions are a pinned chain — bumping one without the other silently rejects otherwise-valid resources. See the bioimageio-website skill for the version-chain rule, the partner-registry file, and the YAML 1.2 / ruyaml gotcha.
+A `bioimageio-resources/` directory is sometimes created locally to grep them side by side, and it
+is in `.gitignore`, holding 0 tracked files. Re-check both halves of that with
+`grep -n 'bioimageio-resources/' .gitignore` and `git ls-files bioimageio-resources | wc -l`. A
+fresh clone and every worktree therefore have no such directory. If you need to read one of these
+libraries, clone it yourself.
 
----
-
-## Active Development Focus
-
-The primary ongoing work is extending the collaborative annotation + Cellpose-SAM fine-tuning pipeline:
-
-- Tighter integration between annotation masks and training data preparation.
-- Interactive correction of Cellpose-SAM predictions within the annotation viewer.
-- Model versioning and rollback in the Hypha artifact store.
-- Progress reporting during fine-tuning via streaming Hypha RPC updates.
+The spec and core versions are a pinned chain: bumping one without the other silently rejects
+otherwise-valid resources. Release numbers are deliberately not repeated here, because nothing in
+this repository can re-check them and a stale number is worse than none. `core-bioimage-io-python`
+pins an exact `bioimageio.spec` version in its own `pyproject.toml` (a `==` pin, not a range), and
+that file is the only authority for which pair goes together. See the bioimageio-website skill for
+the version-chain rule, the partner-registry file, and the YAML 1.2 / ruyaml gotcha.
