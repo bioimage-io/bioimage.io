@@ -394,9 +394,14 @@ band. **Decode by range, never with a bit mask**: `metadata_completeness` can be
 carry into the integer part. For what the three terms mean and how a contributor raises them, see
 [How models are scored and ranked](#how-models-are-scored-and-ranked-on-bioimageio) in Part 2.
 
-**Test for a key before reading it.** Of the 185 detail files, 180 carry the same 18 keys, 3 add
-`gpu_memory`, and 1 is missing `inference_check`, `metadata_completeness`, `report_is_trustworthy`,
-`replica_accelerator` and `version` outright.
+**Test for a key before reading it.** Of the 185 detail files, every one readable, 180 carry the
+same 17 keys, 3 add `gpu_memory`, `lively-shark` has no `replica_accelerator`, and `naked-microbe`
+is missing `inference_check`, `metadata_completeness`, `report_is_trustworthy`,
+`replica_accelerator` and `version` outright. Re-measured 2026-12-10 over all 185.
+
+That counts which keys are *present*, over published models. How often the
+`metadata_completeness` in this file agrees with the score, counted over every readable report
+instead, is in [How to read the score](#how-to-read-the-score) below and only there.
 
 **To rank models by score, read the reports collection once** rather than one request per model:
 
@@ -1571,32 +1576,32 @@ gpu = art["manifest"].get("gpu_memory")       # peak_mb, device_name, method, ..
 
 ⚠ **Do not take the metadata completeness off that manifest.** Its `metadata_completeness` key is
 missing on many reports, and where it is present it is usually a *different number* from the
-completeness the report itself records. Measured over all 198 children of
-`bioimage-io/test-reports`:
+completeness the report itself records. The counts behind both of those statements are measured
+once, in [How to read the score](#how-to-read-the-score) below, and are deliberately not repeated
+here: this file used to give two sets of figures for the same question, taken on different days and
+about eighty lines apart, which left a reader no way to tell which to trust.
 
-- 148 manifests carry both `score` and `metadata_completeness`. Comparing the key against the
-  fractional part of `score` on the same manifest: 29 agree to every digit, 29 agree to within
-  float rounding, and **90 disagree for real**.
-- 41 more carry `score` with no `metadata_completeness` at all, so subscripting it raises KeyError.
-  `test-report-tough-lion` is one: its manifest is the five keys `covers`, `description`, `name`,
-  `score`, `tags` and nothing else.
-- `affable-shark`, the example above, is one of the 90. Its manifest `score` 7.536585365853659 has
-  a fraction of 0.536585365853659, while its manifest `metadata_completeness` reads
-  0.5289256198347108. The report JSON gives 0.5365853658536586.
+Two concrete cases, so the shape of the problem is visible without the counts. `affable-shark`, the
+example above, has `score` 7.536585365853659 on its manifest, a fraction of 0.536585365853659,
+while the same manifest's `metadata_completeness` reads 0.5289256198347108 and the report JSON
+gives 0.5365853658536586. `test-report-tough-lion` has no such key at all, its manifest being the
+five keys `covers`, `description`, `name`, `score`, `tags` and nothing else, so subscripting it
+raises KeyError.
 
-**Take the completeness from the report JSON, or from the score.** Those two agree. Over the 139
-report JSONs that could be fetched, the file's `metadata_completeness` matched the fraction of
-`score` in **139 of 139**, with no real disagreement.
+**Take the completeness from the report JSON, or from the score.** Those two agree.
 
-- `rep["metadata_completeness"]` in the report JSON you fetch below. This is the one to prefer. It
-  was present in all 139 report JSONs fetched, and in 29 of the 29 fetchable reports whose own
-  manifest lacked the key, so the file carries it even where the manifest does not.
-- or the **fractional part of `score`**, which equals it *up to float rounding*. Not to every
-  digit: that held in only 20 of the 139 compared, the other 119 agreeing to within 1e-9. The
-  runner computes the score by float addition, so compare with a tolerance, never with `==`.
+- `rep["metadata_completeness"]` in the report JSON you fetch below. This is the one to prefer, and
+  on every readable report measured it was present even where that report's own manifest lacked
+  the key.
+- or the **fractional part of `score`**, which equals it *up to float rounding* rather than to every
+  digit. The runner builds the score by float addition, so compare with a tolerance and never
+  with `==`.
 - **and only when the run reached a verdict.** `score` is 0.0 whenever the status is not
-  `valid-format` or `passed`, so its fraction is then 0.0 and says nothing at all about
-  completeness. Every zero-score report measured (5 of them) had status `failed`.
+  `valid-format` or `passed`, so its fraction is then 0.0 and says nothing about completeness. Such
+  a report may also have no `metadata_completeness` in its JSON at all:
+  `test-report-naked-microbe` is one, status `failed`, with the key absent from the file. Read
+  `rep["status"]` first and treat the fraction as meaningless unless it is one of those two values.
+  Use `.get()` on the file too, not just on the manifest.
 
 The detailed per-check results are in the file, which you fetch separately:
 
@@ -1663,9 +1668,23 @@ a higher tier.
 report artifacts, 189 carry a numeric score. The tier rule above reproduces the integer part for
 **187 of 187** reports whose published slot could be read, with no counterexample, and the two that
 could not be read are not evidence either way. Among those 187 the tiers present are 0 (6 models),
-1 (11), 3 (38), 5 (12) and 7 (120), which is every one of them and no other value. The score's
-fraction equals the report file's `metadata_completeness` in **186 of
-186** reports that carry the field, while the manifest's own field differs from it in **90 of 147**.
+1 (11), 3 (38), 5 (12) and 7 (120), which is every one of them and no other value.
+
+**The completeness question, measured on 2026-12-07**, counted once here so that a reader gets one
+answer and not two: of those 198 report artifacts, 189 carry a
+numeric score and 187 have a readable `published/test_report.json`. The score's fraction equals the
+report file's `metadata_completeness` in **186 of 186** files that carry the field, the one
+remaining readable file not carrying it at all. The report *manifest*'s own field, which is a
+different value, differs from the score's fraction in **90 of 148** manifests that carry both, and
+a further **41 of 189** scored manifests have no `metadata_completeness` key whatsoever. That is
+why reading it needs `.get()`, and why the report file rather than the manifest is where
+completeness comes from.
+
+Part 1 counts the presence of the same key and arrives at a smaller denominator, because it counts
+a smaller population: the 185 published models, where the key is present on 184 of them. The count
+above covers all 187 readable reports, published models and the handful whose model is no longer
+published alike. Both land on the same single file without the key, `naked-microbe`, which is also
+the one published model whose detail file lacks it. Re-measured 2026-12-10.
 
 ---
 
