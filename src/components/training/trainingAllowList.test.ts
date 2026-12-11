@@ -26,7 +26,6 @@ import {
 } from '../../utils/trainingServicePin';
 import { replicasBySite } from '../../hooks/useTrainingWorkers';
 import { lengthForEpochs, TRAINING_LENGTHS } from './trainingLength';
-import { recentRunsForMyDatasets } from '../../utils/recentTrainingRuns';
 import {
   formatRunConfigValue,
   patchClampNote,
@@ -156,52 +155,6 @@ describe('the training-length control', () => {
     expect(lengthForEpochs(null)).toBeNull();
     expect(lengthForEpochs(undefined)).toBeNull();
     expect(lengthForEpochs('auto')).toBeNull();
-  });
-});
-
-describe('the landing page attributes runs to datasets', () => {
-  const sessions = {
-    a: { session_id: 'a', label: 'mine-1/cells', created_at: 300, status: 'COMPLETED' },
-    b: { session_id: 'b', label: 'someone-else/cells', created_at: 400, status: 'COMPLETED' },
-    c: { session_id: 'c', label: 'mine-2/nuclei', created_at: 200, status: 'TRAINING' },
-    d: { session_id: 'd', label: null, created_at: 500, status: 'FAILED' },
-  };
-
-  it('shows only runs tagged with one of this user’s datasets', () => {
-    // THE WHOLE OF THE PRIVACY BEHAVIOUR. The trainer keeps every run from
-    // every user on that replica and returns the lot, so a landing page that
-    // did not filter would list strangers' runs. `b` and `d` must not appear.
-    const recent = recentRunsForMyDatasets(sessions, ['mine-1', 'mine-2']);
-    expect(recent.map((r) => r.run.sessionId)).toEqual(['a', 'c']);
-  });
-
-  it('keeps the newest first and splits the tag into dataset and label', () => {
-    const recent = recentRunsForMyDatasets(sessions, ['mine-1', 'mine-2']);
-    expect(recent[0]).toMatchObject({ alias: 'mine-1', annotationLabel: 'cells' });
-    expect(recent[1]).toMatchObject({ alias: 'mine-2', annotationLabel: 'nuclei' });
-  });
-
-  it('does not match a dataset whose alias is a PREFIX of another', () => {
-    // `mine` must not collect `mine-1/cells`. The prefix is the alias AND a
-    // slash, which is what makes that safe, and this pins it.
-    const recent = recentRunsForMyDatasets(sessions, ['mine']);
-    expect(recent).toEqual([]);
-  });
-
-  it('caps the list rather than becoming a second runs page', () => {
-    const many: Record<string, any> = {};
-    for (let i = 0; i < 20; i += 1) {
-      many[`s${i}`] = { session_id: `s${i}`, label: 'mine-1/cells', created_at: i };
-    }
-    expect(recentRunsForMyDatasets(many, ['mine-1'])).toHaveLength(5);
-    expect(recentRunsForMyDatasets(many, ['mine-1'], 2)).toHaveLength(2);
-  });
-
-  it('survives a label with a trailing slash and nothing after it', () => {
-    const odd = { x: { session_id: 'x', label: 'mine-1/', created_at: 1 } };
-    const recent = recentRunsForMyDatasets(odd, ['mine-1']);
-    expect(recent).toHaveLength(1);
-    expect(recent[0].annotationLabel).toBeNull();
   });
 });
 

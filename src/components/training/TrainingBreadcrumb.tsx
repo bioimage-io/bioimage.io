@@ -26,8 +26,11 @@ export interface TrainingBreadcrumbProps {
 
 const TrainingBreadcrumb: React.FC<TrainingBreadcrumbProps> = ({ alias, datasetName, here }) => (
   <nav className="mb-4 flex items-center gap-2 text-xs text-gray-500" aria-label="Breadcrumb">
+    {/* "Your datasets", not the page's own name: on the configuration page
+        that name, "Train a model", is also the last crumb, and a trail
+        starting and ending on the same words reads as going nowhere. */}
     <Link to="/colab" className="hover:text-gray-700 transition-colors">
-      Colab
+      Your datasets
     </Link>
     <span aria-hidden="true">/</span>
     <Link to={`/colab/${alias}`} className="hover:text-gray-700 transition-colors">

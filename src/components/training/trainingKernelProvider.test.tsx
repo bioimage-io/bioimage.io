@@ -72,16 +72,12 @@ jest.mock('../../pages/TrainingRunsPage', () => {
   return { __esModule: true, default: () => <Probe label="runs" /> };
 });
 
-jest.mock('./TrainingLanding', () => {
-  const Probe = require('./trainingKernelProvider.probe').default;
-  return { __esModule: true, default: () => <Probe label="landing" /> };
-});
-
 const at = (path: string) =>
   render(
     <MemoryRouter initialEntries={[path]}>
       <Routes>
         <Route path="/training/*" element={<TrainingPage />} />
+        <Route path="/colab" element={<div data-testid="colab-page" />} />
       </Routes>
     </MemoryRouter>,
   );
@@ -110,9 +106,10 @@ describe('the training route and the kernel context', () => {
 
   // The provider wraps every route under /training, so the two that do not
   // need a kernel must not have been broken by gaining one.
-  it('renders the landing route', () => {
+  // The bare path has no page of its own: the dataset page is the one way in.
+  it('sends the bare route to the dataset page', () => {
     expect(() => at('/training')).not.toThrow();
-    expect(screen.getByTestId('probe-landing')).toBeInTheDocument();
+    expect(screen.getByTestId('colab-page')).toBeInTheDocument();
   });
 
   it('renders the runs route', () => {

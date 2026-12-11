@@ -75,7 +75,7 @@ const FinetunePage: React.FC = () => {
             onClick={() => navigate('/colab')}
             className="w-full px-4 py-2 bg-gradient-to-r from-purple-600 to-pink-600 text-white rounded-lg hover:from-purple-700 hover:to-pink-700"
           >
-            Go Back to Colab
+            Back to your datasets
           </button>
         </div>
       </div>

@@ -3,7 +3,6 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import { KernelProvider } from '../colab/KernelContext';
 import FinetunePage from '../../pages/FinetunePage';
 import TrainingRunsPage from '../../pages/TrainingRunsPage';
-import TrainingLanding from './TrainingLanding';
 
 /**
  * The model training surface, at `/training/*`.
@@ -21,9 +20,13 @@ import TrainingLanding from './TrainingLanding';
  * `/training/:alias` on its own goes to the configuration page, because that is
  * where a reader who typed a dataset wants to start.
  *
- * `/training` on its own now has content of its own, in `TrainingLanding`. It
- * used to be three sentences and a button to somewhere else, which a
- * click-through called a dead end; that component's header has the reasoning.
+ * `/training` on its own redirects to `/colab`. The dataset page is the one
+ * front door to training, and the user menu's single "Train a model" entry
+ * opens it. A second landing page here listing the same datasets was a
+ * second way in to the same workflow, which confused readers. Every page it
+ * linked to is still reached by clicks from a dataset: "Train a model" opens
+ * the split builder, which links to the dataset's training runs, and
+ * "Continue to training" opens `:alias/finetune`.
  *
  * THE KERNEL PROVIDER, which is load-bearing and was missing. The finetune
  * route renders the dataset view from the colab feature, and that view calls
@@ -57,7 +60,7 @@ const TrainingPage: React.FC = () => (
       <Route path=":alias/runs" element={<TrainingRunsPage />} />
       {/* A dataset on its own is not an error, so it is not treated as one. */}
       <Route path=":alias" element={<Navigate to="finetune" replace />} />
-      <Route path="" element={<TrainingLanding />} />
+      <Route path="" element={<Navigate to="/colab" replace />} />
     </Routes>
   </KernelProvider>
 );

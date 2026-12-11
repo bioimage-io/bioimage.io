@@ -20,7 +20,7 @@ const ColabGuide: React.FC<ColabGuideProps> = ({ supportedFileTypes, onClose }) 
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                 </svg>
               </div>
-              <h3 className="text-xl font-bold text-gray-900">Getting Started with BioImage.IO Colab</h3>
+              <h3 className="text-xl font-bold text-gray-900">Getting started</h3>
             </div>
             <button
               onClick={onClose}
@@ -38,7 +38,7 @@ const ColabGuide: React.FC<ColabGuideProps> = ({ supportedFileTypes, onClose }) 
           {/* Introduction */}
           <div className="bg-gradient-to-r from-purple-50 to-pink-50 border border-purple-200 rounded-lg p-4">
             <p className="text-gray-700 leading-relaxed">
-              <strong className="text-purple-900">BioImage.IO Colab</strong> is a browser-based tool for collaborative
+              <strong className="text-purple-900">Train a model</strong> is a browser-based tool for collaborative
               image annotation and AI model fine-tuning. Annotation runs entirely in your browser using Python via
               WebAssembly, and images, masks, and models are shared through Hypha Cloud artifacts.
             </p>

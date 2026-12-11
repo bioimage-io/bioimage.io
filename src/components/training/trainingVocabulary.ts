@@ -30,7 +30,11 @@
  * guard can assert, which a string scattered over six files is not.
  */
 
-/** The page a run is configured and started on, and every link to it. */
+/**
+ * The name of the training workflow as a reader meets it: the user menu's one
+ * entry, the heading of the dataset page that entry opens, the page a run is
+ * configured and started on, and every link to it.
+ */
 export const TRAINING_PAGE = 'Train a model';
 
 /** The action that opens it, on a dataset or a label. The same words. */

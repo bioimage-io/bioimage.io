@@ -9,6 +9,7 @@ import { HYPHA_SERVER_URL } from '../config/hypha';
 import { getIsReviewer } from '../utils/roles';
 import { REQUEST_LOGIN_EVENT } from '../utils/loginRequest';
 import { truncateUserId, copyText } from '../utils/userId';
+import { TRAINING_PAGE } from './training/trainingVocabulary';
 
 interface User {
   email: string;
@@ -470,20 +471,15 @@ export default function LoginButton({ className = '' }: LoginButtonProps) {
                 BioEngine
               </Link>
 
+              {/* ONE entry for the whole workflow. The dataset and annotation
+                  page is where training starts, so the entry opens it, under
+                  the name the page itself carries. */}
               <Link
                 to="/colab"
                 className="block px-4 py-2 text-sm text-gray-700 hover:bg-gray-100"
                 onClick={() => setIsDropdownOpen(false)}
               >
-                Colab
-              </Link>
-
-              <Link
-                to="/training"
-                className="block px-4 py-2 text-sm text-gray-700 hover:bg-gray-100"
-                onClick={() => setIsDropdownOpen(false)}
-              >
-                Train a model
+                {TRAINING_PAGE}
               </Link>
 
               {/* Add API Documentation link */}

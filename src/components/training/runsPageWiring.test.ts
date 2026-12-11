@@ -500,7 +500,6 @@ describe('the action has ONE name, and it is "Train a model"', () => {
   const overview = codeOnly(read('../colab/DatasetOverview.tsx'));
   const guide = codeOnly(read('../colab/ColabGuide.tsx'));
   const finetune = codeOnly(read('Finetune.tsx'));
-  const landing = codeOnly(read('TrainingLanding.tsx'));
   const runsPage = codeOnly(read('../../pages/TrainingRunsPage.tsx'));
   const login = codeOnly(read('../LoginButton.tsx'));
 
@@ -514,7 +513,7 @@ describe('the action has ONE name, and it is "Train a model"', () => {
   });
 
   it('has no second spelling of the page name left in any of them', () => {
-    for (const src of [overview, guide, finetune, landing, runsPage, login]) {
+    for (const src of [overview, guide, finetune, runsPage, login]) {
       expect(src).not.toMatch(/Fine-tune a model/);
       expect(src).not.toMatch(/>\s*Finetune\s*</);
       expect(src).not.toMatch(/`Finetune: /);
@@ -771,51 +770,32 @@ describe('the trainer and the site are picked by NAME', () => {
   });
 });
 
-describe('/training is not a dead end', () => {
-  const trainingPage = read('TrainingPage.tsx');
-  const landing = codeOnly(read('TrainingLanding.tsx'));
+describe('training has one front door', () => {
+  const trainingPage = codeOnly(read('TrainingPage.tsx'));
+  const login = codeOnly(read('../LoginButton.tsx'));
+  const colabPage = codeOnly(read('../colab/ColabPage.tsx'));
 
-  it('routes the empty path to a page with content of its own', () => {
-    expect(trainingPage).toMatch(/path=""\s+element=\{<TrainingLanding \/>\}/);
-    expect(trainingPage).toContain("import TrainingLanding from './TrainingLanding'");
+  it('redirects the bare /training to the dataset page', () => {
+    expect(trainingPage).toMatch(/path=""\s+element=\{<Navigate to="\/colab" replace \/>\}/);
+    expect(trainingPage).not.toMatch(/TrainingLanding/);
   });
 
-  /**
-   * WHAT THIS ARM USED TO BE, AND WHY IT IS A NEGATIVE ONE NOW.
-   *
-   * It read `expect(landing).toMatch(/listMyDatasets\(server\)/)`, and that
-   * call is the measured defect: the broker's export is CALLED `listMyDatasets`
-   * and answers "shared WITH you", so the page showed an owner with 13 labelled
-   * datasets none of them. The arm did not merely miss the defect, it required
-   * it, and no tightening of a grep could have helped: a grep over a file
-   * cannot tell a right source from a wrong one.
-   *
-   * The oracle for what this page lists is `trainingLandingSources.test.tsx`,
-   * which renders it against both sources. What is left here is a cheap
-   * backstop in the other direction: the single-source read must not come back,
-   * and both readers must be present. It is deliberately not the only
-   * protection, and it claims nothing about behaviour.
-   */
-  it('does not go back to reading one source for the reader\'s datasets', () => {
-    expect(landing).not.toMatch(/listMyDatasets\(server\)/);
-    expect(landing).toMatch(/listMyDatasetsBasic\(artifactManager, user\)/);
-    expect(landing).toMatch(/listSharedDatasets\(server\)/);
-    expect(landing).toMatch(/list_training_sessions/);
-    expect(landing).toMatch(/recentRunsForMyDatasets/);
+  it('keeps the dataset routes, which shared links point at', () => {
+    expect(trainingPage).toMatch(/path=":alias\/finetune"/);
+    expect(trainingPage).toMatch(/path=":alias\/runs"/);
   });
 
-  it('offers one action per row, to a page that exists', () => {
-    expect(landing).toMatch(/to=\{`\/training\/\$\{alias\}\/finetune`\}/);
-    expect(landing).toMatch(/to=\{`\/training\/\$\{alias\}\/runs`\}/);
+  it('has ONE user-menu entry, named for the workflow, opening the dataset page', () => {
+    // Within ONE <Link>: the entry's attributes include an arrow function, so
+    // "up to the next >" would stop inside it.
+    expect(login).toMatch(/to="\/colab"(?:(?!<\/Link>)[\s\S])*\{TRAINING_PAGE\}\s*<\/Link>/);
+    expect(login).not.toMatch(/to="\/training"/);
+    expect(login).not.toMatch(/>\s*Colab\s*</);
   });
 
-  it('tells an unreadable section from an empty one', () => {
-    // "You have no runs" and "we could not ask" are different sentences, and
-    // the old page could only say the first. One error state per source, since
-    // either can fail while the other answers.
-    expect(landing).toMatch(/ownError/);
-    expect(landing).toMatch(/sharedError/);
-    expect(landing).toMatch(/runsError/);
+  it('gives the page that entry opens the same name', () => {
+    expect(colabPage).toMatch(/\{TRAINING_PAGE\}/);
+    expect(colabPage).not.toMatch(/BioImage\.IO Colab/);
   });
 });
 

@@ -173,7 +173,7 @@ test.describe('Dataset overview (§13)', () => {
 
     // Header: back button + dataset title (name if the broker/artifact has
     // one, falling back to the bare alias) + small muted artifact id line.
-    const backButton = page.locator('button[title="Back to Colab"]');
+    const backButton = page.locator('button[title="Back to your datasets"]');
     await expect(backButton).toBeVisible({ timeout: 60000 });
     await expect(page.locator('h1')).toBeVisible();
     await expect(page.getByText(DATASET_ALIAS, { exact: false })).toBeVisible();

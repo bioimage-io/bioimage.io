@@ -11,6 +11,7 @@ import LoginButton, { hasSavedToken } from '../LoginButton';
 import { SUPPORTED_IMAGE_EXTENSIONS } from './imageFormats';
 import { toArtifactId } from './datasetApi';
 import KernelStatusPill from './KernelStatusPill';
+import { TRAINING_PAGE } from '../training/trainingVocabulary';
 
 const ColabPageContent: React.FC = () => {
   const location = useLocation();
@@ -40,10 +41,10 @@ const ColabPageContent: React.FC = () => {
               <div className="flex-1" />
               <div className="text-center">
                 <h1 className="text-4xl font-bold bg-gradient-to-r from-purple-600 via-pink-600 to-blue-600 bg-clip-text text-transparent tracking-tight mb-1">
-                  BioImage.IO Colab
+                  {TRAINING_PAGE}
                 </h1>
                 <p className="text-sm text-gray-600">
-                  Collaborative Image Annotation Platform
+                  Annotate a dataset together, then train a model on it.
                 </p>
               </div>
               {/* Kernel Status */}
