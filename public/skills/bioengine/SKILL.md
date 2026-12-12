@@ -3,6 +3,7 @@ name: bioengine
 description: Single entry point for any BioEngine task — setting up a worker, developing a new app, deploying an existing app from a Hypha artifact, calling a deployed app's methods, preparing a dataset for annotation in the Colab page by indexing remote OME-Zarr images without copying them, or adding a trainer to model-finetune so fine-tuning works for a model family it does not ship with. Load app subskills in apps/ when working with a specific deployed service. After finishing a non-trivial task, leave a structured feedback report in the Hypha collection `bioimage-io/issues` (see the "Leave a feedback report" section at the end of this file) so the bioengine team can patch the skill.
 license: MIT
 metadata:
+  version: "1.0"
   cli-package: bioengine[cli] (pip install "bioengine[cli] @ git+https://github.com/aicell-lab/bioengine.git")
   app-skills:
     - apps/model-runner/model-runner.md
@@ -25,7 +26,7 @@ Six high-level tasks. Pick the one that matches what the user is trying to do, t
 | # | Task | Start here |
 |---|---|---|
 | **1** | **Set up a BioEngine worker** — install a worker on a machine / SLURM cluster / Kubernetes, optionally with a branded dashboard | [§ Set up a worker](#1-set-up-a-bioengine-worker) |
-| **2** | **Develop a new BioEngine app** — write the deployment code, package as artifact, live-test on a worker, iterate | [§ Develop an app](#2-develop-an-app) |
+| **2** | **Develop a new BioEngine app** — state a validation goal, write the deployment code, package as artifact, live-test on a worker, iterate until the goal is met | [§ Develop an app](#2-develop-an-app) |
 | **3** | **Deploy an existing app** — take someone else's artifact (e.g. `bioimage-io/model-runner`) and run it on a worker you have access to | [§ Deploy an existing app](#3-deploy-an-existing-app) |
 | **4** | **Call an app's methods** from code or CLI to actually do science with it | [§ Call an app](#4-call-an-app) |
 | **5** | **Prepare a dataset for annotation** — index images that already live on a remote store so the Colab page can annotate them where they are, without copying them | [§ Prepare a dataset](#5-prepare-a-dataset-for-annotation-in-the-colab-page-remote-images-no-copy) |
@@ -207,6 +208,18 @@ If the user runs a **core facility, lab, or institutional deployment** that want
 ## 2. Develop an app
 
 A BioEngine app is a directory with at minimum a `manifest.yaml` and one Python deployment class. You build the directory, upload it as a Hypha artifact, deploy that artifact on a worker for live testing, and iterate.
+
+### State a validation goal before you build
+
+**Before writing any code for a new app, state its validation goal: the result that proves the app works.** Write it down and show it to the user. It must be something you can measure on the deployed app, for example:
+
+- expected counts on a test image ("this image has 42 nuclei, so the app should report 40 to 44");
+- agreement with a reference ("masks reach IoU 0.8 or more against the reference segmentation", "outputs match the original script's to 1e-5");
+- a known answer for a known input.
+
+"It deploys" or "the call returns without an error" is not a validation goal. It shows the app runs, not that it is right. If the user gave no goal and you cannot derive one from what they asked, ask them for one before you build.
+
+**Then iterate until the goal is met, or report why it is not.** Every round of the [live test cycle](#live-test-cycle) ends by measuring the deployed app against the goal. When you stop, report the goal, the result you measured and the version you measured it on. If you cannot meet it, say so plainly: what you measured, how far it is from the goal, what you tried, and what you think blocks it. Do not weaken the goal to make it pass, and do not report an app as working when it has not met its goal.
 
 ### App layout
 
@@ -522,6 +535,8 @@ If your app reads image data, stream it from a public repository or from the Bio
 ### Live test cycle
 
 Live testing on a real worker is **required** before bumping version. There is no useful local emulation of Ray Serve + Hypha registration — deploy to a worker the user has access to.
+
+Each round ends by measuring the deployed app against the [validation goal](#state-a-validation-goal-before-you-build) you stated before building. Keep iterating until it is met, or stop and report why it is not.
 
 ```bash
 # 1. Upload + deploy in one step. Use this for the FIRST deploy of an app-id.

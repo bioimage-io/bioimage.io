@@ -1,5 +1,7 @@
 # BioEngine App Templates
 
+> **State the app's validation goal before you adapt a template**: the result that proves the app works, such as expected counts on a test image or agreement with a reference. Then iterate until it is met, or report why it is not. See [SKILL.md § State a validation goal before you build](../SKILL.md#state-a-validation-goal-before-you-build).
+
 ## Contents
 - [Simple app template](#simple-app-template)
 - [Composition app template](#composition-app-template)
