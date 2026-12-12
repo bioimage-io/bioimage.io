@@ -548,6 +548,14 @@ bioengine apps status my-app --json
 # "AssertionError: Service ID must be a string." Every automated deploy-then-call loop hits
 # this, so gate on the field you are about to use.
 #
+# From worker 0.16.178 the same null also means "Hypha says this service does not exist":
+# the worker checks each app's registration with Hypha, so an app can read RUNNING with
+# service_registered false and null ids while its service is gone. Keep polling; the
+# worker asks the app to register again after a few minutes. The payload's
+# service_registration_check.verdict says how it knows: "present"/"absent" are Hypha's
+# answer, "unanswered"/"unreachable" mean the worker could not ask, so service_registered
+# is then only the app proxy's own last report.
+#
 # ⚠ But FIRST check status != "STATUS_UNAVAILABLE" (worker 0.16.167+, see "STATUS_UNAVAILABLE
 # is not a state of your app"). Such an entry has no service_ids at all, so indexing into it
 # raises KeyError and the loop dies instead of polling again — and the app may be running
