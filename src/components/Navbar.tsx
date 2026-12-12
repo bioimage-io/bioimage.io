@@ -7,13 +7,11 @@ import { HiOutlineBeaker } from 'react-icons/hi';
 import { IoDocumentTextOutline, IoCloudUploadOutline } from 'react-icons/io5';
 import { AiOutlineInfoCircle } from 'react-icons/ai';
 import { RiLoginBoxLine } from 'react-icons/ri';
-import { useHyphaStore } from '../store/hyphaStore';
 
 const Navbar: React.FC = () => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
-  const { user } = useHyphaStore();
 
   const isActivePath = (path: string): boolean => {
     return location.pathname.startsWith(path);
@@ -93,7 +91,9 @@ const Navbar: React.FC = () => {
                   Upload
                 </Link>
               )}
-              {user?.email && location.pathname !== '/my-artifacts' && (
+              {/* Shown logged out too. The page asks a visitor to log in, which
+                  is more useful than a header that hides where artifacts live. */}
+              {location.pathname !== '/my-artifacts' && (
                 <Link
                   to="/my-artifacts"
                   className="px-4 py-2 rounded-xl bg-white/80 text-gray-700 hover:bg-white/95 hover:text-blue-600 transition-all duration-300 flex items-center backdrop-blur-sm border border-blue-200/50 hover:border-blue-300/60 hover:shadow-lg font-medium"
@@ -102,7 +102,7 @@ const Navbar: React.FC = () => {
                   Artifacts
                 </Link>
               )}
-              <LoginButton />
+              <LoginButton variant="menu" />
             </div>
             
             {/* Mobile menu button */}
@@ -122,16 +122,14 @@ const Navbar: React.FC = () => {
         {/* Mobile menu */}
         <div className={`lg:hidden ${isMobileMenuOpen ? 'block' : 'hidden'}`}>
           <div className="px-4 pt-4 pb-6 space-y-3 bg-white/90 backdrop-blur-lg rounded-2xl mt-4 mb-4 border border-blue-200/50 shadow-2xl shadow-blue-200/30">
-            {user?.email && (
-              <Link 
-                to="/my-artifacts" 
-                className={mobileNavLinkClasses("/my-artifacts")}
-                onClick={() => setIsMobileMenuOpen(false)}
-              >
-                <BsCollection className="mr-3" size={18} />
-                Artifacts
-              </Link>
-            )}
+            <Link 
+              to="/my-artifacts" 
+              className={mobileNavLinkClasses("/my-artifacts")}
+              onClick={() => setIsMobileMenuOpen(false)}
+            >
+              <BsCollection className="mr-3" size={18} />
+              Artifacts
+            </Link>
             <Link 
               to="/upload" 
               className="flex items-center px-4 py-3 rounded-xl bg-blue-50/80 text-blue-700 hover:bg-blue-100/90 hover:text-blue-800 transition-all duration-300 backdrop-blur-sm border border-blue-200/60 hover:border-blue-300/70 hover:shadow-md font-medium"
@@ -188,7 +186,7 @@ const Navbar: React.FC = () => {
 
             {/* Add Login button to mobile menu */}
             <div className="px-4 py-2">
-              <LoginButton />
+              <LoginButton variant="menu" />
             </div>
           </div>
         </div>

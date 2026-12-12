@@ -5,6 +5,8 @@ import { useHyphaStore } from '../store/hyphaStore';
 import { ClipboardIcon, CheckIcon } from '@heroicons/react/24/outline';
 import { useSearchParams } from 'react-router-dom';
 import { HYPHA_SERVER_URL } from '../config/hypha';
+import { RiLoginBoxLine } from 'react-icons/ri';
+import { requestLogin } from '../utils/loginRequest';
 
 const ApiDocs: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -92,14 +94,17 @@ const ApiDocs: React.FC = () => {
           </div>
         </div>
       ) : (
-        <div className="bg-yellow-50 border-l-4 border-yellow-400 p-4">
-          <div className="flex">
-            <div className="ml-3">
-              <p className="text-sm text-yellow-700">
-                Please log in to generate an API token. Click the login button in the top right corner.
-              </p>
-            </div>
-          </div>
+        <div className="space-y-4">
+          <p className="text-gray-600">
+            Log in to generate a personal API token for your requests to the BioImage Model Zoo API.
+          </p>
+          <button
+            onClick={requestLogin}
+            className="inline-flex items-center gap-2 px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 w-fit"
+          >
+            <RiLoginBoxLine size={16} />
+            Login
+          </button>
         </div>
       )}
     </div>

@@ -94,6 +94,18 @@ export interface HyphaState {
   artifactManager: any;
   isConnected: boolean;
   isConnecting: boolean;
+  /**
+   * A saved login is waiting to be tried, or is being tried, by the header's
+   * auto-login. True from page load when a token is saved, false once that
+   * attempt has ENDED, success or failure, and the token is gone if it failed.
+   *
+   * `isConnecting` cannot stand in for it: it is false before the attempt
+   * starts, and a failed connect clears it before the rejected token is
+   * removed. A page that waits on a saved login reads this flag instead, so it
+   * is told when the wait is over and never reads storage itself.
+   */
+  autoLoginPending: boolean;
+  setAutoLoginPending: (pending: boolean) => void;
   // Finer-grained health for the account-menu dot. `isConnected` stays the
   // canonical boolean other code reads; this is the 3-state UI signal.
   connectionStatus: ConnectionStatus;
@@ -190,6 +202,8 @@ export const useHyphaStore = create<HyphaState>((set, get) => ({
   artifactManager: null,
   isConnected: false,
   isConnecting: false,
+  autoLoginPending: getSavedToken() !== null,
+  setAutoLoginPending: (pending: boolean) => set({ autoLoginPending: pending }),
   connectionStatus: 'disconnected',
   isLoggingIn: false,
   isAuthenticated: false,

@@ -21,6 +21,17 @@ interface User {
 
 interface LoginButtonProps {
   className?: string;
+  /**
+   * `menu` is the header's account menu: the user icon and its dropdown are
+   * shown whether or not anyone is logged in, with Login at the top of the
+   * dropdown for a visitor. Its pages (BioEngine, Train a model, API
+   * Documentation) are open to everyone, and BioEngine has no other way in.
+   *
+   * `button`, the default, is the plain Login button that pages embed in their
+   * own "log in to continue" prompts, where an icon would not read as an
+   * action.
+   */
+  variant?: 'button' | 'menu';
 }
 
 interface LoginConfig {
@@ -50,7 +61,7 @@ const getSavedToken = () => {
 // auto-connect" (show a login prompt immediately instead of spinning forever).
 export const hasSavedToken = () => getSavedToken() !== null;
 
-export default function LoginButton({ className = '' }: LoginButtonProps) {
+export default function LoginButton({ className = '', variant = 'button' }: LoginButtonProps) {
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [copiedUserId, setCopiedUserId] = useState(false);
@@ -253,18 +264,36 @@ export default function LoginButton({ className = '' }: LoginButtonProps) {
   // Used by screens that would otherwise have to tell the user to go and find
   // this button, e.g. a shared BioEngine dashboard link opened while logged out.
   useEffect(() => {
-    const onRequest = () => { void handleLogin(); };
+    // The header mounts two of these (desktop and mobile), and a page may embed
+    // more, so every instance hears the same request. Only the first one acts:
+    // two would each start the provider login and open two windows.
+    const onRequest = (event: Event) => {
+      const marked = event as Event & { loginHandled?: boolean };
+      if (marked.loginHandled) return;
+      marked.loginHandled = true;
+      void handleLogin();
+    };
     window.addEventListener(REQUEST_LOGIN_EVENT, onRequest);
     return () => window.removeEventListener(REQUEST_LOGIN_EVENT, onRequest);
   }, [handleLogin]);
 
   // Auto-login on component mount if token exists and not connected/connecting
   useEffect(() => {
+    // Tell the store the saved login has been dealt with, so a page waiting on
+    // it (see `autoLoginPending`) moves on. Only ever true -> false.
+    const settle = () => {
+      if (useHyphaStore.getState().autoLoginPending) {
+        useHyphaStore.getState().setAutoLoginPending(false);
+      }
+    };
     const autoLogin = async () => {
       if (autoLoginAttemptedRef.current) {
         return;
       }
       const token = getSavedToken();
+      // Nothing to try, or a connection that got there first: no attempt will
+      // follow, so nobody should wait for one.
+      if (!token || isConnected) settle();
       // Only attempt auto-login if we have a token and are not already connected or connecting
       if (token && !isConnected && !isConnecting) {
         autoLoginAttemptedRef.current = true;
@@ -284,6 +313,9 @@ export default function LoginButton({ className = '' }: LoginButtonProps) {
           sessionStorage.removeItem(REDIRECT_PATH_KEY); // Clear redirect path on error
         } finally {
           setIsLoggingIn(false);
+          // AFTER the token is removed, so the page that reads this flag sees
+          // a visitor, not a login still in progress.
+          settle();
         }
       }
     };
@@ -316,7 +348,10 @@ export default function LoginButton({ className = '' }: LoginButtonProps) {
     reconnecting: { dot: 'bg-amber-500', label: 'Reconnecting...', pulse: true },
     disconnected: { dot: 'bg-red-500', label: 'Connection lost', pulse: false },
   }[connectionStatus] ?? { dot: 'bg-gray-400', label: 'Connected', pulse: false };
-  const showConnectionIssue = connectionStatus !== 'connected';
+  const isLoggedIn = !!user?.email;
+  // A visitor has no session to be unhealthy, so the dot and the Reconnect
+  // entry are for a logged-in user only.
+  const showConnectionIssue = isLoggedIn && connectionStatus !== 'connected';
 
   // Models awaiting review, surfaced on the closed avatar so a reviewer sees
   // the backlog without opening the account menu. Non-reviewers never get a
@@ -337,7 +372,7 @@ export default function LoginButton({ className = '' }: LoginButtonProps) {
   const reviewLabel = reviewCount > 0
     ? `${reviewCount} model${reviewCount === 1 ? '' : 's'} awaiting review`
     : null;
-  const avatarLabel = ['User profile menu', showConnectionIssue ? connMeta.label : null, reviewLabel]
+  const avatarLabel = ['User profile menu', isLoggedIn ? null : 'not logged in', showConnectionIssue ? connMeta.label : null, reviewLabel]
     .filter(Boolean)
     .join(', ');
   const avatarTitle = [showConnectionIssue ? connMeta.label : null, reviewLabel]
@@ -369,15 +404,29 @@ export default function LoginButton({ className = '' }: LoginButtonProps) {
 
   return (
     <div className={className}>
-      {user?.email ? (
+      {isLoggedIn || variant === 'menu' ? (
         <div className="relative">
           <button
+            ref={buttonRef}
             onClick={() => setIsDropdownOpen(!isDropdownOpen)}
-            className="relative text-gray-700 hover:text-gray-900 focus:outline-none"
+            // In the header the icon sits beside the Upload and Artifacts
+            // buttons, so it takes their box: the same padding, border and
+            // radius around a 24px icon gives the same 42px height.
+            className={`relative text-gray-700 hover:text-gray-900 focus:outline-none transition-all duration-300 ${
+              variant === 'menu'
+                ? 'flex items-center justify-center p-2 rounded-xl bg-white/80 hover:bg-white/95 hover:text-blue-600 backdrop-blur-sm border border-blue-200/50 hover:border-blue-300/60 hover:shadow-lg'
+                : 'rounded-full'
+            } ${
+              !isLoggedIn && isHighlighted ? 'ring-2 ring-blue-500 ring-offset-2 text-blue-700 scale-110' : ''
+            }`}
             aria-label={avatarLabel}
-            title={avatarTitle}
+            title={!isLoggedIn && isHighlighted ? 'Log in to test run models' : avatarTitle}
           >
-            <UserCircleIcon className="h-6 w-6" />
+            {isLoggingIn && !isLoggedIn ? (
+              <Spinner className="h-6 w-6" />
+            ) : (
+              <UserCircleIcon className="h-6 w-6" />
+            )}
             {/* Pending-review count. Same red pill as the dropdown entry, sized
                 down for the avatar and ringed so it stays legible over the icon. */}
             {showReviewBadge && (
@@ -402,6 +451,31 @@ export default function LoginButton({ className = '' }: LoginButtonProps) {
           {/* Dropdown Menu */}
           {isDropdownOpen && (
             <div id="user-dropdown" className="absolute right-0 mt-2 w-48 bg-white rounded-md shadow-lg py-1 z-999 border border-gray-200">
+              {/* The top of the menu: who you are, or the way to become someone. */}
+              {!isLoggedIn || !user ? (
+                <div className="px-3 py-2 border-b border-gray-200">
+                  <button
+                    onClick={() => {
+                      setIsDropdownOpen(false);
+                      void handleLogin();
+                    }}
+                    disabled={isLoggingIn}
+                    className="flex w-full items-center justify-center gap-2 rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed transition-colors active:scale-[0.98]"
+                  >
+                    {isLoggingIn ? (
+                      <>
+                        <Spinner className="h-4 w-4" />
+                        Logging in...
+                      </>
+                    ) : (
+                      <>
+                        <RiLoginBoxLine size={16} />
+                        Login
+                      </>
+                    )}
+                  </button>
+                </div>
+              ) : (
               <div className="px-4 py-2 border-b border-gray-200">
                 <div className="text-sm text-gray-700 truncate">{user.email}</div>
                 {/* The user id, not just the email. The same address can map to
@@ -431,7 +505,8 @@ export default function LoginButton({ className = '' }: LoginButtonProps) {
                   <span className="text-xs text-gray-500">{connMeta.label}</span>
                 </div>
               </div>
-              {user.roles?.includes('admin') && (
+              )}
+              {user?.roles?.includes('admin') && (
                 <Link
                   to="/admin"
                   className="block px-4 py-2 text-sm text-gray-700 hover:bg-gray-100"
@@ -440,15 +515,9 @@ export default function LoginButton({ className = '' }: LoginButtonProps) {
                   Admin Dashboard
                 </Link>
               )}
-              <Link
-                to="/my-artifacts"
-                className="block px-4 py-2 text-sm text-gray-700 hover:bg-gray-100"
-                onClick={() => setIsDropdownOpen(false)}
-              >
-                My Artifacts
-              </Link>
-
-              {canAccessReview && (
+              {/* No "My Artifacts" entry: the header's Artifacts button is the
+                  one way in. */}
+              {isLoggedIn && canAccessReview && (
                 <Link
                   to="/review"
                   className="flex items-center justify-between px-4 py-2 text-sm text-gray-700 hover:bg-gray-100"
@@ -491,12 +560,14 @@ export default function LoginButton({ className = '' }: LoginButtonProps) {
                 API Documentation
               </Link>
               
-              <button
-                onClick={handleLogout}
-                className="block w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100"
-              >
-                Logout
-              </button>
+              {isLoggedIn && (
+                <button
+                  onClick={handleLogout}
+                  className="block w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100"
+                >
+                  Logout
+                </button>
+              )}
 
               {/* Manual recovery, only while the connection is not healthy. */}
               {showConnectionIssue && (

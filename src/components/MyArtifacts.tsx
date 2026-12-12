@@ -16,6 +16,7 @@ import { InformationCircleIcon } from '@heroicons/react/24/outline';
 import { Pagination } from './ArtifactGrid';
 import SearchBar from './SearchBar';
 import BookmarkedArtifacts from './BookmarkedArtifacts';
+import MyArtifactsLoginDialog from './MyArtifactsLoginDialog';
 import { HYPHA_SERVER_URL } from '../config/hypha';
 
 interface Artifact {
@@ -76,6 +77,8 @@ const MyArtifacts: React.FC = () => {
     artifactManager, 
     user, 
     isLoggedIn, 
+    isConnecting,
+    autoLoginPending,
     server,
     myArtifactsPage,
     myArtifactsTotalItems,
@@ -389,8 +392,21 @@ const MyArtifacts: React.FC = () => {
   }
 
   if (!isLoggedIn) {
+    // Still logging in from a saved session: say so, rather than asking a
+    // returning user to log in for the second it takes to reconnect. Both
+    // signals come from the store, so the page re-renders when the attempt
+    // ends, including when it FAILS and the token is thrown away. Reading the
+    // token from storage here stuck the page on this message for good.
+    if (isConnecting || autoLoginPending) {
+      return (
+        <div className="flex items-center justify-center h-screen bg-gray-50">
+          <p className="text-gray-500">Logging in...</p>
+        </div>
+      );
+    }
     return (
       <div className="flex items-center justify-center h-screen bg-gray-50">
+        <MyArtifactsLoginDialog />
         <div className="text-center">
           <div className="mb-4">
             <RiLoginBoxLine className="mx-auto h-12 w-12 text-gray-400" />
