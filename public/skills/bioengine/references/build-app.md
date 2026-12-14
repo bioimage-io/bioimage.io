@@ -15,6 +15,12 @@ Run the [intake](../SKILL.md#1-intake-every-analysis-request) before writing any
 
 "It deploys" or "the call returns without an error" is not a goal. It shows the app runs, not that it is right.
 
+An app build also ends with a `run_record.json` beside the app ([run-models.md § 8. Write the run record](run-models.md#8-write-the-run-record)): the intake, the model and how it was chosen, the preprocessing, and the verify_app.py result on the deployed app.
+
+**Order of work.** Deploy a minimal working version first and run the end-to-end check (section 7) on the **deployed** app. Then improve. Redeploy after every change the check depends on, and re-run the check on the deployed app. Stop improving once the goal is met and verified there. A better number on your machine that was never deployed is not a result.
+
+**An app that needs a model** calls Model Runner (`bioimage-io/model-runner`) rather than packaging weights: see [run-models.md](run-models.md) for the calls and the shared-runner budget. Unless the user named the model, pick it by a screen on the user's annotated images ([screen-models.md](screen-models.md), 3 images or fewer), and record the choice and its basis in `run_record.json`.
+
 ## 2. Start from the template
 
 Copy [`assets/app-template/`](../assets/app-template/) (fetch each file with curl from `https://bioimage.io/skills/bioengine/assets/app-template/<file>`):
@@ -76,6 +82,9 @@ Every field, multi-deployment apps and `authorized_users` per method: [manifest_
 8. **Per-user data: key it on a stable identity.** With `@bioengine.method(context=True)`, `context["user"]["id"]` changes with every token the same person mints. Use `email`, then `parent`, then `id`, the first that is not empty. Changing the key later locks owners out of their records.
 9. **Apps that import `torch` 2.5 or newer:** set `os.environ.setdefault("USER", "bioengine")` and the same for `LOGNAME` at the very top of the module, or the import fails with `getpwuid(): uid not found`.
 
+10. **Keep scratch files out of what ships.** The upload takes every file in the app folder. Git-ignore rules apply only when the folder is inside a git work tree, so a `.gitignore` in a plain folder does nothing. Either keep `.venv/`, test data and dev scripts outside the app folder, or run `git init` in it and `printf '__pycache__/\n.venv/\ndev/\n.env\n' > .gitignore` before the first upload. A committed version cannot be changed afterwards.
+11. **The worker adds its admins to `authorized_users`.** Every rule without `"*"` gets the worker's admin users appended, so `apps status` lists more addresses than your manifest. That is expected: your list must be *included*, not matched exactly.
+
 Grep [troubleshooting.md](troubleshooting.md) for the text of any error you see.
 
 ## 6. Upload, deploy, call
@@ -120,7 +129,7 @@ There is no useful local emulation of Ray Serve plus Hypha registration, so ever
    python scripts/verify_app.py --service-id <websocket_service_id> --method count --result-key count \
        --images check/ --truth counts.csv --metric count --goal 1.0
    ```
-   [`scripts/verify_app.py`](../scripts/verify_app.py) calls `health()` with no arguments, then your method once per check image, scores the results with [`scripts/score.py`](../scripts/score.py) and prints the lines the [check before reporting success](../SKILL.md#4-verify-before-reporting-success) needs. It exits 1 when the goal is not met. Add `--beat` when the goal is a baseline score to beat. For a tracking app it has no tracks metric: save the app's Cell Tracking Challenge result folder and run `python scripts/score.py tracks`.
+   [`scripts/verify_app.py`](../scripts/verify_app.py) calls `health()` with no arguments, then your method once per check image, scores the results with [`scripts/score.py`](../scripts/score.py) and prints the lines the [check before reporting success](../SKILL.md#4-verify-before-reporting-success) needs. It exits 1 when the goal is not met. Add `--beat` when the goal is a baseline score to beat. For a job-style app (create a job, upload frames, start, poll, fetch a Cell Tracking Challenge zip), add `--job` instead of `--method`: it drives those calls and scores TRA against `--truth <CTC ground-truth folder>`. The method names default to `create_job`, `upload_frames`, `start_tracking`, `get_job_status` and `get_ctc_zip`, and each has a flag (`--create`, `--upload`, `--start`, `--status`, `--result`); see `python scripts/verify_app.py --help`. Do not write your own client for this. The exported CTC result must pass the official TRAMeasure: one gap inside a track makes it refuse the whole result, which verify_app.py reports as not met. Write no gaps: end the track and continue it as a new id with the old one as parent ([cell-tracker.md § Check the result](cell-tracker.md#check-the-result)).
 6. Goal met: report by that check. Not met: fix and repeat, or stop and report why, without weakening the goal.
 
 Pre-release versions (`1.2.0-dev1`, `-dev2`, ...) for iterating, then one clean release: `python scripts/upload_app.py ./my-app --worker <worker_service_id> --dev`, then `--release`. A committed version is immutable; never delete and recreate one to change its code. `upload_app.py --release` stops the `-dev` app, waits for it to go and deletes the pre-releases before it uploads the release; doing those steps by hand in another order leaves the release serving a dev bundle.

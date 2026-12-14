@@ -19,6 +19,11 @@ authorized_users:
   - "*"                          # or list of email addresses
 ```
 
+**The worker adds its admins.** When the app deploys, every `authorized_users` rule that does not
+contain `"*"` gets the worker's admin users appended (duplicates removed), and if there is no `"*"`
+key the admins get one. So `bioengine apps status` lists more addresses than your manifest: your
+users must be *included*, not matched exactly. A `"*"` rule is left as it is.
+
 ## Optional fields
 
 ```yaml

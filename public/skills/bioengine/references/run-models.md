@@ -43,7 +43,7 @@ If the user names a model family, these ids skip the search:
 | StarDist nuclei, brightfield or H&E (never fluorescence) | `chatty-frog` |
 | HPA nucleus / HPA cell body (3-channel) | `conscientious-seashell` / `loyal-parrot` |
 | UNet nucleus (foreground + boundary) | `affable-shark` |
-| Cellpose-SAM (3-channel, 256x256) | `idealistic-eagle` |
+| Cellpose-SAM (3-channel; send the whole image, the runner tiles it) | `idealistic-eagle` |
 | Denoising | `dazzling-spider` (output key `prediction`) |
 | Mitochondria in EM, 2D | `territorial-cricket` |
 
@@ -70,9 +70,9 @@ The runner does **not** reshape or resize anything. Read `rdf["inputs"][0]["axes
 - **Leading axes.** A bare `(H, W)` sent to a model declaring `(batch, channel, y, x)` is refused. Add them: `arr[None, None, ...]`. Multi-channel models take `(1, C, H, W)`.
 - **Channels.** A model that declares 3 channels (Cellpose-SAM, HPA, RGB models) refuses a single-channel array. Replicating a grayscale channel is your decision about the data, so state it: `np.repeat(arr, 3, axis=channel_axis)`.
 - **Size grid.** A parameterised axis accepts `min + n*step` only, not any size above `min`. The refusal names the nearest valid size: use it. Cellpose-3 models have large minimum sizes (`famous-fish` needs at least 565x807).
-- **Fixed size.** A model that declares a fixed size accepts only that size. Tile the image client-side to the declared size and assemble the result yourself.
-- **Downsampling: segment coarse, measure fine.** Downsample only when the objects must be smaller in pixels for the model (Cellpose expects about 30 px diameters) or the image is too large to send. If only the image size is the problem, tile at native resolution on the size grid instead. When you do downsample, upsample the labels back nearest-neighbour, measure on the full-resolution image, record the factor, and report the boundary check in section 7.
-- **Normalisation.** Most models expect a float32 input. A percentile normalisation (1 to 99.8) is usually enough unless the RDF preprocessing says otherwise.
+- **Fixed size.** A model that declares a fixed size accepts only that size. Tile the image client-side to the declared size and assemble the result yourself. **Exception: Cellpose models, Cellpose-SAM included, tile internally.** Send the whole image as one request: a whole 700x1100 frame returned 700x1100 labels in 18 to 32 s. Tiling it yourself sends about 24 requests per frame for the same result.
+- **Downsampling: segment coarse, measure fine.** Downsample only when the objects must be smaller in pixels for the model (Cellpose expects about 30 px diameters) or the image is too large to send. If only the image size is the problem, tile at native resolution on the size grid instead. When you do downsample, upsample the labels back nearest-neighbour, measure on the full-resolution image, record the factor, and report the boundary check in section 7 (against a native or finer reference).
+- **Normalisation.** Most models expect a float32 input. A percentile normalisation (1 to 99.8) is usually enough unless the RDF preprocessing says otherwise. **Dim objects:** if the score shows reference objects being missed, look at their intensity. When they are dim, clip the bright tail (normalise to a lower upper percentile) or log-compress the image before segmenting, and re-score. Choose the setting on the held-out images, and record it in `run_record.json`.
 - **Check the output shape against the input.** A replica can return a single block of an oversized input with no warning. Compare `prob.shape[-2:]` with the input's spatial shape and raise if they differ.
 
 Full input table, multi-input dict form and the error strings: [model-runner.md § infer() input convention](../apps/model-runner/model-runner.md#infer-input-convention).
@@ -104,6 +104,12 @@ Inputs larger than a few hundred MB: tile or use a pyramid level. A single call 
 ## 5. Submit and poll
 
 `infer` returns a `request_id`, not a result. Poll `get_infer_status(request_id=...)` every **10 seconds or slower** until `completed_at` is set (or `state` is `completed`, `failed` or `cancelled`). Faster polling does not get your result sooner; it gets other callers' requests rejected.
+
+**The public Model Runner is shared and has few GPUs.** Budget your use of it:
+- segment each image once, save the labels, and tune everything downstream (thresholds, linking) offline on the saved labels;
+- keep at most 2 requests in flight;
+- screen models or preprocessing on 3 images or fewer;
+- call `cancel_request(request_id=...)` for every job you stop waiting for, including when you kill your own script.
 
 ```python
 import asyncio, io, random, time, urllib.request
@@ -168,24 +174,32 @@ Outputs are raw tensors, not instance labels. A UNet nucleus model returns foreg
 
 Then score the result on the held-out images from the intake with `scripts/score.py`: `masks` for segmentation, `counts` for counting, `restore` for denoising. Report it in the form the SKILL.md check asks for: the metric, "n run of n planned", and the goal.
 
-**Boundary check, for any per-cell measurement on downsampled masks.** Coarse labels put background pixels inside cell edges and cut cell pixels off. Compare each cell's value from the full mask with the value from the mask eroded by 2 px. Report the median and the largest shift, and the factor. A shift of a few percent means the edges are changing the answer: segment at a finer scale, or report per-cell values from the eroded masks. It matters most where edge pixels carry the least signal (FLIM lifetimes, low-photon images).
+**Boundary check, for any per-cell measurement on downsampled masks.** Coarse labels put background pixels inside cell edges and cut cell pixels off. Measure how much each cell's value changes when its mask is eroded by 2 px, at the factor you used **and** at a reference: native masks (factor 1), or the finest factor the model handles, on one crop. A real gradient in the cell (a dim rim, a bright membrane) shifts the value at every factor, so act on the **excess** over the reference, not on the shift itself. If the excess is comparable to the difference you want to measure (between conditions, between cell types), segment at a finer scale or report per-cell values from the eroded masks. Report the factor, both shifts and the excess. It matters most where edge pixels carry the least signal (FLIM lifetimes, low-photon images).
 
 ```python
 from scipy import ndimage as ndi
 from skimage.morphology import disk
 from skimage.transform import resize
 
-labels = resize(small_labels, value.shape[-2:], order=0, preserve_range=True,
-                anti_aliasing=False).astype(np.int32)       # nearest-neighbour, no smoothing
-ids = np.unique(labels)[1:]
-fp = disk(2)                                                # erode by 2 px, touching cells kept apart
-core = np.where((ndi.minimum_filter(labels, footprint=fp) == labels) &
-                (ndi.maximum_filter(labels, footprint=fp) == labels), labels, 0)
-full_mean = np.array(ndi.mean(value, labels, ids))
-core_mean = np.array(ndi.mean(value, core, ids))            # NaN for a cell erosion removed
-shift = np.abs(core_mean - full_mean) / np.abs(full_mean)
-print(f"factor {factor}: median shift {np.nanmedian(shift):.1%}, max {np.nanmax(shift):.1%}, "
-      f"{np.isnan(shift).sum()} of {len(ids)} cells too small to erode")
+def upsample(small_labels, shape):                          # nearest-neighbour, no smoothing
+    return resize(small_labels, shape, order=0, preserve_range=True,
+                  anti_aliasing=False).astype(np.int32)
+
+def boundary_shift(labels, value, r=2):
+    """Median relative change of each cell's mean value when its mask is eroded by r px."""
+    ids = np.unique(labels)[1:]
+    fp = disk(r)                                            # touching cells are kept apart
+    core = np.where((ndi.minimum_filter(labels, footprint=fp) == labels) &
+                    (ndi.maximum_filter(labels, footprint=fp) == labels), labels, 0)
+    full = np.array(ndi.mean(value, labels, ids))
+    eroded = np.array(ndi.mean(value, core, ids))           # NaN for a cell erosion removed
+    return np.nanmedian(np.abs(eroded - full) / np.abs(full))
+
+# on one crop: labels from the model at the factor you used, and at the reference factor
+s_used = boundary_shift(upsample(labels_used, crop.shape[-2:]), crop)
+s_ref = boundary_shift(upsample(labels_ref, crop.shape[-2:]), crop)
+print(f"factor {factor}: shift {s_used:.1%}; reference (factor {ref_factor}) {s_ref:.1%}; "
+      f"excess {s_used - s_ref:+.1%}")
 ```
 
 ## 8. Write the run record

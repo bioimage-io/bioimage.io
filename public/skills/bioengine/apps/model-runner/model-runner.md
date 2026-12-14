@@ -419,7 +419,8 @@ if prob.shape[-2:] != image.shape[-2:]:
 ```
 
 and when the RDF declares a FIXED input size, tile client-side rather than relying on the server
-to do it. A failed assertion costs one run; a silently cropped measurement is wrong and looks fine.
+to do it. Cellpose models (Cellpose-SAM included) are the exception: the runner tiles them, so send
+the whole image. A failed assertion costs one run; a silently cropped measurement is wrong and looks fine.
 
 ✅ **From app version 2.11.25 the runner converts an oversized result to a presigned URL by itself,
 so the hang below is fixed** — but **still bound every status call**, because a per-call timeout is
@@ -865,7 +866,7 @@ def normalize_percentile(img, pmin=1.0, pmax=99.8):
 ```text
 - [ ] Step 1: Clarify task type (segmentation / denoising / restoration / detection)
 - [ ] Step 2: Gather candidates from search_models (keywords from assets/search_keywords.yaml); see § Candidate pool
-- [ ] Step 2b: **Group the candidates by admissible input size before running any of them.** Read each candidate's `rdf["inputs"][0]` and bucket by what it accepts: a `min`/`step` grid, or a FIXED size. One input array cannot serve both buckets, and a fixed-size model will refuse or silently mis-answer anything else, so decide per bucket how you will feed it (pad onto the grid, or tile client-side and assemble) before spending queue time. Also read the OUTPUT extent here, not later: see the refusal below
+- [ ] Step 2b: **Group the candidates by admissible input size before running any of them.** Read each candidate's `rdf["inputs"][0]` and bucket by what it accepts: a `min`/`step` grid, or a FIXED size. One input array cannot serve both buckets, and a fixed-size model will refuse or silently mis-answer anything else, so decide per bucket how you will feed it (pad onto the grid, or tile client-side and assemble; Cellpose models, Cellpose-SAM included, take the whole image because the runner tiles them) before spending queue time. Also read the OUTPUT extent here, not later: see the refusal below
 - [ ] Step 3: For each candidate — call get_model_documentation to read the README
 - [ ] Step 4: Filter candidates — discard domain mismatches based on documentation
 - [ ] Step 5: Run all suitable models on the same input — loop `await run_infer(mr, model_id, <url>)` (submit+poll wrapper; see § Async job API)
@@ -2090,9 +2091,10 @@ rather than sending the whole image and trusting the output.
 > `default_blocksize_parameter`, or a Cellpose model), and the output-extent check passes any
 > model that does not have exactly one input. So the rule above still stands: whenever a model's
 > output extent is fixed, tile to the declared input size **regardless of whether a refusal
-> arrives**.
+> arrives**. Cellpose models are the exception: send them the whole image (next paragraph), and
+> tile only if this output refusal actually names them.
 
-**Shape is not negotiable, and a wrong shape does not fail cleanly.** A model declaring a fixed input size accepts that size only — there is no resize anywhere in the runner. Measured against Cellpose-SAM (`idealistic-eagle`), whose RDF declares `[batch, channel(3), y=256, x=256]`: a 256x256 RGB input completes in ~5 s against a warm replica and ~30 s when the model still has to download; 192x192 is rejected server-side; 512x512 and 640x480 neither complete nor return an error within several minutes. Read `rdf["inputs"][0]["axes"]` and conform to it before sending, and treat "no response" as a probable shape mismatch rather than a slow model.
+**Shape is not negotiable, and a wrong shape does not fail cleanly.** A model declaring a fixed input size accepts that size only — there is no resize anywhere in the runner. **Cellpose models are the exception: send the whole image.** Cellpose-SAM (`idealistic-eagle`) declares `[batch, channel(3), y=256, x=256]`, but the runner routes Cellpose models through blocked prediction and tiles them itself. Measured 2026-12-14: a whole 700x1100 three-channel frame returned `(1, 1, 700, 1100)` labels in 17.6 to 32 s, one request per frame. (An earlier measurement recorded 512x512 and 640x480 inputs hanging. The whole-frame runs above are newer; if a whole image hangs, check `get_status()["queue"]` before blaming the shape.) Tiling a Cellpose input to 256x256 yourself multiplies the requests (about 24 per 700x1100 frame) for no gain. Read `rdf["inputs"][0]["axes"]` and conform to it before sending, and treat "no response" as a probable shape mismatch rather than a slow model.
 
 **Channel count is checked too, and grayscale is the common way to trip it.** Cellpose-SAM
 (`idealistic-eagle`) declares three channels, so a single-channel image is refused before inference

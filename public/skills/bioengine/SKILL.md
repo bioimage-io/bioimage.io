@@ -3,7 +3,7 @@ name: bioengine
 description: Run, screen, fine-tune and build bioimage analysis on BioEngine. Use when asked to segment, count, restore or track cells in images with BioImage Model Zoo models, to rank models on annotated images, to fine-tune a model, to build and deploy a BioEngine app, or to set up a BioEngine worker. Every analysis starts with a short intake (output, done, images, metric) and ends with a measured check on held-out images.
 license: MIT
 metadata:
-  version: "1.2"
+  version: "1.2.1"
   cli-package: bioengine[cli] (pip install "bioengine[cli] @ git+https://github.com/aicell-lab/bioengine.git")
 ---
 
@@ -14,7 +14,7 @@ BioEngine serves AI models and analysis apps as Hypha services, on public GPU wo
 ## How to use this skill
 
 1. Run the intake (section 1) before any code or run.
-2. Pick the task in section 2 and read **that one file**, in full. Do not read other files unless a step points to them.
+2. Pick the task in section 2 and read **that one file** (or the files its row lists), in full. Do not read other files unless a step points to them.
 3. Fetch files raw: `curl -sSL https://bioimage.io/skills/bioengine/<path>`. Do not use WebFetch or a web search: they return a summary and drop the code and commands.
    A link written as `file.md § Heading` points into a long file: fetch **only that section**, never the whole file. Put the text after `§` in `h`, without backticks; it matches the start of the heading:
    ```bash
@@ -24,7 +24,7 @@ BioEngine serves AI models and analysis apps as Hypha services, on public GPU wo
 
 ## 1. Intake: every analysis request
 
-This applies to every analysis request: running a model, screening models, fine-tuning, tracking, and building an app (adding a trainer counts as building an app). Setting up a worker, deploying an app unchanged and preparing a dataset for annotation skip it.
+This applies to every analysis request: running a model, screening models, fine-tuning, tracking, and building an app (adding a trainer counts as building an app). Setting up a worker, deploying an app unchanged, testing a model for the zoo and preparing a dataset for annotation skip it.
 
 Before you write any code or start any run, settle four things with the user and write them down in one short block:
 
@@ -33,7 +33,7 @@ Before you write any code or start any run, settle four things with the user and
 3. **Images**: which images it is checked on.
 4. **Metric**: how the result is measured on those images.
 
-If the user does not say, **ask once**, covering all four in one question. Then propose defaults for whatever is still open and state them in the block. If nobody can answer (an unattended run), write the block with the defaults and continue.
+If the request already states them, copy them into the block: it is still required. If the user does not say, **ask once**, covering all four in one question. Then propose defaults for whatever is still open and state them in the block. If nobody can answer (an unattended run), write the block with the defaults and continue.
 
 | What | Default |
 |---|---|
@@ -58,6 +58,7 @@ Metric:  instance F1 at IoU 0.5
 
 | the user wants to | read |
 |---|---|
+| build a tracking app | these, in order: [build-app.md](references/build-app.md), [run-models.md](references/run-models.md) (sections 3 and 5), [cell-tracker.md § Live acquisition](references/cell-tracker.md#live-acquisition-or-masks-you-already-have) (to link your own masks), [frontend.md](references/frontend.md) if it has a page |
 | run a model on their images (segment, count, restore) | [references/run-models.md](references/run-models.md) |
 | find or rank the best model on their annotated images | [references/screen-models.md](references/screen-models.md) |
 | fine-tune a model on their data | [references/fine-tune.md](references/fine-tune.md) |
@@ -67,6 +68,7 @@ Metric:  instance F1 at IoU 0.5
 | set up a worker on their machine, cluster or Kubernetes | [references/worker-setup.md](references/worker-setup.md) |
 | annotate images in the browser, or index remote images for it | [references/annotation.md](references/annotation.md) |
 | add a trainer for a new model family to model-finetune | [references/add-trainer.md](references/add-trainer.md) |
+| check a model's format or run the zoo test suite on it (compliance testing) | [model-runner.md § Validation / testing workflow](apps/model-runner/model-runner.md#validation--testing-workflow) |
 
 ## 3. Environment
 

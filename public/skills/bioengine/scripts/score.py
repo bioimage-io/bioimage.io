@@ -188,8 +188,18 @@ def cmd_tracks(a):
         from ctc_metrics import evaluate_sequence
     except ImportError:
         raise SystemExit("tracks needs the CTC metrics package: pip install py-ctcmetrics")
-    result = evaluate_sequence(str(a.pred), str(a.truth), metrics=["TRA"])
+    import warnings
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = evaluate_sequence(str(a.pred), str(a.truth), metrics=["TRA"])
     value = result.get("TRA")
+    if value is None or result.get("Valid") == 0:
+        # The official TRAMeasure refuses an invalid result as a whole, so this is a failure, not a 0.
+        why = "; ".join(str(w.message).rstrip(".") for w in caught[:5]) or "no reason given"
+        print(f"Invalid CTC result, refused as a whole (the official TRAMeasure refuses it too): {why}. "
+              "A track that is missing in a frame must end there and continue as a new track whose "
+              "parent is the old one in res_track.txt; no gaps inside a track.")
+        value = None
     return report("TRA", None if value is None else float(value), 1 if value is not None else 0,
                   a.planned or 1, a.goal, beat=a.beat)
 

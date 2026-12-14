@@ -75,6 +75,8 @@ Unzip `get_results_zip` and score the CTC folder against the user's ground-truth
 python scripts/score.py tracks --pred results/ctc --truth gt --goal <TRA goal> --planned <n sequences>
 ```
 
+A CTC result with a **gap inside a track** (a track id listed in `res_track.txt` for frames where its mask is missing) is invalid, and the official TRAMeasure refuses the **whole** result, not just that track. `score.py tracks` reports it as "Invalid CTC result" and the goal as not met. If your own code writes CTC output, end a track at the last frame it is present and continue it as a new id whose parent (4th column of `res_track.txt`) is the old one.
+
 Without ground-truth tracks, agree a reference with the user in the intake, for example a count per frame within 10 % of a manual count (`score.py counts`), or division counts from `cells.csv` checked against a few frames the user counted. Report by the [check before reporting success](../SKILL.md).
 
 ## Live acquisition, or masks you already have
