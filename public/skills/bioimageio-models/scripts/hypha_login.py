@@ -116,7 +116,10 @@ async def obtain_token(expires_in: int) -> str:
     try:
         from hypha_rpc import login as hypha_login
     except ImportError:
-        sys.exit("hypha-rpc is not installed. Run: pip install hypha-rpc")
+        # Keep the floor here in step with MIN_HYPHA_RPC in upload_model.py.
+        # Measured, not theorised: on 0.1.12 a 5 GB upload sent every part and then
+        # failed on the call that joins them; 0.21.47 completed the same file.
+        sys.exit('hypha-rpc is not installed. Run: pip install "hypha-rpc>=0.21.47"')
 
     print(f"Logging in to {SERVER_URL}")
     print("A browser window will open. If it does not, copy the URL printed below.\n")

@@ -8,7 +8,15 @@ How to upload a validated model package to the BioImage Model Zoo using the Hyph
 
 - A validated model package directory (passed `bioimageio test`)
 - A Hypha token (user gets this from https://hypha.aicell.io after signing in)
-- Python with required packages: `pip install -q hypha-rpc httpx pyyaml`
+- Python with required packages: `pip install -q "hypha-rpc>=0.21.47" httpx pyyaml`
+  - The `hypha-rpc` floor is not cosmetic, and it is set from a measurement rather than a theory.
+    On one 5 GB package sent as 320 parts, 0.1.12 lost the upload at 607.5 s, right after the last
+    part, with `put_file_complete_multipart` failing on a closed connection; 0.21.47 completed the
+    same file in 632.1 s and it read back byte-identical. Why the older client does not survive a
+    long idle period has not been established, so do not assume it is a missing keepalive: the
+    underlying `websockets.connect` defaults to a 20 s ping and `hypha_rpc` 0.1.12 passes it no
+    arguments, so one is sent either way. `upload_model.py` checks the installed version and
+    refuses to start if it is older, which is cheap insurance whatever the cause turns out to be.
 
 **Never hardcode or log the user's token.** Ask for it at runtime; use it once.
 

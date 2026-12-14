@@ -42,12 +42,26 @@ run over the same 80 real collection records, this matcher and the website's
 return the identical set of ids, and a name nobody carries returns 0 of the 80.
 If you change one, change both.
 
-REQUIRES hypha-rpc 0.20 or newer, and it is worth checking before you debug
-anything else. On 0.1.12 a list() with limit 40 or more never returns: the
-socket closes and the client reconnects in a loop with no error raised, so it
-looks like a slow server or a hung script. The same call on 0.20.72 answers in
-0.2 seconds. `pip install -U hypha-rpc`, and note that 0.20 needs Python 3.9 or
-newer because of its websockets dependency.
+REQUIRES hypha-rpc 0.21.47 or newer, the same floor upload_model.py enforces, and
+it is worth checking before you debug anything else. On 0.1.12 a list() with limit
+40 or more never returns: the socket closes and the client reconnects in a loop
+with no error raised, so it looks like a slow server or a hung script. The same
+call on 0.20.72 answers in 0.2 seconds, so 0.20 is enough for THIS script; the
+higher floor is named here only so one version satisfies every script in the skill.
+
+    pip install -U "hypha-rpc>=0.21.47"
+
+Pin it like that rather than bare, because without a pin pip resolves by what the
+interpreter allows: 0.1.12 declares requires_python >=3.6 and current releases
+declare >=3.9, so on Python 3.8 a bare install silently lands on the 0.1.12 this
+paragraph is warning about.
+
+An earlier version of this note said 0.20 needs Python 3.9 because of its
+websockets dependency. That is wrong about where the Python floor comes from.
+Read off the PyPI metadata: 0.20.0 through 0.20.72 declare requires_python >=3.6,
+and >=3.9 starts at 0.20.73. So the Python requirement arrives partway through the
+0.20 line, not with it, and the floor this skill enforces is above all of it
+anyway.
 """
 import argparse
 import asyncio

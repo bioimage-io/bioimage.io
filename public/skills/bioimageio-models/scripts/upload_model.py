@@ -45,6 +45,17 @@ from pathlib import Path
 SERVER_URL = "https://hypha.aicell.io"
 PARENT_ID = "bioimage-io/bioimage.io"  # the main Zoo collection
 
+# The oldest hypha-rpc shown to finish a large upload. Measured, not inferred: on one 5 GB
+# package sent as 320 parts, 0.1.12 uploaded every part and then lost the upload at 607.5 s
+# on the call that joins them, because the server closes an idle RPC connection after 600 s
+# with `1001 (going away) Idle timeout (600s)`; 0.21.47 completed the same file in 632.1 s
+# and it read back byte-identical. Nothing between those two was tested, so this is the
+# oldest version KNOWN to work rather than the oldest that does.
+#
+# Keep in step with the floor quoted in hypha_login.py, SKILL.md and
+# references/submission-guide.md.
+MIN_HYPHA_RPC = (0, 21, 47)
+
 # Permission codes that mark a collection member as a model-zoo reviewer.
 # (`r` = public read, `@` = a list of specific readers — neither is a reviewer.)
 REVIEWER_CODES = {"rw", "rw+", "*"}
@@ -89,6 +100,39 @@ BACKOFF_BASE = 2.0                       # seconds: 2, 4, 8, 16
 # derive it from the actual size rather than hoping.
 URL_EXPIRY_FLOOR = 3600
 URL_EXPIRY_PER_GB = 3600
+
+
+def _require_hypha_rpc() -> None:
+    """Refuse to start an upload on a hypha-rpc that cannot finish one."""
+    try:
+        import importlib.metadata as _md
+        raw = _md.version("hypha-rpc")
+    except Exception:
+        return  # Cannot tell; do not block an upload over a missing metadata file.
+    parts = []
+    for chunk in str(raw).split(".")[:3]:
+        # LEADING digits only, stopping at the first non-digit. Joining every digit in the
+        # chunk instead reads "4rc9" as 49, so 0.21.4rc9 -- a release candidate of a version
+        # BELOW the floor -- compared as 0.21.49 and was allowed through, while plain 0.21.4
+        # was correctly refused.
+        digits = ""
+        for ch in chunk:
+            if not ch.isdigit():
+                break
+            digits += ch
+        if not digits:
+            return  # Unparseable (a dev build, say). Let it run rather than guess.
+        parts.append(int(digits))
+    if tuple(parts) >= MIN_HYPHA_RPC:
+        return
+    need = ".".join(str(n) for n in MIN_HYPHA_RPC)
+    sys.exit(
+        f"hypha-rpc {raw} cannot complete a large upload: the server closes the idle RPC\n"
+        f"connection after 600 s, so the parts upload and the call that joins them fails.\n"
+        f"Install at least {need} (it needs Python 3.9+):\n"
+        f'    pip install -U "hypha-rpc>={need}"\n'
+        f"If pip refuses, you are on Python 3.8 or older and need a newer Python first."
+    )
 
 
 def find_id_emoji(collection_config: dict, model_type: str, short_id: str) -> str:
@@ -667,6 +711,8 @@ async def upload_model(
     import httpx
     from hypha_rpc import connect_to_server
 
+    _require_hypha_rpc()
+
     async with connect_to_server({
         "server_url": SERVER_URL,
         "token": token,
@@ -1012,7 +1058,67 @@ async def upload_model(
         return artifact_id
 
 
+def _self_test() -> int:
+    """Exercise the version gate without uploading anything: `upload_model.py --self-test`.
+
+    It needs no network, no token and no package directory, so it is the one part of this
+    script a contributor can run before touching the zoo. Each case stubs the version that
+    `importlib.metadata` reports and asserts whether the gate lets the upload start.
+
+    The 0.21.4rc9 case is why this exists: an earlier parser joined every digit in a chunk,
+    read "4rc9" as 49, and let a release candidate of 0.21.4 through while refusing plain
+    0.21.4.
+    """
+    import importlib.metadata as _md
+
+    cases = [
+        # version reported     allowed?  why this case is here
+        ("0.1.12",             False, "measured to lose a 5 GB upload at its final step"),
+        ("0.9.0",              False, "sorts ABOVE the floor as text, so a string compare would pass it"),
+        ("0.20.16",            False, "inside the 0.20 line, below the floor"),
+        ("0.21.46",            False, "one patch below the floor"),
+        ("0.21.4",             False, "0.21.4 is below 0.21.47"),
+        ("0.21.4rc9",          False, "a candidate of a version below the floor, NOT 0.21.49"),
+        ("0.21.47",            True,  "the floor itself, measured to complete the same upload"),
+        ("0.21.47.dev0",       True,  "a pre-release of the floor"),
+        ("0.22.0rc1",          True,  "a candidate of a version above the floor"),
+        ("1.0.0",              True,  "above the floor"),
+    ]
+    original = _md.version
+    failures = 0
+    try:
+        for raw, want_allowed, why in cases:
+            _md.version = lambda name, _r=raw: _r
+            try:
+                _require_hypha_rpc()
+                got_allowed = True
+            except SystemExit:
+                got_allowed = False
+            ok = got_allowed == want_allowed
+            failures += 0 if ok else 1
+            print("%-4s %-14s %-8s %s" % (
+                "ok" if ok else "FAIL", raw,
+                "allowed" if got_allowed else "refused", why))
+        # A version that cannot be read at all must WARN and continue, never block an upload.
+        def _raise(name):
+            raise RuntimeError("no metadata")
+        _md.version = _raise
+        try:
+            _require_hypha_rpc()
+            print("ok   <unreadable>   allowed  an unreadable version must not block an upload")
+        except SystemExit:
+            failures += 1
+            print("FAIL <unreadable>   refused  an unreadable version must not block an upload")
+    finally:
+        _md.version = original
+    print("\n%d case(s), %d failed" % (len(cases) + 1, failures))
+    return 1 if failures else 0
+
+
 def main() -> None:
+    # Before argparse, so the self-test needs no package_dir and no token.
+    if "--self-test" in sys.argv[1:]:
+        sys.exit(_self_test())
     parser = argparse.ArgumentParser(description="Upload a model package to the BioImage Model Zoo.")
     parser.add_argument("package_dir", help="Path to the validated model package directory")
     parser.add_argument(

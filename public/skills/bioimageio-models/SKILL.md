@@ -1,7 +1,7 @@
 ---
 name: bioimageio-models
 description: Finds, inspects and downloads models, datasets, applications and notebooks from the BioImage Model Zoo (bioimage.io) over its public HTTP API, and packages, validates and submits new models. Use when a user wants to search the Zoo for a model, a dataset, an application or a notebook, filter by task, modality or framework, read a record's rdf.yaml, its files, a model's test result or score, download weights, or find where the data behind a dataset actually lives, or contribute a trained model: convert model weights to the bioimageio format, create a rdf.yaml manifest, validate a model package, or upload a model to bioimage.io. When the question is about running a model on the user's own images, in-browser or cloud inference, deploying an app or running a worker, load the bioengine skill as well, or instead.
-compatibility: Designed for Claude Code, Gemini CLI, or any agentic AI assistant with file system and bash access. Finding, inspecting and downloading models (Part 1) needs only an HTTP client, with no install and no token. Contributing a model (Part 2) requires Python 3.8+ and internet access.
+compatibility: Designed for Claude Code, Gemini CLI, or any agentic AI assistant with file system and bash access. Finding, inspecting and downloading models (Part 1) needs only an HTTP client, with no install and no token. Contributing a model (Part 2) requires Python 3.9+ and internet access.
 metadata:
   author: bioimage-io
   version: "1.12"
@@ -1134,7 +1134,7 @@ documents what they do and the underlying `am.*` calls if you need to adapt them
 1. **Get a Hypha token.** Skip this entirely if `HYPHA_TOKEN` is already in the environment.
 
    ```bash
-   pip install -q hypha-rpc httpx pyyaml
+   pip install -q "hypha-rpc>=0.21.47" httpx pyyaml
    # Fetch the helper, then run it. `python <url>` does NOT work: python treats
    # the argument as a path on disk and reports that no such file exists.
    curl -fsSL -o hypha_login.py https://bioimage.io/skills/bioimageio-models/scripts/hypha_login.py
@@ -1181,6 +1181,23 @@ documents what they do and the underlying `am.*` calls if you need to adapt them
    One trap if you adapt the login call yourself: the server builds its login URL with the
    workspace argument **or** `expires_in`, never both. Pass a workspace as well and the expiry is
    dropped with no error and you are handed the one-hour default.
+
+   > **The `hypha-rpc` floor is not cosmetic, and it needs Python 3.9+.** A large upload sends its
+   > parts over presigned HTTP, so the RPC connection sits idle while they go, and the server
+   > closes an idle connection after 600 s with `1001 (going away) Idle timeout (600s)`. An old
+   > client does not survive that: every part uploads and then the call that joins them fails, so
+   > you lose the whole upload at its last step. Measured on `0.1.12`: a 5 GB upload sent all 320
+   > parts and then failed to complete.
+   >
+   > The pin matters because of how pip resolves without one. `hypha-rpc` 0.1.12 declares
+   > `requires_python >=3.6` and current versions declare `>=3.9`, so on Python 3.8 a bare
+   > `pip install hypha-rpc` silently installs the 0.1.12 that cannot finish a large upload.
+   > With the floor above, that install FAILS and tells you to upgrade Python, which is the point.
+   >
+   > The gate is checkable without uploading anything: `python "$SKILL_DIR"/scripts/upload_model.py
+   > --self-test` stubs the reported version and asserts eleven cases, including that a release
+   > candidate of a version below the floor is refused rather than read as a higher one. It needs
+   > no token, no network and no package directory.
 2. **Upload the package** with `upload_model.py`. It creates a *staged draft* (not committed, not
    published) and grants the collection's reviewers `rw+` on the model from creation:
    ```bash

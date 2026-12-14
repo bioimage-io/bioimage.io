@@ -58,6 +58,19 @@ if "yaml" not in sys.modules:
 import httpx  # noqa: E402
 import upload_model as um  # noqa: E402
 
+# The cases below drive the REAL upload_model() with a stub `hypha_rpc` in sys.modules, but the
+# version gate inside it asks importlib.metadata about the REAL INSTALLED distribution, which the
+# stub does not replace. So on any machine with an old hypha-rpc installed the gate refused the
+# stubbed runs and its sys.exit tore the suite down partway: measured 60 of 131 checks on a box
+# with 0.1.12 installed, with no summary line, while the same suite passed 131/131 on an
+# interpreter that happened to have no hypha-rpc at all.
+#
+# It is held rather than deleted. The arm at the end restores it and exercises it at its CALL
+# SITE, which --self-test cannot do: that stubs the reported version and tests the comparison, so
+# a mutant that deletes the _require_hypha_rpc() call from upload_model() still passes 11 of 11.
+_real_require_hypha_rpc = um._require_hypha_rpc
+um._require_hypha_rpc = lambda: None
+
 PASS, FAIL = [], []
 
 
@@ -1235,6 +1248,84 @@ with tempfile.TemporaryDirectory() as td:
             sys.modules["hypha_rpc"] = _saved_rpc
         if _saved_yaml is not None:
             sys.modules["yaml"] = _saved_yaml
+
+print("\n[V] the version gate AT ITS CALL SITE, with the real gate restored")
+# --self-test proves the comparison. This proves upload_model() actually consults it, and that it
+# does so BEFORE opening a connection, which is the whole point: a refusal after the parts have
+# gone is the failure being prevented. A mutant that deletes the call passes --self-test 11 of 11
+# and dies here.
+with tempfile.TemporaryDirectory() as td:
+    pkg = Path(td) / "pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "rdf.yaml").write_text("name: gate probe\ntype: model\n", encoding="utf-8")
+
+    connects = []
+
+    class _GateServer:
+        """Stops the run the moment it is entered, having proved it got this far."""
+
+        async def __aenter__(self):
+            raise AssertionError("stubbed: the run reached connect_to_server")
+
+        async def __aexit__(self, *a):
+            return False
+
+    # Deliberately NOT an async def. upload_model does `async with connect_to_server(...)`, which
+    # evaluates the call first and then looks for __aenter__ on the result, so an async def would
+    # hand back a bare coroutine, fail with AttributeError: __aexit__, and never run its own body:
+    # the call would go unrecorded and this arm's control would read 0 connections on a run that
+    # really did reach the connection. Measured while writing it.
+    def _connect_recording(cfg, *a, **k):
+        connects.append(cfg)
+        return _GateServer()
+
+    _gate_saved_rpc = sys.modules.get("hypha_rpc")
+    _gate_rpc = types.ModuleType("hypha_rpc")
+    _gate_rpc.connect_to_server = _connect_recording
+    sys.modules["hypha_rpc"] = _gate_rpc
+
+    import importlib.metadata as _gate_md
+    _gate_real_version = _gate_md.version
+    um._require_hypha_rpc = _real_require_hypha_rpc
+    try:
+        # BELOW the floor: refuse, and never connect.
+        _gate_md.version = lambda name: "0.1.12" if name == "hypha-rpc" else _gate_real_version(name)
+        connects.clear()
+        old_outcome = ""
+        try:
+            run(um.upload_model(str(pkg), "token-not-used"))
+            old_outcome = "returned without refusing"
+        except SystemExit as exc:
+            old_outcome = f"SystemExit: {exc}"
+        except BaseException as exc:                                # noqa: BLE001
+            old_outcome = f"{type(exc).__name__}: {exc}"
+        chk("an old hypha-rpc is refused by upload_model() itself",
+            old_outcome.startswith("SystemExit") and "0.21.47" in old_outcome,
+            old_outcome[:90])
+        chk("and it refuses BEFORE opening a connection",
+            connects == [], f"connect_to_server calls={len(connects)}")
+
+        # CONTROL at the floor: the gate must NOT be what stops this one. Without this arm a gate
+        # that refused every version would pass the two checks above.
+        _gate_md.version = lambda name: "0.21.47" if name == "hypha-rpc" else _gate_real_version(name)
+        connects.clear()
+        new_outcome = ""
+        try:
+            run(um.upload_model(str(pkg), "token-not-used"))
+            new_outcome = "returned"
+        except SystemExit as exc:
+            new_outcome = f"SystemExit: {exc}"
+        except BaseException as exc:                                # noqa: BLE001
+            new_outcome = f"{type(exc).__name__}: {exc}"
+        chk("CONTROL a hypha-rpc at the floor is not stopped by the gate",
+            not new_outcome.startswith("SystemExit"), new_outcome[:90])
+        chk("CONTROL and that run does reach connect_to_server",
+            len(connects) == 1, f"connect_to_server calls={len(connects)}")
+    finally:
+        _gate_md.version = _gate_real_version
+        um._require_hypha_rpc = lambda: None
+        if _gate_saved_rpc is not None:
+            sys.modules["hypha_rpc"] = _gate_saved_rpc
 
 print(f"\n{len(PASS)} passed, {len(FAIL)} failed, {len(PASS)+len(FAIL)} cases ran")
 if FAIL:
