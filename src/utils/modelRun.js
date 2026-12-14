@@ -13,6 +13,7 @@ import {
   isImg2Img as checkImg2Img
 } from "./imgProcess";
 import { BIOIMAGEIO_MODEL_RUNNER_SERVICE_ID } from "./bioengineService";
+import { resolveResultMember } from "./npyResult";
 import { HYPHA_SERVER_URL } from "../config/hypha";
 import { BIOIMAGEIO_YAML, RDF_YAML } from "./rdfFile";
 
@@ -676,7 +677,12 @@ export class ModelRunnerEngine {
     const resp = await this.bioengineExecutor.execute(modelId, reshapedImg, progressCallback ?? null);
     // get output tensor name with fallback
     const outputTensorName = getTensorIdentifier(this.rdf.outputs[0], 0);
-    return resp[outputTensorName];
+    if (!resp || resp[outputTensorName] == null) {
+      const keys = resp && typeof resp === "object" ? Object.keys(resp).join(", ") : String(resp);
+      throw new Error(`Model returned no output named "${outputTensorName}" (got: ${keys || "nothing"}).`);
+    }
+    // A large output arrives as a download URL instead of an inline array.
+    return await resolveResultMember(resp[outputTensorName]);
   }
 
   async runOneTensor(tensor, padder, additionalParameters = undefined, progressCallback = undefined) {
