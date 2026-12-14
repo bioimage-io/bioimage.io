@@ -1,6 +1,6 @@
 # BioEngine App Templates
 
-> **State the app's validation goal before you adapt a template**: the result that proves the app works, such as expected counts on a test image or agreement with a reference. Then iterate until it is met, or report why it is not. See [SKILL.md § State a validation goal before you build](../SKILL.md#state-a-validation-goal-before-you-build).
+> **Run the intake before you adapt a template**: settle the output, what "done" means, the images it is checked on and the metric, such as expected counts on a test image or agreement with a reference. Then iterate until the goal is met, or report why it is not. See [SKILL.md § Intake for an app build](build-app.md#1-intake-for-an-app-build).
 
 ## Contents
 - [Simple app template](#simple-app-template)
@@ -143,7 +143,7 @@ class EntryDeployment:
 
 Calls to a composed runtime are plain `await`s on the instance BioEngine injects — `await self.runtime_a.process_text(text)` — **not** the raw Ray `DeploymentHandle.method.remote(...)` pattern. Methods on a runtime that are only called through composition (never called directly by an external Hypha client) don't need `@bioengine.method` — that decorator is only for exposing a method as a public RPC endpoint on the entry.
 
-> **numpy/ndarray payloads between composed deployments.** Composition calls route through Ray Serve's own `DeploymentHandle.remote()` transport (the `await self.runtime_a....` proxy wraps it), not Hypha/JSON-RPC, so raw `numpy.ndarray` and other native Python objects can be passed and returned directly between composed deployments without a `.tolist()`/JSON-serialisable conversion — this holds whether the two deployments' replicas land on the same worker node or different ones, since Ray's own object transport handles the transfer either way. The `.tolist()` rule (see [Key rules](../SKILL.md#key-rules)) only applies at the external Hypha boundary, i.e. an `@bioengine.method` return value going back to a Hypha client through `ProxyDeployment`.
+> **numpy/ndarray payloads between composed deployments.** Composition calls route through Ray Serve's own `DeploymentHandle.remote()` transport (the `await self.runtime_a....` proxy wraps it), not Hypha/JSON-RPC, so raw `numpy.ndarray` and other native Python objects can be passed and returned directly between composed deployments without a `.tolist()`/JSON-serialisable conversion — this holds whether the two deployments' replicas land on the same worker node or different ones, since Ray's own object transport handles the transfer either way. The `.tolist()` rule (see [build-app.md § 5. Rules that break apps](build-app.md#5-rules-that-break-apps)) only applies at the external Hypha boundary, i.e. an `@bioengine.method` return value going back to a Hypha client through `ProxyDeployment`.
 
 ### `manifest.yaml`
 

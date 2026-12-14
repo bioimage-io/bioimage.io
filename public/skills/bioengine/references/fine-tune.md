@@ -1,0 +1,104 @@
+# Fine-tune a segmentation model
+
+What this covers: fine-tuning micro-SAM, Cellpose-SAM (`cpsam`) or Cellpose-DINO (`cpdino`, `cpdino-vitb`) on the user's annotated image/label pairs with the public `model-finetune` app, then checking the result against the zero-shot model on held-out images.
+Read this when: the user wants a better segmentation model than an off-the-shelf one, and has (or will make) annotated pairs. Run the [intake](../SKILL.md) first.
+
+## Before you start
+
+- **The intake decides the held-out images.** Keep them out of `start_training` entirely: not in `train_images`, and not in `val_images` either, because the validation split picks the checkpoint. Train and validate on the rest; score on the held-out images only.
+- **Labels are dense instance masks**: a 2-D integer map, one id per object, every object in the image annotated. `.tif`, `.png`, `.npy`, or a `.geojson` FeatureCollection of polygons in image pixels `(x, y)` with the origin at the top-left and y increasing downward. A y-up GeoJSON rasterises mirrored and trains on wrong masks without any error: flip y before uploading.
+- No annotations yet: see [annotation.md](annotation.md) to have the user annotate in the browser.
+- A model family this app does not train: see [add-trainer.md](add-trainer.md).
+
+## Connect
+
+```python
+from hypha_rpc import connect_to_server
+server = await connect_to_server({"server_url": "https://hypha.aicell.io", "token": HYPHA_TOKEN})
+ft = await server.get_service("bioimage-io/model-finetune")
+```
+
+If the short id fails because several replicas are registered, resolve the concrete id as in [service_ids.md](service_ids.md). A run belongs to the identity that started it, so use the user's token, not an anonymous connection: an anonymous caller loses sight of its runs when it reconnects.
+
+## 1. Pick a model type the deployment can train
+
+```python
+caps = await ft.get_training_capabilities()
+trainable = [m["model_type"] for m in caps["models"] if m["trainable"]]
+```
+
+Each entry carries `model_type`, `backend`, `min_gpu_memory_mb`, `trainable` and a `reason`. The `start_training` default, `vit_l_lm`, needs about 24 GB and is not trainable on a 16 GB GPU, so choose from `trainable`. For nuclei and cells in light microscopy, `cpsam` or `vit_b_lm` are the usual choices.
+
+## 2. Check the data (`preflight_training_dataset`)
+
+For pairs that are URLs (an S3 bucket, a BioImage Archive study) or uploads, validate every pair before training:
+
+```python
+report = await ft.preflight_training_dataset(
+    train_images=img_urls, train_labels=label_urls,   # paired 1:1
+    enable_clahe=False,   # True equalises low-contrast fluorescence (and makes RGB grayscale)
+    stage=True,           # returns re-staged URL lists for start_training
+)
+```
+
+A bad pair does not raise: `report["pairs"]` lists each with `ok`, shapes, `n_instances` and `error`, and `report["ok"]` is false if any failed. Drop or fix the failed pairs. A pair fails when the label is not 2-D, its size differs from the image's, or it has no object. The staged URLs (`report["train_images"]`, `report["train_labels"]`) expire about an hour after staging, so start training straight away.
+
+Local files: call `get_upload_url(file_type=".tif")` (or `.npy`, `.png`), PUT the file to the returned `upload_url` within the hour, and pass the returned `file_path`. Or pass numpy arrays directly to `start_training`.
+
+## 3. Start, watch, stop
+
+```python
+run = await ft.start_training(
+    train_images=train_imgs, train_labels=train_lbls,
+    val_images=val_imgs, val_labels=val_lbls,   # optional; else val_fraction=0.2 of train
+    model_type="cpsam",
+    n_epochs=20,
+    diam_mean=30.0,             # cellpose only: mean object diameter in pixels
+    metrics=["loss", "instance"],  # cellpose only; "instance" needs val images
+    label="nuclei-run-1",
+)
+sid = run["session_id"]
+st = await ft.get_training_status(session_id=sid)
+```
+
+- `status` is one of `PREPARING`, `QUEUED` (another run holds the one training slot), `TRAINING`, `COMPLETED`, `FAILED`, `STOPPED`. Poll every 30 to 60 s.
+- micro-SAM knobs: `n_objects_per_batch` (the main GPU-memory knob, default 8) and `patch_size` (default 512). The cellpose knobs are `diam_mean` and `train_tile_size`.
+- A COMPLETED micro-SAM run may show `n_epochs_completed < n_epochs`. That is early stopping, not truncation.
+- `val_reused_train: true` in the status means no validation set could be split off, so the in-app metrics were measured on training data.
+- `stop_training(session_id=sid)` requests cancellation. The current epoch may finish first.
+- To continue a run, pass `resume_session_id=sid`, or pass `init_checkpoint=<weights URL>` (for example an export's `resume_checkpoint_file`). Use one of the two, with the same `model_type`.
+
+Whoever holds a `session_id` can read that run's status and run inference with its model. Share it only when that is intended.
+
+## 4. Compare with zero-shot on the held-out images
+
+The in-app `instance_metrics` are a progress signal. The verdict comes from the held-out images, scored the same way for both models:
+
+```python
+import numpy as np
+for name, img in held_out.items():
+    tuned = (await ft.infer(input_arrays=[img], session_id=sid))[0]["output"]
+    base  = (await ft.infer(input_arrays=[img], model_type="cpsam"))[0]["output"]
+    np.save(f"pred_tuned/{name}.npy", tuned)
+    np.save(f"pred_base/{name}.npy", base)
+```
+
+`infer` returns one `{"output": int32 [H, W] instance mask}` per input. For a cellpose model, `postprocessing={"cellprob_threshold": ..., "flow_threshold": ...}` tunes mask generation.
+
+```bash
+python scripts/score.py masks --pred pred_base  --truth truth --iou 0.5
+python scripts/score.py masks --pred pred_tuned --truth truth --iou 0.5 --goal <base F1> --beat --planned <n held out>
+```
+
+Report by the [check before reporting success](../SKILL.md): the fine-tuned F1, the zero-shot F1, "n run of n planned" and the goal. `--beat` makes a tie with zero-shot count as not met. Take `<base F1>` from the JSON line score.py prints for the zero-shot run, not from the rounded report line: a rounded-down baseline can turn a tie into a pass. When the fine-tuned model does not beat zero-shot, the goal is not met. Say so, with both numbers.
+
+## 5. Use or ship the model
+
+- **Use it directly:** `infer(input_arrays=[...], session_id=sid)` serves the trained checkpoint.
+- **Ship it:** `export_model(session_id=sid, name=..., description=..., authors=[...])` builds a BioImage.IO package and self-tests it. Poll `get_export_status(export_id)` until `READY`, then `push_export(export_id, files={name: presigned_put_url})` streams it into a staged draft artifact that you created with the user's token. The draft then goes through the normal zoo upload and review. The package details per backend are in [apps/model-finetune.md](../apps/model-finetune.md) and the app's README.
+
+## Deploying your own instance
+
+Use the public deployment unless the user runs their own worker. To deploy it, `hypha_token` is required (the app refuses to start without one) and `version` should be passed explicitly. `MODEL_FINETUNE_BACKENDS` selects `microsam` and/or `cellpose`. `disable_gpu=True` serves preflight and inference without training. Details: [apps/model-finetune.md § Deploying it](../apps/model-finetune.md#deploying-it).
+
+`bioimage-io/cellpose-finetuning` is an older, separate Cellpose-SAM app that is not deployed. Use `model-finetune` with `model_type="cpsam"` instead.

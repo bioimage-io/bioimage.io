@@ -38,7 +38,7 @@ If unsure, ask explicitly:
 
 ## 2. Get a Hypha token
 
-The worker authenticates to https://hypha.aicell.io with a JWT. The full login + workspace + token-minting recipes (browser login flow, `create_workspace`, the BioEngine worker's own admin / read_write / 30-day expiration conventions) live in [SKILL.md → "If you don't have a Hypha token yet"](../SKILL.md). Read that subsection if you're bootstrapping a new user from zero — it covers:
+The worker authenticates to https://hypha.aicell.io with a JWT. The full login + workspace + token-minting recipes (browser login flow, `create_workspace`, the BioEngine worker's own admin / read_write / 30-day expiration conventions) live in [SKILL.md § Token](../SKILL.md#token) and [hypha_setup.md](hypha_setup.md). Read that subsection if you're bootstrapping a new user from zero — it covers:
 
 - `hypha_rpc.login()` browser flow with `login_callback` for headless agents
 - `server.create_workspace({"id": "...", "persistent": True})` for lab/facility deployments
@@ -499,6 +499,6 @@ For production SLURM deployments the auto-deploy path keeps recovery hands-off a
 
 ### Leave a feedback report
 
-Worker setup generates the richest feedback in this skill — cluster gotchas, undocumented flags, broken script paths. **If bringing the worker up required reading source, working around a bug, or more than ~3 trial-and-error cycles, file a feedback report.** See [SKILL.md § Leave a feedback report](../SKILL.md#leave-a-feedback-report) for the template and submit snippet.
+Worker setup generates the richest feedback in this skill — cluster gotchas, undocumented flags, broken script paths. **If bringing the worker up required reading source, working around a bug, or more than ~3 trial-and-error cycles, file a feedback report.** See [SKILL.md § Leave a feedback report](history.md#leave-a-feedback-report) for the template and submit snippet.
 
 Tags that help triage worker-setup reports: `worker-setup`, the mode (`slurm` / `single-machine` / `external-cluster`), and `cluster:<name>` (Berzelius, Dardel, KTH, deNBI, your-site).

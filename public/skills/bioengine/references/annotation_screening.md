@@ -9,7 +9,7 @@ Everything below works against the deployed production stack today (annotation i
 ## The loop at a glance
 
 ```text
-- [ ] Step 1: Collect the user's images — minimum 1, ideally 3, more is fine
+- [ ] Step 1: Collect the user's images — at least 3, more is fine (the hold-out minimum of the intake in SKILL.md)
 - [ ] Step 2: Create a private annotation dataset artifact (name it generically, e.g. "My model screening"; put the task + start datetime in the description)
 - [ ] Step 3: Upload the images as PNGs into images/
 - [ ] Step 4: Register the dataset with the annotation-broker and create ONE generic label
@@ -22,7 +22,7 @@ Everything below works against the deployed production stack today (annotation i
 
 **Steps 1 to 3 are the UPLOAD route, for images that exist only as local files.** If the images
 are already on a CORS-enabled remote store (OME-Zarr), do not copy them: index them instead,
-following [SKILL.md § Prepare a dataset for annotation](../SKILL.md#5-prepare-a-dataset-for-annotation-in-the-colab-page-remote-images-no-copy).
+following [SKILL.md § Prepare a dataset for annotation](annotation.md).
 That route stores only the annotations.
 
 **The index route rejoins at Step 5, not Step 4, and Steps 6 to 7 need care.** `create-dataset`
@@ -58,7 +58,7 @@ def to_png_bytes(path: Path) -> bytes:
     return buf.getvalue()
 ```
 
-One image is enough to screen; three give a much more robust ranking. There is no upper limit, but every image must be annotated by the user before it contributes ground truth, so do not upload fifty.
+Collect at least 3: that is the hold-out minimum of the [intake](../SKILL.md#1-intake-every-analysis-request), and three give a much more robust ranking than one. There is no upper limit, but every image must be annotated by the user before it contributes ground truth, so do not upload fifty.
 
 ## Step 2 — create the dataset artifact
 

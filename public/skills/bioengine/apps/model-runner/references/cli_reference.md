@@ -24,7 +24,7 @@ error, it is the fix: this is a `git+https` install, so without `git` pip stops 
 `Cannot find command 'git'`, and without `python3-venv` the `venv` step stops with
 `ensurepip is not available … you need to install the python3-venv package`. For conda,
 mamba or `uv` instead of `venv`, or a system Python older than 3.11, see
-[SKILL.md § Server, install, and conventions](https://bioimage.io/skills/bioengine/SKILL.md#server-install-and-conventions-read-once).
+[SKILL.md § Server, install, and conventions](https://bioimage.io/skills/bioengine/SKILL.md#3-environment).
 
 ## Resolving `<SERVICE_ID>`
 

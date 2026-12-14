@@ -61,7 +61,7 @@ the python3-venv package`. Stock Debian and Ubuntu images ship neither.
 If your system Python is older than 3.11 — Ubuntu 22.04 ships 3.10 — a venv built from it does
 not help: the install fails with `requires a different Python`. Get a 3.11+ interpreter first;
 the conda, mamba, `venv` and `uv` one-liners, and a `uv` trap worth reading, are in
-[SKILL.md § Server, install, and conventions](../../SKILL.md#server-install-and-conventions-read-once).
+[SKILL.md § Server, install, and conventions](../../SKILL.md#3-environment).
 Ask the user which of those they want rather than assuming `venv`.
 
 If you only need to *read* the zoo — search, RDFs, documentation — you can skip the CLI entirely
@@ -645,7 +645,7 @@ out, and the right one depends on how many jobs you have:
   > weights entry names its framework, but its architecture module may import anything.
 - **Many jobs, repeatedly: run your own model-runner.** Deploy the same app to a worker you control
   and you get the same API with a queue nobody else is in. See
-  [SKILL.md § Deploy an existing app](../../SKILL.md#3-deploy-an-existing-app); the artifact id is
+  [build-app.md § 6. Upload, deploy, call](../../references/build-app.md#6-upload-deploy-call); the artifact id is
   `bioimage-io/model-runner`.
 
 Nothing in a client can make the public queue shorter. Those two can.

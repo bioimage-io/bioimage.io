@@ -1,0 +1,147 @@
+# Build or change a BioEngine app
+
+What this covers: writing a new app (or changing one), from the copied template to a version you have measured on a live worker.
+Read this when: the user wants their own analysis served as a BioEngine app. Running an existing app is [run-models.md](run-models.md) or [cell-tracker.md](cell-tracker.md).
+
+An app is a folder with a `manifest.yaml` and a Python class. You upload the folder as a Hypha artifact, a worker deploys it with Ray Serve, and it is called as a Hypha service.
+
+## 1. Intake for an app build
+
+Run the [intake](../SKILL.md#1-intake-every-analysis-request) before writing any code. For an app, "done" must be something you can measure on the **deployed** app, for example:
+
+- expected counts on a test image ("this image has 42 nuclei, so the app should report 40 to 44");
+- agreement with a reference ("masks reach IoU 0.8 or more against the reference segmentation", "outputs match the original script's to 1e-5");
+- a known answer for a known input.
+
+"It deploys" or "the call returns without an error" is not a goal. It shows the app runs, not that it is right.
+
+## 2. Start from the template
+
+Copy [`assets/app-template/`](../assets/app-template/) (fetch each file with curl from `https://bioimage.io/skills/bioengine/assets/app-template/<file>`):
+
+| file | what it is |
+|---|---|
+| `manifest.yaml` | id, version, entry point, who may call it |
+| `object_counter.py` | the service: a thin class with `@bioengine.app`, a no-argument `health()`, one analysis method and a known-answer `smoke_test` |
+| `core.py` | the analysis as plain functions, with no BioEngine import, so it runs and is tested on your machine |
+| `test_core.py` | known-answer tests: a synthetic image with a known number of objects |
+
+Keep the split: put the analysis in `core.py` (or more plain modules), test it locally with `pytest test_core.py`, and keep the service class thin. Sibling modules are imported **inside** methods (`import core`), like third-party packages.
+
+Then change, in this order: `id` and `name` in the manifest (the id must be new in your workspace), `core.py` and its tests (keep at least one known-answer test that would fail if the pipeline were wrong), the method signatures, and the `pip` pins.
+
+## 3. `manifest.yaml`
+
+```yaml
+name: Object Counter
+id: object-counter          # unique in your workspace; the artifact id is <workspace>/<id>
+id_emoji: "🔢"
+description: "..."
+type: ray-serve
+format_version: 0.6.0
+version: 1.0.0              # must increase with every upload
+authors: [{name: "...", affiliation: "..."}]
+license: MIT
+tags: [bioengine]
+entry: object_counter:ObjectCounter   # <module>:<class>
+authorized_users:
+  - "*"                     # who may call it; list emails or user ids to restrict
+# frontend_entry: frontend/index.html   # optional web page served next to the app
+```
+
+Every field, multi-deployment apps and `authorized_users` per method: [manifest_reference.md](manifest_reference.md). Check the manifest offline before each upload with `bioengine apps validate ./my-app/`. It checks the manifest only, not whether the id is already taken in your workspace.
+
+## 4. The decorators
+
+| decorator | use |
+|---|---|
+| `@bioengine.app(num_cpus=1, memory_mb=..., gpu_memory_mb=..., pip=[...], max_ongoing_requests=10)` | on the class. CPU-only: omit `gpu_memory_mb` (0 is refused). GPU: the VRAM you measured, in MB, or `-1` for a whole GPU, see § 8 below |
+| `@bioengine.method` | exposes a method. Describe every parameter with `Field(..., description=...)`; that becomes the schema callers see. `@bioengine.method(context=True)` also passes the caller's `context` |
+| `@bioengine.async_init` | one-shot async setup (load a model). Raising here fails the replica, so it gates traffic |
+| `@bioengine.smoke_test` | runs once after `async_init`, in the background. A failure shows in the logs and restarts the replica, but traffic is not held back, so it diagnoses rather than gates |
+| `@bioengine.health_check` | called on every health poll; raise to mark the replica unhealthy |
+
+`max_ongoing_requests` on the decorator limits one replica. `deploy_app`'s parameter of the same name is a different limit (callers the whole app admits).
+
+## 5. Rules that break apps
+
+1. **Import third-party packages and sibling modules inside methods**, not at the top of the module. Only `bioengine`, `pydantic` and the standard library belong at module level.
+2. **Pin every `pip` package to an exact version before writing logic.** The replica runs Python 3.11 and installs the pins there; a pin with no 3.11 wheel fails at deploy time, not locally. Changing pins later rebuilds the environment (minutes). Do not pin `pydantic` unless you must.
+3. **Return builtin types only** (`int`, `float`, `str`, `list`, `dict`, `bool`, `None`). Convert at the return statement: `float(x)`, `arr.tolist()`, `str(path)`. A numpy scalar, a `Path` or a `str` subclass from a third-party package can fail on the caller's side.
+4. **Never call your own `@bioengine.method` from inside the class** (from `smoke_test`, `health_check` or another method). A parameter you do not pass arrives as a `FieldInfo` object instead of its default. Call the plain function in `core.py` instead.
+5. **Give the app a method that takes no arguments** (`health()` in the template). Callers and `scripts/verify_app.py` use it to check the service before anything else.
+6. **Write lines you need to read back with `print(..., file=sys.stderr, flush=True)`.** `bioengine.logger` lines below WARNING do not reach the app's logs unless you attach a handler. Read logs with `bioengine apps status <app-id> --logs 100`.
+7. **Model files and caches are the app's job**: download weights in `async_init`, keep them under the app's own folder, not in a framework cache.
+
+8. **Per-user data: key it on a stable identity.** With `@bioengine.method(context=True)`, `context["user"]["id"]` changes with every token the same person mints. Use `email`, then `parent`, then `id`, the first that is not empty. Changing the key later locks owners out of their records.
+9. **Apps that import `torch` 2.5 or newer:** set `os.environ.setdefault("USER", "bioengine")` and the same for `LOGNAME` at the very top of the module, or the import fails with `getpwuid(): uid not found`.
+
+Grep [troubleshooting.md](troubleshooting.md) for the text of any error you see.
+
+## 6. Upload, deploy, call
+
+Set the worker once (`export BIOENGINE_WORKER_SERVICE_ID=<workspace>/<worker-client-id>:bioengine-worker`, see [service_ids.md](service_ids.md)) and keep `HYPHA_TOKEN` exported.
+
+```bash
+# first deploy of a new app id: upload the folder and deploy it in one step
+bioengine apps deploy ./my-app/ --app-id my-app
+
+# wait until the status is RUNNING AND service_ids.websocket_service_id is non-empty
+bioengine apps status my-app --json
+
+# list the methods, then call the no-argument one
+bioengine call <websocket_service_id> --list-methods
+bioengine call <websocket_service_id> health --json
+
+# a method with arguments takes --arg KEY=VALUE (repeat) or --args '<json>'
+bioengine call <websocket_service_id> count --json --args '{"image": [[0, 1], [1, 0]]}'
+```
+
+- Poll for a non-empty `websocket_service_id`, not for `status == RUNNING`: the status can read RUNNING while the id is still null. If the entry reads `STATUS_UNAVAILABLE`, ask again; it is not a state of your app.
+- `bioengine apps deploy` takes no `--version`; it deploys what it uploads.
+- Apps that call back into Hypha get the token from `--hypha-token` (defaults to your token). Do not pass it as `--env HYPHA_TOKEN=...`: `--hypha-token` overwrites it.
+- From Python, the same calls are `deploy_app`, `get_app_status` and `stop_app` on the worker service; `bioengine <command> --help` lists every flag of the installed CLI.
+
+## 7. The live test loop
+
+There is no useful local emulation of Ray Serve plus Hypha registration, so every round runs on a worker:
+
+1. `pytest test_core.py` locally.
+2. Bump `version` in `manifest.yaml`.
+3. Deploy. To update an app that is already running, upload and then move it onto the new version with the **same** app id:
+   ```bash
+   bioengine apps deploy ./my-app/ --app-id my-app
+   bioengine apps run my-app --app-id my-app --version 1.0.3
+   ```
+   Omitting `--app-id` starts a second, randomly named instance instead of updating the first.
+4. Confirm the update by behaviour: call the method and look for the thing you changed. `status`, `running_version` and `version_verified` can all read correctly while the replica still runs the old code. A change to `frontend/` only does not advance `running_version`, so a readiness loop that waits for `running_version` to equal the manifest version never ends; compare the served page instead.
+5. Measure the deployed app against the goal:
+   ```bash
+   python scripts/verify_app.py --service-id <websocket_service_id> --method count --result-key count \
+       --images check/ --truth counts.csv --metric count --goal 1.0
+   ```
+   [`scripts/verify_app.py`](../scripts/verify_app.py) calls `health()` with no arguments, then your method once per check image, scores the results with [`scripts/score.py`](../scripts/score.py) and prints the lines the [check before reporting success](../SKILL.md#4-verify-before-reporting-success) needs. It exits 1 when the goal is not met. Add `--beat` when the goal is a baseline score to beat. For a tracking app it has no tracks metric: save the app's Cell Tracking Challenge result folder and run `python scripts/score.py tracks`.
+6. Goal met: report by that check. Not met: fix and repeat, or stop and report why, without weakening the goal.
+
+Pre-release versions (`1.2.0-dev1`, `-dev2`, ...) for iterating, then one clean release: `python scripts/upload_app.py ./my-app --worker <worker_service_id> --dev`, then `--release`. A committed version is immutable; never delete and recreate one to change its code. `upload_app.py --release` stops the `-dev` app, waits for it to go and deletes the pre-releases before it uploads the release; doing those steps by hand in another order leaves the release serving a dev bundle.
+
+## 8. Only if your app needs it
+
+A link written `file.md § Heading` is one section of a long file: fetch that section only, with the command in SKILL.md.
+
+| need | read |
+|---|---|
+| a web page for the app | [frontend.md](frontend.md) |
+| calling other apps (Model Runner) from yours, or several deployments | [app_templates.md § Composition app template](app_templates.md#composition-app-template), [model_serving.md](model_serving.md) |
+| reading large remote datasets | [data_sources.md § Reading OME-Zarr, wherever it came from](data_sources.md#reading-ome-zarr-wherever-it-came-from), or the worked example for your store: [§ Worked example: BioImage Archive](data_sources.md#worked-example-bioimage-archive), [§ Worked example: OMERO servers (incl. IDR)](data_sources.md#worked-example-omero-servers-incl-idr) |
+| a SLURM (HPC) worker | [hpc_apps.md](hpc_apps.md) |
+| why a deploy waits (`unschedulable`, `placement_shortfall`, `resource_shortfall`) | grep [troubleshooting.md](troubleshooting.md) for the field name |
+
+### GPU apps
+
+- **Measure `gpu_memory_mb`, do not guess it.** Deploy once with `gpu_memory_mb=-1` (a whole GPU), add a method that runs your largest expected input between `torch.cuda.reset_peak_memory_stats()` and `torch.cuda.max_memory_allocated()`, then set `gpu_memory_mb` to that peak plus about 30 % and redeploy. Guesses overshoot several-fold and take other users' slots.
+- **It is a reservation, not a cap.** Nothing stops a replica from using more than it declared, so the headroom has to be right.
+- **An over-request can wait with no error** on a cluster that packs GPUs by VRAM. Give every wait loop a deadline, then grep troubleshooting.md for `unschedulable`.
+- **Check that the work ran on the GPU**, not that a GPU exists: assert `next(model.parameters()).is_cuda` (or the equivalent for your framework) in the smoke test.
+- **Warm the GPU up in `async_init`** with one dummy inference; the first real call is otherwise about twice as slow.
+- Serving a model efficiently (batching, several replicas): [model_serving.md](model_serving.md).

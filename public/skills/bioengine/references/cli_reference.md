@@ -511,7 +511,7 @@ Options: -y/--yes            (skip confirmation)
 exit `0` with `Application '<id>' stopped.`, or exit **`1`** saying the stop was accepted but not
 observed to finish. `--no-wait` returns at once and its exit `0` means nothing. The wait is only
 truthful against a worker at 0.16.137 or newer, and it says nothing about when the VRAM comes back.
-See [SKILL.md § Cleaning up a test deployment](../SKILL.md#cleaning-up-a-test-deployment) for both version
+See [SKILL.md § Cleaning up a test deployment](history.md#cleaning-up-a-test-deployment) for both version
 floors and the resource caveat.
 
 ---

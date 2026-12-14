@@ -1,0 +1,16 @@
+# Copy this folder, then change id, name, description and authors.
+# The id must be unique in your workspace; check before the first upload.
+name: Object Counter
+id: object-counter
+id_emoji: "🔢"
+description: "Counts bright objects in a 2D image (threshold, then connected components). A template: replace core.py with your analysis."
+type: ray-serve
+format_version: 0.6.0
+version: 1.0.0
+authors:
+  - {name: "Your Name", affiliation: "Your Org"}
+license: MIT
+tags: [bioengine, template]
+entry: object_counter:ObjectCounter
+authorized_users:
+  - "*"
