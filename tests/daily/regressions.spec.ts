@@ -1,6 +1,6 @@
 /**
- * Coverage clause 7: one check per past user-visible defect that is still checkable on the
- * production site as a black box.
+ * What this file covers: one check per past user-visible defect that is still checkable on
+ * the production site as a black box.
  *
  * Each test names the defect it guards in its title, so a failure says which regression came
  * back rather than only which assertion broke.
@@ -104,7 +104,7 @@ test.describe('past regressions', () => {
       .toBe(secondPage.join());
   });
 
-  test('row: a filter in the address applies when the page is already open', async ({ page }) => {
+  test('a filter in the address applies when the page is already open', async ({ page }) => {
     // A filter link was ignored when the app was already running, because the route changed
     // without the grid reading it again. Entering the site first and THEN moving to the
     // filtered address is the case that broke; a cold load of the same address always worked.
@@ -123,7 +123,7 @@ test.describe('past regressions', () => {
       .not.toBe(unfiltered.join());
   });
 
-  test('row: the analytics script the pages request is served', async ({ page }) => {
+  test('the analytics script the pages request is served', async ({ page }) => {
     // KNOWN TO FAIL, deliberately marked rather than deleted or weakened.
     //
     // Every page requests an analytics script that answers 404, so each one logs a console
@@ -151,7 +151,7 @@ test.describe('past regressions', () => {
     expect(failed, `analytics requests that failed: ${failed.join(', ')}`).toHaveLength(0);
   });
 
-  test('clause 2: both served skills answer 200 with their own heading', async ({ page }) => {
+  test('both served agent skills answer 200 with their own heading', async ({ page }) => {
     // These are fetched BY AGENTS from the live site, so a deploy that drops them breaks
     // something no page check would notice. Fetched through the browser so the check sees the
     // same origin and service worker a real reader does.
@@ -168,7 +168,7 @@ test.describe('past regressions', () => {
     }
   });
 
-  test('clause 2: the AI instructions button copies the models skill prompt', async ({ page, context }) => {
+  test('the AI instructions button copies the models skill prompt', async ({ page, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     await openGrid(page, GRIDS.models);
 
@@ -183,7 +183,7 @@ test.describe('past regressions', () => {
       .toContain('bioimageio-models');
   });
 
-  test('row: a model grid card shows one published state, not a duplicate', async ({ page }) => {
+  test('a model grid card shows one published state, not a duplicate', async ({ page }) => {
     // Cards rendered the published chip twice, as "model | Published | Published".
     //
     // THIS GUARD IS DORMANT TODAY, and saying so is the point. Measured on the live grid: 0 of
@@ -213,7 +213,7 @@ test.describe('past regressions', () => {
   });
 
   test('the models grid is ordered by test score', async ({ page }) => {
-    // The grid's order is what the row calls out, and a change here is how a failed test run
+    // The grid's order is the thing this guards, and a change here is how a failed test run
     // writing a published report would show up.
     await openGrid(page, GRIDS.models);
     const nicknames = await shownNicknames(page);

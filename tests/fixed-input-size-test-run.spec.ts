@@ -13,7 +13,21 @@ import { hyphaToken } from './hyphaToken';
 // "Failed to run the model". An earlier draft of this comment said main asserted
 // `Input height (320) doesn't match model (256)`. No shape assertion appears on EITHER side of
 // this fix, so the SHAPE_ASSERTION checks below are regression guards, not the before-state this
-// spec discriminates on. The discriminator is "Tiling forced".
+// spec discriminates on.
+//
+// WHICH CODE THE DISCRIMINATION RUNS THROUGH, because a reader will reasonably guess wrong.
+// It is getStepShape, not getFixedAxes. getStepShape returns 0 for a fixed axis (`size: 256` as
+// a plain integer) where it used to return 1, and runTiles decides to force tiling from
+// `stepShape[i] === 0 && tensor.shape[i] > minShape[i]`, computed inline. getFixedAxes is on
+// neither path: it is read by getDefaultTileSizes, which only chooses the tile geometry once
+// tiling has already been forced.
+//
+// Both of the oversize case's observable effects therefore discriminate, for that one reason:
+// "Tiling forced" is not logged without it, and the run does not complete without it. Measured
+// by mutation rather than by reading, since reading is what produced the wrong guess: setting
+// that return back to 1, which is the pre-fix behaviour, turns 11 of the 35 cases in
+// src/utils/modelRun.fixedInputSize.test.js red, among them "an OVERSIZED image is tiled rather
+// than rejected" and "forced tiling keeps a flexible z axis whole and tiles only the fixed axes".
 //
 // Flow: detail page -> "Test Run Model" -> "Load Sample Image" -> "Run Model" ->
 // (RUN_INFERENCE=1) inference completes and NO shape assertion appears.
@@ -249,10 +263,21 @@ test.describe('fixed-input-size models can be test-run', () => {
    * 512x512 input tile, `Output tile shape: undefined` and "Failed to run the model". An earlier
    * draft of this docstring claimed a shape assertion here, as the file header once did.
    *
-   * Two assertions, and the first is the one that makes it a test of THIS change rather than of
-   * inference in general: tiling must be FORCED, which only happens when the runner recognises
-   * the axes as fixed and oversized. Then the run must complete, and no shape assertion may
-   * appear in the console at any point.
+   * THREE obligations, in two places, which is worth saying because only two of them are visible
+   * in the body below:
+   *
+   *   1. tiling must be FORCED, asserted here. It happens only when the runner reads the axes as
+   *      fixed and oversized, which is the behaviour this change added.
+   *   2. the run must COMPLETE, asserted inside runModelFlow, which polls for either terminal
+   *      state. Nothing in the body below checks it, so do not read the body alone and conclude
+   *      the run is unchecked.
+   *   3. no shape assertion may appear in the console at any point, asserted here. This one is a
+   *      regression guard rather than a discriminator: no shape assertion appears on either side
+   *      of the fix, as the file header records.
+   *
+   * 1 and 2 both discriminate, and for the same reason: getStepShape returning 0 on a fixed axis.
+   * See the file header for the mutation that measures it, and for why getFixedAxes is not the
+   * mechanism here despite the name fitting.
    */
   test(`${FIXED_MODEL} (fixed 256) TILES an oversized input instead of asserting`, async ({ page }) => {
     // The config default is 30s and the completion assertion alone waits 600s, so without this

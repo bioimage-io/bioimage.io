@@ -70,6 +70,19 @@ export function searchBox(page: Page) {
  *
  * The token comes from the environment or the file named by BIOENGINE_ENV_FILE, never from a
  * path written into this repository.
+ *
+ * IT ASSERTS THAT THE SITE ACCEPTED THE TOKEN, and that is not a formality. Writing a token into
+ * localStorage always "succeeds"; whether the app authenticated with it is a separate question,
+ * and a token of the wrong kind answers no. When this helper asserted nothing, a run with an
+ * agent-scoped token failed two specs later on a 30 s timeout at the Validate click, while the
+ * page sat there unauthenticated. Read cold, that output accuses the upload page. The upload page
+ * was fine.
+ *
+ * The oracle is the My Artifacts route, chosen by measuring the live site in both states rather
+ * than by reading the source. Signed in it renders the artifact list; anonymous it renders
+ * "Login Required". The grid header is NOT an oracle, because the account menu and the Artifacts
+ * entry are shown to visitors too, and neither is the upload page, which renders identically
+ * either way. That last point is exactly why the failure used to surface where it did.
  */
 export async function signIn(page: Page) {
   const { hyphaToken } = await import('../hyphaToken');
@@ -78,6 +91,36 @@ export async function signIn(page: Page) {
     localStorage.setItem('token', t);
     localStorage.setItem('tokenExpiry', new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString());
   }, token);
+  await assertSignedIn(page);
+}
+
+/**
+ * Fail here, and name the token, if the site is showing the anonymous view.
+ *
+ * Waits for EITHER outcome before asserting which one arrived, so a bad token fails in seconds
+ * with the message below rather than after a full timeout on an element that is never coming.
+ */
+export async function assertSignedIn(page: Page) {
+  await page.goto(`${LIVE}/#/my-artifacts`, { waitUntil: 'domcontentloaded' });
+
+  const signedIn = page.getByText(/My Artifacts/i).first();
+  const anonymous = page.getByText(/Login Required/i).first();
+  await expect(
+    signedIn.or(anonymous),
+    'the My Artifacts page rendered neither the artifact list nor a login prompt, so the site did not finish loading rather than refusing the token',
+  ).toBeVisible({ timeout: 60000 });
+
+  // RETRYING, on purpose, and the wait is load-bearing. The app can paint the anonymous view
+  // first and re-render once Hypha has authenticated, so `or` above may well have resolved on a
+  // transient "Login Required". A one-shot check here would fail a perfectly good token.
+  await expect(
+    anonymous,
+    'the site did not accept the token and is showing the anonymous view. CHECK THE TOKEN, not the page under test. '
+      + 'It must be a site login, which an agent-scoped token is not, and a token in the shell '
+      + 'environment shadows the one in the file named by BIOENGINE_ENV_FILE, so run the suite with '
+      + 'HYPHA_TOKEN unset in the environment and BIOENGINE_ENV_FILE pointing at the file that holds it.',
+  ).toHaveCount(0);
+  await expect(signedIn, 'the site did not accept the token').toBeVisible();
 }
 
 /**

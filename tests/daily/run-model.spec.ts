@@ -1,6 +1,6 @@
 /**
- * Coverage clause 3, and the regression that prompted this suite: running a model from its own
- * page produced no output, because the runner began delivering large results as a download URL
+ * What this file covers, and the regression that prompted this suite: running a model from its
+ * own page produced no output, because the runner began delivering large results as a download URL
  * and the page read the array fields off the URL string.
  *
  * SIDE EFFECTS: one GPU inference, which is the single most expensive thing this suite does and

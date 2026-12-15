@@ -1,5 +1,5 @@
 /**
- * Coverage clause 1: the pages a visitor lands on still work.
+ * What this file covers: the pages a visitor lands on still work.
  *
  * Read-only. No token, no GPU job, no write of any kind.
  */
@@ -117,12 +117,16 @@ test.describe('navigation', () => {
     // Asserting the tool AND a version, because the heading alone survives a report that could
     // not be read: the block would render empty and the page would look fine.
     //
-    // WAITED FOR, not read once. The block renders its heading immediately and then fetches the
-    // report: measured on a run that failed here, the page said "Compatibilities Loading
-    // compatibility data..." at the moment the text was read. These are retrying assertions, so
-    // a page that never finishes loading the report fails on the tool rather than on a race.
-    expect(body, 'the model page has no Compatibilities block, so its test report is not reaching it')
-      .toContain('Compatibilities');
+    // ALL THREE ARE WAITED FOR, not read once. The block renders its heading immediately and then
+    // fetches the report: measured on a run that failed here, the page said "Compatibilities
+    // Loading compatibility data..." at the moment the text was read. These are retrying
+    // assertions, so a page that never finishes loading the report fails on the tool rather than
+    // on a race. The heading used to be checked against a one-time snapshot of the page text,
+    // sitting next to the two retrying assertions added for exactly that race.
+    await expect(
+      page.locator('body'),
+      'the model page has no Compatibilities block, so its test report is not reaching it',
+    ).toContainText('Compatibilities', { timeout: 60000 });
     // `\s*`, not `\s+`: toContainText matches against textContent, which joins elements with no
     // separator at all, so the tool and its version arrive as "bioimageio.core0.12.1". Measured
     // on a run that failed on `\s+` while the block was rendering correctly.
