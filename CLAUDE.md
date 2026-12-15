@@ -103,9 +103,9 @@ in a user-visible string. It reports how many strings it actually read, and prin
 than a green tick when it could not run at all.
 
 **Where it runs:** inside `pnpm test`, because `src/utils/uiTextPunctuation.test.ts` shells out to
-it. No GitHub Actions workflow runs it, and the `pretest` hook is a different check
-(`check-no-agent-environment.js`). So it catches a dash when someone runs the suite, and not
-before that.
+it, and in the `Tests` workflow, which runs it, its self-test and the whole suite on every pull
+request and on push to `main`. That workflow is advisory, so it reports a failure and blocks
+nothing. The `pretest` hook is a different check (`check-no-agent-environment.js`).
 
 **What it reads**, and this list is the whole of it:
 
@@ -160,7 +160,7 @@ build, because `webpackIgnore` is what keeps the bundler out of it. Re-check wit
 
 ---
 
-## The repository typecheck is broken by design: gate on the build
+## There is no working typecheck for `src/`: the build is a compile gate, not a type gate
 
 `tsc --noEmit` is not a usable check in this repository and has never been one. Measured on
 2026-12-10:
@@ -175,25 +175,67 @@ The single error outside `node_modules` names the cause:
 `tsconfig.json(17,12): error TS6046: Argument for '--jsx' option must be: 'preserve',
 'react-native', 'react'`. The file sets `"jsx": "react-jsx"`, which needs TypeScript 4.1 or newer,
 and the 2244 others are modern syntax in dependency type definitions that a 3.9 parser cannot read.
-`react-scripts build` **does** type-check, with that same TypeScript 3.9.10, so the reason it passes
-is not that it skips `tsc`. It runs `ForkTsCheckerWebpackPlugin`
+`react-scripts build` does ask for a type check, with that same TypeScript 3.9.10, so the reason it
+passes is not that it skips `tsc`. It runs `ForkTsCheckerWebpackPlugin`
 (`node_modules/react-scripts/config/webpack.config.js:720`, enabled by `useTypeScript` at line 69
 because a `tsconfig.json` exists) and then limits reported issues to `**/src/**/*.{ts,tsx}`
 (line 753). Every one of the 2245 errors is outside that filter: 2244 under `node_modules` and the
 `TS6046` in `tsconfig.json`. Thirty-four of them, spread over seven files, do sit under a
 `src/` directory (`zarrita` and `@zarrita/storage` ship `dist/src/*.d.ts`), and they escape the
 filter only because `**` does not cross pnpm's dot-directory `.pnpm/`. Under a flat `node_modules`
-layout those 34 would land inside it. So the build reports none of them today, while **a type error in `src/`
-would still fail it.** Re-check with
+layout those 34 would land inside it. So the build reports none of them today. Re-check the wiring
+with
 `grep -n 'ForkTsCheckerWebpackPlugin\|src/\*\*/\*.{ts,tsx}' node_modules/react-scripts/config/webpack.config.js`
 in a checkout with dependencies installed.
 
-So **a plain `npx react-scripts build` exiting 0 is this repository's typecheck gate.** Do not
-chase `tsc --noEmit` output, do not add a `typecheck` script that runs it, and do not edit
-anything under `node_modules` to quiet it.
+**The build does not catch a type error in `src/` either, so nothing in this repository does.**
+That correction replaces the opposite claim this section used to carry. Measured 2026-12-15, by
+appending one line to `src/utils/runnerErrors.ts`, a module `src/components/ModelRunner.tsx`
+imports:
+
+| planted into a real `src/` module | `react-scripts build` | what the output said |
+|---|---|---|
+| `export const x: number = "a string where a number is declared";` | **exit 0** | `Compiled with warnings.`, and the error appears nowhere in it |
+| `this is not valid typescript at all (((` | exit 1 | `Failed to compile.` |
+
+The type error is real, not a misread: TypeScript 5.6 on the same `tsconfig.json` reports
+`src/utils/runnerErrors.ts(27,14): error TS2322: Type 'string' is not assignable to type 'number'`,
+while `./node_modules/.bin/tsc --noEmit` at 3.9.10 does not name that file at all and still counts
+0 errors under `src/` with the line present. So 3.9.10 never type-checks `src/` here: it stops at
+the `TS6046` on `tsconfig.json`, and that one error is then filtered out of the build's report by
+the `**/src/**` include. `ForkTsCheckerWebpackPlugin` is wired and installed
+(`fork-ts-checker-webpack-plugin@6.5.3`, bound to `typescript@3.9.10`); it is reporting nothing,
+not switched off.
+
+So **a plain `npx react-scripts build` exiting 0 means the tree compiles, which is a weaker claim
+than it type-checks.** Use it as the compile gate, and read types yourself. Do not chase
+`tsc --noEmit` output, do not add a `typecheck` script that runs it, and do not edit anything
+under `node_modules` to quiet it.
 
 `npm run typecheck:tests` is a different check and it does work: it runs TypeScript 5.6 against
 `tsconfig.tests.json`, covering `tests/` only.
+
+## `pnpm run` can delete a `node_modules` that other checkouts are using
+
+A `git worktree` of this repository normally has no `node_modules` of its own, so people link it
+to the main checkout's. With that layout, pnpm's dependency-status check decides the store is out
+of date and wants to purge the directory before running anything. Without a TTY it stops, and
+suggests the one setting that would let it proceed:
+
+    ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY  Aborted removal of modules directory due to no TTY
+    If you are running pnpm in CI, set the CI environment variable to "true" ...
+
+Do not take that advice in a worktree. Measured 2026-11-04 in one whose `node_modules` was a
+symlink to the main checkout's: `CI=true pnpm run <script>` would have removed the directory the
+main checkout and every other worktree share. Run the binary directly instead:
+
+    node scripts/check-ui-text.js            # not `pnpm run check-ui-text`
+    npx react-scripts test --watchAll=false
+    ./node_modules/.bin/react-scripts build
+
+`pnpm run` is correct in CI, where the checkout is fresh and `pnpm install` has really run, which
+is why the `Tests` workflow uses it. It is only unsafe in a worktree that borrows another
+checkout's modules.
 
 ## Environment variables these checks and specs read
 

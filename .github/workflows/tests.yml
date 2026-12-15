@@ -1,0 +1,135 @@
+name: Tests
+
+# Nothing ran this repository's unit suite, its user-visible-text check or its production build on
+# a pull request before this workflow existed. What .github/workflows/ already held, and what each
+# one actually does, read out of the files rather than remembered:
+#
+#   agent-environment.yml  push to main, pull_request, dispatch. Checks only that no tracked file
+#                          names an automated contributor's own environment.
+#   skill-examples.yml     push to main, pull_request, dispatch. Two checks, both about the
+#                          published BioEngine skill: that its single-machine examples can start
+#                          a worker, and that its uploader withholds credentials.
+#   deploy.yml             push to main and dispatch, no pull_request. It does build, but only
+#                          once the change has landed, so a pull request that breaks the build
+#                          was invisible until after review.
+#   model-testing.yml      schedule and dispatch only. It never sees a pull request at all.
+#
+# So the jest suite and scripts/check-ui-text.js ran nowhere on a pull request, and the build ran
+# only after one was merged. All three now run on every pull request.
+#
+# ADVISORY, not blocking. A workflow file cannot make itself a required check: that is a branch
+# protection setting on the repository, so this puts a red X on a pull request and blocks nothing.
+#
+# The build job also runs on push to main, which overlaps deploy.yml's own build. That is
+# deliberate rather than overlooked: deploy.yml's build is the first half of a deploy, so when it
+# fails the failure reads as a deploy problem. A separate red tick here says the tree does not
+# build, which is a different thing to be told.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A second push to the same branch supersedes the first; nothing here has side effects.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Fast, and the one most likely to fail on a copy change. Reports in a couple of minutes rather
+  # than waiting on the production build, which is why these are two jobs and not one.
+  checks:
+    name: Tests and user-visible text
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      # pnpm must be installed before setup-node: setup-node@v5 enables package-manager-cache by
+      # default and shells out to pnpm to prime the cache, which fails with "Unable to locate
+      # executable file: pnpm" if pnpm is not on PATH yet. agent-environment.yml and
+      # skill-examples.yml solve the same problem the other way, by switching the cache off,
+      # because those two need no dependencies at all. This job does.
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          # '22' literally, the same as deploy.yml, which is the setup in this repository that is
+          # known to work on a runner. .nvmrc says 22 as well, so the two agree today.
+          node-version: '22'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install
+
+      # Prove the punctuation check can still go RED before trusting it when it says green. It
+      # builds a fixture of lines that must be flagged and lines that must be exempt, asserts
+      # every one of them, and asserts the fixture's own size, so a check that quietly stopped
+      # looking fails here instead of passing.
+      #
+      # Measured 2026-12-15: 84 checks ran, 84 passed, over 45 must-be-flagged and 26 exempt
+      # lines. Do NOT copy those numbers forward without re-running it. An earlier version of
+      # this comment said 16 and 11, which had stopped being true weeks before anyone noticed,
+      # which is the whole reason the script asserts its own counts.
+      - name: Punctuation check self-test
+        run: node scripts/check-ui-text.js --self-test
+
+      - name: No em dashes in user-visible text
+        run: pnpm run check-ui-text
+
+      # CI=true is set by the runner, so react-scripts test runs once instead of watching.
+      # --watchAll=false states that rather than relying on it.
+      - name: Test suite
+        run: pnpm exec react-scripts test --watchAll=false
+
+      # NO typecheck step, deliberately. `tsc --noEmit` exits 1 here with 2245 errors, 2244 of
+      # them in third-party .d.ts files and one in tsconfig.json itself, and NONE under src/,
+      # because TypeScript is pinned at 3.9.10 against a tsconfig asking for react-jsx. It would
+      # fail every run while saying nothing about the change under review, which trains a
+      # reviewer to ignore a red tick.
+      #
+      # Do not read that as "the build checks types instead". Measured 2026-12-15 on this tree:
+      # a plain `export const x: number = "a string"` added to a module that src/ really imports
+      # leaves `react-scripts build` at exit 0, and the error appears nowhere in its output, while
+      # TypeScript 5.6 reports it on the same tsconfig. A syntax error in the same file DOES fail
+      # the build, exit 1, "Failed to compile." So the build job below catches a tree that cannot
+      # compile, and the suite above catches behaviour. Neither of them catches a type error in
+      # src/, and nothing in this repository does today.
+
+  build:
+    name: Production build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install
+
+      - name: Build
+        run: pnpm build
+        env:
+          # Required, not cosmetic: this repository compiles WITH warnings, and CI=true makes
+          # react-scripts build treat every warning as an error. deploy.yml sets the same thing
+          # for the same reason, so dropping it would fail a build that is fine.
+          CI: false
