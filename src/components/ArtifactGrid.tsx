@@ -440,6 +440,13 @@ export const ArtifactGrid: React.FC<ResourceGridProps> = ({ type }) => {
   // starting value only: the layout effect below replaces it before the first paint.
   const searchRowRef = useRef<HTMLDivElement | null>(null);
   const cardGridRef = useRef<HTMLDivElement | null>(null);
+  // The first column, held by a ref this component sets itself rather than found by a class
+  // name. It used to be `grid.querySelector('.MuiGrid-item')`, which is MUI's own class: if an
+  // upgrade renames or drops it the lookup returns null, the measurement is skipped, and the
+  // button silently keeps its 32px starting inset, which is the exact misplacement this
+  // measurement exists to fix. Nothing would have gone red, because the cases that stub the
+  // box also supplied the class. A ref cannot be renamed out from under us by a dependency.
+  const firstCardItemRef = useRef<HTMLDivElement | null>(null);
   const [bioEngineBandLeft, setBioEngineBandLeft] = useState(32);
 
   const measureBioEngineBand = useCallback(() => {
@@ -448,7 +455,7 @@ export const ArtifactGrid: React.FC<ResourceGridProps> = ({ type }) => {
     if (!row || !grid) return;
     // The grid item's own first child IS the card: the item is the column, padded, and the card
     // fills its content box. Taking the item instead would land 16px left of the visible border.
-    const item = grid.querySelector('.MuiGrid-item');
+    const item = firstCardItemRef.current;
     const card = (item?.firstElementChild as HTMLElement | null) || (item as HTMLElement | null);
     if (!card) return;
     const left = card.getBoundingClientRect().left - row.getBoundingClientRect().left;
@@ -719,6 +726,8 @@ export const ArtifactGrid: React.FC<ResourceGridProps> = ({ type }) => {
                   <Grid
                     item
                     key={`skeleton-${index}`}
+                    ref={index === 0 ? firstCardItemRef : undefined}
+                    data-testid={index === 0 ? 'first-card-item' : undefined}
                     xs={12}
                     sm={6}
                     md={4}
@@ -736,6 +745,8 @@ export const ArtifactGrid: React.FC<ResourceGridProps> = ({ type }) => {
                   <Grid
                     item
                     key={artifact.id}
+                    ref={index === 0 ? firstCardItemRef : undefined}
+                    data-testid={index === 0 ? 'first-card-item' : undefined}
                     xs={12}
                     sm={6}
                     md={4}

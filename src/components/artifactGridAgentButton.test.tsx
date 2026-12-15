@@ -263,6 +263,65 @@ describe('ArtifactGrid: the BioEngine wheel respects a reduced-motion preference
     expect(screen.getByTestId('open-bioengine-wheel')).toHaveAttribute('data-spinning', 'false');
   });
 
+  it('serves the static file in the FIRST committed render, not after an effect corrects it', async () => {
+    // WHY THIS CASE EXISTS. The two cases above use `waitFor`, so they pass whether the
+    // preference is read during render or set afterwards by the effect: a reviewer measured that
+    // reverting `useState(readPrefersReducedMotion)` to `useState(false)` left all 24 cases
+    // green. The difference it hides is one commit of a spinning wheel shown to a reader who
+    // asked for less motion, which is the whole point of the feature.
+    //
+    // HOW IT SEES THE FIRST COMMIT. React runs every layout effect for a commit before any
+    // passive effect, and the component syncs the preference in a `useEffect`, which is passive.
+    // So a layout effect in a WRAPPER reads the DOM exactly as it was first painted, before the
+    // sync can change it. Reading it after `render()` returns cannot work: by then the passive
+    // effect has run and both implementations agree.
+    setMatchMedia(true);
+    const atFirstCommit: (string | null)[] = [];
+    const Probe: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+      React.useLayoutEffect(() => {
+        const wheel = document.querySelector('[data-testid="open-bioengine-wheel"]');
+        atFirstCommit.push(wheel ? wheel.getAttribute('data-spinning') : null);
+      }, []);
+      return <>{children}</>;
+    };
+    mockStore.resourceType = 'application';
+    render(
+      <MemoryRouter initialEntries={['/applications']}>
+        <Probe>
+          <ArtifactGrid type="application" />
+        </Probe>
+      </MemoryRouter>,
+    );
+
+    // The probe ran, and the wheel existed when it did, or this would assert nothing.
+    expect(atFirstCommit).toHaveLength(1);
+    expect(atFirstCommit[0]).not.toBeNull();
+    expect(atFirstCommit[0]).toBe('false');
+  });
+
+  it('CONTROL: with no preference, the first committed render is the turning one', async () => {
+    // Without this, the case above would also pass on a component that never spins at all.
+    setMatchMedia(false);
+    const atFirstCommit: (string | null)[] = [];
+    const Probe: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+      React.useLayoutEffect(() => {
+        const wheel = document.querySelector('[data-testid="open-bioengine-wheel"]');
+        atFirstCommit.push(wheel ? wheel.getAttribute('data-spinning') : null);
+      }, []);
+      return <>{children}</>;
+    };
+    mockStore.resourceType = 'application';
+    render(
+      <MemoryRouter initialEntries={['/applications']}>
+        <Probe>
+          <ArtifactGrid type="application" />
+        </Probe>
+      </MemoryRouter>,
+    );
+
+    expect(atFirstCommit).toEqual(['true']);
+  });
+
   it('is decorative either way, so a screen reader is not told about it twice', async () => {
     setMatchMedia(false);
     renderGrid('application');
@@ -296,7 +355,11 @@ describe('ArtifactGrid: the BioEngine button starts at the first card, not at th
     (Element.prototype as any).getBoundingClientRect = function (this: Element) {
       const el = this as HTMLElement;
       const isRow = el.tagName === 'DIV' && el.classList.contains('relative') && el.classList.contains('mb-4');
-      const isCard = !!el.parentElement?.classList.contains('MuiGrid-item');
+      // Keyed off the component's OWN marker on the first column, not off MUI's `.MuiGrid-item`.
+      // Keying it off the dependency's class name made these cases agree with the component for
+      // the wrong reason: both looked up the same borrowed name, so neither would notice an MUI
+      // upgrade renaming it.
+      const isCard = el.parentElement?.getAttribute('data-testid') === 'first-card-item';
       if (isRow) seen.rows += 1;
       if (isCard) seen.cards += 1;
       const left = isRow ? rowLeft : isCard ? cardLeft : 0;
@@ -336,6 +399,96 @@ describe('ArtifactGrid: the BioEngine button starts at the first card, not at th
     await waitFor(() => expect(screen.getByTestId('open-bioengine-band')).toBeInTheDocument());
 
     expect(screen.getByTestId('open-bioengine-band')).toHaveStyle({ left: '32px' });
+  });
+
+  it('finds the first card WITHOUT asking the DOM for an MUI class name', async () => {
+    // The measurement used to start at `grid.querySelector('.MuiGrid-item')`. A borrowed class
+    // name is a dependency's private API: if MUI renames or drops it, the lookup returns null,
+    // the measurement is skipped, and the button sits at 32px again with nothing red. The cases
+    // above could not catch that, because they fed the box by looking up the same class.
+    //
+    // So this watches the DOM call the old code would have to make, and asserts in the same
+    // render that the measurement still happened. One without the other proves nothing: a
+    // component that measures nothing also never calls querySelector.
+    //
+    // IT WATCHES ONE SPELLING ONLY, which a reviewer measured: swapping the old lookup to
+    // `grid.getElementsByClassName('MuiGrid-item')[0]` leaves all cases green, because only
+    // Element.prototype.querySelector is wrapped here. querySelectorAll, closest and matches
+    // go unseen too. The case below closes that by removing the class from the tree instead
+    // of watching for it, which no spelling can get around. This one is kept because it names
+    // the exact call that was there, so a straight revert reads clearly in the failure output.
+    const realQS = Element.prototype.querySelector;
+    const selectors: string[] = [];
+    (Element.prototype as any).querySelector = function (this: Element, sel: string) {
+      selectors.push(sel);
+      return realQS.call(this, sel);
+    };
+    try {
+      const seen = feedBoxes(16, 61);
+      renderGrid('application');
+      await waitFor(() => expect(screen.getByTestId('open-bioengine-band')).toBeInTheDocument());
+      await waitFor(() => expect(screen.getByTestId('open-bioengine-band')).toHaveStyle({ left: '45px' }));
+
+      expect(seen.cards).toBeGreaterThan(0);
+      expect(selectors.filter(s => /Mui/.test(s))).toEqual([]);
+    } finally {
+      Element.prototype.querySelector = realQS;
+    }
+  });
+
+  it('measures the first card with every MUI class name REMOVED from the tree', async () => {
+    // The upgrade this row is about, made real instead of watched for. Every class token MUI
+    // puts on an element is dropped on its way into the DOM, so the tree genuinely does not
+    // carry `MuiGrid-item` or any other `Mui*` name. A lookup by class name then returns
+    // nothing whichever API it uses: querySelector, querySelectorAll, getElementsByClassName,
+    // closest, matches. The ref does not care, so the measurement still has to land.
+    //
+    // React assigns classes through the `className` property, and through setAttribute on a
+    // few paths, so both are intercepted.
+    const classDesc = Object.getOwnPropertyDescriptor(Element.prototype, 'className');
+    const realSetAttribute = Element.prototype.setAttribute;
+    const dropped: string[] = [];
+    const strip = (value: string) =>
+      String(value)
+        .split(/\s+/)
+        .filter(token => {
+          // Any token CARRYING the name, not only one starting with it: MUI ships both the
+          // plain `MuiGrid-item` and emotion's `css-1idll1y-MuiGrid-root`, and a first pass
+          // that anchored at the start left three of the latter in the tree.
+          if (!/Mui/.test(token)) return true;
+          dropped.push(token);
+          return false;
+        })
+        .join(' ');
+
+    if (classDesc?.set && classDesc.get) {
+      Object.defineProperty(Element.prototype, 'className', {
+        configurable: true,
+        enumerable: classDesc.enumerable,
+        get(this: Element) { return classDesc.get!.call(this); },
+        set(this: Element, value: string) { classDesc.set!.call(this, strip(value)); },
+      });
+    }
+    (Element.prototype as any).setAttribute = function (this: Element, name: string, value: string) {
+      return realSetAttribute.call(this, name, name === 'class' ? strip(value) : value);
+    };
+
+    try {
+      const seen = feedBoxes(16, 61);
+      renderGrid('application');
+      await waitFor(() => expect(screen.getByTestId('open-bioengine-band')).toBeInTheDocument());
+      await waitFor(() => expect(screen.getByTestId('open-bioengine-band')).toHaveStyle({ left: '45px' }));
+
+      // The measurement happened on a real card box...
+      expect(seen.cards).toBeGreaterThan(0);
+      // ...and the removal was not a no-op. Without these two the case would also pass against
+      // a tree that still carries the class, or one that renders nothing at all.
+      expect(dropped.length).toBeGreaterThan(0);
+      expect(document.querySelectorAll('[class*="Mui"]')).toHaveLength(0);
+    } finally {
+      if (classDesc) Object.defineProperty(Element.prototype, 'className', classDesc);
+      Element.prototype.setAttribute = realSetAttribute;
+    }
   });
 });
 
