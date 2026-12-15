@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
+import React, { useEffect, useLayoutEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { toggleTag } from '../utils/modelSearch';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { useHyphaStore } from '../store/hyphaStore';
@@ -8,6 +8,7 @@ import ArtifactCard from './ArtifactCard';
 import ArtifactCardSkeleton from './ArtifactCardSkeleton';
 import PartnerScroll from './PartnerScroll';
 import CopyAgentInstructions from './CopyAgentInstructions';
+import OpenBioEngineButton from './OpenBioEngineButton';
 import { Grid, LinearProgress } from '@mui/material';
 import { keyframes } from '@emotion/react';
 import TagSelection from './TagSelection';
@@ -26,8 +27,20 @@ interface ResourceGridProps {
 // The pages that offer the copy-an-AI-prompt button. Notebooks is deliberately absent: the
 // owner asked for an identical top section on Models, Datasets and Applications and did not
 // name Notebooks, so it keeps the layout it has today.
+//
+// Applications was removed from this set on the owner's request. An agent sent to browse
+// applications wants the BioEngine, which is what RUNS them, not the `bioimageio-models` skill
+// that this button's prompt names. So that page gets `OpenBioEngineButton` INSTEAD, and the two
+// are alternatives rather than both appearing: see PAGES_WITH_BIOENGINE_BUTTON below. The test
+// file asserts each page has exactly one of them, which is the part a later edit could break
+// without either button disappearing.
 const PAGES_WITH_AGENT_BUTTON: ReadonlySet<NonNullable<ResourceGridProps['type']>> =
-  new Set<NonNullable<ResourceGridProps['type']>>(['model', 'dataset', 'application']);
+  new Set<NonNullable<ResourceGridProps['type']>>(['model', 'dataset']);
+
+// The pages that offer the BioEngine button. Exactly the pages the agent button does not cover
+// among the three the owner named, so Notebooks gets neither and keeps its own layout.
+const PAGES_WITH_BIOENGINE_BUTTON: ReadonlySet<NonNullable<ResourceGridProps['type']>> =
+  new Set<NonNullable<ResourceGridProps['type']>>(['application']);
 
 // Partners whose models live under the central `bioimageio/` workspace
 // instead of their own workspace. Resource links for these partners take
@@ -418,6 +431,46 @@ export const ArtifactGrid: React.FC<ResourceGridProps> = ({ type }) => {
 
   const totalPages = Math.ceil(totalItems / itemsPerPage);
 
+  // WHERE THE FIRST CARD'S LEFT EDGE IS, in this row's own coordinates. The BioEngine button is
+  // centred between that edge and the search box (see the long note beside the button), and the
+  // edge cannot be written as a class because the card grid hands its undividable leftover width
+  // to the first item as an auto margin that changes with the viewport.
+  //
+  // 32px is the value when that margin is zero, which is what the grid does at 1280. It is the
+  // starting value only: the layout effect below replaces it before the first paint.
+  const searchRowRef = useRef<HTMLDivElement | null>(null);
+  const cardGridRef = useRef<HTMLDivElement | null>(null);
+  const [bioEngineBandLeft, setBioEngineBandLeft] = useState(32);
+
+  const measureBioEngineBand = useCallback(() => {
+    const row = searchRowRef.current;
+    const grid = cardGridRef.current;
+    if (!row || !grid) return;
+    // The grid item's own first child IS the card: the item is the column, padded, and the card
+    // fills its content box. Taking the item instead would land 16px left of the visible border.
+    const item = grid.querySelector('.MuiGrid-item');
+    const card = (item?.firstElementChild as HTMLElement | null) || (item as HTMLElement | null);
+    if (!card) return;
+    const left = card.getBoundingClientRect().left - row.getBoundingClientRect().left;
+    // jsdom reports every box as 0x0, and a width change mid-measure can read negative. Keep the
+    // last good value rather than slamming the button to the row's edge.
+    if (!Number.isFinite(left) || left <= 0) return;
+    setBioEngineBandLeft(Math.round(left * 10) / 10);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!type || !PAGES_WITH_BIOENGINE_BUTTON.has(type)) return;
+    measureBioEngineBand();
+    const grid = cardGridRef.current;
+    if (!grid || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measureBioEngineBand);
+    observer.observe(grid);
+    return () => observer.disconnect();
+    // `resources` and `loading` are in the list because the skeletons and the real cards are
+    // different elements: the first card after a fetch is a new node, and the measurement has to
+    // be taken again on the node that is actually on screen.
+  }, [type, measureBioEngineBand, resources, loading]);
+
   return (
     <div className="w-full">
       <div className="max-w-[1400px] mx-auto px-2 sm:px-4 md:px-4 lg:px-4">
@@ -482,7 +535,7 @@ export const ArtifactGrid: React.FC<ResourceGridProps> = ({ type }) => {
           </div>
         )}
 
-        <div className="relative mb-4 sm:mb-5">
+        <div ref={searchRowRef} className="relative mb-4 sm:mb-5">
           {/* The zoo illustration sits beside the search row, with its BOTTOM edge lined up with
               the search box. This container's height is now exactly the row's height, so
               `bottom-0` IS that alignment, and it holds at any width without a magic offset.
@@ -504,6 +557,67 @@ export const ArtifactGrid: React.FC<ResourceGridProps> = ({ type }) => {
               backgroundImage: 'url(/static/img/zoo-background.svg)'
             }}
           />
+
+          {/* THE BIOENGINE BUTTON, on Applications only, replacing the agent button there.
+
+              BELOW THE PIN WIDTH it sits here in normal flow, above the search row, so it
+              stacks between the tagline and the search bar. The owner looked at that stacking
+              at 768 and at 390 and accepted it as it is.
+
+              FROM THE PIN WIDTH UP it leaves the flow and occupies the FREE SPACE to the left
+              of the search box, which is what this positioning says rather than a nudge:
+
+                left: cardLeft              the left edge of the FIRST CARD, measured. See
+                                            below for why this is not `left-0`
+                right-[calc(50%+336px)]     the search input's left edge. The input is 672px
+                                            (`max-w-2xl`) centred in this row, so its left edge
+                                            is exactly 336px left of this box's centre
+                justify-center              so the BUTTON's centre is the midpoint of that free
+                                            space, which is what the owner asked for, and it
+                                            stays the midpoint at any width without arithmetic
+                items-end + inset to the    bottom-aligned with the search bar. This container's
+                row's own bottom            height IS the search row's height (see the note on
+                                            the illustration above, which relies on the same
+                                            fact), so the bottom edge here is the search box's
+                                            bottom edge
+
+              WHY THE LEFT EDGE IS MEASURED AND NOT `left-0`. The free space the owner named
+              runs from the first card's left edge, and the first card is NOT flush with this
+              row. The card grid is a wrapping flex container whose items are capped at 320px,
+              so whatever the row cannot divide into whole columns is handed back as an auto
+              margin on the first item, and that margin changes with the viewport: measured 0px
+              at 1280, 2.7px at 1024, 15.3px at 1100 and 29px at 1440, putting the card's left
+              edge at 32, 34.7, 47.3 and 61px. A constant inset is therefore wrong at most
+              widths, and `left-0` was wrong by 12.4px at 1440, which is what the owner saw.
+              `measureBioEngineBand` reads the card's own box in a layout effect, before paint,
+              and a ResizeObserver re-reads it on every width change.
+
+              WHY 1120px AND NOT `lg`, measured rather than guessed. Centring in that free
+              space only means anything while the button FITS in it. The band is 141.3px wide
+              at 1024 and the rendered button is 148.5px, so pinning it at `lg` makes it
+              overhang the search box by about 3.6px, and a classic scrollbar takes another
+              15px of layout width from a window that still matches the query. Measured band
+              widths: 141.3 at 1024, 160 at 1080, 173.3 at 1120, 232 at 1200. 1120 is the first
+              round step whose clearance (12.4px a side, 9.9px measured in a real window with a
+              classic scrollbar) survives that, so that is the width from which it is pinned,
+              and below it the layout is the stacked one.
+
+              `z-10` IS LOAD BEARING, and it is not defensive. Without it this button is
+              DRAWN BUT NOT CLICKABLE. The search box's own wrapper is `position: relative` and
+              comes LATER in the DOM, and with both at `z-index: auto` the later one paints on
+              top. Measured before the fix with `document.elementFromPoint` at the button's own
+              centre at 1440: the hit was the search row's div, not the button, so hovering
+              never fired and a click would have gone to the row. No screenshot shows this,
+              because the button renders perfectly either way. */}
+          {type && PAGES_WITH_BIOENGINE_BUTTON.has(type) && (
+            <div
+              data-testid="open-bioengine-band"
+              style={{ left: bioEngineBandLeft }}
+              className="mb-3 flex justify-center min-[1120px]:mb-0 min-[1120px]:absolute min-[1120px]:inset-y-0 min-[1120px]:right-[calc(50%+336px)] min-[1120px]:items-end min-[1120px]:z-10"
+            >
+              <OpenBioEngineButton />
+            </div>
+          )}
           <div className="relative max-w-3xl mx-auto w-full px-2 sm:px-0">
             {/* The SEARCH BOX is the only thing in normal flow here, and it is centred, so its
                 centre is the page's centre at every width. The button and the tag filter hang
@@ -581,16 +695,18 @@ export const ArtifactGrid: React.FC<ResourceGridProps> = ({ type }) => {
             and Applications share one identical top section. Nothing about the BioEngine route
             or its pages is changed.
 
-            Worth knowing before this is copied elsewhere: that panel was the only control on
-            these pages that took a visitor to the BioEngine route, and the other entry point is
-            in the account menu, which needs a signed-in user. Measured after the removal: a
-            signed-out visitor has no in-page route to it from either page. That is a product
-            decision rather than an oversight, but it is not visible from this file alone. */}
+            That removal left a gap this file used to record: the panel had been the only control
+            on these pages reaching the BioEngine route, the other entry point is in the account
+            menu, and that needs a signed-in user, so a signed-out visitor had no in-page route
+            to it at all. The BioEngine button in the hero above closes that gap for Applications.
+            Models and Datasets still have no in-page route to the BioEngine, which is deliberate:
+            the owner asked for the button on Applications only. */}
 
         {/* First load with no results yet -> skeleton grid so structure appears
             instantly. Refetching with results already on screen -> keep them
             visible and dimmed (stale-while-revalidate) instead of clearing. */}
         <div
+          ref={cardGridRef}
           style={{
             opacity: loading && !isTyping && resources.length > 0 ? 0.55 : 1,
             transition: 'opacity 200ms ease-out',

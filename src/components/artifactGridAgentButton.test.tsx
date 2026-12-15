@@ -1,27 +1,32 @@
-// WHERE the copy-an-AI-prompt button is allowed to appear, and what the Applications page no
-// longer carries.
+// WHICH of the two top-section buttons each page gets, and what the Applications page no longer
+// carries.
 //
 // `ArtifactGrid` is rendered on four routes (`/models`, `/applications`, `/notebooks`,
 // `/datasets`, see App.tsx). The owner asked for one identical top section on the first three,
-// and did not name Notebooks, so Notebooks keeps the layout it has today and does not get the
-// button. That is the whole rule, and this file is the only place that asserts it as a function
-// of the PAGE rather than of the component in isolation.
+// and did not name Notebooks, so Notebooks keeps the layout it has today and gets no button at
+// all. This file is the only place that asserts that as a function of the PAGE rather than of a
+// component in isolation.
 //
-// It asserts PRESENCE on three pages as well as absence on the fourth, deliberately. A file that
-// only asserted absence would pass just as happily against a gate broken the other way, which
-// hides the button everywhere. And each case checks the search box is there too, so "the button
-// is not on this page" cannot be quietly true of a page that failed to render at all.
+// The rule changed on the owner's request: Applications now gets a BIOENGINE button instead of
+// the copy-an-AI-prompt button, because the BioEngine is what runs applications, while that
+// prompt names the `bioimageio-models` skill for finding and inspecting models. So the rule is
+// now "exactly one of the two, and never both", and the cases below assert it in BOTH
+// directions. Asserting only that each button appears where it should would pass just as happily
+// against a gate that showed both buttons on every page.
 //
-// The Applications case also asserts the BioEngine panel is gone. It used to sit between the
-// search row and the grid on that page only, which is exactly what stopped the three top
-// sections from matching.
+// Each case checks the search box is there too, so "this button is not on this page" cannot be
+// quietly true of a page that failed to render at all.
 //
-// Scope, so nothing here is overclaimed: this covers the page gate and that removal. It does not
-// exercise fetching, paging, filtering or layout, all of which are stubbed below. The layout is
-// measured in a real browser instead, because jsdom does not lay out.
+// The Applications case also still asserts the old Launch BioEngine PANEL is gone. That panel
+// used to sit between the search row and the grid on that page only. The new button is not that
+// panel coming back: it is a link in the hero, and the panel's own copy stays absent.
+//
+// Scope, so nothing here is overclaimed: this covers the page gate, the link's target and that
+// removal. It does not exercise fetching, paging, filtering or layout, all of which are stubbed
+// below. The layout is measured in a real browser instead, because jsdom does not lay out.
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import { HashRouter, MemoryRouter } from 'react-router-dom';
 
 const mockStore: any = {
   resources: [],
@@ -62,17 +67,38 @@ const renderGrid = (type: 'model' | 'application' | 'notebook' | 'dataset') => {
   );
 };
 
-const WITH_BUTTON = ['model', 'dataset', 'application'] as const;
+// Renders under the app's REAL router. `renderGrid` uses MemoryRouter, under which a `Link`
+// renders `href="/bioengine"`; the app mounts a HashRouter (App.tsx), so what a visitor actually
+// clicks is `#/bioengine`. Asserting the target therefore has to use the same router the app
+// does, or the test pins a string no visitor ever sees.
+const renderGridHashRouted = (type: 'model' | 'application' | 'notebook' | 'dataset') => {
+  mockStore.resourceType = type;
+  window.location.hash = `#/${type}s`;
+  return render(
+    <HashRouter>
+      <ArtifactGrid type={type} />
+    </HashRouter>,
+  );
+};
+
+const WITH_AGENT_BUTTON = ['model', 'dataset'] as const;
+const WITH_BIOENGINE_BUTTON = ['application'] as const;
 const ALL_TYPES = ['model', 'dataset', 'application', 'notebook'] as const;
 
 describe('ArtifactGrid: where the AI instructions button appears', () => {
-  it.each(WITH_BUTTON)('renders it on the %s page', async (type) => {
+  it.each(WITH_AGENT_BUTTON)('renders it on the %s page', async (type) => {
     renderGrid(type);
     await waitFor(() => expect(
       screen.getByTestId('copy-agent-instructions'),
     ).toBeInTheDocument());
     // The page really rendered, so the presence above is about the gate and not about luck.
     expect(screen.getByRole('textbox')).toBeInTheDocument();
+  });
+
+  it('does NOT render it on the applications page, which has the BioEngine button instead', async () => {
+    renderGrid('application');
+    await waitFor(() => expect(screen.getByRole('textbox')).toBeInTheDocument());
+    expect(screen.queryByTestId('copy-agent-instructions')).not.toBeInTheDocument();
   });
 
   it('does NOT render it on the notebooks page, which the owner did not name', async () => {
@@ -91,6 +117,75 @@ describe('ArtifactGrid: where the AI instructions button appears', () => {
       await waitFor(() => expect(screen.getByRole('textbox')).toBeInTheDocument());
       view.unmount();
     }
+  });
+});
+
+describe('ArtifactGrid: where the BioEngine button appears, and where it points', () => {
+  it.each(WITH_BIOENGINE_BUTTON)('renders it on the %s page', async (type) => {
+    renderGrid(type);
+    await waitFor(() => expect(screen.getByTestId('open-bioengine')).toBeInTheDocument());
+    expect(screen.getByRole('textbox')).toBeInTheDocument();
+  });
+
+  it.each(['model', 'dataset', 'notebook'] as const)(
+    'does NOT render it on the %s page',
+    async (type) => {
+      renderGrid(type);
+      await waitFor(() => expect(screen.getByRole('textbox')).toBeInTheDocument());
+      expect(screen.queryByTestId('open-bioengine')).not.toBeInTheDocument();
+    },
+  );
+
+  it('points at the BioEngine page, as the address a visitor actually gets', async () => {
+    // Under the app's HashRouter this is `#/bioengine`. Asserted as the rendered href rather
+    // than by clicking it: a click would need the whole route tree mounted, and the thing that
+    // can silently break is the target, not react-router's navigation.
+    renderGridHashRouted('application');
+    await waitFor(() => expect(screen.getByTestId('open-bioengine')).toBeInTheDocument());
+    expect(screen.getByTestId('open-bioengine')).toHaveAttribute('href', '#/bioengine');
+  });
+
+  it('is a link, so it can be opened in a new tab', async () => {
+    // A button with an onClick would look identical on screen and lose middle click, ctrl
+    // click and copy-link-address. That is the reason it is an anchor, so it is asserted.
+    renderGridHashRouted('application');
+    await waitFor(() => expect(screen.getByTestId('open-bioengine')).toBeInTheDocument());
+    expect(screen.getByTestId('open-bioengine').tagName).toBe('A');
+  });
+
+  it('carries a hover text saying what the BioEngine is for', async () => {
+    renderGrid('application');
+    await waitFor(() => expect(screen.getByTestId('open-bioengine')).toBeInTheDocument());
+    const tip = screen.getByRole('tooltip');
+    expect(tip).toHaveTextContent(/run and deploy applications and models in the cloud/i);
+    // The button names its own hover text, so a screen reader reaches the explanation too.
+    expect(screen.getByTestId('open-bioengine')).toHaveAttribute('aria-describedby', tip.id);
+  });
+});
+
+describe('ArtifactGrid: exactly one of the two buttons, never both and never neither', () => {
+  // THE RULE, asserted as a rule rather than page by page. The cases above would catch a gate
+  // that showed both buttons somewhere, so this is not the only thing standing between us and
+  // that bug: it is the case that states the invariant in one place, so a page added to both
+  // sets later fails here by construction instead of needing two new cases of its own.
+  it.each(['model', 'dataset', 'application'] as const)(
+    'the %s page has one button and only one',
+    async (type) => {
+      renderGrid(type);
+      await waitFor(() => expect(screen.getByRole('textbox')).toBeInTheDocument());
+      const present = [
+        screen.queryByTestId('copy-agent-instructions'),
+        screen.queryByTestId('open-bioengine'),
+      ].filter(Boolean);
+      expect(present).toHaveLength(1);
+    },
+  );
+
+  it('the notebooks page has neither', async () => {
+    renderGrid('notebook');
+    await waitFor(() => expect(screen.getByRole('textbox')).toBeInTheDocument());
+    expect(screen.queryByTestId('copy-agent-instructions')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('open-bioengine')).not.toBeInTheDocument();
   });
 });
 
@@ -113,5 +208,167 @@ describe('ArtifactGrid: the BioEngine panel is gone from Applications', () => {
       expect(screen.queryByText(/Launch BioEngine/i)).not.toBeInTheDocument();
       view.unmount();
     }
+  });
+});
+
+// THE WHEEL, and the reader who asked for less motion.
+//
+// The spin is CSS inside the SVG, so nothing here can observe it turning: jsdom does not animate
+// and does not even parse the file. What IS the component's decision, and so what is worth
+// guarding, is WHICH file it hands the `<img>`. That is the whole of the reduced-motion
+// behaviour, because a `prefers-reduced-motion` query inside the SVG was measured NOT to work
+// through an `<img>` and the swap is what replaced it.
+//
+// jsdom ships no `matchMedia` at all, so each case installs one and removes it again. Deleted
+// rather than set back to undefined: the component tests for the property's presence, and a
+// property that exists holding `undefined` is not the same as one that is absent, which is the
+// state every other test in this file runs in.
+describe('ArtifactGrid: the BioEngine wheel respects a reduced-motion preference', () => {
+  const setMatchMedia = (matches: boolean) => {
+    (window as any).matchMedia = (query: string) => ({
+      matches: query.includes('prefers-reduced-motion') ? matches : false,
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+    });
+  };
+
+  afterEach(() => {
+    delete (window as any).matchMedia;
+  });
+
+  it('turns, by serving the animated file, when no preference is set', async () => {
+    setMatchMedia(false);
+    renderGrid('application');
+    await waitFor(() => expect(screen.getByTestId('open-bioengine-wheel')).toBeInTheDocument());
+
+    const wheel = screen.getByTestId('open-bioengine-wheel');
+    expect(wheel).toHaveAttribute('src', '/static/img/bioengine-icon-spin.svg');
+    expect(wheel).toHaveAttribute('data-spinning', 'true');
+  });
+
+  it('stands still, by serving the static file, when the reader asked for less motion', async () => {
+    setMatchMedia(true);
+    renderGrid('application');
+    await waitFor(() => expect(screen.getByTestId('open-bioengine-wheel')).toBeInTheDocument());
+
+    await waitFor(() =>
+      expect(screen.getByTestId('open-bioengine-wheel')).toHaveAttribute(
+        'src',
+        '/static/img/bioengine-icon-still.svg',
+      ),
+    );
+    expect(screen.getByTestId('open-bioengine-wheel')).toHaveAttribute('data-spinning', 'false');
+  });
+
+  it('is decorative either way, so a screen reader is not told about it twice', async () => {
+    setMatchMedia(false);
+    renderGrid('application');
+    await waitFor(() => expect(screen.getByTestId('open-bioengine-wheel')).toBeInTheDocument());
+
+    const wheel = screen.getByTestId('open-bioengine-wheel');
+    expect(wheel).toHaveAttribute('alt', '');
+    expect(wheel).toHaveAttribute('aria-hidden', 'true');
+  });
+});
+
+// WHERE THE BUTTON'S FREE SPACE STARTS.
+//
+// The owner asked for the button centred between the FIRST CARD's left edge and the search box,
+// and the card is not flush with the row the button sits in: the card grid gives its leftover
+// width to the first item as an auto margin that changes with the viewport, measured between 0
+// and 29px. So the left edge of the band is read from the card's own box at runtime, and these
+// cases guard that it is read rather than assumed.
+//
+// jsdom reports every box as 0x0, so the boxes are fed by replacing `getBoundingClientRect` on
+// the prototype for the duration of the case. Each stub counts the elements it answered for, and
+// the cases assert those counts, so a DOM change that stops the component finding the card fails
+// here instead of silently falling back to the starting value.
+describe('ArtifactGrid: the BioEngine button starts at the first card, not at the row edge', () => {
+  const original = Element.prototype.getBoundingClientRect;
+
+  // `rowLeft` is where the search row begins, `cardLeft` where the first card's border is. The
+  // band's own left should come out as the difference, because it is positioned inside the row.
+  const feedBoxes = (rowLeft: number, cardLeft: number) => {
+    const seen = { rows: 0, cards: 0 };
+    (Element.prototype as any).getBoundingClientRect = function (this: Element) {
+      const el = this as HTMLElement;
+      const isRow = el.tagName === 'DIV' && el.classList.contains('relative') && el.classList.contains('mb-4');
+      const isCard = !!el.parentElement?.classList.contains('MuiGrid-item');
+      if (isRow) seen.rows += 1;
+      if (isCard) seen.cards += 1;
+      const left = isRow ? rowLeft : isCard ? cardLeft : 0;
+      return { x: left, left, top: 0, right: left + 300, bottom: 400, width: 300, height: 400, toJSON: () => ({}) } as DOMRect;
+    };
+    return seen;
+  };
+
+  afterEach(() => {
+    Element.prototype.getBoundingClientRect = original;
+  });
+
+  it('puts the band where the card is, not where the row is', async () => {
+    const seen = feedBoxes(100, 180);
+    renderGrid('application');
+    await waitFor(() => expect(screen.getByTestId('open-bioengine-band')).toBeInTheDocument());
+
+    // Both boxes were actually consulted: the measurement happened, it was not skipped.
+    expect(seen.rows).toBeGreaterThan(0);
+    expect(seen.cards).toBeGreaterThan(0);
+    await waitFor(() => expect(screen.getByTestId('open-bioengine-band')).toHaveStyle({ left: '80px' }));
+  });
+
+  it('follows the card when the grid gives it a different margin', async () => {
+    const seen = feedBoxes(16, 61);
+    renderGrid('application');
+    await waitFor(() => expect(screen.getByTestId('open-bioengine-band')).toBeInTheDocument());
+
+    expect(seen.cards).toBeGreaterThan(0);
+    await waitFor(() => expect(screen.getByTestId('open-bioengine-band')).toHaveStyle({ left: '45px' }));
+  });
+
+  it('keeps its starting value when there is no card to measure', async () => {
+    // No stub here, so every box is jsdom's 0x0 and the difference is 0. The button must not be
+    // slammed against the row's own edge by a measurement that did not happen.
+    renderGrid('application');
+    await waitFor(() => expect(screen.getByTestId('open-bioengine-band')).toBeInTheDocument());
+
+    expect(screen.getByTestId('open-bioengine-band')).toHaveStyle({ left: '32px' });
+  });
+});
+
+describe('ArtifactGrid: the BioEngine button is white with the colour in its label', () => {
+  // The owner turned down a gradient-FILLED button twice, so what it looks like is part of the
+  // requirement and not only a style choice. These assert the two halves of the decision: the
+  // chrome is the quiet treatment the search box and its sibling button use, and the BioEngine
+  // page's gradient is on the TEXT. A revert to a filled button fails here rather than silently.
+  it('wears the sibling button\'s white background and grey outline, not a gradient fill', async () => {
+    renderGrid('application');
+    const link = await screen.findByTestId('open-bioengine');
+
+    expect(link.className).toContain('bg-white/80');
+    expect(link.className).toContain('border-gray-200/70');
+    // No gradient and no filled colour on the control itself.
+    expect(link.className).not.toMatch(/bg-gradient/);
+    expect(link.className).not.toMatch(/\bbg-(blue|purple|cyan|indigo)-\d{3}\b/);
+    expect(link.className).not.toMatch(/\btext-white\b/);
+  });
+
+  it('paints the word BioEngine with the BioEngine page gradient, clipped to the text', async () => {
+    renderGrid('application');
+    const link = await screen.findByTestId('open-bioengine');
+    const label = within(link).getByText('BioEngine');
+
+    expect(label.className).toContain('bg-clip-text');
+    expect(label.className).toContain('text-transparent');
+    // The page header's exact stops, which is what the owner asked to reuse.
+    expect(label.className).toContain('from-blue-600');
+    expect(label.className).toContain('via-purple-600');
+    expect(label.className).toContain('to-cyan-600');
+    // Large enough that the gradient's weakest point clears the WCAG large-text bar.
+    expect(label.className).toContain('text-xl');
+    expect(label.className).toContain('font-bold');
   });
 });
