@@ -1,7 +1,7 @@
 ---
 name: bioimageio-models
 description: Finds, inspects and downloads models, datasets, applications and notebooks from the BioImage Model Zoo (bioimage.io) over its public HTTP API, and packages, validates and submits new models. Use when a user wants to search the Zoo for a model, a dataset, an application or a notebook, filter by task, modality or framework, read a record's rdf.yaml, its files, a model's test result or score, download weights, or find where the data behind a dataset actually lives, or contribute a trained model: convert model weights to the bioimageio format, create a rdf.yaml manifest, validate a model package, or upload a model to bioimage.io. When the question is about running a model on the user's own images, in-browser or cloud inference, deploying an app or running a worker, load the bioengine skill as well, or instead.
-compatibility: Designed for Claude Code, Gemini CLI, or any agentic AI assistant with file system and bash access. Finding, inspecting and downloading models (Part 1) needs only an HTTP client, with no install and no token. Contributing a model (Part 2) requires Python 3.9+ and internet access.
+compatibility: Designed for Claude Code, Gemini CLI, or any agentic AI assistant with file system and bash access. Finding, inspecting and downloading models (Part 1) needs only an HTTP client, with no install and no token. Contributing a model (Part 2) requires Python 3.9+ and internet access; to reproduce the BioEngine runtime's own pins when testing locally, use Python 3.10 to 3.12, ideally 3.11.
 metadata:
   author: bioimage-io
   version: "1.12"
@@ -1086,12 +1086,40 @@ Fix errors and retry. Common issues:
 
 ## Phase 4 — Dynamic Testing
 
-> **Python version requirement:** `bioimageio.core >= 0.8` requires **Python 3.10+** for `pytorch_state_dict` models (uses `TemporaryDirectory(ignore_cleanup_errors=True)`). For `torchscript` and `onnx` models, `bioimageio.core==0.9.0` works on Python 3.8/3.9 without downgrading. On Python 3.8/3.9 with `pytorch_state_dict`, pin to an older version: `pip install "bioimageio.core==0.6.9" "bioimageio.spec==0.5.3.2"`. On Python 3.10+, install the same core/spec pins as the BioEngine runtime (see [references/architecture-rules.md](https://bioimage.io/skills/bioimageio-models/references/architecture-rules.md)), so the local test matches the remote one.
+> **Python version requirement:** `bioimageio.core >= 0.8` requires **Python 3.10+** for `pytorch_state_dict` models (uses `TemporaryDirectory(ignore_cleanup_errors=True)`). For `torchscript` and `onnx` models, `bioimageio.core==0.9.0` works on Python 3.8/3.9 without downgrading. On Python 3.8/3.9 with `pytorch_state_dict`, pin to an older version: `pip install "bioimageio.core==0.6.9" "bioimageio.spec==0.5.3.2"`. **To match the BioEngine runtime, use Python 3.11, which is what the runtime itself runs** (both of its images are `FROM python:3.11-slim`); 3.10 and 3.12 work too. The runtime-matching pins below do *not* install on 3.13 or newer, and the next note says why. On 3.10 to 3.12, install the same core/spec pins as the runtime (see [references/architecture-rules.md](https://bioimage.io/skills/bioimageio-models/references/architecture-rules.md)), so the local test matches the remote one.
 
 ```bash
-pip install -q "bioimageio.core==0.11.0" "bioimageio.spec==0.5.12.0"
+pip install -q "bioimageio.core==0.11.0" "bioimageio.spec==0.5.12.0" "numpy==1.26.4"
 bioimageio test model_package/generated/rdf.yaml
 ```
+
+> **`numpy` is pinned here on purpose.** Without it the resolver takes the newest numpy, which is
+> 2.x, while the BioEngine runtime runs `numpy==1.26.4`, so a package that tests clean locally can
+> still behave differently where it is served. Pin your framework the same way, from the same
+> source: the runtime's own
+> [`requirements-runtime.txt`](https://github.com/aicell-lab/bioengine/blob/main/apps/model-runner/requirements-runtime.txt),
+> which [references/architecture-rules.md](https://bioimage.io/skills/bioimageio-models/references/architecture-rules.md)
+> reproduces and which wins if the two ever disagree. Add `"torch==2.7.1" "torchvision==0.22.1"`
+> for a PyTorch or TorchScript model, or `"tensorflow==2.16.1"` for a Keras one. Installing the
+> framework you do not use is a few hundred megabytes for nothing.
+>
+> **These pins need Python 3.10 to 3.12, and 3.11 is the one the runtime uses.** They are
+> deliberately old enough to match a served environment, so they run out of prebuilt wheels before
+> a current Python does. Measured with `uv pip compile --python-version <v> --only-binary :all:`
+> on 2026-12-15, which resolves metadata rather than installing:
+>
+> | pins | 3.10 | 3.11 | 3.12 | 3.13 | 3.14 |
+> |---|---|---|---|---|---|
+> | core + spec + `numpy==1.26.4` | ok | ok | ok | no wheel | no wheel |
+> | the same plus `torch`/`torchvision` | ok | ok | ok | no wheel | no wheel |
+> | the same plus `tensorflow` | ok | ok | ok | no wheel | no wheel |
+> | core + spec, numpy unpinned | ok | ok | ok | ok (numpy 2.x) | ok (numpy 2.x) |
+>
+> The last wheel of each is `numpy` 1.26.4 `cp312`, `tensorflow` 2.16.1 `cp312` and `torch` 2.7.1
+> `cp313`, so `numpy` is what stops at 3.13 and `tensorflow` would stop there anyway. On 3.13 pip
+> does not fail outright, it falls back to building `numpy` from source, which needs a C toolchain
+> and takes minutes. Dropping the `numpy` pin makes the line resolve on any version, at the cost of
+> testing against numpy 2.x when the runtime serves 1.26.4, which is the whole point of pinning it.
 
 > **Custom pre/postprocessing needs no opt-in flag.** Models declaring `id: custom` with a
 > `source: .py` are executed by the same command — there is no `--allow-custom-postprocessing`

@@ -55,6 +55,14 @@ remote one does:
 pip install "bioimageio.core==0.11.0" "bioimageio.spec==0.5.12.0" "torch==2.7.1" "numpy==1.26.4"
 ```
 
+**Run that on Python 3.11**, the version the runtime itself uses (its images are
+`FROM python:3.11-slim`, and the per-model conda env below pins `python=3.11`);
+3.10 and 3.12 also work. It does **not** install on 3.13 or newer: `numpy` 1.26.4
+ships no wheel past `cp312`, so 3.13 falls back to building it from source and
+needs a C toolchain, and `torch` 2.7.1 ships none past `cp313`. Measured with
+`uv pip compile --python-version <v> --only-binary :all:` on 2026-12-15: 3.10,
+3.11 and 3.12 resolve; 3.13 fails on `numpy`; 3.14 fails on `torch`.
+
 (The **test** path can additionally build a per-model conda env — see
 "If your model genuinely needs deps outside the shared runtime" below —
 but that env is used only for `bioimageio test`, never for serving
