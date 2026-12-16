@@ -321,7 +321,9 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
       for (const l of labels ?? []) out[l.name] = null;
       return out;
     }
-    const colours = labelColoursFor(inStoredOrder(dataset.labels ?? [], labels ?? []));
+    // `labels` is the whole file listing once it has been read, so a label
+    // only the record lists cannot hold one of the eight colours.
+    const colours = labelColoursFor(inStoredOrder(dataset.labels ?? [], labels ?? [], labels !== null));
     // A label past the first eight has no colour: grey, as on every page.
     for (const l of labels ?? []) out[l.name] = colours[l.name] ?? LABEL_COLOUR_UNCOLOURED;
     return out;
@@ -885,19 +887,17 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   );
   const flowFirstLabel = selectedLabel || labels?.[0]?.name || null;
 
+  // The label list is in the broker's stored order, the order the colours and
+  // the annotate page's number keys follow, so a label's place in the list is
+  // its key. Before the record has arrived the files' order is kept.
   const sortedLabels = useMemo(() => {
     if (!labels) return [];
-    const pct = (name: string) => {
-      const t = labelTotals[name];
-      const done = annotatedCountOf(t);
-      return done !== null && totalImages > 0 ? done / totalImages : 0;
-    };
-    return [...labels].sort((a, b) => {
-      const pctDiff = pct(b.name) - pct(a.name);
-      if (pctDiff !== 0) return pctDiff;
-      return (labelTotals[b.name]?.totalAnnotations ?? 0) - (labelTotals[a.name]?.totalAnnotations ?? 0);
-    });
-  }, [labels, labelTotals, totalImages]);
+    if (!dataset) return labels;
+    const position = new Map(
+      inStoredOrder(dataset.labels ?? [], labels, true).map((l, i) => [l.name, i] as const),
+    );
+    return [...labels].sort((a, b) => (position.get(a.name) ?? 0) - (position.get(b.name) ?? 0));
+  }, [labels, dataset]);
 
   // --- Annotated stems + stats for the selected label ---
   // Round 35: no longer keyed on refreshTick -- a manual/auto refresh's

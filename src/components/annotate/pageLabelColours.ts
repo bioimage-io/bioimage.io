@@ -18,16 +18,35 @@ export const LABEL_COLOUR_PENDING = LABEL_COLOUR_UNCOLOURED;
  * page knows but the broker does not list (a URL naming a label folder the
  * record lacks) is placed after the listed ones, by name, as on the dataset
  * page (see inStoredOrder), so it can never take a listed label's colour.
+ * `labelsComplete` says `labels` is every label the files hold (after
+ * discovery), so a label only the record lists is dropped from the order.
  */
 export function withDatasetColours<T extends { id: string; color: string }>(
   labels: T[],
   order: readonly ColouredLabelRef[] | null,
+  labelsComplete = false,
 ): T[] {
   if (!order) return labels.map((l) => ({ ...l, color: LABEL_COLOUR_PENDING }));
-  const ordered = inStoredOrder(order, labels.map((l) => ({ name: l.id })));
+  const ordered = inStoredOrder(order, labels.map((l) => ({ name: l.id })), labelsComplete);
   const colours = labelColoursFor(ordered);
   const position = new Map(ordered.map((l, i) => [l.name, i]));
   return labels
     .map((l) => ({ ...l, color: colours[l.id] ?? LABEL_COLOUR_PENDING }))
     .sort((a, b) => (position.get(a.id) ?? 0) - (position.get(b.id) ?? 0));
+}
+
+/**
+ * Whether the store already holds exactly these labels, in this order, with
+ * these colours, so writing `next` would change nothing. The order counts as
+ * well as the colours: the number keys follow it, and the order can change
+ * while no colour does (every label past the eighth, or the order re-read).
+ */
+export function sameLabelColours(
+  next: readonly { id: string; color: string }[],
+  current: readonly { id: string; color: string }[],
+): boolean {
+  return (
+    next.length === current.length &&
+    next.every((l, i) => l.id === current[i].id && l.color === current[i].color)
+  );
 }

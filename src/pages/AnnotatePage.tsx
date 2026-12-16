@@ -37,7 +37,7 @@ import { useRightEdgeOf } from '../components/annotate/hooks/useRightEdgeOf';
 
 import { useLabelExamples } from '../components/annotate/hooks/useLabelExamples';
 import { toAnnotationLabels } from '../components/annotate/datasetLabels';
-import { withDatasetColours } from '../components/annotate/pageLabelColours';
+import { sameLabelColours, withDatasetColours } from '../components/annotate/pageLabelColours';
 import { masksToClear, groupByLabel, planPerLabelSave, sourceOf } from '../components/annotate/perLabelSave';
 import { snapshotMaskPolygons, excludeAgainstMaskPolygons, inLabel } from '../components/annotate/hooks/useDrawInteraction';
 import VectorSource from 'ol/source/Vector';
@@ -578,13 +578,17 @@ print('CLAHE packages ready')
   // a ref so label discovery colours with the latest order without waiting
   // for it, and recoloured here when the order arrives or changes.
   const labelOrderRef = useRef<DatasetIndex['labels'] | null>(null);
+  // True once discovery has put every label the files hold into the store.
+  // Only then may a label the record lists but the files lack be left out of
+  // the colour order (see inStoredOrder).
+  const labelsCompleteRef = useRef(false);
   useEffect(() => {
     if (!datasetIndex) return;
     labelOrderRef.current = datasetIndex.labels ?? [];
     const { labels: current, activeLabel: active } = useAnnotationStore.getState();
     if (current.length === 0) return;
-    const next = withDatasetColours(current, labelOrderRef.current);
-    if (next.every((l, i) => l.id === current[i].id && l.color === current[i].color)) return;
+    const next = withDatasetColours(current, labelOrderRef.current, labelsCompleteRef.current);
+    if (sameLabelColours(next, current)) return;
     setLabels(next, next.find((l) => l.id === active?.id) ?? active);
   }, [datasetIndex, setLabels]);
 
@@ -613,6 +617,7 @@ print('CLAHE packages ready')
     if (!sessionLabel) return;
 
     let active = true;
+    labelsCompleteRef.current = false;
     const fromUrlOnly = toAnnotationLabels(null, sessionLabel);
     // Coloured from the dataset's stored label order when it is already
     // known, grey otherwise, never the name-hash colour that then changed.
@@ -631,7 +636,8 @@ print('CLAHE packages ready')
         const discovered = await discoverLabels(artifactManager, toArtifactId(artifactId));
         if (!active) return;
         const mapped = toAnnotationLabels(discovered, sessionLabel);
-        const coloured = withDatasetColours(mapped.labels, labelOrderRef.current);
+        labelsCompleteRef.current = true;
+        const coloured = withDatasetColours(mapped.labels, labelOrderRef.current, true);
         setLabels(coloured, coloured.find((l) => l.id === sessionLabel) ?? mapped.active);
         labelsReadyRef.current?.resolve(coloured);
       } catch (err) {

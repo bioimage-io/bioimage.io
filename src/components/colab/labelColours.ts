@@ -43,6 +43,11 @@ export const LABEL_COLOUR_UNCOLOURED = '#9ca3af';
 /** Shown to the owner of a dataset with more labels than colours. */
 export const OVER_CAP_NOTE = `Only the first ${MAX_SHOWN_LABELS} labels get a colour and a key. Remove some to use the others.`;
 
+/** The same rule for someone who cannot remove labels, with the real count. */
+export function overCapCountNote(count: number): string {
+  return `${count} labels: only the first ${MAX_SHOWN_LABELS} get a colour and a key.`;
+}
+
 export const LABEL_COLOUR_PALETTE: readonly string[] = [
   '#e69f00', // orange
   '#56b4e9', // sky blue
@@ -134,21 +139,28 @@ export function labelColoursFor(labels: readonly ColouredLabelRef[]): Record<str
 
 /**
  * A dataset's labels in the broker's stored order (the order every colour is
- * derived from), keeping what a page read about each one from the files. A
- * label the record lists but the files lack still counts. Labels only the
- * files have go last, by name, so every page puts them in the same order
- * whatever order it read them in.
+ * derived from), keeping what a page read about each one from the files.
+ * Labels only the files have go last, by name, so every page puts them in the
+ * same order whatever order it read them in.
+ *
+ * A label the record lists but the files lack still counts, unless
+ * `filesComplete` says `found` is the dataset's whole file listing. Then it is
+ * dropped, so it cannot hold one of the eight colours (and number keys) while
+ * no page can show it. A page that knows only some labels (the annotate page
+ * before discovery) leaves it out, and keeps the record's places.
  */
 export function inStoredOrder<T extends { name: string; description?: string }>(
   order: readonly { name: string; description?: string; colour_index?: unknown }[],
   found: readonly T[],
+  filesComplete = false,
 ): Array<(T | { name: string; description: string }) & { colour_index?: unknown }> {
   const byName = new Map(found.map((l) => [l.name, l]));
   const listed = new Set(order.map((l) => l.name));
+  const kept = filesComplete ? order.filter((o) => byName.has(o.name)) : order;
   return [
     // The record's colour_index is kept on every listed label: it is what
     // fixes the label's colour, and the files do not carry it.
-    ...order.map((o) => ({
+    ...kept.map((o) => ({
       ...(byName.get(o.name) ?? { name: o.name, description: o.description ?? '' }),
       colour_index: o.colour_index,
     })),

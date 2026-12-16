@@ -1,4 +1,4 @@
-import { LABEL_COLOUR_PENDING, withDatasetColours } from './pageLabelColours';
+import { LABEL_COLOUR_PENDING, sameLabelColours, withDatasetColours } from './pageLabelColours';
 import { LABEL_COLOUR_PALETTE, labelColoursFor } from '../colab/labelColours';
 
 const page = (...ids: string[]) => ids.map((id) => ({ id, color: '#000000' }));
@@ -44,5 +44,32 @@ describe('annotation page label colours', () => {
     const coloured = withDatasetColours(page('stray', 'background', 'cells'), stored);
     expect(colourOf(coloured, 'stray')).toBe(LABEL_COLOUR_PALETTE[3]);
     expect(colourOf(coloured, 'background')).toBe(LABEL_COLOUR_PALETTE[0]);
+  });
+
+  it('after discovery, a label only the record lists takes no colour or key', () => {
+    const order = ['gone', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'].map((name) => ({ name }));
+    const coloured = withDatasetColours(page('b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'), order, true);
+    expect(coloured[7]).toMatchObject({ id: 'i', color: LABEL_COLOUR_PALETTE[7] });
+    // Before discovery the page cannot tell, so the record's places hold.
+    expect(colourOf(withDatasetColours(page('i'), order), 'i')).toBe(LABEL_COLOUR_PENDING);
+  });
+
+  // The order effect skips a write only when nothing changes.
+  // A new order with the same colours must still be written, or the number
+  // keys keep the old order.
+  describe('sameLabelColours', () => {
+    const grey = (...ids: string[]) => ids.map((id) => ({ id, color: LABEL_COLOUR_PENDING }));
+    it('is true for the same labels, order and colours', () => {
+      expect(sameLabelColours(grey('a', 'b'), grey('a', 'b'))).toBe(true);
+    });
+    it('is false when only the order changed', () => {
+      expect(sameLabelColours(grey('b', 'a'), grey('a', 'b'))).toBe(false);
+    });
+    it('is false when a colour changed', () => {
+      expect(sameLabelColours(page('a'), grey('a'))).toBe(false);
+    });
+    it('is false when the number of labels changed', () => {
+      expect(sameLabelColours(grey('a'), grey('a', 'b'))).toBe(false);
+    });
   });
 });

@@ -71,4 +71,17 @@ describe('own dataset label chips', () => {
     await waitFor(() => expect(screen.getByTestId('dataset-label-chip-cells')).toBeInTheDocument());
     expect(screen.getByTestId('dataset-label-chip-cells')).toHaveAttribute('data-colour', '');
   });
+
+  // A label left in the record by a half-done delete has no files. It is not
+  // a chip, and it does not hold a colour the next label should have.
+  it('give no colour slot to a label only the record lists', async () => {
+    mockGetDataset.mockResolvedValue({
+      labels: [{ name: 'gone', description: '' }, { name: 'cells', description: '' }, { name: 'background', description: '' }],
+    });
+    mount();
+    await waitFor(() =>
+      expect(screen.getByTestId('dataset-label-chip-cells')).toHaveAttribute('data-colour', LABEL_COLOUR_PALETTE[0]),
+    );
+    expect(screen.queryByTestId('dataset-label-chip-gone')).toBeNull();
+  });
 });

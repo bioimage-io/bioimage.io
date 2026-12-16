@@ -481,6 +481,46 @@ describe('label colours on the dataset page', () => {
     await waitFor(() => expect(screen.getByTestId('label-colour-cells')).toHaveAttribute('data-colour', '#e69f00'));
     expect(screen.getByTestId('label-colour-background')).toHaveAttribute('data-colour', '#56b4e9');
   });
+
+  // A label's place in the list is its number key on the annotate page, so
+  // the list follows the broker's stored order too, not the files' (which
+  // read alphabetically) and not annotation progress.
+  it('lists the labels in the broker order, the order of the number keys', async () => {
+    world({ images: ['a'], labels: ['alpha', 'bravo', 'charlie'], collaborators: 0, annotated: [] });
+    mockGetDataset.mockResolvedValue({
+      artifact_id: ARTIFACT,
+      owner: OWNER,
+      managers: [],
+      annotators: [],
+      public: false,
+      labels: [{ name: 'charlie', description: '' }, { name: 'alpha', description: '' }, { name: 'bravo', description: '' }],
+      role: 'owner',
+      access_requests: [],
+    });
+    mountIt();
+    await waitFor(() => expect(screen.getByTestId('label-colour-charlie')).toHaveAttribute('data-colour', '#e69f00'));
+    const rows = screen.getAllByTestId(/^label-row-/).map((el) => el.getAttribute('data-testid'));
+    expect(rows).toEqual(['label-row-charlie', 'label-row-alpha', 'label-row-bravo']);
+  });
+
+  // A label left in the record by a half-done delete has no files. It must
+  // not hold the first colour (and key 1) while the list cannot show it.
+  it('gives no colour to a label only the record lists', async () => {
+    world({ images: ['a'], labels: ['background', 'cells'], collaborators: 0, annotated: [] });
+    mockGetDataset.mockResolvedValue({
+      artifact_id: ARTIFACT,
+      owner: OWNER,
+      managers: [],
+      annotators: [],
+      public: false,
+      labels: [{ name: 'gone', description: '' }, { name: 'cells', description: '' }, { name: 'background', description: '' }],
+      role: 'owner',
+      access_requests: [],
+    });
+    mountIt();
+    await waitFor(() => expect(screen.getByTestId('label-colour-cells')).toHaveAttribute('data-colour', '#e69f00'));
+    expect(screen.getByTestId('label-colour-background')).toHaveAttribute('data-colour', '#56b4e9');
+  });
 });
 
 describe('dropping files on the dataset page', () => {

@@ -3,7 +3,7 @@ import { DatasetLabelRef, LabelTotals } from './datasetApi';
 import { labelProgress } from './labelProgress';
 import { createLabel, LabelExample, updateLabelDescription } from './brokerApi';
 import { exampleStems } from './labelExamples';
-import { MAX_LABELS_PER_DATASET, MAX_SHOWN_LABELS, OVER_CAP_NOTE, needsOutline } from './labelColours';
+import { MAX_LABELS_PER_DATASET, MAX_SHOWN_LABELS, OVER_CAP_NOTE, needsOutline, overCapCountNote } from './labelColours';
 
 /** Annotators read a label's description every time they pick it, so it is one short line. */
 export const MAX_LABEL_DESCRIPTION_CHARS = 140;
@@ -178,11 +178,13 @@ const LabelManager: React.FC<LabelManagerProps> = ({
         </button>
       </div>
       {/* Visible, not a tooltip: a title never shows on touch or in a screenshot. */}
-      {labels.length > MAX_LABELS_PER_DATASET && role === 'owner' ? (
+      {labels.length > MAX_LABELS_PER_DATASET ? (
         // A dataset from before the cap. Labels past the eighth are grey and
-        // have no number key on the annotate page.
+        // have no number key on the annotate page. The owner is told how to
+        // fix it, anyone else the real count, never one that disagrees with
+        // the counter above.
         <p className="-mt-2 mb-3 text-xs text-gray-400 shrink-0" data-testid="label-over-cap-note">
-          {OVER_CAP_NOTE}
+          {role === 'owner' ? OVER_CAP_NOTE : overCapCountNote(labels.length)}
         </p>
       ) : (
         atLabelCap &&

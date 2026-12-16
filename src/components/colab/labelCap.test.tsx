@@ -54,9 +54,15 @@ describe('a dataset holds at most eight labels', () => {
     expect(screen.queryByTestId('label-cap-note')).toBeNull();
   });
 
-  it('does not show that note to a manager', () => {
+  // Never a count that disagrees with the counter: a manager of an over-cap
+  // dataset sees the real count and the rule, not "8 of 8 labels".
+  it('tells a manager the real count and the rule, not "8 of 8"', () => {
     render(<LabelManager {...({ ...baseProps(MAX_LABELS_PER_DATASET + 2), role: 'manager' } as any)} />);
-    expect(screen.queryByTestId('label-over-cap-note')).toBeNull();
+    expect(screen.getByTestId('label-over-cap-note')).toHaveTextContent(
+      '10 labels: only the first 8 get a colour and a key.',
+    );
+    expect(screen.queryByTestId('label-cap-note')).toBeNull();
+    expect(screen.queryByText(/Remove some to use the others/)).toBeNull();
   });
 
   it('shows no cap note below the cap', () => {

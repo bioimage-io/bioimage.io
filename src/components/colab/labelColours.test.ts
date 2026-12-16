@@ -7,6 +7,7 @@ import {
   labelColourIndexes,
   labelColoursFor,
   needsOutline,
+  overCapCountNote,
 } from './labelColours';
 
 describe('labelColours', () => {
@@ -82,6 +83,28 @@ describe('labelColours', () => {
     expect(merged.map((l) => l.name)).toEqual(['cells', 'background', 'alpha', 'zeta']);
     expect(merged[0]).toMatchObject({ description: 'c', colour_index: 4 });
     expect(labelColourIndexes(merged).cells).toBe(4);
+  });
+
+  // A label the record lists but the files lack (left behind
+  // by a delete) took one of the eight colours, and key 8 then fell on grey.
+  it('drops a label only the record lists once the files are the whole listing', () => {
+    const order = ['gone', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'].map((name) => ({ name }));
+    const files = ['b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'].map((name) => ({ name, description: '' }));
+    const complete = inStoredOrder(order, files, true);
+    expect(complete.map((l) => l.name)).toEqual(['b', 'c', 'd', 'e', 'f', 'g', 'h', 'i']);
+    const colours = labelColoursFor(complete);
+    expect(colours.i).toBe(LABEL_COLOUR_PALETTE[7]);
+    expect(new Set(Object.values(colours)).size).toBe(8);
+  });
+
+  it('keeps the record\'s places while the page knows only some labels', () => {
+    const order = [{ name: 'a' }, { name: 'b' }, { name: 'c' }];
+    expect(inStoredOrder(order, [{ name: 'c', description: '' }]).map((l) => l.name)).toEqual(['a', 'b', 'c']);
+    expect(labelColoursFor(inStoredOrder(order, [{ name: 'c', description: '' }])).c).toBe(LABEL_COLOUR_PALETTE[2]);
+  });
+
+  it('states the real count in the over-cap note for someone who cannot remove labels', () => {
+    expect(overCapCountNote(11)).toBe('11 labels: only the first 8 get a colour and a key.');
   });
 
   it('refuses a ninth shown label', () => {

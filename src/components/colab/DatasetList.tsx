@@ -158,7 +158,11 @@ const DatasetList: React.FC<DatasetListProps> = ({ user, server, artifactManager
             if (!active) return [];
             // The broker's stored order first (the chip colours come from
             // it, as on the dataset page), then any label only the files have.
-            const labels = order ? (inStoredOrder(order, files) as DatasetLabelRef[]) : files;
+            // When the files were read, they are the whole listing, so a label
+            // only the record lists is left out, as on the dataset page.
+            const labels = order
+              ? (inStoredOrder(order, files, filesRead.status === 'fulfilled') as DatasetLabelRef[])
+              : files;
             setOwnLabels((prev) => ({ ...prev, [d.artifact_id]: labels }));
             setOwnLabelOrderKnown((prev) => ({ ...prev, [d.artifact_id]: order !== null }));
             return labels;
