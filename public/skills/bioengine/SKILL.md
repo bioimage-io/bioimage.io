@@ -3,7 +3,7 @@ name: bioengine
 description: Run, screen, fine-tune and build bioimage analysis on BioEngine. Use when asked to segment, count, restore or track cells (also live, during acquisition) in images with BioImage Model Zoo models, to rank models on annotated images or by eye in a gallery of raw images, to fine-tune a model, to build and deploy a BioEngine app, or to set up a BioEngine worker.
 license: MIT
 metadata:
-  version: "1.6"
+  version: "1.7"
   cli-package: bioengine[cli] (pip install "bioengine[cli] @ git+https://github.com/aicell-lab/bioengine.git")
 ---
 
@@ -68,7 +68,7 @@ Metric:  instance F1 at IoU 0.5
 | track live during acquisition, link their own masks, or track with a fine-tuned model | [apps/trackmate-tracker.md](apps/trackmate-tracker.md) |
 | build or change their own app | [build-app.md](references/build-app.md) (template: [assets/app-template/](assets/app-template/)) |
 | a web page for an app | [frontend.md](references/frontend.md) |
-| manage their workers or deployed apps (ids but no task: ask what to do first) | [cli_reference.md](references/cli_reference.md) |
+| manage their workers, or call deployed apps they name (ids but no task: ask what to do first) | [cli_reference.md](references/cli_reference.md) |
 | set up a worker on their machine, cluster or Kubernetes | [worker-setup.md](references/worker-setup.md) |
 | annotate images in the browser, or index remote images for it | [annotation.md](references/annotation.md) |
 | add a trainer for a new model family to model-finetune | [add-trainer.md](references/add-trainer.md) |

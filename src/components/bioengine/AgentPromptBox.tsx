@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 
 /**
  * The "Paste this into your AI agent." panel.
@@ -9,7 +9,11 @@ import React, { useState } from 'react';
  * markup a third time it lives here, with the selection gate built in.
  *
  * `disabled` blocks the copy outright instead of letting someone copy a prompt
- * that names nothing, which would send an agent off with no target.
+ * that names nothing, which would send an agent off with no target. What to do
+ * about it is a hover text on the disabled button (`disabledHint`), not a line
+ * of warning text: an empty selection is the normal starting state, not an
+ * error. A disabled <button> gets no pointer events in some browsers, so the
+ * hint sits on a wrapper that does.
  */
 const AgentPromptBox: React.FC<{
   title: string;
@@ -22,6 +26,7 @@ const AgentPromptBox: React.FC<{
   children?: React.ReactNode;
 }> = ({ title, intro, prompt, disabled, disabledHint, selectionSummary, children }) => {
   const [copied, setCopied] = useState(false);
+  const hintId = useId();
 
   const copy = async () => {
     if (disabled) return;
@@ -46,16 +51,20 @@ const AgentPromptBox: React.FC<{
         <div className="flex items-center justify-between mb-2 gap-3">
           <h5 className="text-sm font-semibold text-gray-800">{title}</h5>
           <div className="flex items-center gap-2">
-            {selectionSummary && (
-              <span className={`text-xs ${disabled ? 'text-amber-700' : 'text-gray-500'}`}>
-                {selectionSummary}
-              </span>
+            {selectionSummary && !disabled && (
+              <span className="text-xs text-gray-500">{selectionSummary}</span>
             )}
+            <span
+              className="inline-flex"
+              title={disabled ? disabledHint : undefined}
+              data-testid="copy-prompt-wrapper"
+            >
             <button
               type="button"
               onClick={copy}
               disabled={disabled}
-              title={disabled ? disabledHint : 'Copy the prompt'}
+              aria-describedby={disabled && disabledHint ? hintId : undefined}
+              title={disabled ? undefined : 'Copy the prompt'}
               className={`flex items-center px-2 py-1 text-xs rounded border transition-colors ${
                 disabled
                   ? 'text-gray-400 bg-gray-100 border-gray-200 cursor-not-allowed'
@@ -78,11 +87,13 @@ const AgentPromptBox: React.FC<{
                 </>
               )}
             </button>
+            {disabled && disabledHint && (
+              <span id={hintId} className="sr-only">{disabledHint}</span>
+            )}
+            </span>
           </div>
         </div>
-        <p className="text-xs text-gray-700 mb-3">
-          {disabled && disabledHint ? disabledHint : 'Paste this into your AI agent.'}
-        </p>
+        <p className="text-xs text-gray-700 mb-3">Paste this into your AI agent.</p>
         <pre className="bg-white border border-gray-200 rounded p-3 text-xs font-mono text-gray-800 whitespace-pre-wrap break-words max-h-72 overflow-auto">
           {prompt}
         </pre>

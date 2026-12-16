@@ -318,7 +318,7 @@ const AvailableBioEngineApps: React.FC<AvailableBioEngineAppsProps> = ({
             onClick={fetchAvailableArtifacts}
             busy={loading}
             label={availableArtifacts.length > 0 ? 'Refresh' : 'Load Artifacts'}
-            title="Re-read deployable artifacts from every observed workspace"
+            title="Re-read deployable artifacts from all of My Workspaces"
           />
         </div>
       </div>

@@ -25,7 +25,9 @@ interface LoginButtonProps {
    * `menu` is the header's account menu: the user icon and its dropdown are
    * shown whether or not anyone is logged in, with Login at the top of the
    * dropdown for a visitor. Its pages (BioEngine, Train a model, API
-   * Documentation) are open to everyone, and BioEngine has no other way in.
+   * Documentation) are open to everyone. Its BioEngine entry opens the
+   * user's own workers (worker admin, My Workspaces); the general BioEngine
+   * page is reached from Applications.
    *
    * `button`, the default, is the plain Login button that pages embed in their
    * own "log in to continue" prompts, where an icon would not read as an
@@ -532,8 +534,15 @@ export default function LoginButton({ className = '', variant = 'button' }: Logi
                 </Link>
               )}
 
+              {/* The account menu is about the user's own things, so BioEngine
+                  here means THEIR workers: the worker admin page, scrolled to
+                  its My Workspaces section. The general BioEngine page stays
+                  reachable from Applications. The id is the one
+                  BioEngineWorkerList exports as MY_WORKSPACES_ID, written out
+                  so the navbar does not pull the worker list into its bundle. */}
               <Link
-                to="/bioengine"
+                to="/bioengine/worker-admin"
+                state={{ scrollTo: 'my-workspaces' }}
                 className="block px-4 py-2 text-sm text-gray-700 hover:bg-gray-100"
                 onClick={() => setIsDropdownOpen(false)}
               >

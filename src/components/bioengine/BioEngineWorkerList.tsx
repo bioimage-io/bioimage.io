@@ -45,6 +45,9 @@ const parseMultipleServicesFromError = (errStr: string): string[] => {
 // matching on the id would go stale the first time the worker restarts.
 export const FEATURED_SERVICE_NAME = 'BioImage.IO BioEngine Worker';
 
+/** Anchor of the My Workspaces section; the account menu's BioEngine entry scrolls to it. */
+export const MY_WORKSPACES_ID = 'my-workspaces';
+
 const ServiceCard: React.FC<{
   service: BioEngineService;
   onNavigate: (serviceId: string) => void;
@@ -368,8 +371,30 @@ const BioEngineWorkerList: React.FC<{
   }, [serviceIdKey]);
 
   return (
-    <div className="bg-white/80 backdrop-blur-sm rounded-2xl shadow-sm border border-white/20 p-6 hover:shadow-md transition-all duration-200">
+    <div
+      id={MY_WORKSPACES_ID}
+      className="scroll-mt-24 bg-white/80 backdrop-blur-sm rounded-2xl shadow-sm border border-white/20 p-6 hover:shadow-md transition-all duration-200"
+    >
 
+      {!server ? (
+        // Logged out there are no workspaces of one's own to show, so the
+        // section is a single line with the action that changes that. Not an
+        // error: no session is the normal state for a first visit.
+        <div data-testid="my-workspaces-logged-out">
+          <h3 className="text-base font-semibold text-gray-800 mb-3">My Workspaces</h3>
+          <div className="flex flex-wrap items-center gap-3">
+            <p className="text-sm text-gray-700">Log in to see your BioEngine workers.</p>
+            <button
+              type="button"
+              onClick={requestLogin}
+              className="px-3 py-1.5 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 active:scale-[0.97] transition-[background-color,transform] duration-150 ease-out"
+            >
+              Log in
+            </button>
+          </div>
+        </div>
+      ) : (
+      <>
       <ObservedWorkspacesPanel
         className="mb-6"
         workspaces={observedWorkspaces}
@@ -385,32 +410,7 @@ const BioEngineWorkerList: React.FC<{
 
       {/* Services list */}
       <div className="border-t border-gray-200/50 pt-6">
-        {!server ? (
-          <div className="flex justify-center items-center h-40">
-            <div className="text-center">
-              <div className="w-16 h-16 bg-gradient-to-r from-blue-100 to-purple-100 rounded-xl flex items-center justify-center mx-auto mb-4">
-                <svg className="w-8 h-8 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-                </svg>
-              </div>
-              {/* Not an error: no session yet is the normal state for a first
-                  visit or an expired one. Say what logging in gets you, and put
-                  the action here rather than making the user hunt for the
-                  navbar button. */}
-              <p className="text-gray-700 font-medium mb-1">Log in to see BioEngine workers</p>
-              <p className="text-gray-500 text-sm mb-4">
-                Worker status is only available to users with access to a worker.
-              </p>
-              <button
-                type="button"
-                onClick={requestLogin}
-                className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition-colors"
-              >
-                Log in
-              </button>
-            </div>
-          </div>
-        ) : allServices.length === 0 && isAnyLoading ? (
+        {allServices.length === 0 && isAnyLoading ? (
           <div className="flex justify-center items-center h-40">
             <div className="flex flex-col items-center">
               <img
@@ -429,7 +429,7 @@ const BioEngineWorkerList: React.FC<{
               </svg>
             </div>
             <p className="text-gray-600 font-medium mb-1">No BioEngine instances found</p>
-            <p className="text-gray-500 text-sm">No running workers found in any observed workspace</p>
+            <p className="text-gray-500 text-sm">No running workers found in My Workspaces</p>
           </div>
         ) : (
           /* Grouped per workspace, the same shape the apps page uses, so a
@@ -483,6 +483,8 @@ const BioEngineWorkerList: React.FC<{
           </div>
         )}
       </div>
+      </>
+      )}
 
       {/* Same treatment as the bottom of the setup wizard on /bioengine.
           Deliberately not on the worker dashboard. */}

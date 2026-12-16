@@ -56,7 +56,7 @@ const ObservedWorkspacesPanel: React.FC<ObservedWorkspacesPanelProps> = ({
   activeWorkspace,
   onSelect,
   hint,
-  title = 'Observed Workspaces',
+  title = 'My Workspaces',
   className = '',
 }) => {
   const [input, setInput] = useState('');

@@ -1,10 +1,10 @@
 # Hypha setup: tokens, workspaces, and scoped credentials
 
-Read-once plumbing for getting an authenticated Hypha client before you set up a worker or deploy an app. The main `SKILL.md` points here from "Server, install, and conventions." Everything on this page is workspace/token setup that most task runs only need once.
+Read-once plumbing for getting an authenticated Hypha client before you set up a worker or deploy an app. The main `SKILL.md` points here from its section 3 (Environment, Token). Everything on this page is workspace/token setup that most task runs only need once.
 
 ## If you don't have a Hypha token yet
 
-Everything below authenticates as the **user**, never as you. Look for a token they already have first ([SKILL.md § Token](../SKILL.md#token)). Then, in this order: run the bundled script (1); if you cannot run Python, send the token page (2).
+Everything below authenticates as the **user**, never as you. Look for a token they already have first ([SKILL.md § Token](../SKILL.md#token)). Then, in this order: run the bundled script (1); if you cannot run Python, send the token page (2). Section 3 is for code that must log in by itself, such as a long-running service, not for getting the user a token.
 
 ### 1. Run `scripts/get_token.py` (no copy-paste)
 
@@ -18,7 +18,7 @@ python get_token.py --permission admin       # only to register a new worker
 
 Options: `--expires-in <seconds>` (default 30 days; prefer the shortest that outlasts the work), `--workspace <ws>` for a shared workspace (default: the user's own), `--env-file <path>` (default `./.env`, so run it from the folder the worker or app is started from), `--timeout <seconds>` (default 600). Run it in the background or with a long tool timeout: it blocks until the user has pressed Generate.
 
-Give the user the printed URL exactly as it is: it carries a single-use login key, so a hand-built link cannot replace it, and a URL that was not used before the timeout is dead (run the script again). When it finishes, the script prints the workspace, the permission and the expiry date, read from the token itself. Tell the user those three, and that `.env` now exists. The file is written at mode 600, any old `HYPHA_TOKEN=` line in it is replaced, every other line is kept, and `.env` is added to the `.gitignore` beside it when there is one. The saved token is not byte-for-byte the one the page generated, because Hypha's login service re-issues it on the way through; its workspace, permission and expiry are the same.
+Give the user the printed URL exactly as it is: it carries a single-use login key, so a hand-built link cannot replace it, and a URL that was not used before the timeout is dead (run the script again). When it finishes, the script prints the workspace, the permission and the expiry date, read from the token itself. Tell the user those three, and that `.env` now exists. The file is written at mode 600, any old `HYPHA_TOKEN=` line in it is replaced, every other line is kept, and `.env` is added to the nearest `.gitignore` between its folder and the git root, when there is one. The saved token is not byte-for-byte the one the page generated, because Hypha's login service re-issues it on the way through; its workspace, permission and expiry are the same.
 
 > **They have to be logged in first: the token page will not prompt them.** Following the link while signed out, the Generate button is disabled and the page says only *"Log in to generate a token."* Tell them to press **Login** at the top right of the nav bar (or in the mobile menu), then return to the link and press Generate. Signing in with GitHub or Google is enough; no prior bioimage.io account is needed.
 
@@ -55,7 +55,7 @@ token = await login({
     # "expires_in": 3600 * 24 * 30,   # 30 days
     # "login_timeout": 300,           # how long to wait for the user
 })
-# Save it: the user pastes this into their .env as HYPHA_TOKEN
+# Write it to .env as HYPHA_TOKEN yourself (mode 600); never print it or ask the user to paste it
 ```
 
 If you're running headless (CLI, notebook, bot, agent shell), pass a `login_callback` to display the URL however you prefer — the default just `print()`s it:

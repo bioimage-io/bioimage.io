@@ -38,7 +38,7 @@ const RefreshButton: React.FC<RefreshButtonProps> = ({
     type="button"
     onClick={onClick}
     disabled={disabled || busy}
-    title={title || 'Re-check every observed workspace'}
+    title={title || 'Re-check all of My Workspaces'}
     className={[
       'inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium',
       'text-gray-700 bg-white border border-gray-300 rounded-lg',

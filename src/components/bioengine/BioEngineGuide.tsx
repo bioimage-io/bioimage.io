@@ -7,6 +7,32 @@ import DeploymentConfigModal from './DeploymentConfigModal';
 import BioEngineGitHubLink from './BioEngineGitHubLink';
 import InfoPopover from './InfoPopover';
 import { buildAgentPrompt } from './agentPrompt';
+import { requestLogin } from '../../utils/loginRequest';
+
+/**
+ * What the setup command needs when there is no token yet. Not a warning: no
+ * token is the normal state before logging in, so logged out it is a log-in
+ * prompt, and logged in it says the token is on its way.
+ */
+const TokenLoginNotice: React.FC<{ isLoggedIn: boolean }> = ({ isLoggedIn }) =>
+  isLoggedIn ? (
+    <p data-testid="token-login-notice" className="text-xs text-gray-600">
+      Generating your token for the command below. You can also set one in <strong>Advanced Options → Authentication Token</strong>.
+    </p>
+  ) : (
+    <div data-testid="token-login-notice" className="p-4 bg-blue-50 rounded-xl border border-blue-200 flex flex-wrap items-center gap-3">
+      <p className="text-sm text-blue-800 flex-1 min-w-[16rem]">
+        Log in to put an admin token in the command below. Or set one yourself in <strong>Advanced Options → Authentication Token</strong>.
+      </p>
+      <button
+        type="button"
+        onClick={requestLogin}
+        className="px-3 py-1.5 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 active:scale-[0.97] transition-[background-color,transform] duration-150 ease-out"
+      >
+        Log in
+      </button>
+    </div>
+  );
 
 type OSType = 'macos' | 'linux' | 'windows';
 
@@ -1453,30 +1479,7 @@ spec:
 
               {/* Auth warning */}
               {!token && (
-                <div className="p-4 bg-amber-50 rounded-xl border border-amber-200">
-                  <div className="flex items-start">
-                    <svg className="w-5 h-5 text-amber-600 mr-2 mt-0.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
-                    </svg>
-                    <div className="text-sm text-amber-800">
-                      <p className="font-medium mb-1">🔐 Important: Authentication Required</p>
-                      <div className="text-amber-700 space-y-1">
-                        {isLoggedIn ? (
-                          <p>Generating your authentication token… or set one manually in <strong>Advanced Options → Authentication Token</strong>.</p>
-                        ) : (
-                          <>
-                            <p>An authentication token is required. Either:</p>
-                            <ol className="list-decimal list-inside space-y-1 ml-2 text-xs">
-                              <li><strong>Log in</strong> to auto-generate a {tokenLifetimeAdjective} admin token, or</li>
-                              <li>Set a token manually in <strong>Advanced Options → Authentication Token</strong></li>
-                            </ol>
-                            <p className="text-xs italic mt-1">Manually provided tokens must have <strong>Permission Level: Admin</strong>.</p>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                </div>
+                <TokenLoginNotice isLoggedIn={isLoggedIn} />
               )}
 
               {/* Build & push a custom image (only when a non-default Ray version is requested) */}
@@ -2074,30 +2077,7 @@ spec:
 
           {/* ── Authentication Required warning when no token ── */}
           {mode !== 'external-cluster' && !token && (
-            <div className="p-4 bg-amber-50 rounded-xl border border-amber-200">
-              <div className="flex items-start">
-                <svg className="w-5 h-5 text-amber-600 mr-2 mt-0.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
-                </svg>
-                <div className="text-sm text-amber-800">
-                  <p className="font-medium mb-1">🔐 Important: Authentication Required</p>
-                  <div className="text-amber-700 space-y-1">
-                    {isLoggedIn ? (
-                      <p>Generating your authentication token… or set one manually in <strong>Advanced Options → Authentication Token</strong>.</p>
-                    ) : (
-                      <>
-                        <p>An authentication token is required. Either:</p>
-                        <ol className="list-decimal list-inside space-y-1 ml-2 text-xs">
-                          <li><strong>Log in</strong> to auto-generate a {tokenLifetimeAdjective} admin token, or</li>
-                          <li>Set a token manually in <strong>Advanced Options → Authentication Token</strong></li>
-                        </ol>
-                        <p className="text-xs italic mt-1">Manually provided tokens must have <strong>Permission Level: Admin</strong>.</p>
-                      </>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
+            <TokenLoginNotice isLoggedIn={isLoggedIn} />
           )}
 
           {/* ── Generated command (SLURM step-by-step) ── */}

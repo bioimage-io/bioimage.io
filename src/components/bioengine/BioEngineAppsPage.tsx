@@ -388,12 +388,8 @@ const BioEngineAppsPage: React.FC = () => {
           intro="Browse the applications deployed across the workspaces you follow, select the ones you want, then copy this prompt into your AI agent (Claude Code, Codex, Gemini CLI, and so on). The BioEngine skill tells it the rest."
           prompt={prompt}
           disabled={selectedIds.length === 0}
-          disabledHint="Select at least one app below to enable copying."
-          selectionSummary={
-            selectedIds.length === 0
-              ? 'No app selected'
-              : `${selectedIds.length} app${selectedIds.length === 1 ? '' : 's'} selected`
-          }
+          disabledHint="Select at least one app below to copy its prompt"
+          selectionSummary={`${selectedIds.length} app${selectedIds.length === 1 ? '' : 's'} selected`}
         >
           <label className="flex items-center mt-3 cursor-pointer">
             <input
