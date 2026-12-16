@@ -170,6 +170,21 @@ def _read_manifest(directory: str) -> dict:
         return yaml.safe_load(f)
 
 
+def _version_from_text(text: str) -> str:
+    """The manifest's `version` exactly as written.
+
+    `safe_load` reads an unquoted `version: 0.10` as the float 0.1, and
+    `str()` of that is "0.1", a different (and usually already used) version.
+    BaseLoader keeps every scalar a string, so the digits survive.
+    """
+    return str(yaml.load(text, Loader=yaml.BaseLoader)["version"]).strip()
+
+
+def _manifest_version(directory: str) -> str:
+    with open(os.path.join(directory, "manifest.yaml")) as f:
+        return _version_from_text(f.read())
+
+
 def _set_files_version(files: list, version: str) -> list:
     """Rewrite manifest.yaml's version in the in-memory file list only."""
     out = []
@@ -358,7 +373,7 @@ async def main() -> None:
         )
 
     manifest = _read_manifest(args.directory)
-    base = str(manifest["version"])          # target release, e.g. 0.1.2
+    base = _manifest_version(args.directory)  # target release, e.g. 0.1.2, read as text
     app_id = args.app_id or manifest["id"]
 
     server = await connect_to_server({"server_url": SERVER_URL, "token": args.token})
@@ -617,6 +632,18 @@ def _self_test():
     check("a credential is classed as one", "credential" in reasons.get(".env", ""), True)
     check("bytecode is not classed as a credential",
           "credential" in reasons.get("pkg/mod.pyc", ""), False)
+
+    # --- the version is read as written, not as a YAML float
+    if yaml is not None:
+        for text, expected in (("version: 0.10\n", "0.10"), ("version: 2.10\n", "2.10"),
+                               ("version: 1.0.0\n", "1.0.0"), ('version: "0.10"\n', "0.10"),
+                               ("id: x\nversion: 0.2.10\n", "0.2.10")):
+            check("version read as written: %r" % text, _version_from_text(text), expected)
+        # the control: the old reading really does lose the digit
+        check("control: safe_load turns 0.10 into 0.1",
+              str(yaml.safe_load("version: 0.10\n")["version"]), "0.1")
+    else:
+        print("  NOT CHECKED version reading: PyYAML is not installed")
 
     bad = 0
     for label, got, expected in cases:

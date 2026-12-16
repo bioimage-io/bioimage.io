@@ -10,6 +10,7 @@ BioEngine apps can stream image data on-demand from any HTTPS-served Zarr (typic
 - [Worked example: OMERO servers (incl. IDR)](#worked-example-omero-servers-incl-idr)
 - [Adapting to other repositories](#adapting-to-other-repositories)
 - [Caveats](#caveats)
+- [One fixed test image, for smoke tests](#one-fixed-test-image-for-smoke-tests)
 
 ---
 
@@ -483,3 +484,17 @@ In every case the recipe is: agent code calls the repository's API, extracts the
 - **Both options are read-only.** Neither `HttpZarrStore` nor `zarr.open(uri)` writes back to remote URIs. Outputs (masks, embeddings, derived images) must be saved through other channels — the local data server's `save_file` for shared artefacts, or your own object storage.
 - **Auth scope is narrow.** `HttpZarrStore` accepts an optional `token` and sends it as `Authorization: Bearer` on every chunk request — nothing else. Repositories that want a differently-named header, a cookie, or signed URLs need a custom fsspec filesystem (Option A) — open an issue if you hit one.
 - **No URL validation.** Both paths assume a well-formed HTTPS Zarr root. A typo or wrong path surfaces as a 404 on the first chunk read, not at `open_*` call time.
+
+## One fixed test image, for smoke tests
+
+A smoke test or a deploy check wants one small image that never changes. It is not a check image: whether an analysis works is measured on the user's own images with known answers ([build-app.md](build-app.md)). This 512x512 uint8 fluorescence nuclei image needs only `tifffile` and `httpx`, not `scikit-image` (whose `skimage.data` loaders need the optional `pooch` and a writable cache inside the replica):
+
+```python
+import io, httpx, tifffile
+
+NUCLEI_TIF = ("https://gitlab.com/scikit-image/data/-/raw/"
+              "2cdc5ce89b334d28f06a58c9f0ca21aa6992a5ba/AS_09125_050116030001_D03f00d0.tif")
+img = tifffile.imread(io.BytesIO(httpx.get(NUCLEI_TIF, follow_redirects=True).content))
+```
+
+Keep the commit hash: it pins the content, and the `main` path for this file returns 404.

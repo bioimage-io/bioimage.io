@@ -21,8 +21,8 @@ class ObjectCounter:
     async def known_answer(self) -> None:
         """Runs once when a replica starts. Calls core directly with an image whose
         answer is known, so a broken pipeline shows up in the logs at deploy time.
-        Do not call this class's own @bioengine.method from here: a parameter left at
-        its Field default would arrive as a FieldInfo object."""
+        Call core, not this class's own @bioengine.method: core is what
+        test_core.py tests on your machine."""
         import core
 
         for n in (1, 5):

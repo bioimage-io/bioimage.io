@@ -55,6 +55,8 @@ async def segment(
     return await loop.run_in_executor(None, self._segment_sync, raw, str(threshold_method).lower())
 ```
 
+**If callers may also send base64** (a Python client, a `curl` call), the `bytes` annotation does not protect you. It is the published schema, and a `str` reaches a `bytes` parameter either unchanged (then `bytes(image_bytes)` raises `TypeError: string argument without an encoding`) or, where pydantic validates the call, as the UTF-8 bytes of the base64 text, not decoded. Annotate `Union[bytes, str]` (pydantic keeps a `str` a `str` there) and decode it yourself: `raw = base64.b64decode(image_bytes) if isinstance(image_bytes, str) else bytes(image_bytes)`. On the path that does not validate, a `bytearray` or `memoryview` also arrives as it was sent, and `bytes(...)` normalises both. Where pydantic validates, a `memoryview` is refused before your code runs.
+
 Results come back as builtin types: masks and coordinates as plain lists, a preview image as a base64 PNG string.
 
 ## 4. A minimal working page

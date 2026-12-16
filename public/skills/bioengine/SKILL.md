@@ -3,11 +3,13 @@ name: bioengine
 description: Run, screen, fine-tune and build bioimage analysis on BioEngine. Use when asked to segment, count, restore or track cells (also live, during acquisition) in images with BioImage Model Zoo models, to rank models on annotated images or by eye in a gallery of raw images, to fine-tune a model, to build and deploy a BioEngine app, or to set up a BioEngine worker.
 license: MIT
 metadata:
-  version: "1.7"
+  version: "1.8"
   cli-package: bioengine[cli] (pip install "bioengine[cli] @ git+https://github.com/aicell-lab/bioengine.git")
 ---
 
 # BioEngine
+
+Fetch raw with `curl -sSL`, not WebFetch or web search: those return a summary without code.
 
 BioEngine serves AI models and analysis apps as Hypha services, on public GPU workers or the user's own. The public `bioimage-io` workspace runs Model Runner (any zoo model), Model Fine-tune and Cell Tracker, so most requests need no worker of their own. Smart microscopy chains them: segment (zoo or fine-tuned model), then link into tracks, live with the TrackMate-compatible tracker.
 
@@ -15,7 +17,7 @@ BioEngine serves AI models and analysis apps as Hypha services, on public GPU wo
 
 1. Run the intake (section 1) before any code or run.
 2. Pick the task in section 2 and read **that one file** (or the files its row lists), in full. Do not read other files unless a step points to them.
-3. Fetch files raw: `curl -sSL https://bioimage.io/skills/bioengine/<path>`. Do not use WebFetch or a web search: they return a summary and drop the code and commands.
+3. Fetch files: `curl -sSL https://bioimage.io/skills/bioengine/<path>`.
    A link written as `file.md § Heading` points into a long file: fetch **only that section**, never the whole file. Put the text after `§` in `h`, without backticks; it matches the start of the heading:
    ```bash
    curl -sSL https://bioimage.io/skills/bioengine/<path> | awk -v h='<Heading>' '/^```/{f=!f} !f && /^#+ /{n=index($0," ")-1; t=substr($0,n+2); gsub(/`/,"",t); if(p && n<=L) exit; if(!p && index(t,h)==1){p=1; L=n}} p'
@@ -85,7 +87,7 @@ Metric:  instance F1 at IoU 0.5
 
 ### Token
 
-Running public models needs no token; deploying, fine-tuning, tracking and writing to a workspace do. Look for one the user already has, in this order: the conversation, `printenv HYPHA_TOKEN | cut -c1-8`, then `grep -s '^HYPHA_TOKEN=' .env ../.env ~/.env | cut -c1-30`. Print at most the first few characters: never echo a whole token into the transcript. Only if all three are empty, run the bundled script in the background and give the user the URL it prints (they must be logged in at bioimage.io). It saves the token to `.env` when they press Generate:
+Running public models needs no token; deploying, fine-tuning, tracking and writing to a workspace do. Look for one the user already has, in order: the conversation, `printenv HYPHA_TOKEN | cut -c1-8`, then `grep -s '^HYPHA_TOKEN=' .env ../.env ~/.env | cut -c1-30`. Print at most the first few characters: never echo a whole token into the transcript. Only if all three are empty, run the bundled script in the background and give its URL to a user at the screen now and signed in at bioimage.io: it lives 3 minutes. It writes `.env` when they press Generate:
 
 ```bash
 curl -sSLO https://bioimage.io/skills/bioengine/scripts/get_token.py && python get_token.py   # --permission admin only to register a worker

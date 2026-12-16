@@ -36,16 +36,20 @@ Keep the split: put the analysis in `core.py` (or more plain modules), test it l
 
 Then change, in this order: `id` and `name` in the manifest (the id must be new in your workspace), `core.py` and its tests (keep at least one known-answer test that would fail if the pipeline were wrong), the method signatures, and the `pip` pins.
 
+If the first upload of an id you never used is refused for its version, the id is someone else's: change the id, do not raise the version (that would publish your code as their next version).
+
+A known-answer test is what catches a silent pipeline bug. One measured example: renumbering a watershed result with `measure.label(labels > 0)` merges touching objects back into one, because the watershed leaves no background between them. Renumber with `skimage.segmentation.relabel_sequential(labels)[0]` instead.
+
 ## 3. `manifest.yaml`
 
 ```yaml
 name: Object Counter
-id: object-counter          # unique in your workspace; the artifact id is <workspace>/<id>
+id: object-counter          # unique in the worker's workspace; the artifact id is <worker workspace>/<id>
 id_emoji: "🔢"
 description: "..."
 type: ray-serve
 format_version: 0.6.0
-version: 1.0.0              # must increase with every upload
+version: 1.0.0              # must increase with every upload; keep three parts (YAML reads 2.10 as 2.1) or quote it
 authors: [{name: "...", affiliation: "..."}]
 license: MIT
 tags: [bioengine]
@@ -65,7 +69,7 @@ Every field, multi-deployment apps and `authorized_users` per method: [manifest_
 | `@bioengine.method` | exposes a method. Describe every parameter with `Field(..., description=...)`; that becomes the schema callers see. `@bioengine.method(context=True)` also passes the caller's `context` |
 | `@bioengine.async_init` | one-shot async setup (load a model). Raising here fails the replica, so it gates traffic |
 | `@bioengine.smoke_test` | runs once after `async_init`, in the background. A failure shows in the logs and restarts the replica, but traffic is not held back, so it diagnoses rather than gates |
-| `@bioengine.health_check` | called on every health poll; raise to mark the replica unhealthy |
+| `@bioengine.health_check` | called on every health poll; raise to mark the replica unhealthy. A lifecycle hook callers cannot see, not the public no-argument `health()` method of rule 5; its return value is ignored |
 
 `max_ongoing_requests` on the decorator limits one replica. `deploy_app`'s parameter of the same name is a different limit (callers the whole app admits).
 
@@ -74,7 +78,7 @@ Every field, multi-deployment apps and `authorized_users` per method: [manifest_
 1. **Import third-party packages and sibling modules inside methods**, not at the top of the module. Only `bioengine`, `pydantic` and the standard library belong at module level.
 2. **Pin every `pip` package to an exact version before writing logic.** The replica runs Python 3.11 and installs the pins there; a pin with no 3.11 wheel fails at deploy time, not locally. Changing pins later rebuilds the environment (minutes). Do not pin `pydantic` unless you must.
 3. **Return builtin types only** (`int`, `float`, `str`, `list`, `dict`, `bool`, `None`). Convert at the return statement: `float(x)`, `arr.tolist()`, `str(path)`. A numpy scalar, a `Path` or a `str` subclass from a third-party package can fail on the caller's side.
-4. **Never call your own `@bioengine.method` from inside the class** (from `smoke_test`, `health_check` or another method). A parameter you do not pass arrives as a `FieldInfo` object instead of its default. Call the plain function in `core.py` instead.
+4. **From `smoke_test`, `health_check` or another method, call the plain function in `core.py`**, not another `@bioengine.method`: `core` is what `test_core.py` tests on your machine. Give plain functions plain defaults (`threshold: float = 0.5`), not `Field(...)`, or an omitted argument stays a `FieldInfo` object.
 5. **Give the app a method that takes no arguments** (`health()` in the template). Callers and `scripts/verify_app.py` use it to check the service before anything else.
 6. **Write lines you need to read back with `print(..., file=sys.stderr, flush=True)`.** `bioengine.logger` lines below WARNING do not reach the app's logs unless you attach a handler. Read logs with `bioengine apps status <app-id> --logs 100`.
 7. **Model files and caches are the app's job**: download weights in `async_init`, keep them under the app's own folder, not in a framework cache.
@@ -84,6 +88,7 @@ Every field, multi-deployment apps and `authorized_users` per method: [manifest_
 
 10. **Keep scratch files out of what ships.** The upload takes every file in the app folder. Git-ignore rules apply only when the folder is inside a git work tree, so a `.gitignore` in a plain folder does nothing. Either keep `.venv/`, test data and dev scripts outside the app folder, or run `git init` in it and `printf '__pycache__/\n.venv/\ndev/\n.env\n' > .gitignore` before the first upload. A committed version cannot be changed afterwards.
 11. **The worker adds its admins to `authorized_users`.** Every rule without `"*"` gets the worker's admin users appended, so `apps status` lists more addresses than your manifest. That is expected: your list must be *included*, not matched exactly.
+12. **The replica gets the code, not the whole folder.** The artifact keeps every file you upload, but the replica's working copy leaves out `manifest.yaml`, `README*`, `*.md`, `*.ipynb`, images (`*.png`, `*.jpg`, `*.jpeg`, `*.gif`, `*.svg`), `*.pdf`, `frontend/` and every path with a component starting with `.`. A method that opens one of those finds nothing. To report the app's version, keep it as a constant in `core.py` and bump it with the manifest.
 
 Grep [troubleshooting.md](troubleshooting.md) for the text of any error you see.
 
@@ -123,7 +128,7 @@ There is no useful local emulation of Ray Serve plus Hypha registration, so ever
    bioengine apps run my-app --app-id my-app --version 1.0.3
    ```
    Omitting `--app-id` starts a second, randomly named instance instead of updating the first.
-4. Confirm the update by behaviour: call the method and look for the thing you changed. `status`, `running_version` and `version_verified` can all read correctly while the replica still runs the old code. A change to `frontend/` only does not advance `running_version`, so a readiness loop that waits for `running_version` to equal the manifest version never ends; compare the served page instead.
+4. Confirm the update by behaviour: call the method and look for the thing you changed. For about 15 s after `apps run` the replica is being replaced and calls can fail, so retry until a deadline instead of treating the first error as failure. `status`, `running_version` and `version_verified` can all read correctly while the replica still runs the old code. A change to `frontend/` only does not advance `running_version`, so a readiness loop that waits for `running_version` to equal the manifest version never ends; compare the served page instead.
 5. Measure the deployed app against the goal:
    ```bash
    python scripts/verify_app.py --service-id <websocket_service_id> --method count --result-key count \

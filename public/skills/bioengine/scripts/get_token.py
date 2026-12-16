@@ -10,6 +10,11 @@ What happens:
    prints ONE line on stdout: a bioimage.io token-page URL carrying the session key.
 2. Give that URL to the user. They sign in on the page and press Generate. The
    page hands the token to the login session instead of showing it for copying.
+   The link lives about 3 minutes: Hypha forgets a login key about 180 s after
+   it is issued, whether or not anyone opened it. Send the URL only to a user
+   who is at the screen now; a link sent by mail or chat is usually dead before
+   it is read. The script waits at most that long and then says the link
+   expired.
 3. The script picks the token up, writes `HYPHA_TOKEN=...` into the env file
    (replacing an existing line, keeping every other line, mode 600), and adds the
    env file to the neighbouring .gitignore if there is one.
@@ -52,6 +57,21 @@ PERMISSIONS = ("read", "read_write", "admin")
 # What the token's `scope` claim calls each permission level.
 SCOPE_SUFFIX = {"r": "read", "rw": "read_write", "a": "admin"}
 MAX_EXPIRES = 365 * 24 * 3600
+# Hypha's login service forgets a key about 180 s after start() (measured
+# 2026-12-16: a key nobody opened failed at 181 s, three times). start() takes no
+# lifetime parameter, so waiting longer than this only delays the failure.
+KEY_LIFETIME = 175
+EXPIRED = ("the link expired before the token was generated (a login link lives about "
+           "3 minutes). Run the script again for a new URL, and send it only to a user "
+           "who is at the screen now")
+
+
+def is_expired_key(msg: str) -> bool:
+    """What `check` raises once the server has forgotten the key: a TypeError
+    from json.loads(None) on the first call after expiry, and "key does not
+    exist" after that."""
+    low = msg.lower()
+    return "not nonetype" in low or "key does not exist" in low
 
 
 def eprint(*args: object) -> None:
@@ -197,7 +217,7 @@ async def fetch_token(args: argparse.Namespace) -> dict:
         print(f"{args.page_url}?{urlencode(params)}", flush=True)
         eprint(
             "Open the URL above, sign in, and press Generate. "
-            f"Waiting up to {max(1, args.timeout // 60)} min for the token..."
+            f"The link works for about 3 minutes. Waiting up to {args.timeout} s for the token..."
         )
 
         # `check` returns None while the user has not generated yet, and
@@ -206,13 +226,14 @@ async def fetch_token(args: argparse.Namespace) -> dict:
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise TimeoutError(
-                    f"no token arrived within {args.timeout} s. Run the script again for a new URL"
-                )
+                raise TimeoutError(EXPIRED if args.timeout >= KEY_LIFETIME else
+                                   f"no token arrived within {args.timeout} s. Run the script again for a new URL")
             try:
                 result = await login.check(key=key, timeout=int(min(20, max(1, remaining))), profile=True)
             except Exception as err:
                 msg = str(err)
+                if is_expired_key(msg):
+                    raise TimeoutError(EXPIRED) from None
                 if "timeout" in msg.lower() or "timed out" in msg.lower():
                     continue
                 # Never echo a remote traceback: keep its last line only.
@@ -237,11 +258,13 @@ def main() -> int:
     p.add_argument("--workspace", default=None, help="a shared workspace; default is the user's own")
     p.add_argument("--env-file", type=Path, default=Path(".env"),
                    help="where to write HYPHA_TOKEN (default ./.env, the folder the worker or app starts from)")
-    p.add_argument("--timeout", type=int, default=600, help="how long to wait for the user, in seconds (default 600)")
+    p.add_argument("--timeout", type=int, default=KEY_LIFETIME,
+                   help=f"how long to wait for the user, in seconds (default and maximum {KEY_LIFETIME}: the link expires then)")
     p.add_argument("--server-url", default=DEFAULT_SERVER, help=argparse.SUPPRESS)
     p.add_argument("--page-url", default=DEFAULT_PAGE, help=argparse.SUPPRESS)
     args = p.parse_args()
     args.expires_in = max(1, min(args.expires_in, MAX_EXPIRES))
+    args.timeout = max(1, min(args.timeout, KEY_LIFETIME))
 
     # hypha-rpc sets up its own loggers when it is imported, so import it
     # first and silence them after: nothing it logs should reach the terminal,

@@ -61,7 +61,7 @@ the python3-venv package`. Stock Debian and Ubuntu images ship neither.
 If your system Python is older than 3.11 — Ubuntu 22.04 ships 3.10 — a venv built from it does
 not help: the install fails with `requires a different Python`. Get a 3.11+ interpreter first;
 the conda, mamba, `venv` and `uv` one-liners, and a `uv` trap worth reading, are in
-[SKILL.md § Server, install, and conventions](../../SKILL.md#3-environment).
+[SKILL.md § 3. Environment](../../SKILL.md#3-environment).
 Ask the user which of those they want rather than assuming `venv`.
 
 If you only need to *read* the zoo — search, RDFs, documentation — you can skip the CLI entirely
@@ -553,8 +553,8 @@ async def run_test(mr, model_id, *, poll=10.0, timeout=600, **kwargs):
     `stage=True` is ONLY for a model the user owns: it tests the author's
     unpublished draft and files the report in the `staged/` slot against
     their model. Leave it at the default for anyone else's model, so the
-    report describes the published version. See SKILL.md, "Never read a
-    staged model that is not the user's own."""
+    report describes the published version. See references/history.md
+    § Never read a staged model that is not the user's own."""
     test_run_id = await mr.test(model_id=model_id, **kwargs)
     deadline = time.monotonic() + timeout
     while True:
@@ -2213,8 +2213,9 @@ If `bioimage-io/model-runner` exists in the artifact manager and you just want t
 from hypha_rpc import connect_to_server
 
 s = await connect_to_server({"server_url": "https://hypha.aicell.io",
-                             "token": admin_token,
-                             "workspace": my_workspace})
+                             "token": admin_token})
+my_workspace = s.config.workspace      # the workspace admin_token is bound to; passing
+                                       # "workspace" for any other one is refused at connect
 # Resolve it rather than using f"{my_workspace}/bioengine-worker". That short
 # form asks for a service called `bioengine-worker` on ANY client in the
 # workspace, so it works only while yours holds exactly one worker and fails
@@ -2233,11 +2234,11 @@ result = await worker.deploy_app(
     application_id="model-runner",            # stable app id ⇒ stable service id
     hypha_token=admin_token,                  # required: model-runner registers Hypha services internally
     # version="1.2.3",                        # optional pin. Omitting it does NOT mean "latest" when
-    #                                         # this application_id is already running: see SKILL.md,
-    #                                         # "Which version you get".
+    #                                         # this application_id is already running: see
+    #                                         # references/history.md § Which version you get.
 )
-# 0.16.29+ returns a mapping, earlier workers a bare string. See SKILL.md,
-# "What deploy_app returns".
+# 0.16.29+ returns a mapping, earlier workers a bare string. See
+# references/history.md § What `deploy_app` returns.
 app_id = result if isinstance(result, str) else result["application_id"]
 
 ```
@@ -2249,7 +2250,7 @@ export BIOENGINE_WORKER_SERVICE_ID=<my-workspace>/bioengine-worker
 bioengine apps run bioimage-io/model-runner --app-id model-runner --hypha-token $HYPHA_TOKEN
 ```
 
-The `application_id` **must** be passed for any kind of update — omitting it always spawns a brand-new random instance. See the SKILL.md "Deploy an existing app" section for the full rationale.
+The `application_id` **must** be passed for any kind of update — omitting it always spawns a brand-new random instance. See [history.md § 3. Deploy an existing app](../../references/history.md#3-deploy-an-existing-app) for the full rationale.
 
 > **`hypha_token` trap on cross-worker deploys.** When `application_id` matches an existing running instance on a worker, `deploy_app` silently reuses the previously stored token if `--hypha-token` is omitted. So a redeploy on a worker that already has `model-runner` running will "succeed" without it — while the same call on a worker without a prior instance fails inside the actor (model-runner registers Hypha services in `__init__`, so it dies hard without `HYPHA_TOKEN`). Always pass it.
 

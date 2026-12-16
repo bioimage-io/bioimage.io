@@ -22,7 +22,7 @@ Everything below works against the deployed production stack today (annotation i
 
 **Steps 1 to 3 are the UPLOAD route, for images that exist only as local files.** If the images
 are already on a CORS-enabled remote store (OME-Zarr), do not copy them: index them instead,
-following [SKILL.md § Prepare a dataset for annotation](annotation.md).
+following [annotation.md](annotation.md).
 That route stores only the annotations.
 
 **The index route rejoins at Step 5, not Step 4, and Steps 6 to 7 need care.** `create-dataset`

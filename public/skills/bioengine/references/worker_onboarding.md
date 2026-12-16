@@ -482,7 +482,7 @@ Once all 7 checks pass:
 
 - Direct the user to the [BioEngine worker admin page](https://bioimage.io/#/bioengine/worker-admin) to manage their worker, or
 - If they asked for a branded dashboard (facility / lab), load **`custom_dashboard.md`** and follow it.
-- If they want to deploy an app, load the matching app subskill in `apps/` or follow the main SKILL.md app development sections.
+- If they want to deploy an app, load the matching app subskill in `apps/` or follow [build-app.md](build-app.md).
 
 Always remind the user to keep their `HYPHA_TOKEN` private and to rotate it before expiry.
 
@@ -499,6 +499,6 @@ For production SLURM deployments the auto-deploy path keeps recovery hands-off a
 
 ### Leave a feedback report
 
-Worker setup generates the richest feedback in this skill — cluster gotchas, undocumented flags, broken script paths. **If bringing the worker up required reading source, working around a bug, or more than ~3 trial-and-error cycles, file a feedback report.** See [SKILL.md § Leave a feedback report](history.md#leave-a-feedback-report) for the template and submit snippet.
+Worker setup generates the richest feedback in this skill — cluster gotchas, undocumented flags, broken script paths. **If bringing the worker up required reading source, working around a bug, or more than ~3 trial-and-error cycles, file a feedback report.** See [the feedback-report section of history.md](history.md#leave-a-feedback-report) for the template and submit snippet.
 
 Tags that help triage worker-setup reports: `worker-setup`, the mode (`slurm` / `single-machine` / `external-cluster`), and `cluster:<name>` (Berzelius, Dardel, KTH, deNBI, your-site).

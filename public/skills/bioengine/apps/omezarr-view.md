@@ -112,8 +112,8 @@ result = await worker.deploy_app(
     version="0.2.4",
     hypha_token="<HYPHA_TOKEN>",
 )
-# 0.16.29+ returns a mapping, earlier workers a bare string. See SKILL.md,
-# "What deploy_app returns".
+# 0.16.29+ returns a mapping, earlier workers a bare string. See
+# references/history.md § What `deploy_app` returns.
 app_id = result if isinstance(result, str) else result["application_id"]
 
 ```

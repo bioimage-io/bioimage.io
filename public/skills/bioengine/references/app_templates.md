@@ -45,6 +45,7 @@ authorized_users:
 
 ```python
 """Single-deployment BioEngine app."""
+import sys
 import time
 from datetime import datetime
 from typing import Dict, Union
@@ -52,8 +53,6 @@ from typing import Dict, Union
 from pydantic import Field
 
 import bioengine
-
-logger = bioengine.logger  # never use print()
 
 
 @bioengine.app(
@@ -64,7 +63,8 @@ logger = bioengine.logger  # never use print()
     memory_mb=1024,
     pip=[
         # Freeze all versions here BEFORE writing business logic.
-        # Changing these later requires a full environment rebuild (5-15 min).
+        # Changing these later rebuilds the environment: 5-15 min for deep-learning
+        # pins, about 25 s reported for a classical numpy/scipy/scikit-image set.
         "numpy==1.26.4",
     ],
     max_ongoing_requests=10,
@@ -76,15 +76,14 @@ class MyDeployment:
 
     @bioengine.async_init
     async def load(self) -> None:
-        logger.info("MyDeployment async_init complete")
+        # print to stderr with flush: bioengine.logger lines below WARNING do not reach the logs
+        print("MyDeployment async_init complete", file=sys.stderr, flush=True)
 
     @bioengine.smoke_test
     async def smoke(self) -> None:
         import numpy as np
         arr = np.zeros((3, 3))
         assert arr.shape == (3, 3)
-        result = await self.ping()
-        assert result["status"] == "ok"
 
     @bioengine.method
     async def ping(self) -> Dict[str, Union[str, float]]:
@@ -107,9 +106,9 @@ class MyDeployment:
         return {"result": float(np.sum(arr)), "count": len(values)}
 ```
 
-*(Validated: this exact template deploys green on a live worker — `ping` and `process` both call successfully.)*
+*(Validated on a live worker, `ping` and `process` both called successfully, in an earlier form that logged through `bioengine.logger` and called `ping` from its smoke test. Logging goes to stderr now per [build-app.md](build-app.md) § 5 rule 6.)*
 
-> **Heavy DL dependencies take a while.** For TensorFlow/PyTorch-class `pip` pins plus a first-use pretrained-weight download inside `async_init`, expect a multi-minute (roughly 5–15 min) `DEPLOYING` window. That's normal, not a hang — don't start unnecessary retries or assume failure; wait for `HEALTHY` or `DEPLOY_FAILED`.
+> **Heavy DL dependencies take a while.** For TensorFlow/PyTorch-class `pip` pins plus a first-use pretrained-weight download inside `async_init`, expect a multi-minute (roughly 5–15 min) `DEPLOYING` window. That's normal, not a hang — don't start unnecessary retries or assume failure; wait for `HEALTHY` or `DEPLOY_FAILED`. A CPU stack such as numpy, scipy and scikit-image is usually `HEALTHY` in under a minute, so poll from the start with a deadline instead of sleeping first.
 
 ---
 
@@ -177,8 +176,6 @@ from runtime_a import RuntimeA
 from runtime_b import RuntimeB
 from runtime_c import RuntimeC
 
-logger = bioengine.logger
-
 
 @bioengine.app(
     num_cpus=0,
@@ -245,9 +242,9 @@ class EntryDeployment:
 
 ```python
 """RuntimeA — text processing."""
-import bioengine
+import sys
 
-logger = bioengine.logger
+import bioengine
 
 
 @bioengine.app(
@@ -259,7 +256,7 @@ logger = bioengine.logger
 class RuntimeA:
     @bioengine.async_init
     async def load(self) -> None:
-        logger.info("RuntimeA ready")
+        print("RuntimeA ready", file=sys.stderr, flush=True)
 
     @bioengine.smoke_test
     async def smoke(self) -> None:
@@ -281,9 +278,9 @@ class RuntimeA:
 
 ```python
 """RuntimeB — data analysis."""
-import bioengine
+import sys
 
-logger = bioengine.logger
+import bioengine
 
 
 @bioengine.app(
@@ -296,7 +293,7 @@ class RuntimeB:
     @bioengine.async_init
     async def load(self) -> None:
         import numpy as np
-        logger.info(f"RuntimeB ready (numpy {np.__version__})")
+        print(f"RuntimeB ready (numpy {np.__version__})", file=sys.stderr, flush=True)
 
     async def ping(self) -> str:
         return "pong"
@@ -315,9 +312,9 @@ class RuntimeB:
 
 ```python
 """RuntimeC — image processing."""
-import bioengine
+import sys
 
-logger = bioengine.logger
+import bioengine
 
 
 @bioengine.app(
@@ -330,7 +327,7 @@ class RuntimeC:
     @bioengine.async_init
     async def load(self) -> None:
         from PIL import Image  # noqa: F401
-        logger.info("RuntimeC ready")
+        print("RuntimeC ready", file=sys.stderr, flush=True)
 
     async def ping(self) -> str:
         return "pong"
@@ -1399,7 +1396,7 @@ What you get beyond auth and RPC wiring:
     <h1><span class="accent">Nuclei</span> Segmentation</h1>
     <p>
       Classical CPU segmentation of <strong>2D fluorescence images</strong> —
-      normalise, Gaussian smooth, threshold, distance-watershed, label. Drop an
+      normalise, Gaussian smooth, threshold, distance-watershed. Drop an
       image below and every object centroid comes back as a table you can read.
     </p>
   </header>
@@ -1698,7 +1695,7 @@ const APP_INFO = {
   heading: "About this app",
   summary: "Segments nuclei in a single 2D fluorescence plane using a classical "
          + "pipeline — percentile normalise, Gaussian smoothing, a global threshold, "
-         + "a distance-transform watershed split, then connected-component labelling. "
+         + "and a distance-transform watershed split. "
          + "<strong>No model weights, no GPU</strong>, so it runs anywhere and is "
          + "reproducible run to run.",
   input:   "One 2D image file (PNG / TIFF / JPEG). Multi-channel images are "
@@ -2846,6 +2843,8 @@ async def segment(
     loop = asyncio.get_event_loop()
     return await loop.run_in_executor(None, self._segment_sync, raw, str(threshold_method).lower())
 ```
+
+**If callers may also send base64** (a Python client, a `curl` call), the `bytes` annotation does not protect you. It is the published schema, and a `str` reaches a `bytes` parameter either unchanged (then `bytes(image_bytes)` raises `TypeError: string argument without an encoding`) or, where pydantic validates the call, as the UTF-8 bytes of the base64 text, not decoded. Annotate `Union[bytes, str]` (pydantic keeps a `str` a `str` there) and decode it yourself: `raw = base64.b64decode(image_bytes) if isinstance(image_bytes, str) else bytes(image_bytes)`. On the path that does not validate, a `bytearray` or `memoryview` also arrives as it was sent, and `bytes(...)` normalises both. Where pydantic validates, a `memoryview` is refused before your code runs.
 
 Note the return direction is still governed by the `.tolist()` rule — send masks and coordinate arrays back as plain lists (or, for a preview image, a base64 PNG string).
 

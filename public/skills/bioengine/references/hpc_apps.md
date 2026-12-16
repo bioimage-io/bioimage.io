@@ -1,6 +1,6 @@
 # Apps on an HPC (SLURM) worker
 
-Load this when the worker you are deploying to runs `--mode slurm`. Everything in SKILL.md § 2 still applies; this file covers what *changes*, and corrects two pieces of § 2 advice that are wrong on an elastic cluster.
+Load this when the worker you are deploying to runs `--mode slurm`. Everything in [build-app.md](build-app.md) still applies; this file covers what *changes*, and corrects two pieces of its GPU advice that are wrong on an elastic cluster.
 
 **How to tell.** `bioengine cluster status` reports the worker mode, and a SLURM worker's Ray nodes carry a `slurm_job_id:<id>` custom resource. If you did not set the worker up yourself, ask — the differences below are not cosmetic.
 
@@ -45,7 +45,7 @@ That middle step is unbounded and entirely outside BioEngine. On a busy partitio
 
 > ### ⚠ Correction to § 2 "GPU apps"
 >
-> SKILL.md tells you to put a 3-minute wall-clock deadline on a GPU deploy loop and to read "still `DEPLOYING` at the deadline" as the diagnosis **over-requested VRAM**. **On a SLURM worker that inference is invalid.** Pending is the designed path here, not a symptom — the builder deliberately keeps a GPU replica pending so the autoscaler can provide a node for it (`builder.py:518-527`: *"An elastic cluster (SLURM) may have no GPU node at deploy time … Requesting VRAM up front keeps the replica pending until the autoscaler provides such a node"*).
+> troubleshooting.md tells you to put a 3-minute wall-clock deadline on a GPU deploy loop and to read "still `DEPLOYING` at the deadline" as the diagnosis **over-requested VRAM**. **On a SLURM worker that inference is invalid.** Pending is the designed path here, not a symptom — the builder deliberately keeps a GPU replica pending so the autoscaler can provide a node for it (`builder.py:518-527`: *"An elastic cluster (SLURM) may have no GPU node at deploy time … Requesting VRAM up front keeps the replica pending until the autoscaler provides such a node"*).
 >
 > Distinguish the two before you conclude anything. Over-requested VRAM shows **no SLURM job moving**, and a normal cold start shows a Ray worker job in `PD` (pending) or `R` (running). List them with a **prefix** match, not an exact one:
 >
@@ -70,7 +70,7 @@ Scale-down reaps a node only when it is **completely** idle: `used_gpus == 0 and
 Two consequences, and they point in opposite directions:
 
 - **A deployed app is not scaled out from under you.** Any replica with `num_cpus >= 1` keeps `used_cpu > 0`, so its node never qualifies as idle and the 300-second timer never starts. What ends the replica is the wall clock in rule 1, not the autoscaler. Do not write defensive code against mid-call reaping; write it against the wall clock.
-- **It also means your idle app holds an HPC allocation hostage.** One replica parked at `min_replicas: 1` keeps a GPU node — and its SLURM account charge — alive until the job's time limit, serving nothing. On a shared cluster that is the kind of thing that gets your account a phone call. Scale to zero when the app is genuinely request-driven, and stop test deployments rather than leaving them up (SKILL.md § "Cleaning up a test deployment").
+- **It also means your idle app holds an HPC allocation hostage.** One replica parked at `min_replicas: 1` keeps a GPU node — and its SLURM account charge — alive until the job's time limit, serving nothing. On a shared cluster that is the kind of thing that gets your account a phone call. Scale to zero when the app is genuinely request-driven, and stop test deployments rather than leaving them up (`bioengine apps stop <app-id> -y`, see [cli_reference.md § `bioengine apps stop`](cli_reference.md#bioengine-apps-stop)).
 
 ## 4. The workspace is a shared filesystem, and cross-replica coordination depends on it
 
@@ -79,7 +79,7 @@ A SLURM worker's `--workspace-dir` must live on a filesystem readable from the c
 Two things follow:
 
 - **Keep that coordination in the workspace directory, not in `/tmp` and not in replica memory.** A replica's own scratch is node-local and dies with the sbatch job; process state dies with it too (rule 1).
-- **Do not assume shared-ness holds everywhere.** BioEngine computes the filesystem topology internally and `clear_app_directory` returns it as `mode: "shared" | "per_node"` (SKILL.md § App-cache inspection), but **there is currently no way for an app to read that verdict at startup** — it is not in the deployment context or the replica environment. So an app that needs a shared FS must document the requirement rather than detect it. (A `BIOENGINE_FS_TOPOLOGY` environment variable has been proposed for exactly this and does not exist; do not code against it.)
+- **Do not assume shared-ness holds everywhere.** BioEngine computes the filesystem topology internally and `clear_app_directory` returns it as `mode: "shared" | "per_node"` (history.md § App-cache inspection), but **there is currently no way for an app to read that verdict at startup** — it is not in the deployment context or the replica environment. So an app that needs a shared FS must document the requirement rather than detect it. (A `BIOENGINE_FS_TOPOLOGY` environment variable has been proposed for exactly this and does not exist; do not code against it.)
 
 ---
 
@@ -95,7 +95,7 @@ Three things an app author should take from that:
 - **`used_gpu` is a useless occupancy signal here.** With epsilon handles, a GPU whose VRAM is fully booked reads as ~0.04/1.0 — the code says so in as many words (`proxy_actor.py:622-625`). Read `VRAM_MB` booked against `VRAM_MB` total instead.
 - > ### ⚠ Correction to § 2 "GPU apps"
   >
-  > SKILL.md's measurement procedure says to deploy once with `gpu_memory_mb=-1`, described as "whole device, **always schedulable on an idle GPU**". On a VRAM-packing cluster that is not true. `-1` books `num_gpus = 1.0` and explicitly bypasses VRAM packing (`builder.py:512-515`), so it needs a *full* 1.0 handle — and **one** epsilon replica on the device leaves 0.99, which means the `-1` deploy pends forever rather than failing. Before using `-1` to measure, confirm the target GPU has no epsilon replica resident; otherwise measure on a node you know is empty, or on a non-SLURM worker.
+  > build-app.md's measurement procedure (§ 8, GPU apps) says to deploy once with `gpu_memory_mb=-1`, a whole GPU, which reads as **always schedulable on an idle GPU**. On a VRAM-packing cluster that is not true. `-1` books `num_gpus = 1.0` and explicitly bypasses VRAM packing (`builder.py:512-515`), so it needs a *full* 1.0 handle — and **one** epsilon replica on the device leaves 0.99, which means the `-1` deploy pends forever rather than failing. Before using `-1` to measure, confirm the target GPU has no epsilon replica resident; otherwise measure on a node you know is empty, or on a non-SLURM worker.
   >
   > The same arithmetic applies to your finished app: two `-1` deployments in one composition app need two whole devices before they serve a single request, and with one GPU per node that is two SLURM nodes.
 
@@ -103,7 +103,7 @@ Three things an app author should take from that:
 
 ## Smaller things that bite on HPC and nowhere else
 
-- **`USER` / `LOGNAME` may be unset.** Already covered in SKILL.md § 2 Key rules — `torch._dynamo` calls `getpass.getuser()` at import and raises `KeyError: getpwuid(): uid not found`. The `os.environ.setdefault` fix there preserves the real identity under Apptainer, where it is usually populated, and only injects a placeholder when nothing exists. Keep it; it costs nothing and the failure is an import-time crash.
+- **`USER` / `LOGNAME` may be unset.** Already covered in build-app.md § 5 rule 9 — `torch._dynamo` calls `getpass.getuser()` at import and raises `KeyError: getpwuid(): uid not found`. The `os.environ.setdefault` fix there preserves the real identity under Apptainer, where it is usually populated, and only injects a placeholder when nothing exists. Keep it; it costs nothing and the failure is an import-time crash.
 - **`runtime_env` builds land on the shared filesystem.** Every distinct `pip=[...]` set is a fresh virtualenv, built on an NFS-class mount, repeated per node that has not cached it. Pinning exact versions (already § 2 advice, for rebuild reasons) matters more here: a shared requirement set is the only thing that gets reused across apps.
 - **No Docker on the compute nodes.** Workers run under Apptainer/Singularity, so nothing app-side may assume a Docker socket, and `--further-apptainer-args` is the only way extra host paths get bound into the replica. If your app needs a dataset directory that is not under the workspace dir, that is a worker-configuration request to the operator, not something the app can arrange.
 - **Login-node policy applies to the head.** The head is coordination-only and is usually given `--head-num-gpus 0`. Do not expect to schedule anything on it, and do not write an app that assumes the entry deployment and a GPU runtime can land on the same node.

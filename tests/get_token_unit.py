@@ -127,5 +127,25 @@ with tempfile.TemporaryDirectory() as d:
     else:
         print("NOT CHECKED  control (commit 4134104c not reachable)")
 
+# --- an expired login key is reported as expired, not as a crash
+# The two messages `check` was measured to raise once Hypha has forgotten the key
+# (2026-12-16): json.loads(None) on the first call, "does not exist" after it.
+check(gt.is_expired_key("TypeError: the JSON object must be str, bytes or bytearray, not NoneType"),
+      "expired key: the json.loads(None) TypeError is classed as expiry")
+check(gt.is_expired_key("Exception: Invalid key, key does not exist"),
+      "expired key: 'key does not exist' is classed as expiry")
+check(not gt.is_expired_key("TimeoutError: Method call timed out"),
+      "an ordinary poll timeout is NOT classed as expiry")
+check(not gt.is_expired_key("PermissionError: not allowed"),
+      "an unrelated error is NOT classed as expiry")
+check(not gt.is_expired_key("TypeError: 'NoneType' object is not subscriptable"),
+      "an unrelated NoneType TypeError is NOT classed as expiry")
+check(not gt.is_expired_key("Exception: Workspace my-lab does not exist"),
+      "an unrelated 'does not exist' is NOT classed as expiry")
+check(gt.KEY_LIFETIME < 180, f"the wait is capped below the measured 180 s key lifetime ({gt.KEY_LIFETIME})")
+help_out = subprocess.run([sys.executable, "-I", str(SCRIPT), "--help"],
+                          capture_output=True, text=True, timeout=60).stdout
+check(f"maximum {gt.KEY_LIFETIME}" in help_out, "--help states the maximum wait")
+
 print(f"\n{sum(results)} of {len(results)} checks passed")
 sys.exit(0 if all(results) else 1)

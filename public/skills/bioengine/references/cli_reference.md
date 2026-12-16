@@ -161,8 +161,8 @@ and earlier print the `OK:` line and nothing else.
 So on an older CLI the output is **incomplete in a way that can cost you data**: if a dataset,
 a model, or anything else that is not an application holds the id, a released worker up to and
 including `0.16.141` deletes that artifact and recreates it as an app, with no version error
-at all, and the three-line note never mentions the case. See the `validate` caveat in
-`SKILL.md` for the full picture before you reuse an id you did not choose yourself.
+at all, and the three-line note never mentions the case. Read the note and the paragraph below
+before you reuse an id you did not choose yourself.
 
 **The two `0.16.142`s in that note are different things, and reading them as one is the trap
 the note itself warns about.** The first is the CLI you installed, which decides what the
@@ -176,7 +176,7 @@ CLI's wording, because `validate` is offline and cannot see the worker at all.
 A manifest that fails validation prints nothing at all on stdout: it exits 1 and names the
 offending field on stderr, as `Error: Invalid manifest at <path>:` followed by the field.
 
-> **A green `validate` is not clearance to upload, because it never looked at the workspace.** It takes no `--worker` and no `--token` and opens no connection, so it cannot know whether the `id` your manifest claims is already taken where you are uploading, and `id` is one of the required fields it *does* check, which is what makes the `OK:` read as covering it. What happens to a taken id depends on **what** holds it and on **which worker version** you upload to, and `bioengine apps list` does not settle it. The full rule, with both cases and the version boundary, is the `validate` caveat in [`SKILL.md`](../SKILL.md). Do not rely on this page for it.
+> **A green `validate` is not clearance to upload, because it never looked at the workspace.** It takes no `--worker` and no `--token` and opens no connection, so it cannot know whether the `id` your manifest claims is already taken where you are uploading, and `id` is one of the required fields it *does* check, which is what makes the `OK:` read as covering it. What happens to a taken id depends on **what** holds it and on **which worker version** you upload to, and `bioengine apps list` does not settle it. The rule, with both cases and the version boundary, is the note and the two paragraphs above: if an application holds the id, an upload whose version is not higher than every version it carries is refused; if anything else holds it, a worker at `0.16.142` or later refuses the upload and one at or below `0.16.141` deletes that artifact and recreates it as an app. Pick an id you know is new, or read the worker's `bioengine_version` first.
 
 ### `bioengine apps deploy`
 
@@ -240,7 +240,7 @@ Options:
   --app-id ID          Instance ID (pass same ID to update in-place)
   --version VER        Specific artifact version. Omitting it does NOT mean "latest"
                        when --app-id names an already-running instance: that keeps the
-                       version it is on. See SKILL.md, "Which version you get".
+                       version it is on. See history.md § Which version you get.
   --no-gpu             Disable GPU
   --env KEY=VALUE      Environment variable (repeat for multiple)
   --hypha-token TOKEN  Token injected as HYPHA_TOKEN inside the Ray actor.
@@ -494,7 +494,7 @@ retrieved carries a single error line in **that** stream only; the other stream,
 
 Clients **before 0.16.45** printed empty per-deployment sections here while the replica had thousands of characters of logs — they read `logs` off the replica projection, which never carries that key. Upgrade; `apps status --logs N --json` was the workaround and it is the wrong command for a crash.
 
-`--json` on either command returns the same shape — the full status dict keyed by app id — in which `deployments[<name>]["logs"]` is a dict keyed by replica id whose values are **dicts** — `creation_timestamp`, `timezone`, `stdout`, `stderr`, plus `death_cause` on a dead replica — with `stdout`/`stderr` the lists of lines. Slicing the outer dict as text raises `TypeError: unhashable type: 'slice'`; iterating a replica value yields its key names, which is the silent failure. See the logs section in `SKILL.md` for the loop.
+`--json` on either command returns the same shape — the full status dict keyed by app id — in which `deployments[<name>]["logs"]` is a dict keyed by replica id whose values are **dicts** — `creation_timestamp`, `timezone`, `stdout`, `stderr`, plus `death_cause` on a dead replica — with `stdout`/`stderr` the lists of lines. Slicing the outer dict as text raises `TypeError: unhashable type: 'slice'`; iterating a replica value yields its key names, which is the silent failure. Flatten it with a loop over `logs.items()` and each value's `stdout`/`stderr` lists ([troubleshooting.md § Status, logs and service ids](troubleshooting.md#status-logs-and-service-ids)).
 
 ### `bioengine apps stop`
 
@@ -511,8 +511,9 @@ Options: -y/--yes            (skip confirmation)
 exit `0` with `Application '<id>' stopped.`, or exit **`1`** saying the stop was accepted but not
 observed to finish. `--no-wait` returns at once and its exit `0` means nothing. The wait is only
 truthful against a worker at 0.16.137 or newer, and it says nothing about when the VRAM comes back.
-See [SKILL.md § Cleaning up a test deployment](history.md#cleaning-up-a-test-deployment) for both version
-floors and the resource caveat.
+See [history.md § Cleaning up a test deployment](history.md#cleaning-up-a-test-deployment) for both version
+floors and the resource caveat, and [troubleshooting.md](troubleshooting.md) for `Insufficient resources` right after a stop. Its
+delete snippet reads `HYPHA_WORKSPACE`: the artifact lives in the worker's workspace, so take that from the worker service id (the part before `/`) instead.
 
 ---
 

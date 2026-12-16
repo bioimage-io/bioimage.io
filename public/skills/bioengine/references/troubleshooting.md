@@ -13,7 +13,7 @@ The CLI and every app need Python 3.11 or newer. Create the environment with 3.1
 `bioengine[cli]` ships no pydantic. `pip install pydantic` in the CLI environment if you author an app.
 
 ### `ModuleNotFoundError: No module named 'ray'` / `cannot import name 'serve' from 'ray'` on `import your_app`
-`@bioengine.app` imports `ray.serve` when it runs, and a `[cli]` environment has no Ray, so a decorated module cannot be imported locally. This is the expected end of the local check: it means the decorator arguments were accepted. Put the logic in a plain module that imports nothing from `bioengine` and test that (`assets/app-template/core.py` shows the split).
+`@bioengine.app` imports `ray.serve` when it runs, and a `[cli]` environment has no Ray, so a decorated module cannot be imported locally. This is the expected end of the local check: it means the decorator arguments were accepted. If Ray is installed (a worker environment), the import simply succeeds, and that is a pass too. Put the logic in a plain module that imports nothing from `bioengine` and test that (`assets/app-template/core.py` shows the split).
 
 ### `TypeError: app() got an unexpected keyword argument 'num_gpus'`
 A real decorator bug, caught locally by `python -c "import app"`. `num_gpus` is not accepted: request GPU memory with `gpu_memory_mb=<MB>` (`-1` for a whole GPU) and omit it for CPU-only. `gpu_memory_mb=0` is rejected.
@@ -207,7 +207,7 @@ Artifacts persist, deployments do not. Redeploy with the same `application_id`, 
 A bare `key=value` is not accepted. Pass `--arg key=value` (repeatable) or `--args '<json>'`.
 
 ### `ModuleNotFoundError: No module named 'torch'` on the client
-The app returned a third-party type, e.g. `torch.__version__` (a `str` subclass), a numpy scalar, a `Path`, an `Enum`, a pydantic model or a `datetime`. Coerce at the return statement: `str()`, `float()`, `int()`, `.tolist()`, `.value`, `.model_dump()`, `.isoformat()`. Test with `type(o) is str`, not `isinstance`.
+The app returned a third-party type, e.g. `torch.__version__` (a `str` subclass), a numpy scalar, a `Path`, an `Enum`, a pydantic model or a `datetime`. Coerce at the return statement: `str()`, `float()`, `int()`, `.tolist()`, `.value`, `.model_dump()`, `.isoformat()`. Test leaves with `type(o) is str`, not `isinstance`. Containers the client receives are `ObjectProxy` (a `dict` subclass), so check those with `isinstance(o, dict)`.
 
 ### numpy array over RPC error
 Return `arr.tolist()`. Calls between composed deployments inside one app may pass numpy directly.
@@ -219,7 +219,7 @@ The client's 30 s timer is an idle timer that the callee resets by heartbeat. Re
 The app proxy cancels any call at 600 s, and nothing raises that cap. Split the work into submit and poll: [app_templates.md § A method that fronts a queued job: submit and poll, not one call](app_templates.md#a-method-that-fronts-a-queued-job-submit-and-poll-not-one-call).
 
 ### `TypeError: float() argument must be a string or a real number, not 'FieldInfo'`
-You called your own `@bioengine.method` in-process (from a smoke test, a health check or another method) and omitted a `Field(...)`-defaulted argument. Move the body into a plain module and call that from both places.
+A function with a `Field(...)` default was called without that argument and without pydantic validation, typically a plain function in `core.py`, so the default stayed a `FieldInfo` object. Give plain functions plain defaults (`threshold: float = 0.5`). A `@bioengine.method` fills its defaults, also when the class calls it (on a worker older than 0.16.4, `context=True` methods did not).
 
 ### Blocking inference stalls the event loop
 `await asyncio.get_event_loop().run_in_executor(None, fn)`.

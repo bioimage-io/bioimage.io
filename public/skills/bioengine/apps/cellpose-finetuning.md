@@ -354,8 +354,8 @@ result = await worker.deploy_app(
     application_id="cellpose-finetuning",
     hypha_token=os.environ["BIOIMAGE_IO_TOKEN"],  # bioimage-io workspace token from .env
 )
-# 0.16.29+ returns a mapping, earlier workers a bare string. See SKILL.md,
-# "What deploy_app returns".
+# 0.16.29+ returns a mapping, earlier workers a bare string. See
+# references/history.md § What `deploy_app` returns.
 app_id = result if isinstance(result, str) else result["application_id"]
 
 ```

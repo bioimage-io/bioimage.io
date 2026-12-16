@@ -126,7 +126,7 @@ own (see the composition template's `EntryDeployment`).
 **Per-replica scaling (`num_replicas` / `autoscaling_config`) is not a
 manifest or decorator field.** It's set at deploy time via
 `worker.deploy_app(scaling={class_name: {...}})`, keyed by class name — see
-SKILL.md § 3 "Per-deployment scaling". Classes not named in `scaling` run at
+history.md § Per-deployment scaling. Classes not named in `scaling` run at
 one fixed replica.
 
 ## Pydantic compatibility (important)
