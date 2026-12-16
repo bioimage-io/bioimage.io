@@ -59,7 +59,7 @@
     "copy-ort-wasm": "node scripts/copy-ort-wasm.js",
     "postinstall": "node scripts/copy-ort-wasm.js",
     "test": "react-scripts test",
-    "pretest": "node scripts/check-no-agent-environment.js",
+    "pretest": "node scripts/check-no-agent-environment.js && node scripts/check-src-types.js",
     "typecheck:tests": "npx -y -p typescript@5.6 tsc --noEmit -p tsconfig.tests.json",
     "eject": "react-scripts eject",
     "check-prebuilt-images": "node scripts/check-prebuilt-image-tags.js",
@@ -69,7 +69,9 @@
     "check-ui-text": "node scripts/check-ui-text.js",
     "check-skill-examples": "node scripts/check-single-machine-examples.js",
     "check-skill-examples-self-test": "node scripts/check-single-machine-examples.js --self-test",
-    "check-skill-uploader-self-test": "python3 public/skills/bioengine/scripts/upload_app.py --self-test"
+    "check-skill-uploader-self-test": "python3 public/skills/bioengine/scripts/upload_app.py --self-test",
+    "typecheck:src": "node scripts/check-src-types.js",
+    "typecheck:src-self-test": "node scripts/check-src-types.js --self-test"
   },
   "eslintConfig": {
     "extends": [

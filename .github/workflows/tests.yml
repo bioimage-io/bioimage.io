@@ -91,11 +91,13 @@ jobs:
       - name: Test suite
         run: pnpm exec react-scripts test --watchAll=false
 
-      # NO typecheck step, deliberately. `tsc --noEmit` exits 1 here with 2245 errors, 2244 of
-      # them in third-party .d.ts files and one in tsconfig.json itself, and NONE under src/,
-      # because TypeScript is pinned at 3.9.10 against a tsconfig asking for react-jsx. It would
-      # fail every run while saying nothing about the change under review, which trains a
-      # reviewer to ignore a red tick.
+      # NO typecheck step here, and that is now a CHOICE rather than an absence of options.
+      #
+      # Running the pinned compiler is still not one of them: `tsc --noEmit` exits 1 here with
+      # 2245 errors, 2244 of them in third-party .d.ts files and one in tsconfig.json itself, and
+      # NONE under src/, because TypeScript is pinned at 3.9.10 against a tsconfig asking for
+      # react-jsx. It would fail every run while saying nothing about the change under review,
+      # which trains a reviewer to ignore a red tick.
       #
       # Do not read that as "the build checks types instead". Measured 2026-12-15 on this tree:
       # a plain `export const x: number = "a string"` added to a module that src/ really imports
@@ -103,7 +105,16 @@ jobs:
       # TypeScript 5.6 reports it on the same tsconfig. A syntax error in the same file DOES fail
       # the build, exit 1, "Failed to compile." So the build job below catches a tree that cannot
       # compile, and the suite above catches behaviour. Neither of them catches a type error in
-      # src/, and nothing in this repository does today.
+      # src/.
+      #
+      # What DOES catch one is `pnpm run typecheck:src` (TypeScript 5.6 against the project's own
+      # tsconfig, tolerating a recorded baseline). It is a LOCAL gate only: it runs from the
+      # `pretest` hook, and the "Test suite" step above invokes the runner through `pnpm exec`,
+      # which runs a binary WITHOUT npm lifecycle hooks. So pretest does not fire here, and
+      # neither typecheck:src nor check-no-agent-environment.js runs in this job. Measured
+      # 2026-12-15 on a throwaway package under pnpm 11.1.1: `pnpm test` prints a pretest marker,
+      # `pnpm exec <binary>` does not. Adding a step that runs it, and deciding whether this
+      # advisory workflow should start failing on the recorded baseline, is a separate decision.
 
   build:
     name: Production build

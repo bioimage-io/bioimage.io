@@ -105,7 +105,13 @@ than a green tick when it could not run at all.
 **Where it runs:** inside `pnpm test`, because `src/utils/uiTextPunctuation.test.ts` shells out to
 it, and in the `Tests` workflow, which runs it, its self-test and the whole suite on every pull
 request and on push to `main`. That workflow is advisory, so it reports a failure and blocks
-nothing. The `pretest` hook is a different check (`check-no-agent-environment.js`).
+nothing. This check reaches CI as its own workflow step, so it does not depend on the hook below.
+
+The `pretest` hook is a different thing again, and it runs two other scripts:
+`check-no-agent-environment.js` and `check-src-types.js`. **`pretest` does not run in CI.** The
+workflow invokes the suite as `pnpm exec react-scripts test`, and `pnpm exec` runs the binary
+without npm lifecycle hooks, so neither of those two scripts executes there. See the typecheck
+section below.
 
 **What it reads**, and this list is the whole of it:
 
@@ -160,7 +166,57 @@ build, because `webpackIgnore` is what keeps the bundler out of it. Re-check wit
 
 ---
 
-## There is no working typecheck for `src/`: the build is a compile gate, not a type gate
+## The pinned `tsc` cannot check `src/`, and the build never did either
+
+**`npm run typecheck:src` is this repository's type gate for `src/`.** It runs TypeScript 5.6
+against the project's own `tsconfig.json` and fails on any error that is not in
+`scripts/src-type-baseline.json`. The pinned compiler, and therefore `react-scripts build`, are
+untouched by it.
+
+**It is a LOCAL gate, and it does not run in CI.** `npm test` and `pnpm test` run it through
+`pretest`, so a new type error in `src/` fails the suite on a contributor's own machine. The
+`Tests` workflow does not run it, because it invokes the suite as
+`pnpm exec react-scripts test --watchAll=false`, and `pnpm exec` runs the binary without npm
+lifecycle hooks. Measured 2026-12-15 on a throwaway package with a `pretest` that prints a marker,
+under pnpm 11.1.1 and npm 11.19.1: `pnpm test` and `npm test` print it, `pnpm exec <binary>` does
+not. So **a green `Tests` check on a pull request says nothing about types**, and the same is true
+of `check-no-agent-environment.js`, which `pretest` also runs. Whether the workflow should gain a
+step that runs this gate is an open CI decision, not an oversight.
+
+Two further ways a new error can reach `main` even locally, so the claim here stays exact:
+running `jest` or `react-scripts test` directly skips `pretest` like any other non-script
+invocation, and a baseline key is `file|code|first line of the message` with no line or column, so
+an error that shares a key with a baseline entry fixed in the same change takes the freed slot.
+The precise claim is: **a new `src/` type error cannot pass `npm test` or `pnpm test` unless it
+shares a key with a baseline entry fixed in the same change.**
+
+It costs about 22 seconds, and `pretest` pays that on every `npm test`, watch mode included.
+That is deliberate: the alternative, leaving it to a workflow, is how `src/` went unchecked for
+as long as it did. Run it alone with `npm run typecheck:src` when you only want the gate.
+
+It fetches that compiler the same way `typecheck:tests` does, with `npx -y -p typescript@5.6`,
+so the first run on a machine needs the network and later ones come from the npx cache. If it
+cannot be fetched the check exits **2** saying nothing was checked, rather than reporting a
+clean tree it never looked at. Measured against an unreachable registry with an empty cache.
+
+The baseline holds the 136 errors that were already in `src/` when the gate was added
+(2026-12-15), 65 of them in one file. They are tolerated so that switching the gate on did not
+stop every other piece of work in the repository; they are not approved. Shrink it and refresh
+with `npm run typecheck:src -- --update`, which also reports entries that no longer occur.
+Raising the `typescript` pin from `^3.9.10`, which would turn all 136 red inside the build
+itself, is a separate decision.
+
+A plain `react-scripts build` exiting 0 remains worth running, but it is a COMPILE gate, not a
+type gate. Measured on 2026-12-15 with `export const x: number = "a string where a number is
+declared"` appended to `src/utils/runnerErrors.ts`, a module `src/components/ModelRunner.tsx`
+imports: the build exited **0** with `Compiled with warnings.` and the error nowhere in its
+output, while TypeScript 5.6 reported
+`src/utils/runnerErrors.ts(27,14): error TS2322`. A SYNTAX error in the same file does fail the
+build, so the module is being compiled rather than skipped. The paragraphs below explain why,
+and the claim they used to end on, that a type error in `src/` would still fail the build, was
+wrong.
+
+### Why the pinned `tsc` reports nothing
 
 `tsc --noEmit` is not a usable check in this repository and has never been one. Measured on
 2026-12-10:
@@ -188,32 +244,23 @@ with
 `grep -n 'ForkTsCheckerWebpackPlugin\|src/\*\*/\*.{ts,tsx}' node_modules/react-scripts/config/webpack.config.js`
 in a checkout with dependencies installed.
 
-**The build does not catch a type error in `src/` either, so nothing in this repository does.**
-That correction replaces the opposite claim this section used to carry. Measured 2026-12-15, by
-appending one line to `src/utils/runnerErrors.ts`, a module `src/components/ModelRunner.tsx`
-imports:
+The plugin is wired and switched on, which is what made the green build so convincing: it is
+not skipping the check, it is running 3.9 against a `tsconfig.json` that 3.9 cannot read, and
+then filtering the single error it does produce out of its own report. A check that cannot run
+is not a check that passed. It is installed as `fork-ts-checker-webpack-plugin@6.5.3`, bound to
+`typescript@3.9.10`.
 
-| planted into a real `src/` module | `react-scripts build` | what the output said |
-|---|---|---|
-| `export const x: number = "a string where a number is declared";` | **exit 0** | `Compiled with warnings.`, and the error appears nowhere in it |
-| `this is not valid typescript at all (((` | exit 1 | `Failed to compile.` |
+The planted type error above is real, not a misread by the newer compiler: with that line
+present, `./node_modules/.bin/tsc --noEmit` at 3.9.10 does not name the file at all and still
+counts 0 errors under `src/`, while TypeScript 5.6 on the same `tsconfig.json` reports
+`src/utils/runnerErrors.ts(27,14): error TS2322: Type 'string' is not assignable to type 'number'`.
 
-The type error is real, not a misread: TypeScript 5.6 on the same `tsconfig.json` reports
-`src/utils/runnerErrors.ts(27,14): error TS2322: Type 'string' is not assignable to type 'number'`,
-while `./node_modules/.bin/tsc --noEmit` at 3.9.10 does not name that file at all and still counts
-0 errors under `src/` with the line present. So 3.9.10 never type-checks `src/` here: it stops at
-the `TS6046` on `tsconfig.json`, and that one error is then filtered out of the build's report by
-the `**/src/**` include. `ForkTsCheckerWebpackPlugin` is wired and installed
-(`fork-ts-checker-webpack-plugin@6.5.3`, bound to `typescript@3.9.10`); it is reporting nothing,
-not switched off.
+So do not chase bare `tsc --noEmit` output, do not run the pinned `tsc` expecting it to cover
+`src/`, and do not edit anything under `node_modules` to quiet it. Use `npm run typecheck:src`.
 
-So **a plain `npx react-scripts build` exiting 0 means the tree compiles, which is a weaker claim
-than it type-checks.** Use it as the compile gate, and read types yourself. Do not chase
-`tsc --noEmit` output, do not add a `typecheck` script that runs it, and do not edit anything
-under `node_modules` to quiet it.
-
-`npm run typecheck:tests` is a different check and it does work: it runs TypeScript 5.6 against
-`tsconfig.tests.json`, covering `tests/` only.
+`npm run typecheck:tests` is the same mechanism for the specs: TypeScript 5.6 against
+`tsconfig.tests.json`, covering `tests/` only, with no baseline because it has nothing to
+tolerate.
 
 ## `pnpm run` can delete a `node_modules` that other checkouts are using
 
