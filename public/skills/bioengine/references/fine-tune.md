@@ -9,6 +9,7 @@ Read this when: the user wants a better segmentation model than an off-the-shelf
 - **Labels are dense instance masks**: a 2-D integer map, one id per object, every object in the image annotated. `.tif`, `.png`, `.npy`, or a `.geojson` FeatureCollection of polygons in image pixels `(x, y)` with the origin at the top-left and y increasing downward. A y-up GeoJSON rasterises mirrored and trains on wrong masks without any error: flip y before uploading.
 - No annotations yet: see [annotation.md](annotation.md) to have the user annotate in the browser.
 - A model family this app does not train: see [add-trainer.md](add-trainer.md).
+- Several sites training one model without sharing their images: see [community-training.md](community-training.md).
 
 ## Connect
 

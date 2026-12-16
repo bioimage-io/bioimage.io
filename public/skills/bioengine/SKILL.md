@@ -3,7 +3,7 @@ name: bioengine
 description: Run, screen, fine-tune and build bioimage analysis on BioEngine. Use when asked to segment, count, restore or track cells in images with BioImage Model Zoo models, to rank models on annotated images or by eye in a gallery of raw images, to fine-tune a model, to build and deploy a BioEngine app, or to set up a BioEngine worker. Every analysis starts with a short intake (output, done, images, metric) and ends with a measured check on held-out images (a gallery screen ends with the user's choice).
 license: MIT
 metadata:
-  version: "1.3"
+  version: "1.4"
   cli-package: bioengine[cli] (pip install "bioengine[cli] @ git+https://github.com/aicell-lab/bioengine.git")
 ---
 
@@ -63,7 +63,7 @@ Metric:  instance F1 at IoU 0.5
 | build a tracking app | these, in order: [build-app.md](references/build-app.md), [run-models.md](references/run-models.md) (sections 3 and 5), [cell-tracker.md § Live acquisition](references/cell-tracker.md#live-acquisition-or-masks-you-already-have) (to link your own masks), [frontend.md](references/frontend.md) if it has a page |
 | run a model on their images (segment, count, restore) | [references/run-models.md](references/run-models.md) |
 | find or rank the best model on their images (scored on annotated images, or a visual gallery with no ground truth) | [references/screen-models.md](references/screen-models.md) |
-| fine-tune a model on their data | [references/fine-tune.md](references/fine-tune.md) |
+| fine-tune a model on their data (across sites: [community-training.md](references/community-training.md)) | [references/fine-tune.md](references/fine-tune.md) |
 | track cells in a time-lapse | [references/cell-tracker.md](references/cell-tracker.md) |
 | build or change their own app | [references/build-app.md](references/build-app.md) (template: [assets/app-template/](assets/app-template/)) |
 | a web page for an app | [references/frontend.md](references/frontend.md) |
@@ -99,7 +99,7 @@ Report a result, or an app, as working **only** with all three of these next to 
 - **"n run of n planned"**: how many of the planned runs actually ran;
 - the goal from the intake block.
 
-Measure a scored result with the scripts, not by eye: [`scripts/score.py`](scripts/score.py) scores masks, counts, restored images and tracks against the reference; [`scripts/verify_app.py`](scripts/verify_app.py) calls a deployed app on the check images and scores the results. Both print the report lines and exit 1 when the goal is not met.
+Measure a scored result with the scripts, not by eye: [`scripts/score.py`](scripts/score.py) scores masks, counts, restored images and tracks; [`scripts/verify_app.py`](scripts/verify_app.py) calls a deployed app on the check images and scores the results. Both print the report lines and exit 1 when the goal is not met.
 
 Otherwise report **"goal not met"** and what is missing: the runs that did not run, the images not measured, or how far the metric is from the goal, with what you tried and what you think blocks it. Do not weaken the goal to make it pass.
 
@@ -109,10 +109,10 @@ A **gallery screen** has no metric and no "goal met": report its path, "n run of
 
 ```text
 Instance F1 at IoU 0.5 on the 3 held-out images: 0.81 (3 run of 3 planned).
-Goal: beat the zero-shot cyto3 model (0.72). Goal met.
+Goal: beat zero-shot cyto3 (0.72). Goal met.
 
 Goal not met. Instance F1 at IoU 0.5: 0.68 (2 run of 3 planned; img_19 failed
-with out-of-GPU-memory). Goal: beat the zero-shot cyto3 model (0.72).
+with out-of-GPU-memory). Goal: beat zero-shot cyto3 (0.72).
 ```
 
 ## 5. Five rules that cause most failures

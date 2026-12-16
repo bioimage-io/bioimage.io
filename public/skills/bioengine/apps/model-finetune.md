@@ -37,7 +37,7 @@ variables. See [§ Add a trainer](../references/add-trainer.md).
 | Build + ship a BioImage.IO package | `export_model`, `get_export_status`, `push_export` |
 | Upload your own files to the app | `get_upload_url` |
 
-The rest — `aggregate`, `contribute`, `evaluate_community`, `get_pool_state`, `get_transport_stats` — belong to the federated model-pool workflow and are not needed for a plain fine-tune.
+The rest — `aggregate`, `contribute`, `evaluate_community`, `get_pool_state`, `get_transport_stats` — belong to the federated model-pool workflow and are not needed for a plain fine-tune. `aggregate` is a gated soup, not per-round averaging: for community training see [community-training.md](../references/community-training.md).
 
 ## `preflight_training_dataset` — validate and stage before committing to a run
 
