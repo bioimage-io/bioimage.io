@@ -3,7 +3,7 @@ import { BASE_URL } from './baseUrl';
 import { envFileText } from './hyphaToken';
 
 // Round-33 UI: brush/lasso mode switch (double-click Draw Mask, round 33c),
-// radius stepper, and Mask Color dialog. Confirms the controls render,
+// radius stepper, and that the Mask Color dialog is gone. Confirms the controls render,
 // toggle, and don't throw.
 
 test.use({ baseURL: BASE_URL });
@@ -65,20 +65,9 @@ test('round 33: brush mode toggle, radius stepper, mask color dialog', async ({ 
   await drawMaskBtn.dblclick();
   await expect(page.getByText('20px')).toBeVisible({ timeout: 10000 });
 
-  // Mask Color dialog: open, move slider, reset, close.
-  await page.locator('[data-tool="mask-color"]').first().click();
-  await expect(page.getByRole('dialog').getByText('Mask Color')).toBeVisible({ timeout: 10000 });
-  await expect(page.getByText('#0084ff')).toBeVisible();
-  const resetBtn = page.getByRole('button', { name: 'Reset' });
-  await expect(resetBtn).toBeDisabled();
-  const slider = page.getByRole('slider', { name: 'Mask hue' });
-  await slider.focus();
-  await slider.press('ArrowRight');
-  await expect(resetBtn).toBeEnabled();
-  await resetBtn.click();
-  await expect(resetBtn).toBeDisabled();
-  await page.getByRole('button', { name: 'Done' }).click();
-  await expect(page.getByRole('dialog').getByText('Mask Color')).not.toBeVisible({ timeout: 5000 });
+  // Colours are fixed per label for the whole dataset now, so there is no
+  // Mask Color control to open.
+  await expect(page.locator('[data-tool="mask-color"]')).toHaveCount(0);
 
   expect(pageErrors).toEqual([]);
 });

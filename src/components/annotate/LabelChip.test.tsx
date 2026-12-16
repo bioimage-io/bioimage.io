@@ -162,4 +162,94 @@ describe('LabelChip', () => {
     fireEvent.keyDown(document, { key: 'g' });
     await waitFor(() => expect(guideOpen()).toBe(false));
   });
+
+  it('switches the label being annotated when another label is picked', async () => {
+    const onSelect = jest.fn();
+    render(<LabelChip labels={[mito, nucleus]} activeLabel={mito} onSelectLabel={onSelect} />);
+    fireEvent.click(chip());
+    await waitFor(() => expect(guideOpen()).toBe(true));
+    // With switching available the panel no longer says labels cannot be switched.
+    expect(screen.getByTestId('annotate-label-guide')).not.toHaveTextContent(/One image holds one label for now/);
+    fireEvent.click(screen.getByTestId(`switch-label-${nucleus.id}`));
+    expect(onSelect).toHaveBeenCalledWith(nucleus.id);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers "none in this image" only while the active label has no masks', async () => {
+    const onToggle = jest.fn();
+    const { rerender } = render(
+      <LabelChip labels={[mito]} activeLabel={mito} onSelectLabel={jest.fn()} onToggleNone={onToggle} activeHasMasks />,
+    );
+    fireEvent.click(chip());
+    await waitFor(() => expect(guideOpen()).toBe(true));
+    expect(screen.getByTestId('label-none-in-image')).toBeDisabled();
+    rerender(
+      <LabelChip labels={[mito]} activeLabel={mito} onSelectLabel={jest.fn()} onToggleNone={onToggle} activeHasMasks={false} />,
+    );
+    fireEvent.click(screen.getByTestId('label-none-in-image'));
+    expect(onToggle).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the examples of the active label', async () => {
+    const examples = {
+      status: 'ready' as const,
+      examples: [
+        { key: 'u/a/1', stem: 'a', imageUrl: 'data:image/png;base64,AAAA', maskUrl: 'data:image/png;base64,BBBB' },
+        { key: 'u/b/1', stem: 'b', imageUrl: null, maskUrl: 'data:image/png;base64,CCCC' },
+      ],
+    };
+    render(<LabelChip labels={[mito, nucleus]} activeLabel={mito} onSelectLabel={jest.fn()} examples={examples} />);
+    fireEvent.click(chip());
+    await waitFor(() => expect(guideOpen()).toBe(true));
+    expect(screen.getByTestId('label-examples')).toHaveTextContent('EXAMPLES');
+    expect(screen.getAllByTestId('label-example')).toHaveLength(2);
+  });
+
+  it('closes on a switch, and reopens only once the new label\'s examples have arrived', async () => {
+    const ready = (label: string, n: number) => ({
+      status: 'ready' as const,
+      label,
+      examples: Array.from({ length: n }, (_, i) => ({ key: `k${i}`, stem: `s${i}`, imageUrl: null, maskUrl: null })),
+    });
+    const onSelect = jest.fn();
+    const { rerender } = render(
+      <LabelChip labels={[mito, nucleus]} activeLabel={mito} onSelectLabel={onSelect} examples={ready('mitochondria', 0)} />,
+    );
+    fireEvent.click(chip());
+    await waitFor(() => expect(guideOpen()).toBe(true));
+    fireEvent.click(screen.getByTestId(`switch-label-${nucleus.id}`));
+    // The parent switches; for one render the examples are still the old label's.
+    rerender(<LabelChip labels={[mito, nucleus]} activeLabel={nucleus} onSelectLabel={onSelect} examples={ready('mitochondria', 2)} />);
+    await waitFor(() => expect(guideOpen()).toBe(false));
+    rerender(<LabelChip labels={[mito, nucleus]} activeLabel={nucleus} onSelectLabel={onSelect} examples={{ status: 'loading' }} />);
+    expect(guideOpen()).toBe(false);
+    rerender(<LabelChip labels={[mito, nucleus]} activeLabel={nucleus} onSelectLabel={onSelect} examples={ready('nucleus', 1)} />);
+    await waitFor(() => expect(guideOpen()).toBe(true));
+    expect(screen.getAllByTestId('label-example')).toHaveLength(1);
+  });
+
+  it('stays closed after switching to a label without examples (control)', async () => {
+    const onSelect = jest.fn();
+    const { rerender } = render(<LabelChip labels={[mito, nucleus]} activeLabel={mito} onSelectLabel={onSelect} />);
+    fireEvent.click(chip());
+    await waitFor(() => expect(guideOpen()).toBe(true));
+    fireEvent.click(screen.getByTestId(`switch-label-${nucleus.id}`));
+    rerender(
+      <LabelChip labels={[mito, nucleus]} activeLabel={nucleus} onSelectLabel={onSelect} examples={{ status: 'ready', label: 'nucleus', examples: [] }} />,
+    );
+    await waitFor(() => expect(guideOpen()).toBe(false));
+  });
+
+  it('shows no examples section when the label has none or they cannot be read (control)', async () => {
+    const { rerender } = render(
+      <LabelChip labels={[mito]} activeLabel={mito} examples={{ status: 'ready', examples: [] }} />,
+    );
+    fireEvent.click(chip());
+    await waitFor(() => expect(guideOpen()).toBe(true));
+    expect(screen.queryByTestId('label-examples')).toBeNull();
+    rerender(<LabelChip labels={[mito]} activeLabel={mito} examples={{ status: 'unavailable' }} />);
+    expect(screen.queryByTestId('label-examples')).toBeNull();
+    expect(screen.getByTestId('annotate-label-guide')).not.toHaveTextContent(/could not|failed/i);
+  });
 });
+

@@ -2,6 +2,7 @@ import React from 'react';
 import { render, screen } from '@testing-library/react';
 import LabelManager from './LabelManager';
 import { DatasetLabelRef, LabelTotals } from './datasetApi';
+import type { LabelExample } from './brokerApi';
 
 /**
  * The sidebar half of the one-definition change, asserted by RENDERING.
@@ -24,7 +25,11 @@ const totals = (over: Partial<LabelTotals>): Record<string, LabelTotals> => ({
   cells: { totalAnnotations: 0, annotatedStems: new Set(), perStemCounts: {}, ...over } as LabelTotals,
 });
 
-const mount = (labelTotals: Record<string, LabelTotals>, totalImages = 15) =>
+const mount = (
+  labelTotals: Record<string, LabelTotals>,
+  totalImages = 15,
+  examples: Record<string, LabelExample[]> = {},
+) =>
   render(
     <LabelManager
       server={{}}
@@ -34,10 +39,12 @@ const mount = (labelTotals: Record<string, LabelTotals>, totalImages = 15) =>
       labelTotals={labelTotals}
       totalImages={totalImages}
       selectedLabel="cells"
-      onSelectLabel={jest.fn()}
+      shownLabels={['cells']}
+      onToggleShown={jest.fn()}
+      colours={{ cells: '#e69f00' }}
       onLabelsChanged={jest.fn()}
-      onAnnotateLabel={jest.fn()}
       onDeleteLabel={jest.fn()}
+      examples={examples}
     />,
   );
 
@@ -86,4 +93,31 @@ describe('the labels sidebar states progress once', () => {
     expect(fill).not.toBeNull();
     expect(fill!.style.transform).toBe('scaleX(0.2)');
   });
+
+  it('leaves example images out of the progress and says so', () => {
+    mount(totals({ annotatedStems: new Set(['a', 'b', 'c']) }), 15, {
+      cells: [{ stem: 'a', timestamp: '20261208-101010', user_folder: 'user-x' }],
+    });
+    const row = screen.getByTestId('label-progress-cells');
+    expect(row).toHaveTextContent('2 of 14 images annotated');
+    expect(screen.getByTestId('label-examples-cells')).toHaveTextContent('1 example image, not counted');
+  });
+
+  it('counts example IMAGES: two marked saves of one image are one image, and one fewer in the total', () => {
+    mount(totals({ annotatedStems: new Set(['a', 'b', 'c']) }), 15, {
+      cells: [
+        { stem: 'a', timestamp: '20261208-101010', user_folder: 'user-x' },
+        { stem: 'a', timestamp: '20261208-111111', user_folder: 'user-y' },
+      ],
+    });
+    expect(screen.getByTestId('label-progress-cells')).toHaveTextContent('2 of 14 images annotated');
+    expect(screen.getByTestId('label-examples-cells')).toHaveTextContent('1 example image, not counted');
+  });
+
+  it('says nothing about examples when there are none (control)', () => {
+    mount(totals({ annotatedStems: new Set(['a', 'b', 'c']) }), 15);
+    expect(screen.getByTestId('label-progress-cells')).toHaveTextContent('3 of 15 images annotated');
+    expect(screen.queryByTestId('label-examples-cells')).toBeNull();
+  });
 });
+

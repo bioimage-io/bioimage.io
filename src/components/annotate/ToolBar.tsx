@@ -311,8 +311,8 @@ const ToolBar: React.FC<ToolBarProps> = ({
             const toolIcon = isPolygon && drawMode === 'brush' ? <BrushIcon fontSize="small" /> : tool.icon;
             const toolDescription = isPolygon
               ? (drawMode === 'brush'
-                ? 'Paint with a circular brush along the mask edge. Double-click this button for lasso mode.'
-                : 'Click to place vertices, double-click on the canvas to close. Double-click this button for brush mode.')
+                ? 'Paint with a circular brush along the mask edge. Start inside a mask to expand it. Double-click this button for lasso mode.'
+                : 'Drag to draw the outline of a mask. Start inside a mask to expand it. Double-click this button for brush mode.')
               : tool.description;
             return (
               <React.Fragment key={tool.id}>

@@ -32,6 +32,13 @@ export interface BrokerUserRef {
 export interface DatasetLabel {
   name: string;
   description: string;
+  /** In get_dataset_index answers from broker 0.14.0+; absent before. */
+  examples?: LabelExample[];
+  /**
+   * The label's palette index (0 to 7), once the broker stores one. Absent
+   * today; labelColours derives it from the stored label order until then.
+   */
+  colour_index?: number;
 }
 
 export interface AccessRequest {
@@ -633,6 +640,119 @@ export async function createLabel(
   return callBroker(server, (broker) =>
     broker.create_label({ artifact_id: artifactId, name, description, _rkwargs: true }),
   );
+}
+
+/**
+ * One saved annotation marked as an EXAMPLE of its label (broker 0.14.0+).
+ * `user_folder`, `png` and `geojson` are present for annotators and above
+ * only: a public visitor is told the stem and the timestamps.
+ */
+export interface LabelExample {
+  stem: string;
+  timestamp: string;
+  marked_at?: string;
+  user_folder?: string;
+  png?: string;
+  geojson?: string;
+}
+
+/** A label example with presigned read URLs, from get_label_example_urls. */
+export interface LabelExampleWithUrls extends LabelExample {
+  png_read_url: string;
+  geojson_read_url: string;
+}
+
+/** The broker refuses a fourth example of one label. */
+export const MAX_LABEL_EXAMPLES = 3;
+
+export interface LabelExamplesChange {
+  examples: LabelExample[];
+  added?: boolean;
+  removed?: boolean;
+}
+
+export interface ExampleTarget {
+  label: string;
+  userFolder: string;
+  stem: string;
+  timestamp: string;
+}
+
+/** Mark one saved annotation as an example of its label (manager or owner). */
+export async function markLabelExample(
+  server: any,
+  artifactId: string,
+  target: ExampleTarget,
+): Promise<LabelExamplesChange> {
+  return callBroker(server, (broker) =>
+    broker.mark_label_example({
+      artifact_id: artifactId,
+      label: target.label,
+      user_folder: target.userFolder,
+      stem: target.stem,
+      timestamp: target.timestamp,
+      _rkwargs: true,
+    }),
+  );
+}
+
+/** Stop using one saved annotation as an example (manager or owner). */
+export async function unmarkLabelExample(
+  server: any,
+  artifactId: string,
+  target: ExampleTarget,
+): Promise<LabelExamplesChange> {
+  return callBroker(server, (broker) =>
+    broker.unmark_label_example({
+      artifact_id: artifactId,
+      label: target.label,
+      user_folder: target.userFolder,
+      stem: target.stem,
+      timestamp: target.timestamp,
+      _rkwargs: true,
+    }),
+  );
+}
+
+/** Every example of one label, with read URLs (annotator or above). */
+export async function getLabelExampleUrls(
+  server: any,
+  artifactId: string,
+  label: string,
+): Promise<LabelExampleWithUrls[]> {
+  return callBroker(server, (broker) =>
+    broker.get_label_example_urls({ artifact_id: artifactId, label, _rkwargs: true }),
+  );
+}
+
+/** Change an existing label's description (manager or owner). */
+export async function updateLabelDescription(
+  server: any,
+  artifactId: string,
+  name: string,
+  description: string,
+): Promise<DatasetMetadata> {
+  return callBroker(server, (broker) =>
+    broker.update_label_description({ artifact_id: artifactId, name, description, _rkwargs: true }),
+  );
+}
+
+/**
+ * A broker error message, turned into a sentence for the person who pressed
+ * the button. The broker prefixes refusals with a code.
+ */
+export function describeExampleError(err: unknown): string {
+  const msg = String((err as Error)?.message ?? err ?? '');
+  if (/too_many_examples/.test(msg)) {
+    return `This label already has ${MAX_LABEL_EXAMPLES} examples. Remove one to add another.`;
+  }
+  if (/annotation_not_found/.test(msg)) {
+    return 'That annotation is no longer saved, so it cannot be an example.';
+  }
+  if (/Unknown method|has no attribute|method not found/i.test(msg)) {
+    return 'The annotation service is too old for label examples. Try again after it is updated.';
+  }
+  return 'Could not change the examples. Try again.';
 }
 
 export async function getDatasetIndex(server: any, artifactId: string): Promise<DatasetIndex> {

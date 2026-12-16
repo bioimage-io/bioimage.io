@@ -7,13 +7,17 @@ import Draw, { createBox } from 'ol/interaction/Draw';
 import Modify from 'ol/interaction/Modify';
 import DragPan from 'ol/interaction/DragPan';
 import DragBox from 'ol/interaction/DragBox';
-import { Style, Fill, Stroke } from 'ol/style';
+import { Style, Fill, Stroke, Circle as CircleStyle } from 'ol/style';
+import { createEditingStyle } from 'ol/style/Style';
+import type { FeatureLike } from 'ol/Feature';
+import { getUid } from 'ol/util';
 import Feature from 'ol/Feature';
 import Collection from 'ol/Collection';
 import GeoJSON from 'ol/format/GeoJSON';
 import { Geometry, Polygon as OlPolygon, LineString as OlLineString, Circle as OlCircle } from 'ol/geom';
 import * as turf from '@turf/turf';
 import { useAnnotationStore, AnnotationTool, BRUSH_RADIUS_STEP } from '../../../store/annotationStore';
+import { strokeGate, trackDraw } from '../strokeGate';
 
 const HIGHLIGHT_STYLE = new Style({
   fill: new Fill({ color: 'rgba(255, 255, 0, 0.3)' }),
@@ -48,6 +52,32 @@ const EXPANDER_STYLE = new Style({
   stroke: new Stroke({ color: '#00c800', width: 2, lineDash: [6, 4] }),
 });
 
+// The lasso cursor dot while the next stroke would expand the mask under it:
+// OpenLayers' own editing dot (radius 6, white rim), recoloured to the
+// expander green so it reads as the same action as EXPANDER_STYLE.
+const EXPAND_POINT_STYLE = new Style({
+  image: new CircleStyle({
+    radius: 6,
+    fill: new Fill({ color: '#00c800' }),
+    stroke: new Stroke({ color: '#ffffff', width: 1.5 }),
+  }),
+  zIndex: Infinity,
+});
+
+const DEFAULT_SKETCH_STYLES: Record<string, Style[]> = createEditingStyle();
+
+/**
+ * Sketch style for the Draw Mask lasso: OpenLayers' default (blue) sketch for
+ * a stroke that draws a new mask, the expander's green for one that expands
+ * the mask it started in. Point is the cursor dot shown while hovering.
+ */
+function lassoSketchStyle(feature: FeatureLike, expand: boolean): Style | Style[] | undefined {
+  const type = feature.getGeometry()?.getType();
+  if (!type) return undefined;
+  if (expand) return type === 'Point' ? EXPAND_POINT_STYLE : EXPANDER_STYLE;
+  return DEFAULT_SKETCH_STYLES[type];
+}
+
 const CUTTER_STYLE = new Style({
   stroke: new Stroke({ color: '#ff9800', width: 2, lineDash: [8, 4] }),
 });
@@ -58,6 +88,19 @@ const SAMBOX_STYLE = new Style({
 });
 
 const geojsonFormat = new GeoJSON();
+
+/**
+ * Masks of several labels share the canvas (annotation is per image), and
+ * masks of DIFFERENT labels may overlap. Every edit therefore acts on one
+ * label's masks only. `labelId` null or undefined means every mask, which is
+ * what a canvas holding a single label always did. A mask without a label
+ * property counts as the given label.
+ */
+export function inLabel(feature: Feature<Geometry>, labelId?: string | null): boolean {
+  if (!labelId) return true;
+  const own = feature.get('label');
+  return !own || own === labelId;
+}
 
 /**
  * Create a thin polygon buffer around a line in pixel coordinates.
@@ -215,9 +258,37 @@ function largestPolygon(geometry: turf.Polygon | turf.MultiPolygon): turf.Featur
   return best ? turf.polygon(best) : null;
 }
 
+/**
+ * The mask a Draw Mask stroke starting at `coord` should expand, or null when
+ * the stroke should draw a new mask.
+ *
+ * - "Inside" is the rendered polygon: a point in a hole is outside the mask
+ *   (OpenLayers' polygon hit test honours interior rings).
+ * - Every mask counts, whatever its label. The expanded mask keeps its own
+ *   label.
+ * - Masks are kept disjoint (trimExistingMasks), so normally at most one hit.
+ *   If saved data overlaps anyway, the topmost wins: the layer has no custom
+ *   renderOrder, so OpenLayers draws features in creation (uid) order.
+ */
+export function findMaskAtCoordinate(
+  vectorSource: VectorSource,
+  coord: number[],
+  exclude?: Feature<Geometry> | null,
+  labelId?: string | null,
+): Feature<Geometry> | null {
+  let best: Feature<Geometry> | null = null;
+  let bestUid = -1;
+  for (const f of vectorSource.getFeaturesAtCoordinate(coord)) {
+    if (f === exclude || f.getGeometry()?.getType() !== 'Polygon' || !inLabel(f, labelId)) continue;
+    const uid = Number(getUid(f));
+    if (uid > bestUid) { best = f; bestUid = uid; }
+  }
+  return best;
+}
+
 type MapPointerEvents = {
-  on: (type: string, listener: (e: MapBrowserEvent<UIEvent>) => void) => void;
-  un: (type: string, listener: (e: MapBrowserEvent<UIEvent>) => void) => void;
+  on: (type: string, listener: (e: MapBrowserEvent) => void) => void;
+  un: (type: string, listener: (e: MapBrowserEvent) => void) => void;
 };
 
 /**
@@ -230,44 +301,65 @@ type MapPointerEvents = {
 function setupBrushPainting(
   map: Map,
   radiusRef: MutableRefObject<number>,
-  cursorStyle: Style,
-  onStrokeStart: () => void,
+  cursorStyle: Style | ((coord: number[], altKey: boolean) => Style),
+  onStrokeStart: (coord: number[], altKey: boolean) => void,
   onDab: (coord: number[]) => void,
   onStrokeEnd?: () => void,
-): { cleanup: () => void; setCursorRadius: (radius: number) => void } {
+): {
+  cleanup: () => void;
+  setCursorRadius: (radius: number) => void;
+  /** Re-resolve a function cursorStyle at the last pointer position, e.g.
+   *  when a modifier key changes without the pointer moving. */
+  refreshCursorStyle: (altKey: boolean) => void;
+} {
   const dragPan = map.getInteractions().getArray().find((i) => i instanceof DragPan) as DragPan | undefined;
   dragPan?.setActive(false);
 
   const cursorSource = new VectorSource();
   const cursorFeature = new Feature(new OlCircle([0, 0], radiusRef.current));
-  cursorFeature.setStyle(cursorStyle);
+  let lastCoord: number[] | null = null;
+  const applyCursorStyle = (altKey: boolean) => {
+    if (typeof cursorStyle !== 'function') return;
+    if (lastCoord) cursorFeature.setStyle(cursorStyle(lastCoord, altKey));
+  };
+  if (typeof cursorStyle === 'function') {
+    // Hidden until the first pointer event gives the style a position.
+    cursorFeature.setStyle(new Style({}));
+  } else {
+    cursorFeature.setStyle(cursorStyle);
+  }
   cursorSource.addFeature(cursorFeature);
   const cursorLayer = new VectorLayer({ source: cursorSource });
   map.addLayer(cursorLayer);
 
   let painting = false;
 
-  const updateCursor = (coord: number[]) => {
+  const updateCursor = (coord: number[], altKey: boolean) => {
+    lastCoord = coord;
     const geom = cursorFeature.getGeometry() as OlCircle;
     geom.setCenter(coord);
     geom.setRadius(radiusRef.current);
+    applyCursorStyle(altKey);
   };
+  const altOf = (e: MapBrowserEvent<UIEvent>) => !!(e.originalEvent as MouseEvent).altKey;
 
   const rawMap = map as unknown as MapPointerEvents;
 
   const onDown = (e: MapBrowserEvent<UIEvent>) => {
     painting = true;
-    onStrokeStart();
+    strokeGate.begin();
+    onStrokeStart(e.coordinate, altOf(e));
     onDab(e.coordinate);
-    updateCursor(e.coordinate);
+    updateCursor(e.coordinate, altOf(e));
   };
   const onMove = (e: MapBrowserEvent<UIEvent>) => {
-    updateCursor(e.coordinate);
+    updateCursor(e.coordinate, altOf(e));
     if (painting) onDab(e.coordinate);
   };
   const onUp = () => {
     if (!painting) return;
     painting = false;
+    strokeGate.end();
     onStrokeEnd?.();
   };
 
@@ -278,6 +370,7 @@ function setupBrushPainting(
   return {
     cleanup: () => {
       rawMap.un('pointerdown', onDown);
+      strokeGate.end();
       map.un('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       map.removeLayer(cursorLayer);
@@ -288,6 +381,7 @@ function setupBrushPainting(
     setCursorRadius: (radius: number) => {
       (cursorFeature.getGeometry() as OlCircle).setRadius(radius);
     },
+    refreshCursorStyle: applyCursorStyle,
   };
 }
 
@@ -302,7 +396,7 @@ function restoreSnapshot(vectorSource: VectorSource, geojson: string) {
   vectorSource.addFeatures(features);
 }
 
-function applyCutLine(lineGeom: OlLineString, vectorSource: VectorSource) {
+function applyCutLine(lineGeom: OlLineString, vectorSource: VectorSource, labelId?: string | null) {
   const lineGeoJSON = geojsonFormat.writeGeometryObject(lineGeom);
   const turfLine = turf.lineString((lineGeoJSON as any).coordinates);
 
@@ -310,6 +404,7 @@ function applyCutLine(lineGeom: OlLineString, vectorSource: VectorSource) {
   const featuresToAdd: Feature<Geometry>[] = [];
 
   vectorSource.getFeatures().forEach((existingFeature) => {
+    if (!inLabel(existingFeature, labelId)) return;
     const turfPoly = olFeatureToTurf(existingFeature);
     if (!turfPoly) return;
 
@@ -332,7 +427,7 @@ function applyCutLine(lineGeom: OlLineString, vectorSource: VectorSource) {
   featuresToAdd.forEach((f) => vectorSource.addFeature(f));
 }
 
-function applyEraser(eraserGeom: OlPolygon, vectorSource: VectorSource) {
+function applyEraser(eraserGeom: OlPolygon, vectorSource: VectorSource, labelId?: string | null) {
   const eraserGeoJSON = geojsonFormat.writeGeometryObject(eraserGeom);
   const turfEraser = turf.polygon((eraserGeoJSON as any).coordinates);
 
@@ -340,6 +435,7 @@ function applyEraser(eraserGeom: OlPolygon, vectorSource: VectorSource) {
   const featuresToAdd: Feature<Geometry>[] = [];
 
   vectorSource.getFeatures().forEach((existingFeature) => {
+    if (!inLabel(existingFeature, labelId)) return;
     const turfPoly = olFeatureToTurf(existingFeature);
     if (!turfPoly) return;
 
@@ -372,7 +468,20 @@ function applyEraser(eraserGeom: OlPolygon, vectorSource: VectorSource) {
   featuresToAdd.forEach((f) => vectorSource.addFeature(f));
 }
 
-function applyExpander(expanderGeom: OlPolygon, vectorSource: VectorSource, imageWidth: number, imageHeight: number) {
+/**
+ * Union a drawn area into an existing mask. With `targetFeature` (a Draw Mask
+ * stroke that started inside that mask) only that mask grows. Without one,
+ * or if it has since left the source, the topmost mask the area touches
+ * grows, as the Expand Mask tool always did.
+ */
+function applyExpander(
+  expanderGeom: OlPolygon,
+  vectorSource: VectorSource,
+  imageWidth: number,
+  imageHeight: number,
+  targetFeature?: Feature<Geometry> | null,
+  labelId?: string | null,
+) {
   const expanderGeoJSON = geojsonFormat.writeGeometryObject(expanderGeom);
   let turfExpander = turf.polygon((expanderGeoJSON as any).coordinates);
 
@@ -388,6 +497,7 @@ function applyExpander(expanderGeom: OlPolygon, vectorSource: VectorSource, imag
   const intersecting: { feature: Feature<Geometry>; turfPoly: turf.Feature<turf.Polygon> }[] = [];
 
   vectorSource.getFeatures().forEach((existingFeature) => {
+    if (!inLabel(existingFeature, labelId)) return;
     const turfPoly = olFeatureToTurf(existingFeature);
     if (!turfPoly) return;
     try {
@@ -401,8 +511,9 @@ function applyExpander(expanderGeom: OlPolygon, vectorSource: VectorSource, imag
 
   if (intersecting.length === 0) return;
 
-  // Expand the first intersecting feature (topmost) by unioning with the drawn polygon
-  const target = intersecting[0];
+  // Expand the requested mask when it is still there, else the first
+  // intersecting feature (topmost), by unioning with the drawn polygon.
+  const target = intersecting.find((i) => i.feature === targetFeature) ?? intersecting[0];
   try {
     const united = turf.union(turf.featureCollection([target.turfPoly, turfExpander]));
     if (!united) return;
@@ -434,7 +545,7 @@ function applyExpander(expanderGeom: OlPolygon, vectorSource: VectorSource, imag
       // Trim other masks so no overlap
       const geom = newFeature.getGeometry() as OlPolygon;
       if (geom) {
-        trimExistingMasks(geom, vectorSource, newFeature);
+        trimExistingMasks(geom, vectorSource, newFeature, labelId);
       }
     }
   } catch (err) {
@@ -446,7 +557,12 @@ function applyExpander(expanderGeom: OlPolygon, vectorSource: VectorSource, imag
  * Trim all existing features so they don't overlap with the given polygon.
  * Each pixel should belong to at most one mask.
  */
-export function trimExistingMasks(newPoly: OlPolygon, vectorSource: VectorSource, excludeFeature?: Feature<Geometry>) {
+export function trimExistingMasks(
+  newPoly: OlPolygon,
+  vectorSource: VectorSource,
+  excludeFeature?: Feature<Geometry>,
+  labelId?: string | null,
+) {
   const newGeoJSON = geojsonFormat.writeGeometryObject(newPoly);
   const turfNew = turf.polygon((newGeoJSON as any).coordinates);
 
@@ -454,6 +570,7 @@ export function trimExistingMasks(newPoly: OlPolygon, vectorSource: VectorSource
   const featuresToAdd: Feature<Geometry>[] = [];
 
   vectorSource.getFeatures().forEach((existingFeature) => {
+    if (!inLabel(existingFeature, labelId)) return;
     if (excludeFeature && existingFeature === excludeFeature) return;
     const turfPoly = olFeatureToTurf(existingFeature);
     if (!turfPoly) return;
@@ -794,6 +911,8 @@ export function useDrawInteraction(
 
     // Remove previous interactions
     const refs = interactionRefs.current;
+    // A tool switch mid-stroke never sees drawend, so the gate is closed here.
+    strokeGate.end();
     if (refs.draw) { map.removeInteraction(refs.draw); refs.draw = null; }
     if (refs.modify) { map.removeInteraction(refs.modify); refs.modify = null; }
     if (refs.dragBox) { map.removeInteraction(refs.dragBox); refs.dragBox = null; }
@@ -813,6 +932,7 @@ export function useDrawInteraction(
     };
 
     let keyHandler: ((e: KeyboardEvent) => void) | null = null;
+    const extraCleanups: (() => void)[] = [];
 
     switch (activeTool) {
       case 'move':
@@ -820,7 +940,7 @@ export function useDrawInteraction(
 
       case 'select': {
         // Click-to-select with Shift for multi-select
-        const clickHandler = (e: MapBrowserEvent<UIEvent>) => {
+        const clickHandler = (e: MapBrowserEvent) => {
           const multiSelect = e.originalEvent.shiftKey;
 
           if (!multiSelect) {
@@ -831,7 +951,9 @@ export function useDrawInteraction(
 
           // Find the topmost feature at the click point
           map.forEachFeatureAtPixel(e.pixel, (feature) => {
-            if (feature instanceof Feature) {
+            // Only the active label's masks are selectable (and so deletable
+            // or mergeable): other labels on the canvas are for reference.
+            if (feature instanceof Feature && inLabel(feature, activeLabelRef.current?.id)) {
               // If already selected and multi-select, deselect it
               if (multiSelect) {
                 let alreadySelected = false;
@@ -877,7 +999,7 @@ export function useDrawInteraction(
           }
           const extent = dragBox.getGeometry().getExtent();
           vectorSource.forEachFeatureIntersectingExtent(extent, (feature) => {
-            if (!(feature instanceof Feature)) return;
+            if (!(feature instanceof Feature) || !inLabel(feature, activeLabelRef.current?.id)) return;
             let alreadySelected = false;
             selectedFeatures.forEach((f) => {
               if (f === feature) alreadySelected = true;
@@ -922,9 +1044,50 @@ export function useDrawInteraction(
       }
 
       case 'polygon': {
+        // Draw Mask picks draw or expand from where the stroke STARTS: inside
+        // a mask it expands that mask, outside it draws a new one. Holding Alt
+        // always draws a new mask, and the Expand Mask tool always expands.
+        // The cursor (lasso dot, brush circle) is green while the next stroke
+        // would expand and blue while it would draw.
+        let altHeld = false;
+        let refreshForAlt: (() => void) | null = null;
+        const onAltKey = (e: KeyboardEvent) => {
+          if (e.key !== 'Alt' || altHeld === (e.type === 'keydown')) return;
+          altHeld = e.type === 'keydown';
+          refreshForAlt?.();
+        };
+        const onBlur = () => {
+          if (!altHeld) return;
+          altHeld = false;
+          refreshForAlt?.();
+        };
+        window.addEventListener('keydown', onAltKey);
+        window.addEventListener('keyup', onAltKey);
+        window.addEventListener('blur', onBlur);
+        // The masks under a STILL pointer change too: a finished stroke, an
+        // undo, a delete. Re-resolve the cursor then as well, or it keeps the
+        // colour of the masks that were there before (a second click in the
+        // same spot would expand while the cursor still said draw).
+        const onMasksChanged = () => refreshForAlt?.();
+        vectorSource.on('addfeature', onMasksChanged);
+        vectorSource.on('removefeature', onMasksChanged);
+        vectorSource.on('changefeature', onMasksChanged);
+        vectorSource.on('clear', onMasksChanged);
+        extraCleanups.push(() => {
+          window.removeEventListener('keydown', onAltKey);
+          window.removeEventListener('keyup', onAltKey);
+          window.removeEventListener('blur', onBlur);
+          vectorSource.un('addfeature', onMasksChanged);
+          vectorSource.un('removefeature', onMasksChanged);
+          vectorSource.un('changefeature', onMasksChanged);
+          vectorSource.un('clear', onMasksChanged);
+        });
+
         if (drawMode === 'brush') {
           let strokeUnion: turf.Feature<turf.Polygon | turf.MultiPolygon> | null = null;
           let liveFeature: Feature<OlPolygon> | null = null;
+          let painting = false;
+          let strokeTarget: Feature<Geometry> | null = null;
 
           const updateLivePreview = () => {
             if (!strokeUnion) return;
@@ -933,7 +1096,7 @@ export function useDrawInteraction(
             const olGeom = geojsonFormat.readGeometry(poly.geometry) as OlPolygon;
             if (!liveFeature) {
               liveFeature = new Feature<OlPolygon>(olGeom);
-              liveFeature.setStyle(BRUSH_STYLE);
+              liveFeature.setStyle(strokeTarget ? EXPANDER_STYLE : BRUSH_STYLE);
               vectorSource.addFeature(liveFeature);
             } else {
               liveFeature.setGeometry(olGeom);
@@ -941,15 +1104,26 @@ export function useDrawInteraction(
           };
 
           const finalizeStroke = () => {
+            painting = false;
+            const target = strokeTarget;
+            strokeTarget = null;
             if (!strokeUnion) return;
             const label = activeLabelRef.current;
             let poly = largestPolygon(strokeUnion.geometry);
-            if (poly && imageWidth > 0 && imageHeight > 0) {
-              poly = clipToImageBounds(poly, imageWidth, imageHeight) || poly;
-            }
             if (liveFeature) {
               vectorSource.removeFeature(liveFeature);
               liveFeature = null;
+            }
+            if (poly && target) {
+              // applyExpander clips to the image itself.
+              const olPoly = geojsonFormat.readGeometry(poly.geometry) as OlPolygon;
+              applyExpander(olPoly, vectorSource, imageWidth, imageHeight, target, activeLabelRef.current?.id);
+              console.log('[Draw] Brush stroke expanded the mask it started in');
+              strokeUnion = null;
+              return;
+            }
+            if (poly && imageWidth > 0 && imageHeight > 0) {
+              poly = clipToImageBounds(poly, imageWidth, imageHeight) || poly;
             }
             if (poly) {
               const newFeature = turfFeatureToOl(poly, {
@@ -959,17 +1133,27 @@ export function useDrawInteraction(
                 edge_width: 2,
               });
               vectorSource.addFeature(newFeature);
-              trimExistingMasks(newFeature.getGeometry() as OlPolygon, vectorSource, newFeature);
+              trimExistingMasks(newFeature.getGeometry() as OlPolygon, vectorSource, newFeature, activeLabelRef.current?.id);
               console.log('[Draw] Brush-created polygon with label:', label.id);
             }
             strokeUnion = null;
           };
 
+          const maskToExpandAt = (coord: number[], alt: boolean) =>
+            alt ? null : findMaskAtCoordinate(vectorSource, coord, liveFeature, activeLabelRef.current?.id);
+
           const polygonBrush = setupBrushPainting(
             map,
             brushRadiusRef,
-            BRUSH_CURSOR_STYLE,
-            saveUndo,
+            (coord, alt) => {
+              const expand = painting ? !!strokeTarget : !!maskToExpandAt(coord, alt || altHeld);
+              return expand ? EXPANDER_STYLE : BRUSH_CURSOR_STYLE;
+            },
+            (coord, alt) => {
+              strokeTarget = maskToExpandAt(coord, alt || altHeld);
+              painting = true;
+              saveUndo();
+            },
             (coord) => {
               const dab = createPixelCircle(coord[0], coord[1], brushRadiusRef.current);
               strokeUnion = strokeUnion
@@ -981,17 +1165,62 @@ export function useDrawInteraction(
           );
           (refs as any)._cleanupBrush = polygonBrush.cleanup;
           refs.brushCursorSetRadius = polygonBrush.setCursorRadius;
+          refreshForAlt = () => { if (!painting) polygonBrush.refreshCursorStyle(altHeld); };
           break;
         }
+
+        // Lasso. No `source` on the Draw: drawend decides whether the sketch
+        // becomes a new feature or is unioned into the mask it started in.
+        let drawing = false;
+        let hoverTarget: Feature<Geometry> | null = null;
+        let strokeTarget: Feature<Geometry> | null = null;
+        let lastCoord: number[] | null = null;
         const draw = new Draw({
-          source: vectorSource,
           type: 'Polygon',
           freehand: true,
+          style: (feature) => lassoSketchStyle(feature, drawing ? !!strokeTarget : !!hoverTarget),
+        });
+        const altOf = (e: MapBrowserEvent) => !!(e.originalEvent as MouseEvent).altKey || altHeld;
+        // Map listeners run before interactions see the event, so the target
+        // is settled before Draw starts the sketch on the same pointerdown.
+        const onLassoMove = (e: MapBrowserEvent) => {
+          lastCoord = e.coordinate;
+          if (!drawing) hoverTarget = altOf(e) ? null : findMaskAtCoordinate(vectorSource, e.coordinate, null, activeLabelRef.current?.id);
+        };
+        const onLassoDown = (e: MapBrowserEvent) => {
+          lastCoord = e.coordinate;
+          strokeTarget = altOf(e) ? null : findMaskAtCoordinate(vectorSource, e.coordinate, null, activeLabelRef.current?.id);
+        };
+        const rawMap = map as unknown as MapPointerEvents;
+        map.on('pointermove', onLassoMove);
+        rawMap.on('pointerdown', onLassoDown);
+        extraCleanups.push(() => {
+          map.un('pointermove', onLassoMove);
+          rawMap.un('pointerdown', onLassoDown);
+        });
+        refreshForAlt = () => {
+          if (drawing || !lastCoord) return;
+          hoverTarget = altHeld ? null : findMaskAtCoordinate(vectorSource, lastCoord, null, activeLabelRef.current?.id);
+          // Restyle the hover dot without waiting for the pointer to move.
+          draw.getOverlay().getSource()?.changed();
+        };
+        draw.on('drawabort', () => {
+          drawing = false;
+          strokeTarget = null;
         });
         draw.on('drawstart', () => {
+          drawing = true;
           saveUndo();
         });
         draw.on('drawend', (e) => {
+          drawing = false;
+          const target = strokeTarget;
+          strokeTarget = null;
+          if (target) {
+            applyExpander(e.feature.getGeometry() as OlPolygon, vectorSource, imageWidth, imageHeight, target, activeLabelRef.current?.id);
+            console.log('[Draw] Lasso stroke expanded the mask it started in');
+            return;
+          }
           const label = activeLabelRef.current;
           e.feature.setProperties({
             label: label.id,
@@ -1012,18 +1241,17 @@ export function useDrawInteraction(
             }
           }
 
-          // Trim overlapping masks so each pixel belongs to one mask
-          // Use setTimeout so the feature is added to the source first
+          // Add it, then trim overlapping masks so each pixel belongs to one mask.
           const drawnFeature = e.feature;
-          setTimeout(() => {
-            const geom = drawnFeature.getGeometry() as OlPolygon;
-            if (geom) {
-              trimExistingMasks(geom, vectorSource, drawnFeature);
-            }
-          }, 0);
+          vectorSource.addFeature(drawnFeature);
+          const geom = drawnFeature.getGeometry() as OlPolygon;
+          if (geom) {
+            trimExistingMasks(geom, vectorSource, drawnFeature, activeLabelRef.current?.id);
+          }
 
           console.log('[Draw] Created polygon with label:', label.id);
         });
+        trackDraw(draw);
         map.addInteraction(draw);
         refs.draw = draw;
         break;
@@ -1051,6 +1279,7 @@ export function useDrawInteraction(
           onSamBoxRef.current?.(extent);
           console.log('[SamBox] Box drawn, extent:', extent);
         });
+        trackDraw(draw);
         map.addInteraction(draw);
         refs.draw = draw;
         break;
@@ -1065,9 +1294,10 @@ export function useDrawInteraction(
         draw.on('drawend', (e) => {
           saveUndo();
           const lineGeom = e.feature.getGeometry() as OlLineString;
-          applyCutLine(lineGeom, vectorSource);
+          applyCutLine(lineGeom, vectorSource, activeLabelRef.current?.id);
           console.log('[Cutter] Applied cut line');
         });
+        trackDraw(draw);
         map.addInteraction(draw);
         refs.draw = draw;
         break;
@@ -1083,7 +1313,7 @@ export function useDrawInteraction(
             (coord) => {
               const dab = createPixelCircle(coord[0], coord[1], brushRadiusRef.current);
               const olPoly = geojsonFormat.readGeometry(dab.geometry) as OlPolygon;
-              applyEraser(olPoly, vectorSource);
+              applyEraser(olPoly, vectorSource, activeLabelRef.current?.id);
             },
           );
           (refs as any)._cleanupBrush = eraserBrush.cleanup;
@@ -1098,9 +1328,10 @@ export function useDrawInteraction(
         draw.on('drawend', (e) => {
           saveUndo();
           const eraserGeom = e.feature.getGeometry() as OlPolygon;
-          applyEraser(eraserGeom, vectorSource);
+          applyEraser(eraserGeom, vectorSource, activeLabelRef.current?.id);
           console.log('[Eraser] Applied eraser');
         });
+        trackDraw(draw);
         map.addInteraction(draw);
         refs.draw = draw;
         break;
@@ -1116,7 +1347,7 @@ export function useDrawInteraction(
             (coord) => {
               const dab = createPixelCircle(coord[0], coord[1], brushRadiusRef.current);
               const olPoly = geojsonFormat.readGeometry(dab.geometry) as OlPolygon;
-              applyExpander(olPoly, vectorSource, imageWidth, imageHeight);
+              applyExpander(olPoly, vectorSource, imageWidth, imageHeight, null, activeLabelRef.current?.id);
             },
           );
           (refs as any)._cleanupBrush = expanderBrush.cleanup;
@@ -1131,9 +1362,10 @@ export function useDrawInteraction(
         draw.on('drawend', (e) => {
           saveUndo();
           const expanderGeom = e.feature.getGeometry() as OlPolygon;
-          applyExpander(expanderGeom, vectorSource, imageWidth, imageHeight);
+          applyExpander(expanderGeom, vectorSource, imageWidth, imageHeight, null, activeLabelRef.current?.id);
           console.log('[Expander] Applied expander');
         });
+        trackDraw(draw);
         map.addInteraction(draw);
         refs.draw = draw;
         break;
@@ -1141,6 +1373,7 @@ export function useDrawInteraction(
     }
 
     return () => {
+      strokeGate.end();
       if (refs.draw) { map.removeInteraction(refs.draw); refs.draw = null; }
       if (refs.modify) { map.removeInteraction(refs.modify); refs.modify = null; }
       if (refs.dragBox) { map.removeInteraction(refs.dragBox); refs.dragBox = null; }
@@ -1148,6 +1381,7 @@ export function useDrawInteraction(
       if ((refs as any)._cleanupBrush) { (refs as any)._cleanupBrush(); (refs as any)._cleanupBrush = null; }
       refs.brushCursorSetRadius = null;
       if (keyHandler) document.removeEventListener('keydown', keyHandler);
+      extraCleanups.forEach((fn) => fn());
       // Clear selection styles on cleanup
       selectedFeatures.forEach((f) => f.setStyle(undefined as any));
       selectedFeatures.clear();

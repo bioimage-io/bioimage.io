@@ -668,6 +668,7 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
         alias={artifactAlias}
         datasetName={datasetName}
         here={TRAINING_PAGE}
+        step="train"
       />
       <div className="mb-6">
         <div className="flex items-center gap-2">

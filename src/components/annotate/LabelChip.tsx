@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Box, Popover, Typography } from '@mui/material';
 import { Label } from '../../store/annotationStore';
 import { FLOAT_EASE_OUT, floatingPanelSx, reducedMotionSx } from './floatingPanelStyles';
+import type { LabelExamplesState } from './hooks/useLabelExamples';
 
 /**
  * The label this session is annotating, and what to annotate for it.
@@ -24,13 +25,55 @@ export interface LabelChipProps {
   labels: Label[];
   /** The one being annotated. */
   activeLabel: Label;
+  /**
+   * Switch the label being annotated. Annotation is per image, so one image is
+   * annotated for several labels in one session by switching here.
+   */
+  onSelectLabel?: (labelId: string) => void;
+  /** Labels marked "none in this image" for the current image. */
+  markedEmpty?: ReadonlySet<string>;
+  /** Mark (or unmark) the active label as having none in this image. */
+  onToggleNone?: () => void;
+  /** Whether the active label has masks on this image (then it cannot be "none"). */
+  activeHasMasks?: boolean;
+  /** Examples of the active label, marked by the dataset owner. */
+  examples?: LabelExamplesState;
 }
 
-const LabelChip: React.FC<LabelChipProps> = ({ labels, activeLabel }) => {
+const LabelChip: React.FC<LabelChipProps> = ({
+  labels,
+  activeLabel,
+  onSelectLabel,
+  markedEmpty,
+  onToggleNone,
+  activeHasMasks = false,
+  examples,
+}) => {
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLButtonElement | null>(null);
 
   const toggle = useCallback(() => setOpen((v) => !v), []);
+
+  /**
+   * A switch closes the panel, so the next click lands on the image rather
+   * than on the panel's backdrop. If the new label has examples, the panel
+   * opens again once they have arrived: that is when an annotator needs to see
+   * what the label looks like. A label without examples leaves it closed.
+   */
+  const awaitingExamplesFor = useRef<string | null>(null);
+  const switchTo = (id: string) => {
+    onSelectLabel?.(id);
+    setOpen(false);
+    awaitingExamplesFor.current = id;
+  };
+  useEffect(() => {
+    if (awaitingExamplesFor.current !== activeLabel.id) return;
+    if (!examples || examples.status === 'idle' || examples.status === 'loading') return;
+    // Right after a switch this can still be the previous label's answer.
+    if (examples.label !== undefined && examples.label !== activeLabel.id) return;
+    awaitingExamplesFor.current = null;
+    if (examples.status === 'ready' && examples.examples.length > 0) setOpen(true);
+  }, [examples, activeLabel.id]);
 
   // `g` opens and closes it. Guarded exactly like the tool shortcuts in
   // useDrawInteraction: not while typing, and not with a modifier held, so it
@@ -85,7 +128,7 @@ const LabelChip: React.FC<LabelChipProps> = ({ labels, activeLabel }) => {
         onClick={toggle}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`Label ${activeLabel.name}. Press g to see what to annotate.`}
+        aria-label={`Label ${activeLabel.name}. Press g to see what to annotate${onSelectLabel ? ' or switch label' : ''}.`}
         data-testid="annotate-label-chip"
         sx={{
           display: 'inline-flex',
@@ -123,6 +166,11 @@ const LabelChip: React.FC<LabelChipProps> = ({ labels, activeLabel }) => {
         <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {activeLabel.name}
         </Box>
+        {onSelectLabel && labels.length > 1 && (
+          <Box component="span" aria-hidden="true" sx={{ fontSize: 9, color: 'rgba(15,23,42,0.5)', ml: -0.25 }}>
+            ▼
+          </Box>
+        )}
       </Box>
 
       <Popover
@@ -146,17 +194,130 @@ const LabelChip: React.FC<LabelChipProps> = ({ labels, activeLabel }) => {
           {guideBody}
         </Typography>
 
+        {/* Examples the dataset owner marked. Left out entirely when there are
+            none or they cannot be read: they are a help, not the task. */}
+        {examples?.status === 'loading' && (
+          <Typography sx={{ mt: 1.25, fontSize: 11.5, color: 'text.secondary' }} data-testid="label-examples-loading">
+            Loading examples...
+          </Typography>
+        )}
+        {examples?.status === 'ready' && examples.examples.length > 0 && (
+          <Box sx={{ mt: 1.25 }} data-testid="label-examples">
+            <Typography sx={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', color: 'text.secondary', mb: 0.5 }}>
+              {examples.examples.length === 1 ? 'EXAMPLE' : 'EXAMPLES'}
+            </Typography>
+            <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 0.75 }}>
+              {examples.examples.map((ex) => (
+                <Box
+                  key={ex.key}
+                  data-testid="label-example"
+                  title={ex.stem}
+                  sx={{
+                    position: 'relative',
+                    aspectRatio: '1 / 1',
+                    borderRadius: 1,
+                    overflow: 'hidden',
+                    bgcolor: 'rgba(15,23,42,0.06)',
+                  }}
+                >
+                  {ex.imageUrl && (
+                    <Box
+                      component="img"
+                      src={ex.imageUrl}
+                      alt={`Example of ${activeLabel.name} on ${ex.stem}`}
+                      sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain' }}
+                    />
+                  )}
+                  {ex.maskUrl && (
+                    <Box
+                      component="img"
+                      src={ex.maskUrl}
+                      alt=""
+                      aria-hidden="true"
+                      sx={{
+                        position: 'absolute',
+                        inset: 0,
+                        width: '100%',
+                        height: '100%',
+                        objectFit: 'contain',
+                        imageRendering: 'pixelated',
+                      }}
+                    />
+                  )}
+                </Box>
+              ))}
+            </Box>
+          </Box>
+        )}
+
+        {onToggleNone && (
+          <Box
+            component="label"
+            sx={{
+              mt: 1.25,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 0.75,
+              fontSize: 12.5,
+              color: activeHasMasks ? 'text.disabled' : 'text.secondary',
+              cursor: activeHasMasks ? 'not-allowed' : 'pointer',
+            }}
+            title={activeHasMasks ? `Remove the ${activeLabel.name} masks first.` : undefined}
+          >
+            <input
+              type="checkbox"
+              data-testid="label-none-in-image"
+              checked={!!markedEmpty?.has(activeLabel.id)}
+              disabled={activeHasMasks}
+              onChange={onToggleNone}
+            />
+            No {activeLabel.name} in this image
+          </Box>
+        )}
+
         {others.length > 0 && (
           <Box sx={{ mt: 1.75, pt: 1.25, borderTop: '1px solid rgba(15,23,42,0.08)' }}>
             <Typography sx={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', color: 'text.secondary', mb: 0.75 }}>
-              OTHER LABELS HERE
+              {onSelectLabel ? 'SWITCH TO' : 'OTHER LABELS HERE'}
             </Typography>
             <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0, display: 'grid', gap: 0.5 }}>
               {others.map((label) => (
                 <Box
                   key={label.id}
                   component="li"
-                  sx={{ display: 'flex', alignItems: 'center', gap: 0.75, fontSize: 12.5, color: 'text.secondary' }}
+                  {...(onSelectLabel
+                    ? {
+                        role: 'button',
+                        tabIndex: 0,
+                        'data-testid': `switch-label-${label.id}`,
+                        onClick: () => {
+                          switchTo(label.id);
+                        },
+                        onKeyDown: (e: React.KeyboardEvent) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            switchTo(label.id);
+                          }
+                        },
+                      }
+                    : {})}
+                  sx={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 0.75,
+                    fontSize: 12.5,
+                    color: 'text.secondary',
+                    ...(onSelectLabel
+                      ? {
+                          cursor: 'pointer',
+                          borderRadius: 1,
+                          px: 0.5,
+                          mx: -0.5,
+                          py: 0.25,
+                          '&:hover, &:focus-visible': { bgcolor: 'rgba(15,23,42,0.06)', color: 'text.primary' },
+                        }
+                      : {}),
+                  }}
                 >
                   <Box
                     aria-hidden="true"
@@ -168,10 +329,18 @@ const LabelChip: React.FC<LabelChipProps> = ({ labels, activeLabel }) => {
                 </Box>
               ))}
             </Box>
-            <Typography sx={{ fontSize: 11.5, lineHeight: 1.45, color: 'text.secondary', mt: 1 }}>
-              One image holds one label for now. To annotate another, go back to the dataset and open it with that
-              label.
-            </Typography>
+            {!onSelectLabel && (
+              <Typography sx={{ fontSize: 11.5, lineHeight: 1.45, color: 'text.secondary', mt: 1 }}>
+                One image holds one label for now. To annotate another, go back to the dataset and open it with that
+                label.
+              </Typography>
+            )}
+            {onSelectLabel && (
+              <Typography sx={{ fontSize: 11.5, lineHeight: 1.45, color: 'text.secondary', mt: 1 }}>
+                Masks of every label stay on the image. Only the selected label is edited, and Save stores each label
+                that changed.
+              </Typography>
+            )}
           </Box>
         )}
       </Popover>

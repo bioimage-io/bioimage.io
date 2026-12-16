@@ -1,5 +1,5 @@
 import React from 'react';
-import { LABEL_PALETTE } from './ImagePreview';
+import { labelColoursFor, needsOutline } from './labelColours';
 import { BrokerRole } from './brokerApi';
 import { formatDatasetDescription } from './datasetApi';
 import { DatasetProgress } from './datasetProgress';
@@ -13,8 +13,15 @@ export interface DatasetCardProps {
   name: string;
   description?: string;
   role?: BrokerRole;
+  /** In the broker's stored order: each chip's colour is derived from it. */
   labels: DatasetCardLabel[];
   labelsLoading?: boolean;
+  /**
+   * False when `labels` came from the files only, without the broker's order.
+   * The chips are then drawn grey: a colour from the wrong order would
+   * belong to another label on the dataset page.
+   */
+  labelOrderKnown?: boolean;
   /**
    * How far the whole dataset has got. A PROP, not derived here, for the same
    * reason `AnnotationStatsView` takes one: the moment a component works a
@@ -36,7 +43,7 @@ const ROLE_STYLES: Record<string, string> = {
   public: 'bg-gray-100 text-gray-600 ring-1 ring-gray-200',
 };
 
-const rgb = ([r, g, b]: [number, number, number]) => `rgb(${r}, ${g}, ${b})`;
+const PENDING_COLOUR = '#9ca3af';
 
 /**
  * One full-width row per dataset.
@@ -54,6 +61,7 @@ const DatasetCard: React.FC<DatasetCardProps> = ({
   role,
   labels,
   labelsLoading,
+  labelOrderKnown = true,
   progress,
   onOpen,
 }) => {
@@ -109,15 +117,30 @@ const DatasetCard: React.FC<DatasetCardProps> = ({
             // with, which is the ambiguity the figure exists to remove. On a
             // dataset with eleven labels it was eleven `· 0`s. The per-label
             // breakdown, with its own denominators, is on the dataset page.
-            labels.map((label, i) => (
-              <span
-                key={label.name}
-                className="text-xs font-medium px-2 py-0.5 rounded-full text-white"
-                style={{ backgroundColor: rgb(LABEL_PALETTE[i % LABEL_PALETTE.length]) }}
-              >
-                {label.name}
-              </span>
-            ))
+            // The same colour the label has on the dataset and annotate pages
+            // (labelColours), as a dot: text on a yellow or white chip would
+            // not read.
+            (() => {
+              const colours = labelOrderKnown ? labelColoursFor(labels) : {};
+              return labels.map((label) => {
+                const colour = colours[label.name] ?? PENDING_COLOUR;
+                return (
+                  <span
+                    key={label.name}
+                    data-testid={`dataset-label-chip-${label.name}`}
+                    data-colour={colours[label.name] ?? ''}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium px-2 py-0.5 rounded-full bg-white text-gray-700 ring-1 ring-gray-200"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`w-2 h-2 rounded-full ${needsOutline(colour) ? 'ring-1 ring-gray-500' : ''}`}
+                      style={{ backgroundColor: colour }}
+                    />
+                    {label.name}
+                  </span>
+                );
+              });
+            })()
           )}
         </div>
 

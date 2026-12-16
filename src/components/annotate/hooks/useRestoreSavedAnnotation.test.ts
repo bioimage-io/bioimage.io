@@ -141,4 +141,33 @@ describe('and still stamps the CURRENT label, not the one it was built with', ()
     expect(features[0].get('label')).not.toBe('cells');
     expect(features[0].get('edge_color')).toBe(OTHER.color);
   });
+
+  it('restores EVERY label of the image, even when the image opens before label discovery answers', async () => {
+    // Measured on the live preview before this was fixed: the image opened,
+    // the restore ran with only the URL's label known, and the other label's
+    // saved mask never came back.
+    const poly = (x: number) => ({
+      type: 'FeatureCollection',
+      features: [{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[[x, 0], [x + 5, 0], [x + 5, 5], [x, 5], [x, 0]]] } }],
+    });
+    const files: Record<string, any> = { cells: poly(0), nuclei: poly(20) };
+    global.fetch = jest.fn(async (url: string) => ({ ok: true, json: async () => files[url] })) as any;
+    const service = {
+      getMyAnnotationUrl: jest.fn(async (_stem: string, label?: string) => ({ exists: true, geojson_read_url: label as string })),
+    };
+    let release: (labels: Label[]) => void = () => {};
+    const discovery = new Promise<Label[]>((r) => { release = r; });
+    // Props still hold only the URL's label, as on a first render.
+    const { hook, vectorSource } = setUp({ service, activeLabel: LOADED, labels: [LOADED], waitForLabels: () => discovery } as any);
+
+    await act(async () => {
+      const running = hook.result.current('stem-1', 512, 0);
+      release([LOADED, OTHER]);
+      await running;
+    });
+
+    const labels = (vectorSource.getFeatures() as Feature<OlPolygon>[]).map((f) => f.get('label')).sort();
+    expect(labels).toEqual(['cells', 'nuclei']);
+    expect(service.getMyAnnotationUrl).toHaveBeenCalledWith('stem-1', 'nuclei');
+  });
 });

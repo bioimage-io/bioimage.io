@@ -10,9 +10,10 @@ import {
   pLimit,
   toAlias,
 } from './datasetApi';
-import { SharedDatasetSummary, listMyDatasets as listSharedDatasets } from './brokerApi';
+import { SharedDatasetSummary, getDataset, listMyDatasets as listSharedDatasets } from './brokerApi';
 import { datasetProgress } from './datasetProgress';
 import DatasetCard from './DatasetCard';
+import { inStoredOrder } from './labelColours';
 import CreateDatasetModal from './CreateDatasetModal';
 import LabelSelectDialog from './LabelSelectDialog';
 
@@ -51,6 +52,9 @@ const DatasetList: React.FC<DatasetListProps> = ({ user, server, artifactManager
 
   const [ownDatasets, setOwnDatasets] = useState<DatasetSummaryBasic[] | null>(null);
   const [ownLabels, setOwnLabels] = useState<Record<string, DatasetLabelRef[]>>({});
+  // Whether each own dataset's labels are in the broker's stored order, which
+  // the chip colours are derived from. False when only the files were read.
+  const [ownLabelOrderKnown, setOwnLabelOrderKnown] = useState<Record<string, boolean>>({});
   const [sharedDatasets, setSharedDatasets] = useState<SharedDatasetSummary[] | null>(null);
   // The annotated STEMS, not their count. The row's one progress figure is the
   // intersection across labels (see `datasetProgress`), which the sizes alone
@@ -137,14 +141,20 @@ const DatasetList: React.FC<DatasetListProps> = ({ user, server, artifactManager
         own.forEach((d) => {
           collectImageTotal(d.artifact_id);
           limit(async () => {
-            let labels: DatasetLabelRef[] = [];
-            try {
-              labels = await discoverLabels(artifactManager, d.artifact_id);
-            } catch {
-              // best-effort
-            }
+            let files: DatasetLabelRef[] = [];
+            let order: Array<{ name: string }> | null = null;
+            const [filesRead, orderRead] = await Promise.allSettled([
+              discoverLabels(artifactManager, d.artifact_id),
+              server ? getDataset(server, d.artifact_id) : Promise.reject(new Error('not connected')),
+            ]);
+            if (filesRead.status === 'fulfilled') files = filesRead.value;
+            if (orderRead.status === 'fulfilled') order = orderRead.value.labels ?? [];
             if (!active) return [];
+            // The broker's stored order first (the chip colours come from
+            // it, as on the dataset page), then any label only the files have.
+            const labels = order ? (inStoredOrder(order, files) as DatasetLabelRef[]) : files;
             setOwnLabels((prev) => ({ ...prev, [d.artifact_id]: labels }));
+            setOwnLabelOrderKnown((prev) => ({ ...prev, [d.artifact_id]: order !== null }));
             return labels;
           }).then((labels) => {
             // Outside the task above, so its slot is already free.
@@ -254,6 +264,7 @@ const DatasetList: React.FC<DatasetListProps> = ({ user, server, artifactManager
                   description={dataset.description}
                   labels={ownLabels[dataset.artifact_id] ?? []}
                   labelsLoading={ownLabels[dataset.artifact_id] === undefined}
+                  labelOrderKnown={ownLabelOrderKnown[dataset.artifact_id] ?? false}
                   progress={progressOf(dataset.artifact_id, ownLabels[dataset.artifact_id] ?? [])}
                   onOpen={() => openOwnDataset(dataset.artifact_id)}
                 />

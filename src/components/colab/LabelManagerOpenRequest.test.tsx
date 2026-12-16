@@ -24,9 +24,10 @@ const base = {
   labelTotals: {},
   totalImages: 0,
   selectedLabel: '',
-  onSelectLabel: () => {},
+  shownLabels: [] as string[],
+  onToggleShown: () => {},
+  colours: {},
   onLabelsChanged: () => {},
-  onAnnotateLabel: () => {},
   onDeleteLabel: () => {},
 };
 

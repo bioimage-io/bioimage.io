@@ -6,8 +6,8 @@ import { envFileText } from './hyphaToken';
 
 // Round-33 supplementary acceptance: behavioral evidence beyond
 // control wiring — brush actually paints a mask (with undo), arrow keys move
-// the radius, +/-/0 drive the view, hue persists across reload and recolors
-// existing masks.
+// the radius, +/-/0 drive the view, and the Mask Color control is gone
+// (colours are fixed per label).
 
 test.use({ baseURL: BASE_URL });
 
@@ -30,7 +30,7 @@ async function canvasHash(page: import('@playwright/test').Page): Promise<string
   return crypto.createHash('md5').update(buf).digest('hex');
 }
 
-test('round 33 behavior: brush paint + undo, radius keys, keyboard zoom, hue persistence', async ({ page }) => {
+test('round 33 behavior: brush paint + undo, radius keys, keyboard zoom, no mask colour control', async ({ page }) => {
   test.setTimeout(300000);
   fs.mkdirSync(OUT, { recursive: true });
 
@@ -143,34 +143,9 @@ test('round 33 behavior: brush paint + undo, radius keys, keyboard zoom, hue per
     await page.waitForTimeout(400);
   }
 
-  // --- Hue dialog recolors the existing mask and persists ---
-  const hashBeforeHue = await canvasHash(page);
-  await page.locator('[data-tool="mask-color"]').first().click();
-  await expect(page.getByRole('dialog').getByText('Mask Color')).toBeVisible({ timeout: 10000 });
-  const slider = page.getByRole('slider', { name: 'Mask hue' });
-  await slider.focus();
-  for (let i = 0; i < 30; i++) await slider.press('ArrowRight'); // shift hue well away
-  await page.waitForTimeout(600);
-  await page.getByRole('button', { name: 'Done' }).click();
-  const hashAfterHue = await canvasHash(page);
-  expect(hashAfterHue).not.toBe(hashBeforeHue); // existing mask recolored live
-  const storedHue = await page.evaluate(() => localStorage.getItem('bioimage-annotation-mask-hue'));
-  expect(storedHue).not.toBeNull();
-  expect(Number(storedHue)).not.toBe(209);
-  await page.screenshot({ path: `${OUT}/4-hue-changed.png` });
-
-  // Survives reload
-  await page.reload();
-  await expect(page.locator('canvas').first()).toBeVisible({ timeout: 90000 });
-  const storedHueAfterReload = await page.evaluate(() => localStorage.getItem('bioimage-annotation-mask-hue'));
-  expect(storedHueAfterReload).toBe(storedHue);
-  await page.locator('[data-tool="mask-color"]').first().click();
-  await expect(page.getByRole('dialog').getByText('Mask Color')).toBeVisible({ timeout: 10000 });
-  const resetBtn = page.getByRole('button', { name: 'Reset' });
-  await expect(resetBtn).toBeEnabled(); // non-default hue restored from storage
-  await resetBtn.click();
-  await expect(page.getByText('#0084ff')).toBeVisible();
-  await page.getByRole('button', { name: 'Done' }).click();
+  // Colours are fixed per label for the whole dataset now, so there is no
+  // Mask Color control to open.
+  await expect(page.locator('[data-tool="mask-color"]')).toHaveCount(0);
 
   expect(pageErrors).toEqual([]);
 });

@@ -23,6 +23,8 @@ import {
   startMaterialiseImage as brokerStartMaterialise,
   finishMaterialiseImage as brokerFinishMaterialise,
   withRetry,
+  LabelExampleWithUrls,
+  getLabelExampleUrls as brokerGetLabelExampleUrls,
 } from '../../colab/brokerApi';
 import { toArtifactId } from '../../colab/datasetApi';
 import { openImageSource } from '../../colab/imageSource';
@@ -139,11 +141,14 @@ export interface AnnotationDataService {
   /** The caller's own latest annotation for one image under this session's
    *  label (broker v0.5.0), replacing the presigned urls `getDatasetIndex`
    *  used to embed in `my_annotations`. */
-  getMyAnnotationUrl: (imageStem: string) => Promise<BrokerMyAnnotationUrl>;
+  getMyAnnotationUrl: (imageStem: string, label?: string) => Promise<BrokerMyAnnotationUrl>;
   /** Presigned PUT urls (+ the timestamp the broker minted) to save one
    *  annotation pair for `imageStem` under this session's label. Every
    *  save is a new timestamped pair; nothing is overwritten. */
-  getSaveUrls: (imageStem: string) => Promise<BrokerSaveUrls>;
+  getSaveUrls: (imageStem: string, label?: string) => Promise<BrokerSaveUrls>;
+  /** The examples the dataset owner marked for one label, with read urls
+   *  (broker 0.14.0+, annotator or above). */
+  getLabelExampleUrls: (label: string) => Promise<LabelExampleWithUrls[]>;
   /** Presigned urls for the stored μSAM embedding of `imageStem`: either a
    *  GET url if it already exists, or a PUT url to upload a freshly computed
    *  one. Defaults to the session's pinned model type; ``modelType``, when
@@ -846,10 +851,14 @@ export function useHyphaService(config: AnnotationServiceConfig | null): {
             brokerStartMaterialise(server, artifactId, imageStem),
           finishMaterialiseImage: async (imageStem: string, levels: number) =>
             brokerFinishMaterialise(server, artifactId, imageStem, levels),
-          getMyAnnotationUrl: async (imageStem: string) =>
-            withRetry(() => brokerGetMyAnnotationUrl(server, artifactId, config.label, imageStem)),
-          getSaveUrls: async (imageStem: string) =>
-            withRetry(() => brokerGetSaveUrls(server, artifactId, config.label, imageStem)),
+          // `label` defaults to the label the page opened on. Annotation is per
+          // image, so the page passes the label it is reading or writing.
+          getMyAnnotationUrl: async (imageStem: string, label?: string) =>
+            withRetry(() => brokerGetMyAnnotationUrl(server, artifactId, label ?? config.label, imageStem)),
+          getSaveUrls: async (imageStem: string, label?: string) =>
+            withRetry(() => brokerGetSaveUrls(server, artifactId, label ?? config.label, imageStem)),
+          getLabelExampleUrls: async (label: string) =>
+            withRetry(() => brokerGetLabelExampleUrls(server, artifactId, label)),
           getEmbeddingUrls: async (imageStem: string, modelType?: string) =>
             withRetry(() =>
               brokerGetEmbeddingUrls(

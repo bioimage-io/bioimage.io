@@ -11,13 +11,13 @@ import { useCellposeConfig, CellposeConfig } from '../components/annotate/Cellpo
 import CLAHEDialog, { useCLAHE } from '../components/annotate/CLAHEDialog';
 import { useSharedKernelIfAvailable } from '../components/colab/KernelContext';
 import MaskFilterDialog from '../components/annotate/MaskFilterDialog';
-import MaskColorDialog from '../components/annotate/MaskColorDialog';
 import HelpTutorial from '../components/annotate/HelpTutorial';
 import SamBoxModelDialog from '../components/annotate/SamBoxModelDialog';
 import { useHyphaService, AnnotationServiceConfig, AllAnnotatedResult, NoImagesResult, CellposeFlowsResult, maskDataToPolygons } from '../components/annotate/hooks/useHyphaService';
 import { DatasetIndex, BrokerRole, classifyBrokerError, getDataset } from '../components/colab/brokerApi';
 import { imageLoadBanner } from '../components/colab/imageLoadBanner';
-import { toArtifactId, discoverLabels } from '../components/colab/datasetApi';
+import { toArtifactId, toAlias, discoverLabels } from '../components/colab/datasetApi';
+import { offersNextTrain, recallFlowCounts, rememberAnnotationSaved } from '../components/colab/datasetFlow';
 import { openImageSource, ImageSourceHandle } from '../components/colab/imageSource';
 import { imageSourceRefFor } from '../components/colab/brokerApi';
 import { materialiseImage } from '../components/colab/materialise';
@@ -28,17 +28,26 @@ import { MICRO_SAM_MODEL_TYPE } from '../utils/microSamService';
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
 import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
 import { exportGeoJSON, renderInstanceSegmentationPNG, importGeoJSON } from '../components/annotate/exportAnnotation';
-import { useAnnotationStore } from '../store/annotationStore';
+import { useAnnotationStore, Label } from '../store/annotationStore';
 import { useHyphaStore } from '../store/hyphaStore';
 import LabelChip from '../components/annotate/LabelChip';
+import LabelBar from '../components/annotate/LabelBar';
+import { useLabelNumberKeys } from '../components/annotate/hooks/useLabelNumberKeys';
+import { useRightEdgeOf } from '../components/annotate/hooks/useRightEdgeOf';
+
+import { useLabelExamples } from '../components/annotate/hooks/useLabelExamples';
 import { toAnnotationLabels } from '../components/annotate/datasetLabels';
-import { snapshotMaskPolygons, excludeAgainstMaskPolygons } from '../components/annotate/hooks/useDrawInteraction';
+import { withDatasetColours } from '../components/annotate/pageLabelColours';
+import { masksToClear, groupByLabel, planPerLabelSave, sourceOf } from '../components/annotate/perLabelSave';
+import { snapshotMaskPolygons, excludeAgainstMaskPolygons, inLabel } from '../components/annotate/hooks/useDrawInteraction';
 import VectorSource from 'ol/source/Vector';
 import ImageLayer from 'ol/layer/Image';
 import OlMap from 'ol/Map';
 import Static from 'ol/source/ImageStatic';
 import Feature from 'ol/Feature';
 import { Polygon as OlPolygon } from 'ol/geom';
+/** Above the canvas, at the level of the floating tool panels. */
+const LABEL_BAR_Z = 1000;
 
 interface AnnotatePageProps {
   backTo?: string;
@@ -167,6 +176,14 @@ const AnnotatePage: React.FC<AnnotatePageProps> = ({ backTo }) => {
     }
     return backTo || '/colab';
   }, [sessionId, callerRole, serviceConfig?.label, backTo]);
+
+  // The page's one way forward to training (the step bar is not shown here).
+  const [savedHere, setSavedHere] = useState(false);
+  const trainPath = sessionId ? `/training/${toAlias(sessionId)}/finetune` : null;
+  const showNextTrain = useMemo(
+    () => !!trainPath && offersNextTrain(callerRole, recallFlowCounts(toAlias(sessionId as string)).annotatedCount, savedHere),
+    [trainPath, callerRole, sessionId, savedHere],
+  );
 
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('sm')); // < 600px
@@ -533,8 +550,43 @@ print('CLAHE packages ready')
   const setError = useAnnotationStore((s) => s.setError);
   const pushUndo = useAnnotationStore((s) => s.pushUndo);
   const activeLabel = useAnnotationStore((s) => s.activeLabel);
+  // The owner's examples of the label being annotated, refetched on a switch.
+  const labelExamples = useLabelExamples(service, activeLabel?.id, activeLabel?.color ?? '#e69f00');
   const labels = useAnnotationStore((s) => s.labels);
+  const setActiveLabel = useAnnotationStore((s) => s.setActiveLabel);
+  // Per image: what each label held when the image opened (filled by the
+  // restore), and which labels the user marked "none in this image".
+  const restoredRef = useRef<Map<string, string>>(new Map());
+  // Settled once label discovery has answered (or failed), so a restore that
+  // starts before it can wait and restore EVERY label of the image.
+  const labelsReadyRef = useRef<{ promise: Promise<Label[] | void>; resolve: (labels?: Label[]) => void } | null>(null);
+  if (!labelsReadyRef.current) {
+    let resolve: (labels?: Label[]) => void = () => {};
+    const promise = new Promise<Label[] | void>((r) => { resolve = r; });
+    labelsReadyRef.current = { promise, resolve };
+  }
+  const waitForLabels = useCallback(() => labelsReadyRef.current!.promise, []);
+  const [markedEmpty, setMarkedEmpty] = useState<Set<string>>(new Set());
+  const markedEmptyRef = useRef(markedEmpty);
+  markedEmptyRef.current = markedEmpty;
+  // Whether the active label has masks on the canvas (re-read on edits).
+  const [activeHasMasks, setActiveHasMasks] = useState(false);
   const setLabels = useAnnotationStore((s) => s.setLabels);
+
+  // The dataset's labels in the broker's stored order, which is what every
+  // label's colour is derived from on every page (see labelColours). Held in
+  // a ref so label discovery colours with the latest order without waiting
+  // for it, and recoloured here when the order arrives or changes.
+  const labelOrderRef = useRef<DatasetIndex['labels'] | null>(null);
+  useEffect(() => {
+    if (!datasetIndex) return;
+    labelOrderRef.current = datasetIndex.labels ?? [];
+    const { labels: current, activeLabel: active } = useAnnotationStore.getState();
+    if (current.length === 0) return;
+    const next = withDatasetColours(current, labelOrderRef.current);
+    if (next.every((l, i) => l.id === current[i].id && l.color === current[i].color)) return;
+    setLabels(next, next.find((l) => l.id === active?.id) ?? active);
+  }, [datasetIndex, setLabels]);
 
   /**
    * Put the DATASET's labels into the store, and make the session's one active.
@@ -562,7 +614,10 @@ print('CLAHE packages ready')
 
     let active = true;
     const fromUrlOnly = toAnnotationLabels(null, sessionLabel);
-    setLabels(fromUrlOnly.labels, fromUrlOnly.active);
+    // Coloured from the dataset's stored label order when it is already
+    // known, grey otherwise, never the name-hash colour that then changed.
+    const firstPaint = withDatasetColours(fromUrlOnly.labels, labelOrderRef.current);
+    setLabels(firstPaint, firstPaint.find((l) => l.id === sessionLabel) ?? fromUrlOnly.active);
 
     if (!artifactManager || !artifactId) return;
     (async () => {
@@ -576,7 +631,9 @@ print('CLAHE packages ready')
         const discovered = await discoverLabels(artifactManager, toArtifactId(artifactId));
         if (!active) return;
         const mapped = toAnnotationLabels(discovered, sessionLabel);
-        setLabels(mapped.labels, mapped.active);
+        const coloured = withDatasetColours(mapped.labels, labelOrderRef.current);
+        setLabels(coloured, coloured.find((l) => l.id === sessionLabel) ?? mapped.active);
+        labelsReadyRef.current?.resolve(coloured);
       } catch (err) {
         // Keep the URL-only set above: the annotator still has the right
         // label and can still work. Silent to the USER, never silent to a
@@ -586,6 +643,7 @@ print('CLAHE packages ready')
         // catch cannot be told apart from a dataset whose labels carry no
         // description.
         console.warn('[AnnotatePage] label discovery failed, keeping the label from the URL', err);
+        labelsReadyRef.current?.resolve();
       }
     })();
 
@@ -599,7 +657,6 @@ print('CLAHE packages ready')
   const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   const [maskFilterOpen, setMaskFilterOpen] = useState(false);
-  const [maskColorOpen, setMaskColorOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
 
   const [isLowContrast, setIsLowContrast] = useState(false);
@@ -900,6 +957,60 @@ print('CLAHE packages ready')
     };
   }, [getVectorSource]);
 
+  const toolBarRight = useRightEdgeOf('[role="toolbar"][aria-label="Annotation tools"]', 248);
+  const hiddenLabels = useAnnotationStore((st) => st.hiddenLabels);
+  const toggleLabelHidden = useAnnotationStore((st) => st.toggleLabelHidden);
+  const maskOpacity = useAnnotationStore((st) => st.maskOpacity);
+  const setMaskOpacity = useAnnotationStore((st) => st.setMaskOpacity);
+
+  /** Make a label the one being drawn: from its row, its chip, or its number key. */
+  const selectLabelById = useCallback((id: string) => {
+    const { labels: current } = useAnnotationStore.getState();
+    const next = current.find((l) => l.id === id);
+    if (!next) return;
+    setActiveLabel(next);
+  }, [setActiveLabel]);
+
+  // Number keys 1 to 8 select the dataset's labels in order (see the hook for
+  // when a press is ignored).
+  useLabelNumberKeys(selectLabelById);
+
+  // Hidden labels belong to one dataset (see the store).
+  const scopeHiddenLabels = useAnnotationStore((s) => s.scopeHiddenLabels);
+  useEffect(() => {
+    scopeHiddenLabels(sessionId ?? '');
+  }, [sessionId, scopeHiddenLabels]);
+
+  // Whether the ACTIVE label has masks here, for the "none in this image"
+  // control. Drawing a mask of a label clears its "none" mark.
+  useEffect(() => {
+    const vs = getVectorSource?.();
+    if (!vs || !activeLabel) return;
+    const recheck = () => {
+      const has = vs.getFeatures().some((f) => (f.get('label') ?? activeLabel.id) === activeLabel.id);
+      setActiveHasMasks(has);
+      if (has && markedEmptyRef.current.has(activeLabel.id)) {
+        setMarkedEmpty((prev) => {
+          const next = new Set(prev);
+          next.delete(activeLabel.id);
+          return next;
+        });
+      }
+    };
+    recheck();
+    vs.on('addfeature', recheck);
+    vs.on('removefeature', recheck);
+    return () => {
+      vs.un('addfeature', recheck);
+      vs.un('removefeature', recheck);
+    };
+  }, [getVectorSource, activeLabel]);
+
+  // "None in this image" marks belong to one image.
+  useEffect(() => {
+    setMarkedEmpty(new Set());
+  }, [currentImageStem]);
+
   // Tab close, reload, and navigation away from the SPA. The browser shows
   // its own generic wording here, so there is no message to write.
   useEffect(() => {
@@ -949,8 +1060,11 @@ print('CLAHE packages ready')
     waitForVectorSource,
     addBanner,
     activeLabel,
+    labels,
+    waitForLabels,
     imageLoadSeqRef,
     hasUnsavedRef,
+    restoredRef,
   });
 
   // Load one image by stem: fetches a fresh presigned read url for just this
@@ -1298,7 +1412,7 @@ print('CLAHE packages ready')
 
       // Exclude the AI preview against already-existing annotations so no
       // pixel is claimed by both a saved mask and a preview mask.
-      const existingPolys = snapshotMaskPolygons(vs.getFeatures());
+      const existingPolys = snapshotMaskPolygons(vs.getFeatures().filter((f) => inLabel(f, useAnnotationStore.getState().activeLabel?.id)));
 
       const added: Feature[] = [];
       for (const m of polygons) {
@@ -1306,10 +1420,13 @@ print('CLAHE packages ready')
         const pieces = excludeAgainstMaskPolygons(rawPolygon, existingPolys);
         for (const polygon of pieces) {
           const feature = new Feature({ geometry: polygon });
+          // Stamped with the label being annotated, like a drawn mask, so
+          // Save files it under that label (masks are saved per label).
+          const activeNow = useAnnotationStore.getState().activeLabel;
           feature.setProperties({
-            label: `cell_${m.label}`,
-            edge_color: '#0084ff',
-            face_color: '#0084ff',
+            label: activeNow?.id,
+            edge_color: activeNow?.color ?? '#0084ff',
+            face_color: activeNow?.color ?? '#0084ff',
             edge_width: 2,
             _cellpose_preview: true,
           });
@@ -1373,8 +1490,8 @@ print('CLAHE packages ready')
         pushUndo({ geojson: fmt.writeFeatures(vs.getFeatures()) });
         // Exclude the AI-decoded mask against already-existing annotations
         // so it never overwrites area a saved mask already claims.
-        const existingPolys = snapshotMaskPolygons(vs.getFeatures());
-        const label = activeLabel;
+        const existingPolys = snapshotMaskPolygons(vs.getFeatures().filter((f) => inLabel(f, useAnnotationStore.getState().activeLabel?.id)));
+        const label = useAnnotationStore.getState().activeLabel;
         let added = 0;
         for (const m of polygons) {
           const rawPolygon = new OlPolygon(m.coordinates);
@@ -1408,7 +1525,7 @@ print('CLAHE packages ready')
     },
     [
       service, imageUrl, originalImageUrl, imageWidth, imageHeight, samBoxModelType,
-      decodeSamBox, getVectorSource, pushUndo, activeLabel, addBanner, removeBanner,
+      decodeSamBox, getVectorSource, pushUndo, addBanner, removeBanner,
     ],
   );
 
@@ -1810,39 +1927,56 @@ print('CLAHE packages ready')
     const vs = getVectorSource?.();
     if (!vs) return;
 
-    const features = vs.getFeatures();
-    if (features.length === 0) {
-      console.log('[AnnotatePage] No annotations to save, skipping');
-      addBanner('No annotations to save, skipping', 'warning', 5000);
+    // Annotation is per image: write one pair per label that changed since
+    // the image opened (see planPerLabelSave), each under its own label.
+    const fallbackLabel = activeLabel?.id ?? serviceConfig?.label ?? '';
+    const plan = planPerLabelSave({
+      current: groupByLabel(vs.getFeatures(), fallbackLabel),
+      restored: restoredRef.current,
+      markedEmpty: markedEmptyRef.current,
+    });
+    if (plan.size === 0) {
+      console.log('[AnnotatePage] Nothing changed, skipping save');
+      addBanner(
+        vs.getFeatures().length === 0 ? 'No annotations to save, skipping' : 'No changes to save, skipping',
+        'warning',
+        5000,
+      );
       await advanceToNextImage();
       return;
     }
 
     if (!service || !currentImageStem) return;
 
-    console.log('[AnnotatePage] Saving', features.length, 'annotations...');
+    console.log('[AnnotatePage] Saving', Array.from(plan.entries()).map(([l, f]) => `${l}:${f.length}`).join(', '));
     setIsSaving(true);
     const saveBannerId = addBanner('Saving annotation...', 'loading', 0);
     try {
-      const saveUrls = await service.getSaveUrls(currentImageStem);
-      console.log('[AnnotatePage] Got save URLs, timestamp:', saveUrls.timestamp);
+      for (const [label, features] of Array.from(plan)) {
+        const saveUrls = await service.getSaveUrls(currentImageStem, label);
+        console.log('[AnnotatePage] Got save URLs for', label, 'timestamp:', saveUrls.timestamp);
+        const labelSource = sourceOf(features);
 
-      const geojson = exportGeoJSON(vs, imageWidth > 0 ? imageHeight : undefined);
-      const geojsonBlob = new Blob([JSON.stringify(geojson, null, 2)], { type: 'application/json' });
-      const geojsonRes = await fetch(saveUrls.geojson_put_url, { method: 'PUT', body: geojsonBlob });
-      // `fetch` resolves on any HTTP status and rejects only on a transport
-      // failure, so without these checks a 403/404/429/500 would fall through
-      // to the success banner and `vs.clear()` below, losing the work.
-      await throwIfUploadFailed(geojsonRes, 'outline');
-      console.log('[AnnotatePage] Uploaded GeoJSON');
+        const geojson = exportGeoJSON(labelSource, imageWidth > 0 ? imageHeight : undefined);
+        const geojsonBlob = new Blob([JSON.stringify(geojson, null, 2)], { type: 'application/json' });
+        const geojsonRes = await fetch(saveUrls.geojson_put_url, { method: 'PUT', body: geojsonBlob });
+        // `fetch` resolves on any HTTP status and rejects only on a transport
+        // failure, so without these checks a 403/404/429/500 would fall through
+        // to the success banner and `vs.clear()` below, losing the work.
+        await throwIfUploadFailed(geojsonRes, 'outline');
 
-      const pngBlob = renderInstanceSegmentationPNG(vs, imageWidth, imageHeight);
-      const pngRes = await fetch(saveUrls.png_put_url, { method: 'PUT', body: pngBlob });
-      await throwIfUploadFailed(pngRes, 'mask image');
-      console.log('[AnnotatePage] Uploaded PNG mask');
+        const pngBlob = renderInstanceSegmentationPNG(labelSource, imageWidth, imageHeight);
+        const pngRes = await fetch(saveUrls.png_put_url, { method: 'PUT', body: pngBlob });
+        await throwIfUploadFailed(pngRes, 'mask image');
+        console.log('[AnnotatePage] Saved', features.length, 'masks for', label);
+      }
 
       removeBanner(saveBannerId);
-      addBanner('Annotation saved successfully', 'success', 5000);
+      const savedNames = Array.from(plan.keys()).map((id) => labels.find((l) => l.id === id)?.name ?? id).join(', ');
+      addBanner(`Annotation saved (${savedNames})`, 'success', 5000);
+      setSavedHere(true);
+      // So the training pages' step bar shows Annotate done after this save.
+      if (sessionId) rememberAnnotationSaved(toAlias(sessionId));
       console.log('[AnnotatePage] Save complete');
 
       vs.clear();
@@ -1871,7 +2005,7 @@ print('CLAHE packages ready')
     } finally {
       setIsSaving(false);
     }
-  }, [service, currentImageStem, imageWidth, imageHeight, setError, getVectorSource, advanceToNextImage, addBanner, removeBanner]);
+  }, [service, currentImageStem, imageWidth, imageHeight, setError, getVectorSource, advanceToNextImage, addBanner, removeBanner, activeLabel, labels, serviceConfig?.label, sessionId]);
 
   const handleUndo = useCallback(() => {
     console.log('[AnnotatePage] Undo triggered');
@@ -1880,7 +2014,11 @@ print('CLAHE packages ready')
 
   const handleClearAll = useCallback(() => {
     const vs = getVectorSource?.();
-    if (!vs || vs.getFeatures().length === 0) {
+    // Clear removes only the ACTIVE label's masks, so only those count here.
+    // Counting every label opened the dialog over other labels' masks, and
+    // confirming removed nothing and still pushed an undo step.
+    const active = useAnnotationStore.getState().activeLabel?.id ?? '';
+    if (!vs || masksToClear(vs.getFeatures(), active).length === 0) {
       addBanner('No annotations to clear', 'info', 3000);
       return;
     }
@@ -1890,16 +2028,17 @@ print('CLAHE packages ready')
   const handleConfirmClear = useCallback(() => {
     const vs = getVectorSource?.();
     if (vs) {
-      const featureCount = vs.getFeatures().length;
+      const label = activeLabel?.id ?? '';
+      const doomed = masksToClear(vs.getFeatures(), label);
       const GeoJSON = require('ol/format/GeoJSON').default;
       const fmt = new GeoJSON();
       pushUndo({ geojson: fmt.writeFeatures(vs.getFeatures()) });
-      vs.clear();
-      console.log('[AnnotatePage] Cleared', featureCount, 'annotations');
-      addBanner('All annotations cleared', 'info', 3000);
+      doomed.forEach((f) => vs.removeFeature(f));
+      console.log('[AnnotatePage] Cleared', doomed.length, 'annotations of', label);
+      addBanner(`All ${activeLabel?.name ?? 'label'} masks cleared from this image`, 'info', 3000);
     }
     setClearConfirmOpen(false);
-  }, [getVectorSource, pushUndo, addBanner]);
+  }, [getVectorSource, pushUndo, addBanner, activeLabel]);
 
   // CLAHE toggle handler
   const handleToggleCLAHE = useCallback(() => {
@@ -2269,7 +2408,24 @@ print("CLAHE_RESULT:" + result_b64)
               className="h-7 group-hover:scale-105 transition-transform duration-300"
             />
           </Link>
-          {serviceConfig?.label && <LabelChip labels={labels} activeLabel={activeLabel} />}
+          {serviceConfig?.label && (
+            <LabelChip
+              labels={labels}
+              activeLabel={activeLabel}
+              onSelectLabel={selectLabelById}
+              markedEmpty={markedEmpty}
+              activeHasMasks={activeHasMasks}
+              examples={labelExamples}
+              onToggleNone={() =>
+                setMarkedEmpty((prev) => {
+                  const next = new Set(prev);
+                  if (next.has(activeLabel.id)) next.delete(activeLabel.id);
+                  else next.add(activeLabel.id);
+                  return next;
+                })
+              }
+            />
+          )}
           {serviceConfig?.microSamSession && (
             <Tooltip title={`Using the fine-tuned model from session ${serviceConfig.microSamSession.sessionId}`}>
               <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300 tracking-wide">
@@ -2280,6 +2436,19 @@ print("CLAHE_RESULT:" + result_b64)
         </div>
 
         <div className="z-10 flex-shrink-0 flex items-center gap-1.5">
+          {showNextTrain && trainPath && (
+            <button
+              type="button"
+              onClick={() => { if (confirmLeaveWithUnsavedWork()) navigate(trainPath); }}
+              data-testid="annotate-next-train"
+              className="flex items-center gap-1 rounded-full bg-purple-600 px-3 py-1 text-xs font-semibold text-white shadow-sm transition-[background-color,transform] duration-150 hover:bg-purple-700 active:scale-[0.97] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-500"
+            >
+              Next: Train
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
+                <path d="M9 5l7 7-7 7" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+          )}
           <Tooltip title="Guide">
             <span>
               <MuiIconButton
@@ -2324,7 +2493,6 @@ print("CLAHE_RESULT:" + result_b64)
         onClearAll={handleClearAll}
         onToggleCLAHE={handleToggleCLAHE}
         onOpenMaskFilter={() => setMaskFilterOpen(true)}
-        onOpenMaskColor={() => setMaskColorOpen(true)}
         onUploadGeoJSON={handleUploadGeoJSON}
         imageName={currentImageStem || undefined}
         isSaving={isSaving}
@@ -2332,6 +2500,34 @@ print("CLAHE_RESULT:" + result_b64)
         isLowContrast={isLowContrast}
         disabled={!!permissionDenied}
       />
+      {/* Every label of the dataset, beside the tool bar: pick the one to draw,
+          hide others, set the mask opacity, and keep the active label's guide
+          in view. Landscape only: in portrait the header chip switches labels. */}
+      {serviceConfig?.label && !isMobile && labels.length > 0 && (
+        <Box
+          sx={{
+            position: 'absolute',
+            top: 'calc(var(--annotate-header-h) + 12px)',
+            // Beside the tool bar, whose width depends on its content.
+            left: toolBarRight + 12,
+            zIndex: LABEL_BAR_Z,
+            maxHeight: 'calc(100% - var(--annotate-header-h) - 24px)',
+            overflowY: 'auto',
+          }}
+        >
+          <LabelBar
+            labels={labels}
+            activeLabel={activeLabel}
+            onSelectLabel={selectLabelById}
+            hiddenLabels={hiddenLabels}
+            onToggleHidden={toggleLabelHidden}
+            opacity={maskOpacity}
+            onOpacityChange={setMaskOpacity}
+            description={activeLabel.guide || undefined}
+            examples={labelExamples}
+          />
+        </Box>
+      )}
       {/* Bounded to the area below the floating header bar (not the full page
           height), so the map's own fit-to-image centering matches what is
           actually visible instead of centering behind the header. */}
@@ -2606,8 +2802,8 @@ print("CLAHE_RESULT:" + result_b64)
 
       <ConfirmDialog
         open={clearConfirmOpen}
-        title="Clear All Annotations"
-        message="Are you sure you want to clear all annotations? This action can be undone with Ctrl+Z."
+        title={`Clear all ${activeLabel?.name ?? ''} masks`}
+        message={`Remove every ${activeLabel?.name ?? ''} mask from this image? Masks of other labels stay. You can undo this with Ctrl+Z.`}
         confirmLabel="Clear All"
         cancelLabel="Cancel"
         onConfirm={handleConfirmClear}
@@ -2645,11 +2841,6 @@ print("CLAHE_RESULT:" + result_b64)
         getVectorSource={getVectorSource}
         onSaveUndo={handleSaveUndo}
         onBanner={addBanner}
-      />
-
-      <MaskColorDialog
-        open={maskColorOpen}
-        onClose={() => setMaskColorOpen(false)}
       />
 
       {/* Never show the first-visit tutorial on top of the connecting/error

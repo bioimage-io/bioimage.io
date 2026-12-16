@@ -143,6 +143,8 @@ function persistBrushRadius(radius: number) {
 // (existing + future), saturation/lightness held fixed. The default hue
 // matches the previous default mask color (#0084ff) so nothing changes
 // visually until a user opens the mask color dialog.
+/** Fill opacity of masks until the user moves the slider: the old fixed '40' alpha, about 25%. */
+export const DEFAULT_MASK_OPACITY = 0.25;
 export const DEFAULT_MASK_HUE = 209;
 export const MASK_COLOR_SATURATION = 100;
 export const MASK_COLOR_LIGHTNESS = 50;
@@ -233,6 +235,21 @@ export interface AnnotationState {
   maskHue: number;
   setMaskHue: (hue: number) => void;
   resetMaskHue: () => void;
+
+  /** Labels whose masks are hidden on the canvas (the eye toggle), by label id. */
+  hiddenLabels: string[];
+  toggleLabelHidden: (labelId: string) => void;
+  /**
+   * The dataset `hiddenLabels` belongs to. Label ids are names, so the same
+   * id exists in many datasets, and hiding "cells" in one must not hide it in
+   * the next one opened in the same tab.
+   */
+  hiddenLabelsScope: string | null;
+  /** Point the hidden set at a dataset, emptying it when the dataset changes. */
+  scopeHiddenLabels: (scope: string) => void;
+  /** Fill opacity of the masks, 0 to 1, one slider for every label. */
+  maskOpacity: number;
+  setMaskOpacity: (opacity: number) => void;
 
   /** Which of the 6 uSAM generalists the Interactive Segmentation (sambox)
    *  tool uses. Persisted since it's a deliberate, infrequent choice made via
@@ -338,6 +355,19 @@ export const useAnnotationStore = create<AnnotationState>((set, get) => ({
     persistMaskHue(DEFAULT_MASK_HUE);
     set({ maskHue: DEFAULT_MASK_HUE });
   },
+
+  hiddenLabels: [],
+  toggleLabelHidden: (labelId) =>
+    set((state) => ({
+      hiddenLabels: state.hiddenLabels.includes(labelId)
+        ? state.hiddenLabels.filter((id) => id !== labelId)
+        : [...state.hiddenLabels, labelId],
+    })),
+  hiddenLabelsScope: null,
+  scopeHiddenLabels: (scope) =>
+    set((state) => (state.hiddenLabelsScope === scope ? state : { hiddenLabelsScope: scope, hiddenLabels: [] })),
+  maskOpacity: DEFAULT_MASK_OPACITY,
+  setMaskOpacity: (opacity) => set({ maskOpacity: Math.min(1, Math.max(0, opacity)) }),
 
   samBoxModelType: readStoredSamBoxModelType(),
   setSamBoxModelType: (modelType) => {

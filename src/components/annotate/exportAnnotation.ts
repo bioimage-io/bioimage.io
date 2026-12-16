@@ -88,7 +88,7 @@ export function importGeoJSON(
 
     // Trim existing masks so this new one overlays them correctly
     if (trimOverlaps && geom && geom.getType() === 'Polygon') {
-      trimExistingMasks(geom as OlPolygon, vectorSource, feature);
+      trimExistingMasks(geom as OlPolygon, vectorSource, feature, defaultLabel?.id);
     }
   }
 }

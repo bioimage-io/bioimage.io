@@ -84,9 +84,10 @@ describe('the new-label form', () => {
         labelTotals={{}}
         totalImages={0}
         selectedLabel=""
-        onSelectLabel={jest.fn()}
+        shownLabels={[]}
+        onToggleShown={jest.fn()}
+        colours={{}}
         onLabelsChanged={jest.fn()}
-        onAnnotateLabel={jest.fn()}
         onDeleteLabel={jest.fn()}
       />,
     );

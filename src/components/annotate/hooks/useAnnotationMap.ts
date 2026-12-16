@@ -9,6 +9,7 @@ import VectorSource from 'ol/source/Vector';
 import { Projection } from 'ol/proj';
 import { getCenter } from 'ol/extent';
 import { Style, Fill, Stroke } from 'ol/style';
+import { maskStyleSpec } from '../maskStyle';
 import GeoJSON from 'ol/format/GeoJSON';
 import { useAnnotationStore, hslToHex, MASK_COLOR_SATURATION, MASK_COLOR_LIGHTNESS } from '../../../store/annotationStore';
 
@@ -71,15 +72,23 @@ export function useAnnotationMap(
       source: vectorSource,
       style: (feature) => {
         const props = feature.getProperties();
-        const color = hslToHex(maskHueRef.current, MASK_COLOR_SATURATION, MASK_COLOR_LIGHTNESS);
+        // Each mask in its LABEL's colour, the same one the dataset overview
+        // uses. Annotation is per image, so masks of several labels share the
+        // canvas: the active label is drawn at full strength, the others
+        // dimmed, because only the active label is edited. A mask whose label
+        // is unknown falls back to the global mask hue.
+        const { labels, activeLabel, hiddenLabels, maskOpacity } = useAnnotationStore.getState();
+        const label = labels.find((l) => l.id === props.label);
+        const color = label?.color ?? hslToHex(maskHueRef.current, MASK_COLOR_SATURATION, MASK_COLOR_LIGHTNESS);
+        const isActive = !props.label || !activeLabel || props.label === activeLabel.id;
+        // The eye toggle hides a label's masks; the active label is never
+        // hidden, so what is being edited is always visible.
+        const hidden = !isActive && !!props.label && hiddenLabels.includes(props.label);
+        const spec = maskStyleSpec({ color, isActive, hidden, opacity: maskOpacity, edgeWidth: props.edge_width });
+        if (!spec) return undefined;
         return new Style({
-          fill: new Fill({
-            color: color + '40',
-          }),
-          stroke: new Stroke({
-            color,
-            width: props.edge_width || 2,
-          }),
+          fill: new Fill({ color: spec.fill }),
+          stroke: new Stroke({ color: spec.stroke, width: spec.strokeWidth }),
         });
       },
     });
@@ -113,9 +122,13 @@ export function useAnnotationMap(
   // Round 33: force OL to re-invoke the style function for every rendered
   // feature when the mask hue changes, without recreating the map/view (which
   // would reset pan/zoom).
+  const labels = useAnnotationStore((s) => s.labels);
+  const activeLabel = useAnnotationStore((s) => s.activeLabel);
+  const hiddenLabels = useAnnotationStore((s) => s.hiddenLabels);
+  const maskOpacity = useAnnotationStore((s) => s.maskOpacity);
   useEffect(() => {
     vectorLayerRef.current?.changed();
-  }, [maskHue]);
+  }, [maskHue, labels, activeLabel, hiddenLabels, maskOpacity]);
 
   return { map: mapRef, vectorSource: vectorSourceRef, vectorLayer: vectorLayerRef, imageLayerRef };
 }

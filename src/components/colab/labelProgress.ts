@@ -34,9 +34,24 @@ export interface LabelProgress {
 export const labelProgress = (
   totals: LabelTotals | undefined | null,
   totalImages: number,
+  /**
+   * Images this label's EXAMPLES are on. They are left out of the count and
+   * of the total: an example shows annotators what the label means, it is
+   * not work done on the task.
+   */
+  exampleStems?: ReadonlySet<string>,
 ): LabelProgress => {
-  const done = annotatedCountOf(totals);
-  const total = Number.isFinite(totalImages) && totalImages > 0 ? Math.floor(totalImages) : 0;
+  const excluded = exampleStems ?? new Set<string>();
+  const counted = annotatedCountOf(totals);
+  let done = counted;
+  if (counted !== null && excluded.size > 0 && totals?.annotatedStems) {
+    done = 0;
+    totals.annotatedStems.forEach((stem) => {
+      if (!excluded.has(stem)) done = (done as number) + 1;
+    });
+  }
+  const all = Number.isFinite(totalImages) && totalImages > 0 ? Math.floor(totalImages) : 0;
+  const total = Math.max(0, all - excluded.size);
   const percent = done !== null && total > 0 ? Math.round((done / total) * 100) : null;
   const sentence =
     done !== null && total > 0

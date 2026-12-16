@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import DatasetOverview from './DatasetOverview';
+import { recallFlowCounts } from './datasetFlow';
 
 /**
  * The next-step strip, MOUNTED.
@@ -392,5 +393,92 @@ describe('pressing the step does what the step says', () => {
     } finally {
       HTMLInputElement.prototype.click = realClick;
     }
+  });
+});
+
+describe('the step bar on the dataset page', () => {
+  it('shows Data done and Labels as the step here, once the dataset has images', async () => {
+    mountIt();
+    const labels = await screen.findByTestId('flow-step-labels');
+    await waitFor(() => expect(screen.getByTestId('flow-step-data')).toHaveAttribute('data-state', 'done'));
+    expect(labels).toHaveAttribute('aria-current', 'step');
+    // Train is never locked here: whether a run finished is not known on this page.
+    expect(screen.getByTestId('flow-step-train')).not.toBeDisabled();
+  });
+
+  it('a dataset with no images is on Data, with Labels locked behind it', async () => {
+    world({ images: [], labels: [], collaborators: 0, annotated: [] });
+    mountIt();
+    await waitFor(() => expect(screen.getByTestId('flow-step-labels')).toHaveAttribute('data-state', 'locked'));
+    expect(screen.getByTestId('flow-step-data')).toHaveAttribute('aria-current', 'step');
+  });
+
+  // The step for this page used to navigate to the page already open, so
+  // the click did nothing at all.
+  it('Data on a dataset with images shows the images, and stays on the page', async () => {
+    const scrolled: string[] = [];
+    const real = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this.getAttribute('data-testid') || '');
+    };
+    try {
+      render(
+        <MemoryRouter initialEntries={['/colab/annotation-abc']}>
+          <DatasetOverview artifactId={ARTIFACT} server={{}} user={OWNER} artifactManager={{}} />
+          <LocationProbe />
+        </MemoryRouter>,
+      );
+      await waitFor(() => expect(screen.getByTestId('flow-step-data')).toHaveAttribute('data-state', 'done'));
+      await userEvent.click(screen.getByTestId('flow-step-data'));
+      expect(scrolled).toContain('images-panel');
+      expect(screen.getByTestId('images-panel')).toHaveAttribute('data-flash', 'true');
+      expect(screen.getByTestId('where').textContent).toBe('/colab/annotation-abc');
+    } finally {
+      Element.prototype.scrollIntoView = real;
+    }
+  });
+
+  it('keeps what it measured for the training pages of this dataset', async () => {
+    window.sessionStorage.clear();
+    mountIt();
+    await waitFor(() => expect(screen.getByTestId('flow-step-annotate')).toHaveAttribute('data-state', 'done'));
+    const kept = recallFlowCounts('annotation-abc');
+    expect(kept.imageCount).toBeGreaterThan(0);
+    expect(kept.labelCount).toBeGreaterThan(0);
+    expect(kept.annotatedCount).toBeGreaterThan(0);
+  });
+
+  it('goes to the training page from Train', async () => {
+    render(
+      <MemoryRouter>
+        <DatasetOverview artifactId={ARTIFACT} server={{}} user={OWNER} artifactManager={{}} />
+        <LocationProbe />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(screen.getByTestId('flow-step-data')).toHaveAttribute('data-state', 'done'));
+    await userEvent.click(screen.getByTestId('flow-step-train'));
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/training/annotation-abc/finetune'));
+  });
+});
+
+describe('label colours on the dataset page', () => {
+  // The click-test failure was a label shown in two colours on two pages. The
+  // annotate page colours from the broker's stored order, so this page must
+  // too, and NOT from the file listing, whose order differs.
+  it('colours each label from the broker order, not the file listing', async () => {
+    world({ images: ['a'], labels: ['background', 'cells'], collaborators: 0, annotated: [] });
+    mockGetDataset.mockResolvedValue({
+      artifact_id: ARTIFACT,
+      owner: OWNER,
+      managers: [],
+      annotators: [],
+      public: false,
+      labels: [{ name: 'cells', description: '' }, { name: 'background', description: '' }],
+      role: 'owner',
+      access_requests: [],
+    });
+    mountIt();
+    await waitFor(() => expect(screen.getByTestId('label-colour-cells')).toHaveAttribute('data-colour', '#e69f00'));
+    expect(screen.getByTestId('label-colour-background')).toHaveAttribute('data-colour', '#56b4e9');
   });
 });

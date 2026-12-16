@@ -93,4 +93,20 @@ describe('how far a label has got', () => {
       expect(s).not.toMatch(/[—–;·]/);
     }
   });
+
+  it('leaves example images out of both the count and the total', () => {
+    // An example shows annotators what the label means; it is not progress.
+    const t = totals({ annotatedStems: new Set(['a', 'b', 'c']) });
+    const p = labelProgress(t, 10, new Set(['a', 'z']));
+    expect(p.done).toBe(2);
+    expect(p.total).toBe(8);
+    expect(p.sentence).toBe('2 of 8 images annotated');
+  });
+
+  it('is unchanged when there are no examples (control)', () => {
+    const t = totals({ annotatedStems: new Set(['a', 'b', 'c']) });
+    expect(labelProgress(t, 10, new Set()).sentence).toBe(labelProgress(t, 10).sentence);
+    expect(labelProgress(t, 10).sentence).toBe('3 of 10 images annotated');
+  });
 });
+

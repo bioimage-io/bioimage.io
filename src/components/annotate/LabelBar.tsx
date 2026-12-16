@@ -1,0 +1,226 @@
+import React from 'react';
+import { Box, Typography } from '@mui/material';
+import { Label } from '../../store/annotationStore';
+import { needsOutline } from '../colab/labelColours';
+import { LIGHT_MASK_OUTLINE } from './maskStyle';
+import { floatingPanelSx } from './floatingPanelStyles';
+import type { LabelExamplesState } from './hooks/useLabelExamples';
+
+/**
+ * Every label of the dataset, on the image at once.
+ *
+ * One row per label: its number key, its colour, its name and an eye that
+ * hides its masks. Pressing a row (or its number key) makes it the label being
+ * drawn. Below the rows, one opacity slider for every mask, and the active
+ * label's guide: its description and the examples the dataset owner marked,
+ * kept in view while drawing because an annotator decides by comparing.
+ */
+export interface LabelBarProps {
+  labels: Label[];
+  activeLabel: Label;
+  onSelectLabel: (labelId: string) => void;
+  hiddenLabels: readonly string[];
+  onToggleHidden: (labelId: string) => void;
+  opacity: number;
+  onOpacityChange: (opacity: number) => void;
+  /** The active label's description, if it has one. */
+  description?: string;
+  examples?: LabelExamplesState;
+}
+
+const swatchSx = (color: string) => ({
+  width: 12,
+  height: 12,
+  borderRadius: '50%',
+  bgcolor: color,
+  flexShrink: 0,
+  boxShadow: needsOutline(color) ? `inset 0 0 0 1.5px ${LIGHT_MASK_OUTLINE}` : 'none',
+});
+
+const EyeIcon: React.FC<{ open: boolean }> = ({ open }) => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+    <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
+    <circle cx="12" cy="12" r="3" />
+    {!open && <path d="M3 3l18 18" />}
+  </svg>
+);
+
+const LabelBar: React.FC<LabelBarProps> = ({
+  labels,
+  activeLabel,
+  onSelectLabel,
+  hiddenLabels,
+  onToggleHidden,
+  opacity,
+  onOpacityChange,
+  description,
+  examples,
+}) => {
+  const exampleViews =
+    examples?.status === 'ready' && (examples.label === undefined || examples.label === activeLabel.id)
+      ? examples.examples.slice(0, 3)
+      : [];
+
+  return (
+    <Box
+      sx={{ ...floatingPanelSx, p: 1, width: 216, display: 'flex', flexDirection: 'column', gap: 0.25 }}
+      data-testid="label-bar"
+      role="group"
+      aria-label="Labels"
+    >
+      {labels.map((label, i) => {
+        const active = label.id === activeLabel.id;
+        const hidden = !active && hiddenLabels.includes(label.id);
+        return (
+          <Box key={label.id} sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+            <Box
+              component="button"
+              type="button"
+              onClick={() => onSelectLabel(label.id)}
+              aria-pressed={active}
+              aria-keyshortcuts={i < 8 ? String(i + 1) : undefined}
+              data-testid={`label-bar-row-${label.id}`}
+              sx={{
+                flex: 1,
+                minWidth: 0,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 1,
+                px: 1,
+                py: 0.75,
+                border: 0,
+                borderRadius: 1.5,
+                cursor: 'pointer',
+                textAlign: 'left',
+                font: 'inherit',
+                bgcolor: active ? 'rgba(15,23,42,0.08)' : 'transparent',
+                opacity: hidden ? 0.45 : 1,
+                transition: 'background-color 120ms ease-out, transform 120ms ease-out',
+                '&:hover': { bgcolor: active ? 'rgba(15,23,42,0.1)' : 'rgba(15,23,42,0.04)' },
+                '&:active': { transform: 'scale(0.98)' },
+                '&:focus-visible': { outline: '2px solid #7c3aed', outlineOffset: 1 },
+              }}
+            >
+              {i < 8 && (
+                <Box
+                  component="kbd"
+                  sx={{
+                    fontFamily: 'inherit',
+                    fontSize: 10.5,
+                    fontWeight: 600,
+                    color: 'text.secondary',
+                    minWidth: 16,
+                    height: 16,
+                    lineHeight: '16px',
+                    textAlign: 'center',
+                    borderRadius: 0.75,
+                    border: '1px solid rgba(15,23,42,0.15)',
+                    flexShrink: 0,
+                  }}
+                >
+                  {i + 1}
+                </Box>
+              )}
+              <Box sx={swatchSx(label.color)} aria-hidden="true" data-testid={`label-bar-swatch-${label.id}`} />
+              <Typography
+                component="span"
+                title={label.name}
+                sx={{
+                  fontSize: 13,
+                  fontWeight: active ? 600 : 500,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {label.name}
+              </Typography>
+            </Box>
+            <Box
+              component="button"
+              type="button"
+              onClick={() => onToggleHidden(label.id)}
+              disabled={active}
+              aria-pressed={hidden}
+              aria-label={hidden ? `Show ${label.name}` : `Hide ${label.name}`}
+              title={active ? 'The label being drawn is always shown' : undefined}
+              data-testid={`label-bar-eye-${label.id}`}
+              sx={{
+                display: 'flex',
+                p: 0.5,
+                border: 0,
+                borderRadius: 1,
+                bgcolor: 'transparent',
+                color: hidden ? 'text.disabled' : 'text.secondary',
+                cursor: active ? 'default' : 'pointer',
+                opacity: active ? 0.3 : 1,
+                '&:hover:not(:disabled)': { bgcolor: 'rgba(15,23,42,0.06)' },
+                '&:focus-visible': { outline: '2px solid #7c3aed' },
+              }}
+            >
+              <EyeIcon open={!hidden} />
+            </Box>
+          </Box>
+        );
+      })}
+
+      <Box component="label" sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 1, pt: 1, pb: 0.5 }}>
+        <Typography component="span" sx={{ fontSize: 11.5, color: 'text.secondary', flexShrink: 0 }}>
+          Opacity
+        </Typography>
+        <input
+          type="range"
+          min={0}
+          max={100}
+          step={5}
+          value={Math.round(opacity * 100)}
+          onChange={(e) => onOpacityChange(Number(e.target.value) / 100)}
+          aria-label="Mask opacity"
+          data-testid="label-bar-opacity"
+          style={{ flex: 1, minWidth: 0, accentColor: '#7c3aed' }}
+        />
+      </Box>
+
+      {(description || exampleViews.length > 0) && (
+        <Box sx={{ borderTop: '1px solid rgba(15,23,42,0.08)', mt: 0.5, pt: 1, px: 1 }} data-testid="label-guide">
+          {description && (
+            <Typography sx={{ fontSize: 12, lineHeight: 1.4, color: 'text.primary' }} data-testid="label-guide-description">
+              {description}
+            </Typography>
+          )}
+          {exampleViews.length > 0 && (
+            <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 0.5, mt: description ? 0.75 : 0 }}>
+              {exampleViews.map((ex) => (
+                <Box
+                  key={ex.key}
+                  data-testid="label-guide-example"
+                  title={ex.stem}
+                  sx={{ position: 'relative', aspectRatio: '1 / 1', borderRadius: 1, overflow: 'hidden', bgcolor: 'rgba(15,23,42,0.06)' }}
+                >
+                  {ex.imageUrl && (
+                    <Box
+                      component="img"
+                      src={ex.imageUrl}
+                      alt={`Example of ${activeLabel.name}`}
+                      sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
+                    />
+                  )}
+                  {ex.maskUrl && (
+                    <Box
+                      component="img"
+                      src={ex.maskUrl}
+                      alt=""
+                      sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
+                    />
+                  )}
+                </Box>
+              ))}
+            </Box>
+          )}
+        </Box>
+      )}
+    </Box>
+  );
+};
+
+export default LabelBar;

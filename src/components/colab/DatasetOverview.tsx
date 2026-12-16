@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { clickLabelRow } from './shownLabels';
 import { useNavigate } from 'react-router-dom';
 import { useSharedKernel } from './KernelContext';
 import { ImagePreview } from './ImagePreview';
@@ -23,6 +24,8 @@ import {
   withStageRetry,
 } from './datasetApi';
 import { describeNextStep, visibleImageCount } from './datasetNextStep';
+import FlowStepBar from './FlowStepBar';
+import { flowStepPath, flowSteps, imagesAnnotatedForAnyLabel, rememberFlowCounts } from './datasetFlow';
 import {
   BrokerAccessError,
   BrokerErrorCode,
@@ -37,6 +40,11 @@ import {
   getDataset,
   getDatasetIndex,
   getImageUrl,
+  LabelExample,
+  MAX_LABEL_EXAMPLES,
+  describeExampleError,
+  markLabelExample,
+  unmarkLabelExample,
   getSplit,
   imageSourceRefFor,
   listSplits,
@@ -46,12 +54,15 @@ import {
   updateSplit,
 } from './brokerApi';
 import { openImageSource, ImageSourceHandle } from './imageSource';
+import { exampleStems, isExample } from './labelExamples';
 import ImportRemoteSourceModal from './ImportRemoteSourceModal';
 import { resolvePinnedTrainingService } from '../../utils/trainingServicePin';
 import { useTrainingCapabilities } from '../../hooks/useTrainingCapabilities';
 import { isSmallImageDims, readImageDimensions, SMALL_IMAGE_WARNING_TEXT } from '../../utils/imageSize';
 import HintTooltip from '../HintTooltip';
 import LabelManager from './LabelManager';
+import LabelOverlayPreview from './LabelOverlayPreview';
+import { LABEL_COLOUR_UNCOLOURED, inStoredOrder, labelColoursFor } from './labelColours';
 import FinetuneView, { CheckpointSource, ResumableSession } from '../training/FinetuneView';
 // ONE NAME FOR THIS ACTION, and it is not this component's to invent. A
 // click-through found three ("Train a model", "Fine-tune a model", "Finetune"),
@@ -280,6 +291,40 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   useEffect(() => {
     selectedLabelRef.current = selectedLabel;
   }, [selectedLabel]);
+  // Labels overlaid on the preview, in the order they were shown (at most
+  // MAX_SHOWN_LABELS). `selectedLabel` stays the one the per-label panels
+  // follow: the label most recently shown.
+  const [shownLabels, setShownLabels] = useState<string[]>([]);
+  const shownInitialised = useRef(false);
+  // Reads the current list through a ref so the state updates stay outside
+  // any updater function (updaters must be pure).
+  const shownLabelsRef = useRef(shownLabels);
+  shownLabelsRef.current = shownLabels;
+  const toggleShownLabel = useCallback((label: string) => {
+    const before = { shown: shownLabelsRef.current, selected: selectedLabelRef.current };
+    const after = clickLabelRow(before, label);
+    if (after.selected !== before.selected) setSelectedLabel(after.selected);
+    if (after.shown !== before.shown) {
+      shownLabelsRef.current = after.shown;
+      setShownLabels(after.shown);
+    }
+  }, []);
+  // Each label's colour comes from the broker's stored label order, exactly
+  // as on the annotation page (see labelColours). A label found in the files
+  // but not yet in the record (created a moment ago) goes after the listed
+  // ones, which is where the record will put it. Null until the record has
+  // arrived: a colour guessed without it could belong to another label.
+  const labelColours = useMemo(() => {
+    const out: Record<string, string | null> = {};
+    if (!dataset) {
+      for (const l of labels ?? []) out[l.name] = null;
+      return out;
+    }
+    const colours = labelColoursFor(inStoredOrder(dataset.labels ?? [], labels ?? []));
+    // A label past the first eight has no colour: grey, as on every page.
+    for (const l of labels ?? []) out[l.name] = colours[l.name] ?? LABEL_COLOUR_UNCOLOURED;
+    return out;
+  }, [dataset, labels]);
   const [labelTotals, setLabelTotals] = useState<Record<string, LabelTotals>>({});
   const [annotatedStems, setAnnotatedStems] = useState<Set<string>>(new Set());
   const [labelStats, setLabelStats] = useState<Record<string, number>>({});
@@ -503,6 +548,9 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   // keyed by stem, for the small-image list badge. Best-effort -- a missing
   // or failed fetch just means no row gets a badge, not an error banner.
   const [imageDims, setImageDims] = useState<Record<string, { width?: number; height?: number }>>({});
+  // Each label's EXAMPLES (broker 0.14.0+), from the same index read. A broker
+  // without them answers labels with no `examples`, which reads as none.
+  const [labelExamples, setLabelExamples] = useState<Record<string, LabelExample[]>>({});
   useEffect(() => {
     if (!server || !canManage) return;
     let active = true;
@@ -517,6 +565,9 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
           }
         }
         setImageDims(dims);
+        setLabelExamples(
+          Object.fromEntries((idx.labels ?? []).map((l) => [l.name, Array.isArray(l.examples) ? l.examples : []])),
+        );
       } catch {
         // Advisory only.
       }
@@ -695,6 +746,22 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
         return prev && found.some((l) => l.name === prev) ? prev : found[0]?.name ?? '';
       });
       setLabelMissing(configuring && !found.some((l) => l.name === finetuneLabel));
+      // Drop shown labels that no longer exist, and on the first load show the
+      // label the page opened on, so the preview starts with an overlay.
+      // Decided OUTSIDE the updater: an updater must be pure (React may call it
+      // twice), and flipping the ref inside it made the second call drop the
+      // label the first one had just shown.
+      const initialise = !shownInitialised.current && found.length > 0;
+      if (initialise) shownInitialised.current = true;
+      const first = configuring
+        ? (finetuneLabel as string)
+        : found.some((l) => l.name === selectedLabelRef.current)
+          ? selectedLabelRef.current
+          : found[0]?.name;
+      setShownLabels((prev) => {
+        const kept = prev.filter((l) => found.some((f) => f.name === l));
+        return initialise && kept.length === 0 && first ? [first] : kept;
+      });
 
       const limit = pLimit(4);
       await Promise.all(
@@ -717,6 +784,17 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
     // with, and a host that changes the label would get the no-fallback
     // decision made against the previous one.
   }, [artifactManager, artifactId, configuring, finetuneLabel]);
+
+  // A label created or deleted here changes the broker's label order, which
+  // is what every label's colour is derived from, so the record is re-read
+  // with the files. A failed read keeps the order already shown.
+  const reloadLabelsAndOrder = useCallback(() => {
+    reloadLabels();
+    if (!server) return;
+    getDataset(server, artifactId)
+      .then((d) => setDataset(d))
+      .catch((err) => console.warn('[DatasetOverview] Could not re-read the label order:', err));
+  }, [reloadLabels, server, artifactId]);
 
   useEffect(() => {
     if (!canManage) return;
@@ -758,6 +836,53 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
       }),
     [role, images, localImages, labels, dataset, selectedLabel, labelTotals],
   );
+
+  // The step bar. This page is Data until the dataset has images, then Labels.
+  const flowStepsHere = useMemo(() => {
+    const imageCount = visibleImageCount(images, localImages);
+    return flowSteps({
+      here: imageCount === 0 ? 'data' : 'labels',
+      imageCount,
+      labelCount: labels === null ? null : labels.length,
+      annotatedCount: imagesAnnotatedForAnyLabel(labels, labelTotals),
+      // Not known here without walking the training runs; null never locks.
+      hasFinishedRun: null,
+    });
+  }, [images, localImages, labels, labelTotals]);
+  // Kept for the training pages of this dataset, which show the same bar but
+  // do not load the counts (see rememberFlowCounts). Only measured values are
+  // written, never a count still loading.
+  useEffect(() => {
+    rememberFlowCounts(toAlias(artifactId), {
+      imageCount: visibleImageCount(images, localImages),
+      labelCount: labels === null ? null : labels.length,
+      annotatedCount: imagesAnnotatedForAnyLabel(labels, labelTotals),
+    });
+  }, [artifactId, images, localImages, labels, labelTotals]);
+  // The step bar's Data and Labels steps scroll to their section and flash
+  // it for a moment, so a click on a step for this page visibly does
+  // something.
+  const imagesPanelRef = useRef<HTMLDivElement | null>(null);
+  const labelsPanelRef = useRef<HTMLDivElement | null>(null);
+  const [flashSection, setFlashSection] = useState<'data' | 'labels' | null>(null);
+  const flashTimer = useRef<number | null>(null);
+  const revealSection = useCallback((section: 'data' | 'labels') => {
+    const el = section === 'data' ? imagesPanelRef.current : labelsPanelRef.current;
+    if (!el) return;
+    const reduce = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+    setFlashSection(section);
+    if (flashTimer.current) window.clearTimeout(flashTimer.current);
+    flashTimer.current = window.setTimeout(() => setFlashSection(null), 900);
+  }, []);
+  useEffect(() => () => {
+    if (flashTimer.current) window.clearTimeout(flashTimer.current);
+  }, []);
+  const flowIds = useMemo(
+    () => ({ artifactId, alias: toAlias(artifactId), annotateQuery: (l: string) => buildAnnotateQuery(artifactId, l) }),
+    [artifactId],
+  );
+  const flowFirstLabel = selectedLabel || labels?.[0]?.name || null;
 
   const sortedLabels = useMemo(() => {
     if (!labels) return [];
@@ -1055,6 +1180,36 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
       setIsDeletingPair(false);
     }
   }, [server, artifactId, selectedLabel, currentPair]);
+
+  // --- Examples: the owner marks a saved annotation as showing what the
+  // label means. Annotators see it when they pick the label.
+  const currentExamples = selectedLabel ? labelExamples[selectedLabel] ?? [] : [];
+  const currentPairIsExample = !!currentPair && isExample(currentPair, currentExamples);
+  const examplesFull = currentExamples.length >= MAX_LABEL_EXAMPLES;
+  const [exampleBusy, setExampleBusy] = useState(false);
+  const [exampleError, setExampleError] = useState<string | null>(null);
+  useEffect(() => setExampleError(null), [currentPair, selectedLabel]);
+  const handleToggleExample = useCallback(async () => {
+    if (!currentPair || !selectedLabel) return;
+    const target = {
+      label: selectedLabel,
+      userFolder: currentPair.userFolder,
+      stem: currentPair.stem,
+      timestamp: currentPair.timestamp,
+    };
+    setExampleBusy(true);
+    setExampleError(null);
+    try {
+      const res = currentPairIsExample
+        ? await unmarkLabelExample(server, artifactId, target)
+        : await markLabelExample(server, artifactId, target);
+      setLabelExamples((prev) => ({ ...prev, [selectedLabel]: res.examples ?? [] }));
+    } catch (err) {
+      setExampleError(describeExampleError(err));
+    } finally {
+      setExampleBusy(false);
+    }
+  }, [server, artifactId, selectedLabel, currentPair, currentPairIsExample]);
 
   // Round-31: dims are free client-side from a picked FileSystemDirectoryHandle
   // (no Python/Pyodide round trip needed), so this scans in the background
@@ -2064,6 +2219,25 @@ print("Service registered successfully", end='')
       </>
       )}
 
+      {/* The five steps of the flow: where this dataset is, and what is next. */}
+      {!finetuneViewOpen && (
+        <div className="mb-3 px-3 py-2 bg-white border border-gray-200 rounded-xl">
+          <FlowStepBar
+            steps={flowStepsHere}
+            onGo={(step) => {
+              // Data and Labels live on THIS page, so their step shows the
+              // section rather than navigating to the page already open.
+              if (step === 'data' || step === 'labels') {
+                revealSection(step);
+                return;
+              }
+              const path = flowStepPath(step, flowIds, flowFirstLabel);
+              if (path) navigate(path);
+              else if (step === 'annotate') setNewLabelRequests((n) => n + 1);
+            }}
+          />
+        </div>
+      )}
       {/*
         The one next step, above the rest.
 
@@ -2284,7 +2458,14 @@ print("Service registered successfully", end='')
 
       <div className="grid grid-cols-1 lg:grid-cols-[260px_1fr_320px] gap-4">
         {/* Left: image list */}
-        <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden flex flex-col max-h-[70vh]">
+        <div
+          ref={imagesPanelRef}
+          data-testid="images-panel"
+          data-flash={flashSection === 'data' ? 'true' : undefined}
+          className={`bg-white rounded-2xl border border-gray-200 overflow-hidden flex flex-col max-h-[70vh] scroll-mt-24 transition-shadow duration-300 motion-reduce:transition-none ${
+            flashSection === 'data' ? 'ring-2 ring-blue-400 ring-offset-2' : ''
+          }`}
+        >
           <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-semibold text-gray-900">Images</h3>
@@ -2383,10 +2564,25 @@ print("Service registered successfully", end='')
                 highlightStem={selectedStem}
                 onSelectStem={setSelectedStem}
                 loading={statsLoading}
-                progress={labelProgress(labelTotals[selectedLabel], totalImages)}
+                progress={labelProgress(
+                  labelTotals[selectedLabel],
+                  totalImages,
+                  exampleStems(labelExamples[selectedLabel]),
+                )}
               />
             ) : selectedStem ? (
               imageRows.find((r) => r.stem === selectedStem)?.isCloud ? (
+                browserIndex === 0 && shownLabels.length > 0 ? (
+                  <LabelOverlayPreview
+                    artifactManager={artifactManager}
+                    artifactId={artifactId}
+                    stem={selectedStem}
+                    imageUrl={imageUrl}
+                    imageLoading={imageLoading}
+                    labels={shownLabels.map((name) => ({ name, colour: labelColours[name] ?? LABEL_COLOUR_UNCOLOURED }))}
+                    refreshTick={refreshTick}
+                  />
+                ) : (
                 <ImagePreview
                   viewMode={previewMode}
                   imageUrl={imageUrl}
@@ -2398,6 +2594,7 @@ print("Service registered successfully", end='')
                     currentPair ? (holding) => setPreviewMode(holding ? 'raw' : 'annotated') : undefined
                   }
                 />
+                )
               ) : (
                 <div className="text-center text-sm text-gray-400">
                   {uploadingStems.has(selectedStem) ? (
@@ -2414,6 +2611,22 @@ print("Service registered successfully", end='')
               <p className="text-sm text-gray-400">Select an image to preview it.</p>
             )}
           </div>
+
+          {/* Annotation is per IMAGE: one Annotate for the selected image. The
+              label the page opens on is only a preselection; the annotate
+              page switches labels with its own dropdown. */}
+          {selectedStem && !statsViewOpen && imageRows.find((r) => r.stem === selectedStem)?.isCloud && (
+            <div className="mt-3 flex items-center justify-between gap-3">
+              <p className="text-xs text-gray-500 truncate" title={selectedStem}>{selectedStem}</p>
+              <button
+                onClick={() => navigateToAnnotate(navigate, artifactId, selectedLabel, selectedStem)}
+                data-testid="annotate-image"
+                className="shrink-0 px-3.5 py-1.5 bg-purple-600 text-white rounded-lg hover:bg-purple-700 active:scale-[0.97] text-sm font-medium transition-[background-color,transform] duration-150"
+              >
+                Annotate this image
+              </button>
+            </div>
+          )}
 
           {/* Annotation browser strip (colab-rework-plan.md §23.3): always
               visible whenever an image+label are selected. Position 0 is
@@ -2464,6 +2677,45 @@ print("Service registered successfully", end='')
                           ? `${formatTimestamp(currentPair.timestamp)} · ${browserIndex} of ${pairs.length}`
                           : ' '}
                       </p>
+                      {currentPair && canManage && (
+                        <button
+                          onClick={handleToggleExample}
+                          disabled={exampleBusy || (!currentPairIsExample && examplesFull)}
+                          data-testid="toggle-label-example"
+                          aria-pressed={currentPairIsExample}
+                          title={
+                            currentPairIsExample
+                              ? 'Annotators see this annotation as an example of the label. Click to stop.'
+                              : examplesFull
+                                ? `This label already has ${MAX_LABEL_EXAMPLES} examples. Remove one to add another.`
+                                : 'Show this annotation to annotators as an example of the label. Examples do not count as progress.'
+                          }
+                          className={`mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border transition-colors disabled:opacity-40 ${
+                            currentPairIsExample
+                              ? 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
+                              : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'
+                          }`}
+                        >
+                          <svg
+                            className="w-3 h-3"
+                            viewBox="0 0 24 24"
+                            fill={currentPairIsExample ? 'currentColor' : 'none'}
+                            stroke="currentColor"
+                            strokeWidth={2}
+                            aria-hidden
+                          >
+                            <path strokeLinejoin="round" d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9L12 3z" />
+                          </svg>
+                          {currentPairIsExample
+                            ? 'Example'
+                            : `Use as example (${currentExamples.length} of ${MAX_LABEL_EXAMPLES})`}
+                        </button>
+                      )}
+                      {exampleError && (
+                        <p className="mt-1 text-xs text-red-600" role="alert" data-testid="label-example-error">
+                          {exampleError}
+                        </p>
+                      )}
                     </>
                   )}
                 </div>
@@ -2496,7 +2748,14 @@ print("Service registered successfully", end='')
         </div>
 
         {/* Right: labels, stats */}
-        <div className="flex flex-col gap-4 max-h-[70vh]">
+        <div
+          ref={labelsPanelRef}
+          data-testid="labels-panel"
+          data-flash={flashSection === 'labels' ? 'true' : undefined}
+          className={`flex flex-col gap-4 max-h-[70vh] scroll-mt-24 rounded-2xl transition-shadow duration-300 motion-reduce:transition-none ${
+            flashSection === 'labels' ? 'ring-2 ring-blue-400 ring-offset-2' : ''
+          }`}
+        >
           <div className="flex-1 min-h-0">
             {finetuneViewOpen ? (
               <FinetuneView
@@ -2543,16 +2802,14 @@ print("Service registered successfully", end='')
                 labels={sortedLabels}
                 labelTotals={labelTotals}
                 totalImages={totalImages}
+                examples={labelExamples}
+                onDescriptionChanged={reloadLabels}
                 selectedLabel={selectedLabel}
-                onSelectLabel={setSelectedLabel}
-                onLabelsChanged={reloadLabels}
+                shownLabels={shownLabels}
+                onToggleShown={toggleShownLabel}
+                colours={labelColours}
+                onLabelsChanged={reloadLabelsAndOrder}
                 openNewLabelForm={newLabelRequests}
-                onAnnotateLabel={(l) => navigateToAnnotate(
-                  navigate,
-                  artifactId,
-                  l,
-                  selectedStem && imageRows.find((r) => r.stem === selectedStem)?.isCloud ? selectedStem : undefined,
-                )}
                 onDeleteLabel={(l) => setDeleteLabelTarget(l)}
               />
             )}
@@ -2671,7 +2928,7 @@ print("Service registered successfully", end='')
           onDeleteSuccess={() => setDeleteLabelTarget(null)}
           onLabelDeleteSuccess={() => {
             setDeleteLabelTarget(null);
-            reloadLabels();
+            reloadLabelsAndOrder();
           }}
         />
       )}

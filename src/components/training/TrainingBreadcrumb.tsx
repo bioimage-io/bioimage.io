@@ -1,5 +1,8 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import FlowStepBar from '../colab/FlowStepBar';
+import { FlowStepId, flowStepPath, flowSteps, recallDoneCounts } from '../colab/datasetFlow';
+import { buildAnnotateQuery, toArtifactId } from '../colab/datasetApi';
 
 /**
  * The trail above both training pages.
@@ -22,9 +25,15 @@ export interface TrainingBreadcrumbProps {
   datasetName?: string | null;
   /** Where the reader is, the last crumb, not a link. */
   here: string;
+  /**
+   * This page's step in the five-step flow, to show the step bar under the
+   * trail. The training pages do not load the dataset's counts, so earlier
+   * steps show as open rather than done; none is ever shown locked.
+   */
+  step?: FlowStepId;
 }
 
-const TrainingBreadcrumb: React.FC<TrainingBreadcrumbProps> = ({ alias, datasetName, here }) => (
+const Crumbs: React.FC<TrainingBreadcrumbProps> = ({ alias, datasetName, here }) => (
   <nav className="mb-4 flex items-center gap-2 text-xs text-gray-500" aria-label="Breadcrumb">
     {/* "Your datasets", not the page's own name: on the configuration page
         that name, "Train a model", is also the last crumb, and a trail
@@ -40,5 +49,28 @@ const TrainingBreadcrumb: React.FC<TrainingBreadcrumbProps> = ({ alias, datasetN
     <span className="text-gray-700">{here}</span>
   </nav>
 );
+
+const TrainingBreadcrumb: React.FC<TrainingBreadcrumbProps> = (props) => {
+  const navigate = useNavigate();
+  const { alias, step } = props;
+  if (!step) return <Crumbs {...props} />;
+  // What the dataset page last measured in this tab, positive counts only
+  // (see recallDoneCounts); unknown otherwise.
+  const steps = flowSteps({ here: step, ...recallDoneCounts(alias), hasFinishedRun: null });
+  const artifactId = toArtifactId(alias);
+  const ids = { artifactId, alias, annotateQuery: (l: string) => buildAnnotateQuery(artifactId, l) };
+  return (
+    <>
+      <Crumbs {...props} />
+      <div className="mb-4 px-3 py-2 bg-white border border-gray-200 rounded-xl">
+        <FlowStepBar
+          steps={steps}
+          // No label is known here, so Annotate opens the dataset page, where one is picked.
+          onGo={(s) => navigate(flowStepPath(s, ids, null) ?? `/colab/${alias}`)}
+        />
+      </div>
+    </>
+  );
+};
 
 export default TrainingBreadcrumb;
