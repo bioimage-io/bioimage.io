@@ -96,6 +96,7 @@ Report by the [check before reporting success](../SKILL.md): the fine-tuned F1, 
 ## 5. Use or ship the model
 
 - **Use it directly:** `infer(input_arrays=[...], session_id=sid)` serves the trained checkpoint.
+- **Track with it:** Cell Tracker runs only published zoo models through Model Runner, so it cannot use a training session or an unpublished export. To track with the fine-tuned model now, pass `segmentation={"type": "model-finetune", "session_id": sid}` to the TrackMate-compatible tracker: `submit_stack` for a whole time-lapse, `start_session` + `add_frame` during acquisition. See [apps/trackmate-tracker.md](../apps/trackmate-tracker.md).
 - **Ship it:** `export_model(session_id=sid, name=..., description=..., authors=[...])` builds a BioImage.IO package and self-tests it. Poll `get_export_status(export_id)` until `READY`, then `push_export(export_id, files={name: presigned_put_url})` streams it into a staged draft artifact that you created with the user's token. The draft then goes through the normal zoo upload and review. The package details per backend are in [apps/model-finetune.md](../apps/model-finetune.md) and the app's README.
 
 ## Deploying your own instance

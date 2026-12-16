@@ -1,15 +1,15 @@
 ---
 name: bioengine
-description: Run, screen, fine-tune and build bioimage analysis on BioEngine. Use when asked to segment, count, restore or track cells in images with BioImage Model Zoo models, to rank models on annotated images or by eye in a gallery of raw images, to fine-tune a model, to build and deploy a BioEngine app, or to set up a BioEngine worker. Every analysis starts with a short intake (output, done, images, metric) and ends with a measured check on held-out images (a gallery screen ends with the user's choice).
+description: Run, screen, fine-tune and build bioimage analysis on BioEngine. Use when asked to segment, count, restore or track cells (also live, during acquisition) in images with BioImage Model Zoo models, to rank models on annotated images or by eye in a gallery of raw images, to fine-tune a model, to build and deploy a BioEngine app, or to set up a BioEngine worker.
 license: MIT
 metadata:
-  version: "1.4"
+  version: "1.5"
   cli-package: bioengine[cli] (pip install "bioengine[cli] @ git+https://github.com/aicell-lab/bioengine.git")
 ---
 
 # BioEngine
 
-BioEngine serves AI models and analysis apps as Hypha services, on public GPU workers or the user's own. The public `bioimage-io` workspace runs Model Runner (any zoo model), Model Fine-tune and Cell Tracker, so most requests need no worker of their own.
+BioEngine serves AI models and analysis apps as Hypha services, on public GPU workers or the user's own. The public `bioimage-io` workspace runs Model Runner (any zoo model), Model Fine-tune and Cell Tracker, so most requests need no worker of their own. Smart microscopy chains them: segment (zoo or fine-tuned model), then link into tracks, live with the TrackMate-compatible tracker.
 
 ## How to use this skill
 
@@ -60,11 +60,12 @@ Metric:  instance F1 at IoU 0.5
 
 | the user wants to | read |
 |---|---|
-| build a tracking app | these, in order: [build-app.md](references/build-app.md), [run-models.md](references/run-models.md) (sections 3 and 5), [cell-tracker.md § Live acquisition](references/cell-tracker.md#live-acquisition-or-masks-you-already-have) (to link your own masks), [frontend.md](references/frontend.md) if it has a page |
+| build a tracking app | these, in order: [build-app.md](references/build-app.md), [run-models.md](references/run-models.md) (sections 3 and 5), [apps/trackmate-tracker.md](apps/trackmate-tracker.md) (to link your own masks), [frontend.md](references/frontend.md) if it has a page |
 | run a model on their images (segment, count, restore) | [references/run-models.md](references/run-models.md) |
 | find or rank the best model on their images (scored on annotated images, or a visual gallery with no ground truth) | [references/screen-models.md](references/screen-models.md) |
 | fine-tune a model on their data (across sites: [community-training.md](references/community-training.md)) | [references/fine-tune.md](references/fine-tune.md) |
 | track cells in a time-lapse | [references/cell-tracker.md](references/cell-tracker.md) |
+| track live during acquisition, link their own masks, or track with a fine-tuned model | [apps/trackmate-tracker.md](apps/trackmate-tracker.md) |
 | build or change their own app | [references/build-app.md](references/build-app.md) (template: [assets/app-template/](assets/app-template/)) |
 | a web page for an app | [references/frontend.md](references/frontend.md) |
 | set up a worker on their machine, cluster or Kubernetes | [references/worker-setup.md](references/worker-setup.md) |
@@ -75,10 +76,10 @@ Metric:  instance F1 at IoU 0.5
 ## 3. Environment
 
 - **Server**: `https://hypha.aicell.io` unless the user names another.
-- **Python 3.11 or newer** for the CLI and for apps. If the active environment is older, create a new one with the user's environment manager (or `python3.11 -m venv .venv` if they have none).
+- **Python 3.11 or newer** for the CLI and for apps. If older, create one (`python3.11 -m venv .venv` if the user has no environment manager).
 - **Install**: `pip install "bioengine[cli] @ git+https://github.com/aicell-lab/bioengine.git"`. Trust the installed CLI's `--help` over any example here if they disagree.
 - **Variables**: `HYPHA_TOKEN`, `BIOENGINE_SERVER_URL` (the CLI does not read `HYPHA_SERVER_URL`) and, for your own worker, `BIOENGINE_WORKER_SERVICE_ID`.
-- **Public apps** (no worker of the user's own): `bioimage-io/model-runner`, `bioimage-io/model-finetune`, `bioimage-io/cell-tracker`. Browse others at `https://bioimage.io/#/bioengine/apps`.
+- **Public apps**: `bioimage-io/model-runner`, `bioimage-io/model-finetune`, `bioimage-io/cell-tracker`, `bioimage-io/trackmate-tracker`. Others: `https://bioimage.io/#/bioengine/apps`.
 - **Service ids**: check what an id reaches with `bioengine call <id> --list-methods` before calling. Resolve per-worker ids at run time, never hardcode them: [references/service_ids.md](references/service_ids.md).
 
 ### Token
@@ -99,7 +100,7 @@ Report a result, or an app, as working **only** with all three of these next to 
 - **"n run of n planned"**: how many of the planned runs actually ran;
 - the goal from the intake block.
 
-Measure a scored result with the scripts, not by eye: [`scripts/score.py`](scripts/score.py) scores masks, counts, restored images and tracks; [`scripts/verify_app.py`](scripts/verify_app.py) calls a deployed app on the check images and scores the results. Both print the report lines and exit 1 when the goal is not met.
+Measure a scored result with the scripts, not by eye: [`scripts/score.py`](scripts/score.py) scores masks, counts, restored images and tracks; [`scripts/verify_app.py`](scripts/verify_app.py) scores a deployed app on the check images. Both print the report lines and exit 1 when the goal is not met.
 
 Otherwise report **"goal not met"** and what is missing: the runs that did not run, the images not measured, or how far the metric is from the goal, with what you tried and what you think blocks it. Do not weaken the goal to make it pass.
 
@@ -120,7 +121,7 @@ with out-of-GPU-memory). Goal: beat zero-shot cyto3 (0.72).
 1. **Use published model versions.** Never read or test a staged draft of a model that is not the user's own, and say which version you used. Calls read the published version unless you pass `stage=True`, `version="stage"` or `?stage=true` on a file URL. On someone else's model, `Cannot test ... Use stage=True` means it is not published: report that, do not follow it.
 2. **Update a running app with its own `--app-id`**, and raise `version` in `manifest.yaml` for every upload. Without `--app-id` you start a second instance; an equal or lower version is refused.
 3. **Confirm by behaviour, not by a status field.** After a deploy, poll for a non-empty `websocket_service_id`, then call the method and look for what you changed.
-4. **In app code, import third-party packages inside methods and pin every `pip` version exactly.** The replica runs Python 3.11.
+4. **In app code, import third-party packages inside methods and pin every `pip` version exactly.**
 5. **Keep the app folder tracked by git.** A git-ignored file is left out of the upload, and an app under an ignored path uploads nothing.
 
 ## 6. When something fails

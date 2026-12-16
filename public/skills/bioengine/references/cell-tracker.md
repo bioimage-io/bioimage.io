@@ -81,4 +81,4 @@ Without ground-truth tracks, agree a reference with the user in the intake, for 
 
 ## Live acquisition, or masks you already have
 
-`cell-tracker` runs on a finished time-lapse and does its own segmentation. Two cases go to the separate `bioimage-io/trackmate-tracker` app, which only links. Use it to give a microscope controller a track id for each new frame while acquisition is running (its streaming API), or to link label masks the user already has. It also exports TrackMate XML. See [apps/trackmate-tracker.md](../apps/trackmate-tracker.md).
+`cell-tracker` runs on a finished time-lapse and does its own segmentation. Three cases go to the separate `bioimage-io/trackmate-tracker` app, which links and takes its masks from a provider you choose: tracking while acquisition is running (its streaming API gives the microscope controller a track id per frame), linking label masks the user already has, and segmenting with a model fine-tuned in model-finetune (`{"type": "model-finetune", "session_id": ...}`), which `start_tracking` cannot take. It also exports TrackMate XML. See [apps/trackmate-tracker.md](../apps/trackmate-tracker.md).
