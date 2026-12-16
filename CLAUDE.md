@@ -108,10 +108,23 @@ request and on push to `main`. That workflow is advisory, so it reports a failur
 nothing. This check reaches CI as its own workflow step, so it does not depend on the hook below.
 
 The `pretest` hook is a different thing again, and it runs two other scripts:
-`check-no-agent-environment.js` and `check-src-types.js`. **`pretest` does not run in CI.** The
-workflow invokes the suite as `pnpm exec react-scripts test`, and `pnpm exec` runs the binary
-without npm lifecycle hooks, so neither of those two scripts executes there. See the typecheck
-section below.
+`check-no-agent-environment.js` and `check-src-types.js`. **`pretest` does not fire anywhere in
+CI.** The `Tests` workflow invokes the suite as `pnpm exec react-scripts test`, and `pnpm exec`
+runs the binary without npm lifecycle hooks, so neither script runs as part of that suite step.
+What they do get is a named step or a workflow each, written out below. See the typecheck section
+too.
+
+That is a statement about the hook, not about either script's total reach, and **both of them do
+reach CI, each by a route of its own that has nothing to do with `pretest`**:
+
+| script | in `Tests` via `pretest` | elsewhere in CI |
+|---|---|---|
+| `check-no-agent-environment.js` | no | **yes**, its own `agent-environment.yml` workflow runs it, and its self-test |
+| `check-src-types.js` | no | **yes**, the `Type check src/` step of the `Tests` workflow runs `pnpm run typecheck:src` directly |
+
+So neither script is local-only, and neither owes its CI reach to the hook. Read that table as
+saying where to look when one of them fails on a pull request, which is a different workflow for
+each. The typecheck section below has the same point at more length.
 
 **What it reads**, and this list is the whole of it:
 
@@ -173,15 +186,23 @@ against the project's own `tsconfig.json` and fails on any error that is not in
 `scripts/src-type-baseline.json`. The pinned compiler, and therefore `react-scripts build`, are
 untouched by it.
 
-**It is a LOCAL gate, and it does not run in CI.** `npm test` and `pnpm test` run it through
-`pretest`, so a new type error in `src/` fails the suite on a contributor's own machine. The
-`Tests` workflow does not run it, because it invokes the suite as
-`pnpm exec react-scripts test --watchAll=false`, and `pnpm exec` runs the binary without npm
-lifecycle hooks. Measured 2026-12-15 on a throwaway package with a `pretest` that prints a marker,
-under pnpm 11.1.1 and npm 11.19.1: `pnpm test` and `npm test` print it, `pnpm exec <binary>` does
-not. So **a green `Tests` check on a pull request says nothing about types**, and the same is true
-of `check-no-agent-environment.js`, which `pretest` also runs. Whether the workflow should gain a
-step that runs this gate is an open CI decision, not an oversight.
+**It runs in two places, and NEITHER of them is the `pretest` hook reaching CI.** Locally,
+`npm test` and `pnpm test` run it through `pretest`, so a new type error in `src/` fails the suite
+on a contributor's own machine. In CI it is a step of its own, `Type check src/` in the `Tests`
+workflow, which runs `pnpm run typecheck:src` directly.
+
+The distinction matters because the obvious assumption is wrong. **`pretest` does not fire in CI
+at all.** The `Tests` workflow invokes the suite as `pnpm exec react-scripts test
+--watchAll=false`, and `pnpm exec` runs a binary without npm lifecycle hooks. Measured 2026-12-15
+on a throwaway package under pnpm 11.1.1 and npm 11.19.1: `pnpm test`, `npm test` and `pnpm run
+test` each print a `pretest` marker, `pnpm exec <binary>` does not. So anything that reaches CI
+only through that hook reaches CI not at all, and a check wired there alone would be local-only
+while looking wired. Both scripts `pretest` runs have their own CI step for that reason:
+`typecheck:src` in the `Tests` workflow, and `check-no-agent-environment.js` in
+`agent-environment.yml`.
+
+The `Tests` workflow is advisory, so a type failure there puts a red X on a pull request and
+blocks nothing. The local hook is what actually stops a new error.
 
 Two further ways a new error can reach `main` even locally, so the claim here stays exact:
 running `jest` or `react-scripts test` directly skips `pretest` like any other non-script
@@ -297,7 +318,10 @@ literals. Each one fails with the remedy named rather than a bare `ENOENT`.
 | `BIOIMAGE_IO_TOKEN` | `scripts/migrate_*.py` | the workspace-admin token those migrations need |
 
 `npm run check-agent-env` asserts that no tracked file names an automated contributor's
-environment, and it also runs as a `pretest` hook and in CI. It reports which of its rules actually
+environment. It runs locally from the `pretest` hook, and in CI as its own two steps in
+`agent-environment.yml`, which runs the script and its self-test on pull requests and on push to
+`main`. Those are separate routes, not one: `pretest` does not fire in CI, for the reason set out
+under the type gate above. It reports which of its rules actually
 ran: two of them need a home directory and that tooling to be reachable, so in CI they print
 `NOT CHECKED` rather than a green tick. `AGENT_ENV_FORBIDDEN_ROOTS` (colon-separated) overrides the
 directories it treats as a person's own.

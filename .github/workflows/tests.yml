@@ -86,35 +86,58 @@ jobs:
       - name: No em dashes in user-visible text
         run: pnpm run check-ui-text
 
+      # A TYPE CHECK THAT ACTUALLY LOOKS AT src/, as its own step rather than through the hook.
+      #
+      # `pnpm run typecheck:src` is TypeScript 5.6 against the project's own tsconfig, tolerating
+      # the errors recorded in scripts/src-type-baseline.json and failing on anything new. The
+      # pinned 3.9.10 compiler, and therefore `react-scripts build`, are untouched by it.
+      #
+      # WHY A STEP OF ITS OWN, and not by invoking the suite differently. The gate runs locally
+      # from the `pretest` hook, and the "Test suite" step below reaches the runner through
+      # `pnpm exec`, which runs a binary WITHOUT npm lifecycle hooks, so the hook does not fire
+      # here. Measured 2026-12-15 on a throwaway package under pnpm 11.1.1 and npm 11.19.1:
+      # `pnpm test`, `npm test` and `pnpm run test` all print a pretest marker, `pnpm exec
+      # <binary>` does not. Switching the suite step to `pnpm test` would have fired the hook and
+      # picked up this gate, and it would also have folded a type failure and an identifier
+      # failure into a step named "Test suite", where neither reads as itself. A named step says
+      # which check failed from the job summary alone.
+      #
+      # It prints `src/ type errors: N found, M recorded in the baseline.` on every run, pass or
+      # fail, so the log says what it looked at rather than only that it was happy.
+      #
+      # WHY `if: ${{ !cancelled() }}` HERE AND ON THE SUITE. A step with no condition is skipped
+      # once an earlier step in the job has failed, so three independent checks in a row report
+      # only the first thing that broke: one dash in a label would hide both the type result and
+      # the whole suite. That was already true of the two punctuation steps above, and adding a
+      # third check in front of the suite would have made it worse. These conditions make the
+      # three checks report independently on one run, which is the point of giving each its own
+      # name. `!cancelled()` rather than `always()`, so cancelling a run still stops it.
+      - name: Type check src/
+        if: ${{ !cancelled() }}
+        run: pnpm run typecheck:src
+
       # CI=true is set by the runner, so react-scripts test runs once instead of watching.
       # --watchAll=false states that rather than relying on it.
       - name: Test suite
+        if: ${{ !cancelled() }}
         run: pnpm exec react-scripts test --watchAll=false
 
-      # NO typecheck step here, and that is now a CHOICE rather than an absence of options.
+      # STILL NO `tsc --noEmit` STEP, and that remains deliberate. The pinned compiler exits 1
+      # here with 2245 errors, 2244 of them in third-party .d.ts files and one in tsconfig.json
+      # itself, and NONE under src/, because TypeScript is pinned at 3.9.10 against a tsconfig
+      # asking for react-jsx. It would fail every run while saying nothing about the change under
+      # review, which trains a reviewer to ignore a red tick. The step above is the gate.
       #
-      # Running the pinned compiler is still not one of them: `tsc --noEmit` exits 1 here with
-      # 2245 errors, 2244 of them in third-party .d.ts files and one in tsconfig.json itself, and
-      # NONE under src/, because TypeScript is pinned at 3.9.10 against a tsconfig asking for
-      # react-jsx. It would fail every run while saying nothing about the change under review,
-      # which trains a reviewer to ignore a red tick.
+      # Do not read the build job as a substitute for it either. Measured 2026-12-15 on this
+      # tree: a plain `export const x: number = "a string"` added to a module that src/ really
+      # imports leaves `react-scripts build` at exit 0, and the error appears nowhere in its
+      # output, while TypeScript 5.6 reports it on the same tsconfig. A syntax error in the same
+      # file DOES fail the build, exit 1, "Failed to compile." So the build job catches a tree
+      # that cannot compile, the suite catches behaviour, and the type step catches types.
       #
-      # Do not read that as "the build checks types instead". Measured 2026-12-15 on this tree:
-      # a plain `export const x: number = "a string"` added to a module that src/ really imports
-      # leaves `react-scripts build` at exit 0, and the error appears nowhere in its output, while
-      # TypeScript 5.6 reports it on the same tsconfig. A syntax error in the same file DOES fail
-      # the build, exit 1, "Failed to compile." So the build job below catches a tree that cannot
-      # compile, and the suite above catches behaviour. Neither of them catches a type error in
-      # src/.
-      #
-      # What DOES catch one is `pnpm run typecheck:src` (TypeScript 5.6 against the project's own
-      # tsconfig, tolerating a recorded baseline). It is a LOCAL gate only: it runs from the
-      # `pretest` hook, and the "Test suite" step above invokes the runner through `pnpm exec`,
-      # which runs a binary WITHOUT npm lifecycle hooks. So pretest does not fire here, and
-      # neither typecheck:src nor check-no-agent-environment.js runs in this job. Measured
-      # 2026-12-15 on a throwaway package under pnpm 11.1.1: `pnpm test` prints a pretest marker,
-      # `pnpm exec <binary>` does not. Adding a step that runs it, and deciding whether this
-      # advisory workflow should start failing on the recorded baseline, is a separate decision.
+      # `check-no-agent-environment.js` is the other script `pretest` runs, and it is NOT missing
+      # from CI: agent-environment.yml runs it and its self-test as their own steps, on the same
+      # triggers as this workflow. It is deliberately not repeated here.
 
   build:
     name: Production build
