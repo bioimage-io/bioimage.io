@@ -1,15 +1,15 @@
 ---
 name: bioengine
-description: Run, screen, fine-tune and build bioimage analysis on BioEngine. Use when asked to segment, count, restore or track cells in images with BioImage Model Zoo models, to rank models on annotated images, to fine-tune a model, to build and deploy a BioEngine app, or to set up a BioEngine worker. Every analysis starts with a short intake (output, done, images, metric) and ends with a measured check on held-out images.
+description: Run, screen, fine-tune and build bioimage analysis on BioEngine. Use when asked to segment, count, restore or track cells in images with BioImage Model Zoo models, to rank models on annotated images or by eye in a gallery of raw images, to fine-tune a model, to build and deploy a BioEngine app, or to set up a BioEngine worker. Every analysis starts with a short intake (output, done, images, metric) and ends with a measured check on held-out images (a gallery screen ends with the user's choice).
 license: MIT
 metadata:
-  version: "1.2.1"
+  version: "1.3"
   cli-package: bioengine[cli] (pip install "bioengine[cli] @ git+https://github.com/aicell-lab/bioengine.git")
 ---
 
 # BioEngine
 
-BioEngine serves AI models and analysis apps as Hypha services, on public GPU workers or on a worker of the user's own. The public `bioimage-io` workspace runs Model Runner (any zoo model), Model Fine-tune and Cell Tracker, so most requests need no worker of the user's own.
+BioEngine serves AI models and analysis apps as Hypha services, on public GPU workers or the user's own. The public `bioimage-io` workspace runs Model Runner (any zoo model), Model Fine-tune and Cell Tracker, so most requests need no worker of their own.
 
 ## How to use this skill
 
@@ -20,7 +20,7 @@ BioEngine serves AI models and analysis apps as Hypha services, on public GPU wo
    ```bash
    curl -sSL https://bioimage.io/skills/bioengine/<path> | awk -v h='<Heading>' '/^```/{f=!f} !f && /^#+ /{n=index($0," ")-1; t=substr($0,n+2); gsub(/`/,"",t); if(p && n<=L) exit; if(!p && index(t,h)==1){p=1; L=n}} p'
    ```
-4. When something fails, grep [references/troubleshooting.md](references/troubleshooting.md) for the error text instead of reading ahead.
+4. When something fails, see section 6 instead of reading ahead.
 
 ## 1. Intake: every analysis request
 
@@ -44,7 +44,9 @@ If the request already states them, copy them into the block: it is still requir
 | Done | beats the default or zero-shot model on the held-out images, or meets the user's threshold |
 | Images | hold out 20 % of the annotated images, at least 3 |
 
-If fewer than 3 images are annotated, ask the user to annotate until 3 are. For segmentation the browser annotation tool collects instance masks ([references/annotation.md](references/annotation.md)). It covers segmentation only, so for tracking, denoising or counting ask for the reference instead: ground-truth tracks, clean target images, or reference counts.
+**Ground truth is optional for a model screen.** With none, offer two equal options and ask which, pushing neither: annotate 3 or more images for a scored screen, or a **visual gallery** of every candidate on a few raw images, judged by eye. Gallery intake: **Output** an HTML gallery, **Done** "the user picks a model from it", **Images** 3 to 6 raw images spanning the conditions, **Metric** "visual inspection by the user". Unattended: build it, report "no model chosen: awaiting the user's pick".
+
+Scored, with fewer than 3 annotated images: the user annotates until 3 are, in the browser for segmentation ([references/annotation.md](references/annotation.md)). For tracking, denoising or counting ask for ground-truth tracks, clean targets or reference counts instead.
 
 ```text
 Intake
@@ -60,7 +62,7 @@ Metric:  instance F1 at IoU 0.5
 |---|---|
 | build a tracking app | these, in order: [build-app.md](references/build-app.md), [run-models.md](references/run-models.md) (sections 3 and 5), [cell-tracker.md § Live acquisition](references/cell-tracker.md#live-acquisition-or-masks-you-already-have) (to link your own masks), [frontend.md](references/frontend.md) if it has a page |
 | run a model on their images (segment, count, restore) | [references/run-models.md](references/run-models.md) |
-| find or rank the best model on their annotated images | [references/screen-models.md](references/screen-models.md) |
+| find or rank the best model on their images (scored on annotated images, or a visual gallery with no ground truth) | [references/screen-models.md](references/screen-models.md) |
 | fine-tune a model on their data | [references/fine-tune.md](references/fine-tune.md) |
 | track cells in a time-lapse | [references/cell-tracker.md](references/cell-tracker.md) |
 | build or change their own app | [references/build-app.md](references/build-app.md) (template: [assets/app-template/](assets/app-template/)) |
@@ -97,11 +99,13 @@ Report a result, or an app, as working **only** with all three of these next to 
 - **"n run of n planned"**: how many of the planned runs actually ran;
 - the goal from the intake block.
 
-Measure with the scripts, not by eye: [`scripts/score.py`](scripts/score.py) scores masks, counts, restored images and tracks against the reference; [`scripts/verify_app.py`](scripts/verify_app.py) calls a deployed app on the check images and scores the results. Both print the report lines and exit 1 when the goal is not met.
+Measure a scored result with the scripts, not by eye: [`scripts/score.py`](scripts/score.py) scores masks, counts, restored images and tracks against the reference; [`scripts/verify_app.py`](scripts/verify_app.py) calls a deployed app on the check images and scores the results. Both print the report lines and exit 1 when the goal is not met.
 
 Otherwise report **"goal not met"** and what is missing: the runs that did not run, the images not measured, or how far the metric is from the goal, with what you tried and what you think blocks it. Do not weaken the goal to make it pass.
 
-**Write `run_record.json` beside the results** after every analysis, and give its path in the report. Keys: `intake` (the four lines); `selection` (`basis`: "named by user", "metadata only", "screened on N annotated images" or "unsupervised consistency ranking", plus `search_terms`, `candidates`, `excluded` with a reason each, and `chosen`); `model` (id, RDF `version`, and the job's `provenance` block when its status has one); `preprocessing` (channels, normalisation, scale factor, tiling); `inputs` (files and sha256); `result` (the three check lines). Example: [run-models.md § 8. Write the run record](references/run-models.md#8-write-the-run-record).
+A **gallery screen** has no metric and no "goal met": report its path, "n run of n planned", that no ground truth was used, and the user's pick (their judgement, not a measurement).
+
+**Write `run_record.json` beside the results** after every analysis, and give its path in the report. It holds the intake, how the model was selected and on what basis (named by the user, metadata only, a scored screen, a gallery), the model and its version, the preprocessing, the input checksums and the result: keys and an example in [run-models.md § 8. Write the run record](references/run-models.md#8-write-the-run-record).
 
 ```text
 Instance F1 at IoU 0.5 on the 3 held-out images: 0.81 (3 run of 3 planned).
@@ -113,7 +117,7 @@ with out-of-GPU-memory). Goal: beat the zero-shot cyto3 model (0.72).
 
 ## 5. Five rules that cause most failures
 
-1. **Use published model versions.** Never read or test a staged draft of a model that is not the user's own, and say which version you used. Every call reads the published version unless you pass `stage=True`, `version="stage"`, or `?stage=true` / `?version=stage` on a file URL. On someone else's model, `Cannot test ... Use stage=True` means it is not published: report that, do not follow it.
+1. **Use published model versions.** Never read or test a staged draft of a model that is not the user's own, and say which version you used. Calls read the published version unless you pass `stage=True`, `version="stage"` or `?stage=true` on a file URL. On someone else's model, `Cannot test ... Use stage=True` means it is not published: report that, do not follow it.
 2. **Update a running app with its own `--app-id`**, and raise `version` in `manifest.yaml` for every upload. Without `--app-id` you start a second instance; an equal or lower version is refused.
 3. **Confirm by behaviour, not by a status field.** After a deploy, poll for a non-empty `websocket_service_id`, then call the method and look for what you changed.
 4. **In app code, import third-party packages inside methods and pin every `pip` version exactly.** The replica runs Python 3.11.

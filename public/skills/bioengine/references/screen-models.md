@@ -1,11 +1,11 @@
-# Screen and rank zoo models on the user's annotated images
+# Screen zoo models on the user's images: scored, or a visual gallery
 
-Covers comparing several BioImage Model Zoo models on the user's own images with ground truth, scoring them with `scripts/score.py`, and reporting the ranking.
+Covers comparing several BioImage Model Zoo models on the user's own images, in one of two ways. With ground truth, score them with `scripts/score.py` and report a ranking (sections 1 to 5). Without it, run them on a few raw images and build one HTML gallery that the user judges by eye (section 6). Ground truth is optional: use it when the user has it or wants to annotate.
 Read this when the user asks which model works best on their data. To run one known model, read [run-models.md](run-models.md). It also holds the connection, input-shaping and submit/poll code this file reuses.
 
 ## 0. Intake first
 
-Write the intake block from [SKILL.md](../SKILL.md) before any run. For a screen the defaults are:
+Write the intake block from [SKILL.md](../SKILL.md) before any run. If the user has no ground truth, offer the scored screen (annotate 3 or more images) and the visual gallery as equal options and ask which; for the gallery, go to section 6 after building the candidate list. For a scored screen the defaults are:
 
 - **Output:** instance masks (or restored images, for denoising).
 - **Metric:** instance F1 at IoU 0.5 for segmentation, PSNR or SSIM for denoising.
@@ -21,7 +21,8 @@ Scoring needs one instance-label array per held-out image: `0` is background and
 - **The user has masks:** use them, one file per image with the same stem as the image.
 - **None annotated, or fewer than 3:** for segmentation, the user annotates in the browser. Prepare the dataset with [annotation.md](annotation.md) (images already on a remote store) or [annotation_screening.md](annotation_screening.md) (local files: upload, annotate, read back). The browser tool gives instance masks only. For denoising, ask for clean target images instead.
 - **Masks read back from the annotation tool are RGB PNGs with the label packed as `(R << 8) | G`.** Converting them to grayscale silently corrupts the labels. Decode them as in [annotation_screening.md § Step 6](annotation_screening.md#step-6--read-the-ground-truth-pairs-back).
-- **No ground truth at all, and the user cannot provide any:** the unsupervised ranking in [model-runner.md § Unsupervised screening workflow (no ground truth)](../apps/model-runner/model-runner.md#unsupervised-screening-workflow-no-ground-truth) is the fallback (fetch that section only; it is about 10k tokens, the one long section this skill routes to, and only on this branch). It is unreliable on a single image and needs many images, so say in the report that no ground truth was used.
+- **The user does not want to annotate:** the visual gallery in section 6 needs no ground truth.
+- **Optional, to order the gallery's columns:** the unsupervised ranking in [model-runner.md § Unsupervised screening workflow (no ground truth)](../apps/model-runner/model-runner.md#unsupervised-screening-workflow-no-ground-truth) (fetch that section only; it is about 10k tokens, the one long section this skill routes to). It needs 5 or more images and is unreliable on fewer, so offer it only when the gallery has at least 5. It only sorts the gallery (section 6); it never selects a model and is never a `basis` in the run record.
 
 ## 2. Build the candidate list
 
@@ -106,9 +107,37 @@ Goal: beat the baseline (0.72). Goal met by idealistic-eagle and affable-shark.
 Not met by fearless-crab: its 0.81 covers 2 of 3 images.
 ```
 
-Also list every model you dropped before running, with the reason. A ranking with silent holes misleads. Save the predictions, the per-image scores and the report together, for example under `screen/`. Write `run_record.json` there too ([run-models.md § 8. Write the run record](run-models.md#8-write-the-run-record)), with `basis` "screened on N annotated images" (or "unsupervised consistency ranking") and the dropped models under `excluded`.
+Also list every model you dropped before running, with the reason. A ranking with silent holes misleads. Save the predictions, the per-image scores and the report together, for example under `screen/`. Write `run_record.json` there too ([run-models.md § 8. Write the run record](run-models.md#8-write-the-run-record)), with `basis` "screened on N annotated images" and the dropped models under `excluded`.
 
 Publication figures (F1 against IoU threshold curves, an input and prediction montage, an HTML report) are optional. Make them only if the user asks, following [model-runner.md § Required illustrations](../apps/model-runner/model-runner.md#required-illustrations).
+
+## 6. Screen without ground truth: a visual gallery
+
+The user picks the model by eye. Nothing is scored.
+
+1. **Images.** 3 to 6 raw images that span the conditions the user cares about (treatments, densities, the worst image). Same stems in every folder, for example `gallery/images/<stem>.tif`. Save each image as the **2-D input the model saw** (the plane, projection or channels you sent), not the raw stack: the gallery cannot show a z-stack or a 5-channel file and marks its row "image unreadable".
+2. **Candidates and runs.** Build the candidate list as in section 2, then run every candidate on every image with the loop in section 3 (models outside, images inside, `cache="reuse"`, the shared-runner budget in [run-models.md § 5](run-models.md#5-submit-and-poll)). Save each prediction as `gallery/pred/<model_id>/<stem>.npy`: instance labels for segmentation, the restored image for denoising. The section 3 loop keys `skipped` by `(model_id, stem)` tuples, which JSON cannot hold, so convert it when you save it:
+   ```python
+   import json
+   by_model = {}
+   for (m, stem), reason in skipped.items():
+       by_model.setdefault(m, {})[stem] = reason
+   json.dump(by_model, open("gallery/skipped.json", "w"), indent=1)   # {"<model_id>": {"<stem>": "<reason>"}}
+   ```
+3. **Build the gallery** with the shipped script, not your own plotting code:
+   ```bash
+   python scripts/gallery.py --images gallery/images --pred gallery/pred \
+       --skipped gallery/skipped.json --out gallery/gallery.html
+   ```
+   [`scripts/gallery.py`](../scripts/gallery.py) writes one self-contained HTML file: one row per image, one column per model. Each cell shows the input with every object outlined (touching objects show a line between them, so a merge shows as one outline around two cells) and the model id and object count. `--mode restore` shows the restored image beside the input instead. A missing run, a wrong output shape or an unreadable file is marked in its cell with the reason. `--order m1,m2,...` sets the column order, for example from the unsupervised ranking in section 1 (only with 5 or more images); by default the columns are alphabetical, which implies no ranking. `python scripts/gallery.py --self-test` checks it on known images.
+4. **Show it to the user** and ask which model they pick. Do not pick for them and do not call any column best. **Unattended** (nobody to ask): build the gallery, stop there, and report "no model chosen: awaiting the user's pick" with its path. Do not fall back to a ranking.
+5. **Report** without a score and without "goal met":
+   ```text
+   Visual gallery of 5 segmentation models on 4 raw images: gallery/gallery.html
+   19 run of 20 planned (fearless-crab on drug_2: out of GPU memory after 3 retries).
+   No ground truth was used. The user picked idealistic-eagle by visual inspection.
+   ```
+   List the models dropped before running, with the reason. Write `run_record.json` beside the gallery with `basis` "visual inspection by the user (gallery)", the gallery path, the dropped models under `excluded` and the user's pick as `chosen`.
 
 ---
 Read next only if: the images need annotating first ([annotation.md](annotation.md), [annotation_screening.md](annotation_screening.md)); a model's output needs postprocessing ([model-runner.md § Output interpretation guide](../apps/model-runner/model-runner.md#output-interpretation-guide)); the best model should be fine-tuned next ([fine-tune.md](fine-tune.md)); an error is not covered ([troubleshooting.md](troubleshooting.md)).
