@@ -4,9 +4,9 @@ import userEvent from '@testing-library/user-event';
 import LabelBar from './LabelBar';
 
 const labels = [
-  { id: 'er', name: 'er', color: '#e69f00', description: 'Endoplasmic reticulum' },
-  { id: 'mito', name: 'mito', color: '#56b4e9', description: '' },
-  { id: 'nucleus', name: 'nucleus', color: '#ffffff', description: '' },
+  { id: 'er', name: 'er', color: '#e69f00', guide: 'Endoplasmic reticulum' },
+  { id: 'mito', name: 'mito', color: '#56b4e9', guide: '' },
+  { id: 'nucleus', name: 'nucleus', color: '#ffffff', guide: '' },
 ];
 
 const mount = (over: Partial<React.ComponentProps<typeof LabelBar>> = {}) => {
@@ -18,7 +18,6 @@ const mount = (over: Partial<React.ComponentProps<typeof LabelBar>> = {}) => {
     onToggleHidden: jest.fn(),
     opacity: 0.25,
     onOpacityChange: jest.fn(),
-    description: 'Endoplasmic reticulum',
     ...over,
   };
   render(<LabelBar {...props} />);
@@ -66,8 +65,29 @@ describe('the label bar on the annotate page', () => {
 
   it("does not show another label's examples while they are still the previous label's", () => {
     const ex = { key: 'a', stem: 'a', imageUrl: 'blob:a', maskUrl: null };
-    mount({ description: undefined, examples: { status: 'ready', label: 'mito', examples: [ex] } });
+    mount({ activeLabel: labels[1], examples: { status: 'ready', label: 'er', examples: [ex] } });
     expect(screen.queryByTestId('label-guide')).toBeNull();
+  });
+
+  // Click-test finding: the page passed a field the label does not have, so
+  // no description ever showed. The bar now reads the label's own guide.
+  it("shows the active label's description, and follows a switch to another label", () => {
+    const { rerender } = render(
+      <LabelBar labels={labels} activeLabel={labels[0]} onSelectLabel={jest.fn()} hiddenLabels={[]}
+        onToggleHidden={jest.fn()} opacity={0.25} onOpacityChange={jest.fn()} />,
+    );
+    expect(screen.getByTestId('label-guide-description')).toHaveTextContent('Endoplasmic reticulum');
+    const withGuide = { ...labels[1], guide: 'Mitochondria, the whole organelle' };
+    rerender(
+      <LabelBar labels={[labels[0], withGuide, labels[2]]} activeLabel={withGuide} onSelectLabel={jest.fn()}
+        hiddenLabels={[]} onToggleHidden={jest.fn()} opacity={0.25} onOpacityChange={jest.fn()} />,
+    );
+    expect(screen.getByTestId('label-guide-description')).toHaveTextContent('Mitochondria, the whole organelle');
+    rerender(
+      <LabelBar labels={labels} activeLabel={labels[2]} onSelectLabel={jest.fn()} hiddenLabels={[]}
+        onToggleHidden={jest.fn()} opacity={0.25} onOpacityChange={jest.fn()} />,
+    );
+    expect(screen.queryByTestId('label-guide-description')).toBeNull();
   });
 
   it('outlines a white swatch so it reads on a white panel', () => {

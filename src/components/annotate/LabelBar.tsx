@@ -23,8 +23,6 @@ export interface LabelBarProps {
   onToggleHidden: (labelId: string) => void;
   opacity: number;
   onOpacityChange: (opacity: number) => void;
-  /** The active label's description, if it has one. */
-  description?: string;
   examples?: LabelExamplesState;
 }
 
@@ -53,9 +51,12 @@ const LabelBar: React.FC<LabelBarProps> = ({
   onToggleHidden,
   opacity,
   onOpacityChange,
-  description,
   examples,
 }) => {
+  // The owner's short description of the active label, from the label itself
+  // (`guide`), so it follows every switch, by row or by number key. Nothing is
+  // shown when there is none, or while it has not been read.
+  const description = activeLabel.guide?.trim() || '';
   const exampleViews =
     examples?.status === 'ready' && (examples.label === undefined || examples.label === activeLabel.id)
       ? examples.examples.slice(0, 3)
@@ -184,7 +185,7 @@ const LabelBar: React.FC<LabelBarProps> = ({
       {(description || exampleViews.length > 0) && (
         <Box sx={{ borderTop: '1px solid rgba(15,23,42,0.08)', mt: 0.5, pt: 1, px: 1 }} data-testid="label-guide">
           {description && (
-            <Typography sx={{ fontSize: 12, lineHeight: 1.4, color: 'text.primary' }} data-testid="label-guide-description">
+            <Typography sx={{ fontSize: 12, lineHeight: 1.4, color: 'text.secondary' }} data-testid="label-guide-description">
               {description}
             </Typography>
           )}

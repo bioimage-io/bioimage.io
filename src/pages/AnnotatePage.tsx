@@ -2536,7 +2536,6 @@ print("CLAHE_RESULT:" + result_b64)
             onToggleHidden={toggleLabelHidden}
             opacity={maskOpacity}
             onOpacityChange={setMaskOpacity}
-            description={activeLabel.guide || undefined}
             examples={labelExamples}
           />
         </Box>
