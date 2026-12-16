@@ -12,7 +12,7 @@ This document covers both. Most agents only need the `bioengine` half; jump to t
 ## Prerequisites
 
 ```bash
-export HYPHA_TOKEN=<your-token>
+set -a; source .env; set +a   # HYPHA_TOKEN. No token? scripts/get_token.py (hypha_setup.md, section 1)
 export BIOENGINE_WORKER_SERVICE_ID=bioimage-io/bioengine-worker  # for apps + cluster
 export BIOENGINE_SERVER_URL=https://hypha.aicell.io               # optional, this is the default
 ```

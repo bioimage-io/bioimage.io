@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useHyphaStore } from '../../store/hyphaStore';
 import BioEnginePageHeader from './BioEnginePageHeader';
 import AgentPromptBox from './AgentPromptBox';
+import { buildAgentPrompt, joinIds } from './agentPrompt';
 import { useObservedWorkspaces, DEFAULT_PUBLIC_WORKSPACE } from './hooks/useObservedWorkspaces';
 import {
   discoverWorkers, fetchWorkerApps,
@@ -22,8 +23,6 @@ import ObservedWorkspacesPanel from './ObservedWorkspacesPanel';
  * for all workspaces before showing any would leave the page blank for as long
  * as the slowest one takes.
  */
-
-const SKILL_URL = 'https://bioimage.io/skills/bioengine/SKILL.md';
 
 // Matches the worker-admin page: long enough to outlast a working session,
 // and read_write rather than admin because calling an app never needs to
@@ -60,20 +59,13 @@ type WorkspaceState = {
   error?: string;
 };
 
+// One sentence naming the selected apps. How to inspect and call them is in
+// the skill, not here: see `agentPrompt.ts`.
 const buildPrompt = (serviceIds: string[], token: string): string => {
-  const parts = [
-    `Read ${SKILL_URL} and follow it to call BioEngine applications that are already deployed. Ask me what I want to run, then inspect the app's available methods before calling them.`,
-  ];
-  if (serviceIds.length > 0) {
-    const noun = serviceIds.length === 1 ? 'this app' : 'these apps';
-    parts.push(`Use ${noun}:\n${serviceIds.map(id => `  - ${id}`).join('\n')}`);
-  }
-  if (token) {
-    parts.push(
-      `Use this Hypha token (valid for ${TOKEN_LIFETIME_LABEL}, ask me to generate a new one if it has expired):\nHYPHA_TOKEN=${token}`,
-    );
-  }
-  return parts.join('\n\n');
+  const task = serviceIds.length === 0
+    ? 'call deployed BioEngine apps'
+    : `call the deployed BioEngine app${serviceIds.length === 1 ? '' : 's'} ${joinIds(serviceIds)}`;
+  return buildAgentPrompt(task, token, `read-write for my workspace, valid for ${TOKEN_LIFETIME_LABEL}`);
 };
 
 const BioEngineAppsPage: React.FC = () => {
@@ -393,7 +385,7 @@ const BioEngineAppsPage: React.FC = () => {
       <div className="max-w-6xl mx-auto space-y-6">
         <AgentPromptBox
           title="Use deployed BioEngine apps"
-          intro="Browse the applications deployed across the workspaces you follow, select the ones you want, then copy this prompt into your AI agent (Claude Code, Codex, Gemini CLI, and so on). It loads the BioEngine skill and names the apps you selected, so the agent knows what it may call."
+          intro="Browse the applications deployed across the workspaces you follow, select the ones you want, then copy this prompt into your AI agent (Claude Code, Codex, Gemini CLI, and so on). The BioEngine skill tells it the rest."
           prompt={prompt}
           disabled={selectedIds.length === 0}
           disabledHint="Select at least one app below to enable copying."
@@ -425,11 +417,12 @@ const BioEngineAppsPage: React.FC = () => {
               type="checkbox"
               disabled={!isLoggedIn}
               checked={includeToken && isLoggedIn}
+              data-testid="include-token"
               onChange={e => handleIncludeToken(e.target.checked)}
               className="mt-0.5 w-4 h-4 text-blue-600 border-gray-300 rounded"
             />
             <span className="ml-2 text-sm text-gray-700">
-              Include a read-write Hypha token for my workspace (valid for {TOKEN_LIFETIME_LABEL})
+              Include a Hypha token (read-write for my workspace, valid for {TOKEN_LIFETIME_LABEL})
               {!isLoggedIn && <span className="text-gray-500"> (log in to enable)</span>}
               {isLoggedIn && includeToken && isGeneratingToken && <span className="text-gray-500"> (generating...)</span>}
               <span className="block text-xs text-gray-500">

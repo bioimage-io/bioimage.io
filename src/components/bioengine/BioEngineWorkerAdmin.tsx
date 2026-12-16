@@ -1,10 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useHyphaStore } from '../../store/hyphaStore';
 import BioEnginePageHeader from './BioEnginePageHeader';
 import BioEngineWorker from './BioEngineWorker';
 import BioEngineWorkerList, { FEATURED_SERVICE_NAME } from './BioEngineWorkerList';
 import AgentPromptBox from './AgentPromptBox';
+import { buildAgentPrompt, joinIds } from './agentPrompt';
+import { useWorkspaceToken } from './hooks/useWorkspaceToken';
 
 /**
  * `/bioengine/worker-admin` — managing workers you have admin rights to.
@@ -18,84 +20,54 @@ import AgentPromptBox from './AgentPromptBox';
  * any bookmarked `?service_id=` intact.
  */
 
-const SKILL_URL = 'https://bioimage.io/skills/bioengine/SKILL.md';
-
 // Managing a worker is a longer session than setting one up, and every call the
 // agent makes is authenticated, so the token needs to outlive the conversation.
 const TOKEN_LIFETIME_SECONDS = 12 * 3600;
 const TOKEN_LIFETIME_LABEL = '12 hours';
 
 /**
- * Build the prompt from the selected worker ids and the workspace token.
- *
- * The task list deliberately spans both halves of app work: deploying an
- * existing app from the collection, and building a brand new one. The second
- * used to be advertised by a "Copy AI Coding Skill" button on the dashboard's
- * app list, which handed over a bare skill URL with no worker and no
- * credentials. Folding it in here means one prompt covers the whole job and
- * already knows which worker to build against.
+ * One sentence naming the selected workers. What the agent can do with them
+ * (deploy, build, update, stop, inspect) and that it should ask first is in the
+ * skill, not here: see `agentPrompt.ts`.
  */
 const buildPrompt = (workerIds: string[], token: string): string => {
-  const base = `Read ${SKILL_URL} and follow it to work with an existing BioEngine worker. Ask me what I want to do before changing anything. You can:
-  - deploy an app that already exists in a Hypha artifact collection
-  - build a new BioEngine app from scratch, then deploy it to the worker
-  - update, redeploy or undeploy an app that is already running
-  - inspect worker and app status, logs and resource usage`;
-  const parts = [base];
-  if (workerIds.length > 0) {
-    const noun = workerIds.length === 1 ? 'this worker' : 'these workers';
-    parts.push(`Work against ${noun}:\n${workerIds.map(id => `  - ${id}`).join('\n')}`);
-  }
-  if (token) {
-    parts.push(
-      `Use this Hypha token (valid for ${TOKEN_LIFETIME_LABEL}, ask me to generate a new one if it has expired):\nHYPHA_TOKEN=${token}`,
-    );
-  }
-  return parts.join('\n\n');
+  const task = workerIds.length === 0
+    ? 'manage a BioEngine worker'
+    : `manage the BioEngine worker${workerIds.length === 1 ? '' : 's'} ${joinIds(workerIds)}`;
+  return buildAgentPrompt(task, token, `read-write for my workspace, valid for ${TOKEN_LIFETIME_LABEL}`);
 };
 
 const BioEngineWorkerAdmin: React.FC = () => {
   const [searchParams] = useSearchParams();
   const serviceId = searchParams.get('service_id');
-  const { server, isLoggedIn } = useHyphaStore();
+  const { isLoggedIn } = useHyphaStore();
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [token, setToken] = useState('');
-  const [isGeneratingToken, setIsGeneratingToken] = useState(false);
-  const [tokenError, setTokenError] = useState<string | null>(null);
+  // Opt-in, never minted up front. A worker admits only the admin users it was
+  // configured with, so the agent does need a token, but the user may already
+  // have one in the agent's environment, and a prompt carrying a credential
+  // they did not ask for is a secret they did not know they were pasting.
+  //
+  // Scoped to read_write, NOT admin. Managing apps on a worker needs to read and
+  // write artifacts in the workspace; it never needs to hand out permissions or
+  // delete the workspace. Worker setup is the case that genuinely needs admin,
+  // because it registers a new service against the workspace.
+  const [includeToken, setIncludeToken] = useState(false);
+  const { token, isGenerating: isGeneratingToken, error: tokenError, generate: generateToken, clearToken } =
+    useWorkspaceToken({ permission: 'read_write', expiresInSeconds: TOKEN_LIFETIME_SECONDS });
 
   // The default selection is applied once, the first time the featured worker
   // shows up. The list refreshes every 10 s, so re-applying it on every poll
   // would make the worker impossible to deselect.
   const defaultApplied = useRef(false);
 
-  const generateToken = useCallback(async () => {
-    if (!isLoggedIn || !server) return;
-    setIsGeneratingToken(true);
-    setTokenError(null);
-    try {
-      setToken(await server.generateToken({ permission: 'read_write', expires_in: TOKEN_LIFETIME_SECONDS }));
-    } catch (err) {
-      setTokenError(`Failed to generate token: ${err instanceof Error ? err.message : String(err)}`);
-    } finally {
-      setIsGeneratingToken(false);
-    }
-  }, [isLoggedIn, server]);
-
-  // Unlike worker setup, where the token is optional, administering a worker is
-  // authenticated end to end: a worker admits only the admin users it was
-  // configured with, so an agent without a token cannot do anything useful.
-  // Generate one up front rather than making the user ask for it.
-  //
-  // Scoped to read_write, NOT admin. Managing apps on a worker needs to read and
-  // write artifacts in the workspace; it never needs to hand out permissions or
-  // delete the workspace. This prompt is copied into a third-party agent and
-  // pasted around, so it should carry the narrowest credential that still does
-  // the job. Worker setup is the case that genuinely needs admin, because it
-  // registers a new service against the workspace.
-  useEffect(() => {
-    if (isLoggedIn && !token && !isGeneratingToken && !tokenError) generateToken();
-  }, [isLoggedIn, token, isGeneratingToken, tokenError, generateToken]);
+  // Tick mints a fresh token (its lifetime counts from issue), untick drops it
+  // so it never lingers in a prompt that no longer advertises one.
+  const handleIncludeToken = useCallback((next: boolean) => {
+    setIncludeToken(next);
+    if (next) void generateToken();
+    else clearToken();
+  }, [generateToken, clearToken]);
 
   const toggleSelect = useCallback((id: string) => {
     setSelectedIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
@@ -132,21 +104,12 @@ const BioEngineWorkerAdmin: React.FC = () => {
     });
   }, []);
 
-  const prompt = useMemo(() => buildPrompt(selectedIds, token), [selectedIds, token]);
+  const prompt = useMemo(
+    () => buildPrompt(selectedIds, includeToken ? token : ''),
+    [selectedIds, includeToken, token],
+  );
 
   const missingWorker = selectedIds.length === 0;
-  const missingToken = !token;
-  const blocked = missingWorker || missingToken;
-
-  const blockedHint = !isLoggedIn
-    ? 'Log in to generate the Hypha token this prompt needs.'
-    : missingToken && missingWorker
-      ? 'Select at least one worker below, and wait for the Hypha token to be generated.'
-      : missingToken
-        ? isGeneratingToken
-          ? 'Generating the Hypha token...'
-          : (tokenError ?? 'A Hypha token is required to manage a worker.')
-        : 'Select at least one worker below to enable copying.';
 
   // The dashboard brings its own full-page chrome, so it is rendered bare.
   if (serviceId) {
@@ -160,63 +123,37 @@ const BioEngineWorkerAdmin: React.FC = () => {
       <div className="max-w-6xl mx-auto space-y-6">
         <AgentPromptBox
           title="Manage a BioEngine Worker"
-          intro="Select the workers you administer below, then copy this prompt into your AI agent (Claude Code, Codex, Gemini CLI, and so on). It loads the BioEngine skill, points the agent at the workers you selected, and carries a Hypha token so it can authenticate as you. Use it to deploy existing apps, build new ones, or inspect what is running. You can also open any worker's dashboard directly."
+          intro="Select the workers you administer below, then copy this prompt into your AI agent (Claude Code, Codex, Gemini CLI, and so on). The BioEngine skill tells it the rest. You can also open any worker's dashboard directly."
           prompt={prompt}
-          disabled={blocked}
-          disabledHint={blockedHint}
+          disabled={missingWorker}
+          disabledHint="Select at least one worker below to enable copying."
           selectionSummary={
             missingWorker
               ? 'No worker selected'
               : `${selectedIds.length} worker${selectedIds.length === 1 ? '' : 's'} selected`
           }
         >
-          {/* A worker admits only the admin users it was configured with, so an
-              agent with no token cannot manage it at all. Unlike the setup page,
-              where a token merely saves a round trip, here it is a hard
-              requirement and copying stays blocked without one. */}
-          <div
-            className={`mt-3 flex items-start gap-2 p-3 rounded-lg border ${
-              missingToken ? 'bg-amber-50 border-amber-200' : 'bg-green-50 border-green-200'
-            }`}
-          >
-            <svg
-              className={`w-4 h-4 mt-0.5 flex-shrink-0 ${missingToken ? 'text-amber-600' : 'text-green-600'}`}
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              {missingToken ? (
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01M5.07 19h13.86c1.54 0 2.5-1.67 1.73-3L13.73 4a2 2 0 00-3.46 0L3.34 16c-.77 1.33.19 3 1.73 3z" />
-              ) : (
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+          <label className={`flex items-start mt-3 ${isLoggedIn ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'}`}>
+            <input
+              type="checkbox"
+              disabled={!isLoggedIn}
+              checked={includeToken && isLoggedIn}
+              data-testid="include-token"
+              onChange={e => handleIncludeToken(e.target.checked)}
+              className="mt-0.5 w-4 h-4 text-blue-600 border-gray-300 rounded"
+            />
+            <span className="ml-2 text-sm text-gray-700">
+              Include a Hypha token (read-write for my workspace, valid for {TOKEN_LIFETIME_LABEL})
+              {!isLoggedIn && <span className="text-gray-500"> (log in to enable)</span>}
+              {isLoggedIn && includeToken && isGeneratingToken && <span className="text-gray-500"> (generating...)</span>}
+              <span className="block text-xs text-gray-500">
+                The agent needs one to manage a worker. Leave this off if it already has one. Treat the prompt as a secret once it carries a token.
+              </span>
+              {includeToken && tokenError && (
+                <span className="block text-xs text-red-600">{tokenError}</span>
               )}
-            </svg>
-            <div className="text-xs">
-              {missingToken ? (
-                <p className="text-amber-800">
-                  <span className="font-semibold">A Hypha token is required.</span>{' '}
-                  {isLoggedIn
-                    ? isGeneratingToken
-                      ? 'Generating one now...'
-                      : (tokenError ?? 'A worker only admits the admin users it was configured with, so the agent must authenticate as you.')
-                    : 'A worker only admits the admin users it was configured with, so the agent must authenticate as you. Log in to generate one.'}
-                </p>
-              ) : (
-                <p className="text-green-800">
-                  A read-write Hypha token for your workspace is included in the prompt, valid for {TOKEN_LIFETIME_LABEL}. Treat the prompt as a secret while it is.
-                </p>
-              )}
-              {isLoggedIn && (missingToken && !isGeneratingToken) && (
-                <button
-                  type="button"
-                  onClick={generateToken}
-                  className="mt-1 underline font-medium text-amber-900 hover:text-amber-700"
-                >
-                  Try again
-                </button>
-              )}
-            </div>
-          </div>
+            </span>
+          </label>
         </AgentPromptBox>
 
         <BioEngineWorkerList

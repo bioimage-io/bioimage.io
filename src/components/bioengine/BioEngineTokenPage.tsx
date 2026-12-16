@@ -17,7 +17,17 @@ import BioEnginePageHeader from './BioEnginePageHeader';
  * Parameter names are accepted in both the short form above and the longer
  * `permission-level` / `expiry-time` spellings, because an agent writing the
  * link from memory will reach for either.
+ *
+ * Hand-off: with `key=<login key>` (from `start()` on Hypha's
+ * `public/hypha-login` service, which the BioEngine skill's `get_token.py`
+ * calls), Generate also `report`s the token to that login session. The agent
+ * polling `check()` on the same key receives it, so nothing is copied or
+ * pasted and the token is not shown. If the report fails, the page falls back
+ * to showing the token for copying, as it does without a key.
  */
+
+const LOGIN_SERVICE_ID = 'public/hypha-login';
+type HandOff = 'idle' | 'sending' | 'sent' | 'failed';
 
 const PERMISSIONS = ['read', 'read_write', 'admin'] as const;
 type Permission = (typeof PERMISSIONS)[number];
@@ -87,8 +97,23 @@ const BioEngineTokenPage: React.FC = () => {
 
   const [token, setToken] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
+  // While a Generate is in flight the four settings inputs are disabled. The
+  // token that comes back was minted with the settings captured at the press,
+  // so an edit made before it arrived would leave a token on screen under
+  // settings it does not match, and the clear effect below would already have
+  // run with nothing to clear.
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+
+  // A login key is single use: the agent's `check()` consumes it. Read once
+  // from the URL and kept as it is; the settings -> URL effect below leaves it
+  // in place because it starts from the current parameters.
+  const loginKey = useMemo(() => readParam(searchParams, 'key'), [searchParams]);
+  const [handOff, setHandOff] = useState<HandOff>('idle');
+  const [handOffError, setHandOffError] = useState<string | null>(null);
+  // What was actually handed over, so the confirmation keeps describing that
+  // token even if the form is edited afterwards.
+  const [sent, setSent] = useState<{ permission: Permission; workspace: string; expiresIn: number } | null>(null);
 
   // Blank means "my own workspace", which is what generate_token does when no
   // workspace is passed. Naming one you have no rights in is a PermissionError
@@ -101,16 +126,55 @@ const BioEngineTokenPage: React.FC = () => {
     setIsGenerating(true);
     setError(null);
     setToken('');
+    setHandOffError(null);
+    let minted = '';
     try {
       const config: Record<string, unknown> = { permission, expires_in: expiresIn };
       if (workspace.trim() && workspace.trim() !== ownWorkspace) config.workspace = workspace.trim();
-      setToken(await server.generateToken(config));
+      minted = await server.generateToken(config);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
-    } finally {
       setIsGenerating(false);
+      return;
     }
-  }, [isLoggedIn, server, permission, expiresIn, workspace, ownWorkspace]);
+    if (loginKey) {
+      setHandOff('sending');
+      try {
+        const login = await server.getService(LOGIN_SERVICE_ID);
+        await login.report({
+          key: loginKey,
+          token: minted,
+          workspace: effectiveWorkspace,
+          expires_in: expiresIn,
+          _rkwargs: true,
+        });
+        setHandOff('sent');
+        setSent({ permission, workspace: effectiveWorkspace, expiresIn });
+        // Delivered: the token is not kept on screen, there is nothing to copy.
+        minted = '';
+      } catch (err) {
+        setHandOff('failed');
+        setHandOffError(err instanceof Error ? err.message : String(err));
+      }
+    }
+    setToken(minted);
+    setIsGenerating(false);
+  }, [isLoggedIn, server, permission, expiresIn, workspace, ownWorkspace, loginKey, effectiveWorkspace]);
+
+  // A token on screen must always match the settings above it. Changing any of
+  // them drops the shown token, and the user presses Generate again for a new
+  // one. The first run (mount) finds no token, so it changes nothing.
+  useEffect(() => {
+    setToken('');
+    setCopied(false);
+    // The fallback panel says "copy the token below"; with the token gone it
+    // would point at nothing. A delivered hand-off stays reported as sent.
+    setHandOff(h => (h === 'failed' ? 'idle' : h));
+    setHandOffError(null);
+    // Keyed on the raw inputs, not the derived lifetime: `expiresIn` is capped
+    // at one year, so past the cap an edit to the lifetime left it unchanged
+    // and the token stayed on screen although a setting had changed.
+  }, [workspace, permission, durationValue, durationUnit]);
 
   // Settings -> URL, so the link in the address bar always matches the form and
   // can be copied and handed on. `replace` keeps typing in a field out of the
@@ -155,11 +219,27 @@ const BioEngineTokenPage: React.FC = () => {
 
       <div className="max-w-3xl mx-auto space-y-6">
         <div className="p-5 bg-blue-50 rounded-xl border border-blue-200">
-          <p className="text-sm text-blue-800">
-            Generate a Hypha token, then paste the whole <code className="font-mono">HYPHA_TOKEN=…</code> line
-            back to whoever asked for it. An AI agent can send you a link with the workspace, permission and
-            lifetime already filled in, so you only need to press Generate and Copy.
-          </p>
+          {loginKey ? (
+            <>
+              <p className="text-sm text-blue-800">
+                Your AI agent asked for a Hypha token. Check the settings below and press Generate. The token goes
+                straight to the agent, so there is nothing to copy or paste.
+              </p>
+              {/* A key= link can be minted by anyone, and Generate sends the
+                  token to whoever started that login session. Say so before the
+                  button, not after. */}
+              <p data-testid="handoff-warning" className="mt-2 text-sm text-blue-900 font-medium">
+                Only press Generate if you just asked your own agent for a token. Whoever made this link receives the
+                token.
+              </p>
+            </>
+          ) : (
+            <p className="text-sm text-blue-800">
+              Generate a Hypha token, then paste the whole <code className="font-mono">HYPHA_TOKEN=…</code> line
+              back to whoever asked for it. An AI agent can send you a link with the workspace, permission and
+              lifetime already filled in, so you only need to press Generate and Copy.
+            </p>
+          )}
         </div>
 
         <div className="bg-white/80 backdrop-blur-sm rounded-2xl shadow-sm border border-white/20 p-6 space-y-5">
@@ -169,8 +249,9 @@ const BioEngineTokenPage: React.FC = () => {
               type="text"
               value={workspace}
               onChange={e => setWorkspace(e.target.value)}
+              disabled={isGenerating}
               placeholder={ownWorkspace || 'your workspace'}
-              className="w-full px-3 py-2 border border-gray-200 rounded-lg font-mono text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full px-3 py-2 border border-gray-200 rounded-lg font-mono text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60 disabled:cursor-not-allowed"
             />
             <p className="mt-1 text-xs text-gray-500">
               Leave blank for your own workspace{ownWorkspace ? ` (${ownWorkspace})` : ''}. You can only mint a
@@ -184,10 +265,16 @@ const BioEngineTokenPage: React.FC = () => {
               <select
                 value={permission}
                 onChange={e => setPermission(e.target.value as Permission)}
-                className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                disabled={isGenerating}
+                className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 {PERMISSIONS.map(p => <option key={p} value={p}>{p}</option>)}
               </select>
+              {loginKey && permission === 'admin' && (
+                <p data-testid="handoff-admin-warning" className="mt-1 text-xs font-semibold text-amber-800">
+                  This link asks for admin: full control of the workspace, including its permissions.
+                </p>
+              )}
               <p className="mt-1 text-xs text-gray-500">
                 {permission === 'admin'
                   ? 'Full control, including changing permissions. Only needed to register a new worker.'
@@ -205,14 +292,16 @@ const BioEngineTokenPage: React.FC = () => {
                   min={1}
                   value={durationValue}
                   onChange={e => setDurationValue(Math.max(1, Number(e.target.value) || 1))}
+                  disabled={isGenerating}
                   aria-label="Token lifetime"
-                  className="w-24 px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-24 px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60 disabled:cursor-not-allowed"
                 />
                 <select
                   value={durationUnit}
                   onChange={e => setDurationUnit(e.target.value as Unit)}
+                  disabled={isGenerating}
                   aria-label="Token lifetime unit"
-                  className="flex-1 px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="flex-1 px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   <option value="hours">hours</option>
                   <option value="days">days</option>
@@ -226,13 +315,19 @@ const BioEngineTokenPage: React.FC = () => {
             <button
               type="button"
               onClick={generate}
-              disabled={!isLoggedIn || isGenerating}
+              disabled={!isLoggedIn || isGenerating || handOff === 'sent'}
               className="px-5 py-2.5 bg-gradient-to-r from-blue-600 to-blue-700 text-white text-sm font-semibold rounded-xl hover:from-blue-700 hover:to-blue-800 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
             >
-              {isGenerating ? 'Generating...' : token ? 'Generate a new token' : 'Generate token'}
+              {handOff === 'sending'
+                ? 'Sending to your agent...'
+                : isGenerating
+                  ? 'Generating...'
+                  : handOff === 'sent'
+                    ? 'Sent'
+                    : token ? 'Generate a new token' : 'Generate token'}
             </button>
             {!isLoggedIn && <span className="text-sm text-gray-500">Log in to generate a token.</span>}
-            {isLoggedIn && !token && !error && (
+            {isLoggedIn && !token && !error && handOff !== 'sent' && (
               <span className="text-sm text-gray-500">
                 For <span className="font-mono">{effectiveWorkspace || 'your workspace'}</span>, {permission},{' '}
                 {describeLifetime(expiresIn)}.
@@ -243,6 +338,26 @@ const BioEngineTokenPage: React.FC = () => {
           {error && (
             <div className="p-3 bg-red-50 border border-red-200 rounded-lg">
               <p className="text-xs text-red-800 break-words">{error}</p>
+            </div>
+          )}
+
+          {handOff === 'sent' && (
+            <div data-testid="handoff-sent" className="p-4 bg-green-50 rounded-xl border border-green-200">
+              <p className="text-sm font-semibold text-green-800">Token sent to your agent.</p>
+              <p className="mt-1 text-xs text-green-800">
+                It grants <span className="font-semibold">{sent?.permission ?? permission}</span> on{' '}
+                <span className="font-mono">{sent?.workspace ?? effectiveWorkspace}</span> for{' '}
+                {describeLifetime(sent?.expiresIn ?? expiresIn)}. You can close this tab.
+              </p>
+            </div>
+          )}
+
+          {handOff === 'failed' && (
+            <div data-testid="handoff-failed" className="p-3 bg-amber-50 border border-amber-200 rounded-lg">
+              <p className="text-xs text-amber-800 break-words">
+                Could not send the token to your agent ({handOffError}). The link may have expired or already been
+                used. Copy the token below and paste it to the agent instead.
+              </p>
             </div>
           )}
 

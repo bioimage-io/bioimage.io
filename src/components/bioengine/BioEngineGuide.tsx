@@ -6,6 +6,7 @@ import { HYPHA_SERVER_URL } from '../../config/hypha';
 import DeploymentConfigModal from './DeploymentConfigModal';
 import BioEngineGitHubLink from './BioEngineGitHubLink';
 import InfoPopover from './InfoPopover';
+import { buildAgentPrompt } from './agentPrompt';
 
 type OSType = 'macos' | 'linux' | 'windows';
 
@@ -474,20 +475,26 @@ const BioEngineGuide: React.FC<{ onScrollToWorkers?: () => void }> = ({ onScroll
     }
   }, [isLoggedIn, server, tokenLifetimeSeconds]);
 
+  // The human commands embed the token, so that mode mints one on login. The
+  // agent prompt only carries one when the user ticks the box, and nothing is
+  // minted for it before then: the agent may already have a token, and an
+  // admin credential nobody asked for should not exist at all.
+  const wantsToken = audience === 'human' || includeAgentToken;
+
   useEffect(() => {
-    if (isLoggedIn && !tokenIsManual && !token) {
+    if (wantsToken && isLoggedIn && !tokenIsManual && !token) {
       generateToken();
     }
-  }, [isLoggedIn, tokenIsManual, token, generateToken]);
+  }, [wantsToken, isLoggedIn, tokenIsManual, token, generateToken]);
 
   // Switching mode changes the lifetime the token should have, so reissue the
   // auto-generated one. A pasted token is left alone.
   useEffect(() => {
-    if (!isLoggedIn || tokenIsManual || !token) return;
+    if (!wantsToken || !isLoggedIn || tokenIsManual || !token) return;
     if (generatedTokenLifetime.current !== null && generatedTokenLifetime.current !== tokenLifetimeSeconds) {
       generateToken();
     }
-  }, [tokenLifetimeSeconds, isLoggedIn, tokenIsManual, token, generateToken]);
+  }, [wantsToken, tokenLifetimeSeconds, isLoggedIn, tokenIsManual, token, generateToken]);
 
   // Pre-populate Admin Users with the logged-in user's email — only when the
   // list is currently empty, so manual edits aren't overwritten on re-renders.
@@ -1084,11 +1091,11 @@ spec:
 
           {/* ── AI Agent mode: blue intro + grey copy-able prompt with optional admin-token injection ── */}
           {audience === 'agent' && (() => {
-            const skillUrl = 'https://bioimage.io/skills/bioengine/SKILL.md';
-            const basePrompt = `Read ${skillUrl} and follow the instructions to set up a BioEngine worker. Ask me about my environment and any required information as we go.`;
-            const promptText = (includeAgentToken && token)
-              ? `${basePrompt}\n\nUse this Hypha admin token for my workspace (valid for ${tokenLifetimeLabel}, ask me to generate a new one if it has expired):\n${token}`
-              : basePrompt;
+            const promptText = buildAgentPrompt(
+              'set up a BioEngine worker',
+              includeAgentToken ? token : '',
+              `admin for my workspace, valid for ${tokenLifetimeLabel}`,
+            );
             return (
               <div className="space-y-4">
                 <div className="p-5 bg-blue-50 rounded-xl border border-blue-200">
@@ -1125,33 +1132,33 @@ spec:
                       type="checkbox"
                       disabled={!isLoggedIn}
                       checked={includeAgentToken && isLoggedIn}
-                      onChange={(e) => setIncludeAgentToken(e.target.checked)}
+                      data-testid="include-token"
+                      onChange={(e) => {
+                        setIncludeAgentToken(e.target.checked);
+                        // Unticking drops the minted admin token as well, as the
+                        // admin and apps pages do: a credential the user has just
+                        // said they do not want should not stay alive in state.
+                        // A pasted token is the user's own and is left alone.
+                        if (!e.target.checked && !tokenIsManual) {
+                          setToken('');
+                          generatedTokenLifetime.current = null;
+                        }
+                      }}
                       className="mt-0.5 w-4 h-4 text-blue-600 border-gray-300 rounded"
                     />
                     <span className="ml-2 text-sm text-gray-700">
-                      Include an admin Hypha token for my workspace in the prompt (valid for {tokenLifetimeLabel})
+                      Include a Hypha token (admin for my workspace, valid for {tokenLifetimeLabel})
                       {!isLoggedIn && <span className="text-gray-500"> (log in to enable)</span>}
-                      {isLoggedIn && isGeneratingToken && <span className="text-gray-500"> (generating token...)</span>}
+                      {isLoggedIn && includeAgentToken && isGeneratingToken && <span className="text-gray-500"> (generating...)</span>}
+                      <span className="block text-xs text-gray-500">
+                        Registering a worker needs one. Leave this off if the agent already has one. Treat the prompt as a secret once it carries a token.
+                      </span>
+                      {includeAgentToken && tokenError && (
+                        <span className="block text-xs text-red-600">{tokenError}</span>
+                      )}
                     </span>
                   </label>
 
-                  {/* A worker only accepts an explicit list of admin users, so an
-                      agent working without a token cannot register one against
-                      your workspace. Warn rather than block: the agent can still
-                      walk the user through obtaining a token themselves. */}
-                  {!(includeAgentToken && token) && (
-                    <div className="mt-3 flex items-start gap-2 p-3 bg-amber-50 border border-amber-200 rounded-lg">
-                      <svg className="w-4 h-4 mt-0.5 flex-shrink-0 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01M5.07 19h13.86c1.54 0 2.5-1.67 1.73-3L13.73 4a2 2 0 00-3.46 0L3.34 16c-.77 1.33.19 3 1.73 3z" />
-                      </svg>
-                      <p className="text-xs text-amber-800">
-                        <span className="font-semibold">No Hypha token in this prompt.</span>{' '}
-                        {isLoggedIn
-                          ? 'A worker registers against a workspace and only admits the admin users it is configured with, so the agent will have to stop and ask you for a token part-way through. Tick the box above to include one.'
-                          : 'A worker registers against a workspace and only admits the admin users it is configured with. Log in to include a token, or be ready to supply one when the agent asks.'}
-                      </p>
-                    </div>
-                  )}
                 </div>
               </div>
             );

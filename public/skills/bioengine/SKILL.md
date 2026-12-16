@@ -3,7 +3,7 @@ name: bioengine
 description: Run, screen, fine-tune and build bioimage analysis on BioEngine. Use when asked to segment, count, restore or track cells (also live, during acquisition) in images with BioImage Model Zoo models, to rank models on annotated images or by eye in a gallery of raw images, to fine-tune a model, to build and deploy a BioEngine app, or to set up a BioEngine worker.
 license: MIT
 metadata:
-  version: "1.5"
+  version: "1.6"
   cli-package: bioengine[cli] (pip install "bioengine[cli] @ git+https://github.com/aicell-lab/bioengine.git")
 ---
 
@@ -46,7 +46,7 @@ If the request already states them, copy them into the block: it is still requir
 
 **Ground truth is optional for a model screen.** With none, offer two equal options and ask which, pushing neither: annotate 3 or more images for a scored screen, or a **visual gallery** of every candidate on a few raw images, judged by eye. Gallery intake: **Output** an HTML gallery, **Done** "the user picks a model from it", **Images** 3 to 6 raw images spanning the conditions, **Metric** "visual inspection by the user". Unattended: build it, report "no model chosen: awaiting the user's pick".
 
-Scored, with fewer than 3 annotated images: the user annotates until 3 are, in the browser for segmentation ([references/annotation.md](references/annotation.md)). For tracking, denoising or counting ask for ground-truth tracks, clean targets or reference counts instead.
+Scored, with fewer than 3 annotated images: the user annotates until 3 are, in the browser for segmentation ([annotation.md](references/annotation.md)). For tracking, denoising or counting ask for ground-truth tracks, clean targets or reference counts instead.
 
 ```text
 Intake
@@ -61,16 +61,17 @@ Metric:  instance F1 at IoU 0.5
 | the user wants to | read |
 |---|---|
 | build a tracking app | these, in order: [build-app.md](references/build-app.md), [run-models.md](references/run-models.md) (sections 3 and 5), [apps/trackmate-tracker.md](apps/trackmate-tracker.md) (to link your own masks), [frontend.md](references/frontend.md) if it has a page |
-| run a model on their images (segment, count, restore) | [references/run-models.md](references/run-models.md) |
-| find or rank the best model on their images (scored on annotated images, or a visual gallery with no ground truth) | [references/screen-models.md](references/screen-models.md) |
-| fine-tune a model on their data (across sites: [community-training.md](references/community-training.md)) | [references/fine-tune.md](references/fine-tune.md) |
-| track cells in a time-lapse | [references/cell-tracker.md](references/cell-tracker.md) |
+| run a model on their images (segment, count, restore) | [run-models.md](references/run-models.md) |
+| find or rank the best model on their images (scored on annotated images, or a visual gallery with no ground truth) | [screen-models.md](references/screen-models.md) |
+| fine-tune a model on their data (across sites: [community-training.md](references/community-training.md)) | [fine-tune.md](references/fine-tune.md) |
+| track cells in a time-lapse | [cell-tracker.md](references/cell-tracker.md) |
 | track live during acquisition, link their own masks, or track with a fine-tuned model | [apps/trackmate-tracker.md](apps/trackmate-tracker.md) |
-| build or change their own app | [references/build-app.md](references/build-app.md) (template: [assets/app-template/](assets/app-template/)) |
-| a web page for an app | [references/frontend.md](references/frontend.md) |
-| set up a worker on their machine, cluster or Kubernetes | [references/worker-setup.md](references/worker-setup.md) |
-| annotate images in the browser, or index remote images for it | [references/annotation.md](references/annotation.md) |
-| add a trainer for a new model family to model-finetune | [references/add-trainer.md](references/add-trainer.md) |
+| build or change their own app | [build-app.md](references/build-app.md) (template: [assets/app-template/](assets/app-template/)) |
+| a web page for an app | [frontend.md](references/frontend.md) |
+| manage their workers or deployed apps (ids but no task: ask what to do first) | [cli_reference.md](references/cli_reference.md) |
+| set up a worker on their machine, cluster or Kubernetes | [worker-setup.md](references/worker-setup.md) |
+| annotate images in the browser, or index remote images for it | [annotation.md](references/annotation.md) |
+| add a trainer for a new model family to model-finetune | [add-trainer.md](references/add-trainer.md) |
 | check a model's format or run the zoo test suite on it (compliance testing) | [model-runner.md § Validation / testing workflow](apps/model-runner/model-runner.md#validation--testing-workflow) |
 
 ## 3. Environment
@@ -80,17 +81,17 @@ Metric:  instance F1 at IoU 0.5
 - **Install**: `pip install "bioengine[cli] @ git+https://github.com/aicell-lab/bioengine.git"`. Trust the installed CLI's `--help` over any example here if they disagree.
 - **Variables**: `HYPHA_TOKEN`, `BIOENGINE_SERVER_URL` (the CLI does not read `HYPHA_SERVER_URL`) and, for your own worker, `BIOENGINE_WORKER_SERVICE_ID`.
 - **Public apps**: `bioimage-io/model-runner`, `bioimage-io/model-finetune`, `bioimage-io/cell-tracker`, `bioimage-io/trackmate-tracker`. Others: `https://bioimage.io/#/bioengine/apps`.
-- **Service ids**: check what an id reaches with `bioengine call <id> --list-methods` before calling. Resolve per-worker ids at run time, never hardcode them: [references/service_ids.md](references/service_ids.md).
+- **Service ids**: check what an id reaches with `bioengine call <id> --list-methods` before calling. Resolve per-worker ids at run time, never hardcode them: [service_ids.md](references/service_ids.md).
 
 ### Token
 
-Running public models through Model Runner works without a token. Deploying, fine-tuning, tracking and writing to a workspace need one. Look for one the user already has, in this order: the conversation, `printenv HYPHA_TOKEN | cut -c1-8`, then `grep -s '^HYPHA_TOKEN=' .env ../.env ~/.env | cut -c1-30`. Print at most the first few characters: never echo a whole token into the transcript. Only if all three are empty, send the user this link (they must be logged in at bioimage.io first) and ask for the line it gives them:
+Running public models needs no token; deploying, fine-tuning, tracking and writing to a workspace do. Look for one the user already has, in this order: the conversation, `printenv HYPHA_TOKEN | cut -c1-8`, then `grep -s '^HYPHA_TOKEN=' .env ../.env ~/.env | cut -c1-30`. Print at most the first few characters: never echo a whole token into the transcript. Only if all three are empty, run the bundled script in the background and give the user the URL it prints (they must be logged in at bioimage.io). It saves the token to `.env` when they press Generate:
 
-```text
-https://bioimage.io/#/bioengine/token?permission=read_write&expires-in=3600
+```bash
+curl -sSLO https://bioimage.io/skills/bioengine/scripts/get_token.py && python get_token.py   # --permission admin only to register a worker
 ```
 
-Write the token they paste to `.env` and add `.env` to `.gitignore`. Workspaces, scoped tokens and the permission ladder: [references/hypha_setup.md](references/hypha_setup.md).
+Options, no-Python fallback, scoped tokens: [hypha_setup.md](references/hypha_setup.md).
 
 ## 4. Verify before reporting success
 
@@ -126,4 +127,4 @@ with out-of-GPU-memory). Goal: beat zero-shot cyto3 (0.72).
 
 ## 6. When something fails
 
-Grep [references/troubleshooting.md](references/troubleshooting.md) for the exact error text, then read the app's logs: `bioengine apps status <app-id> --logs 100`.
+Grep [troubleshooting.md](references/troubleshooting.md) for the exact error text, then read the app's logs: `bioengine apps status <app-id> --logs 100`.

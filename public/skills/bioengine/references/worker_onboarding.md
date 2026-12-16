@@ -49,7 +49,7 @@ For the worker specifically:
 
 - Use an **admin** token (the worker mints app + service tokens internally; needs admin to do that).
 - 30-day expiration is the BioEngine default — long enough that the worker doesn't need re-bootstrapping during normal operation, short enough to bound the blast radius if leaked.
-- Store as `export HYPHA_TOKEN=<token>`. The workspace name is encoded in the JWT and is auto-detected by the worker on startup.
+- Store it in `.env` in the folder the worker starts from: `python get_token.py --permission admin` writes it there (see [hypha_setup.md § 1](hypha_setup.md#1-run-scriptsget_tokenpy-no-copy-paste)), and `set -a; source .env; set +a` loads it. Never paste the value into a command. The workspace name is encoded in the JWT and is auto-detected by the worker on startup.
 
 If the user has already done the login and has a token, skip the whole flow and just collect the env var from them.
 
@@ -177,7 +177,7 @@ Debug mode is not only a log level under the launcher: when it is on, the script
 Minimal invocation (downloads + runs the script from `main`):
 
 ```bash
-export HYPHA_TOKEN=<admin-token>
+set -a; source .env; set +a   # HYPHA_TOKEN (admin), written by get_token.py --permission admin
 
 bash <(curl -s https://raw.githubusercontent.com/aicell-lab/bioengine/main/scripts/start_hpc_worker.sh) \
     --mode slurm \

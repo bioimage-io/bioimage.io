@@ -4,11 +4,29 @@ Read-once plumbing for getting an authenticated Hypha client before you set up a
 
 ## If you don't have a Hypha token yet
 
-Everything below authenticates as the **user**, never as you. There are two ways to get their token, and the first works regardless of what you can execute.
+Everything below authenticates as the **user**, never as you. Look for a token they already have first ([SKILL.md § Token](../SKILL.md#token)). Then, in this order: run the bundled script (1); if you cannot run Python, send the token page (2).
 
-### 1. Send them the token page (works from anywhere)
+### 1. Run `scripts/get_token.py` (no copy-paste)
 
-Build a link with the scope you need and ask the user to press Generate, then Copy, then paste the line back:
+It prints one URL, waits while the user opens it and presses Generate, and saves the token to `.env` itself. Nothing is copied or pasted, and the token never passes through the conversation:
+
+```bash
+curl -sSLO https://bioimage.io/skills/bioengine/scripts/get_token.py   # needs hypha-rpc (part of bioengine[cli])
+python get_token.py                          # read_write, 30 days, writes ./.env
+python get_token.py --permission admin       # only to register a new worker
+```
+
+Options: `--expires-in <seconds>` (default 30 days; prefer the shortest that outlasts the work), `--workspace <ws>` for a shared workspace (default: the user's own), `--env-file <path>` (default `./.env`, so run it from the folder the worker or app is started from), `--timeout <seconds>` (default 600). Run it in the background or with a long tool timeout: it blocks until the user has pressed Generate.
+
+Give the user the printed URL exactly as it is: it carries a single-use login key, so a hand-built link cannot replace it, and a URL that was not used before the timeout is dead (run the script again). When it finishes, the script prints the workspace, the permission and the expiry date, read from the token itself. Tell the user those three, and that `.env` now exists. The file is written at mode 600, any old `HYPHA_TOKEN=` line in it is replaced, every other line is kept, and `.env` is added to the `.gitignore` beside it when there is one. The saved token is not byte-for-byte the one the page generated, because Hypha's login service re-issues it on the way through; its workspace, permission and expiry are the same.
+
+> **They have to be logged in first: the token page will not prompt them.** Following the link while signed out, the Generate button is disabled and the page says only *"Log in to generate a token."* Tell them to press **Login** at the top right of the nav bar (or in the mobile menu), then return to the link and press Generate. Signing in with GitHub or Google is enough; no prior bioimage.io account is needed.
+
+> **A token is a secret, and it lives only in `.env` or the process environment.** Never put one in a compose file, a script, a command line, a prompt, a log, or a commit. Load it with `set -a; source .env; set +a` in a shell, or `load_dotenv()` from `python-dotenv` in Python. Containers get it as `-e HYPHA_TOKEN` with **no value** (taken from the environment) or through `env_file: .env`; `-e HYPHA_TOKEN=<value>` is visible to every user of the host through the process list and `docker inspect`. A call that starts failing with an auth error days later means a dead token, not a broken app: run the script again.
+
+### 2. Send them the token page (cannot run Python)
+
+This is the one exception to the rule above, so use it only when the script cannot run: the token passes through the conversation once. Build the link with the scope you need and ask the user to press Generate, then Copy, then paste the line back:
 
 ```
 https://bioimage.io/#/bioengine/token?workspace=<ws>&permission=read_write&expires-in=43200
@@ -22,9 +40,9 @@ https://bioimage.io/#/bioengine/token?workspace=<ws>&permission=read_write&expir
 
 The page pre-fills itself from those parameters, and the user pastes back a single `HYPHA_TOKEN=…` line. If they lack rights in the named workspace, the page says so and names it, which is the answer you want rather than an opaque failure later.
 
-Use this whenever you cannot run Python yourself — a chat assistant, a shell without `hypha_rpc`, a sandbox with no egress to PyPI — and prefer it any time you would otherwise ask the user to run code on your behalf.
+Write the pasted line into `.env` with your file-editing tool rather than an `echo` on a command line, `chmod 600 .env`, and add `.env` to `.gitignore`. Do not repeat the token back, and do not use it anywhere but that file. Use this page whenever you cannot run Python yourself: a chat assistant, a shell without `hypha_rpc`, a sandbox with no egress to PyPI.
 
-### 2. Drive the browser login yourself (needs a Python interpreter)
+### 3. Drive the browser login yourself (needs a Python interpreter)
 
 `hypha_rpc.login()` connects to the `public/hypha-login` service, prints a one-time URL, and blocks until the user finishes the OAuth flow in their browser:
 
