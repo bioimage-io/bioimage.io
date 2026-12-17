@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import { AccessRequest, BrokerRole, BrokerUserRef, DatasetWithRole, getDataset, updateSharing } from './brokerApi';
 import { buildAnnotateQuery } from './datasetApi';
 import SharingPanel, { PendingAdd, userKey } from './SharingPanel';
+import { showToast } from '../../store/toastStore';
 
 interface ShareModalProps {
   server: any;
@@ -275,6 +276,7 @@ const ShareModal: React.FC<ShareModalProps> = ({
       setPendingRemoves([]);
       setPendingPublic(null);
       setApplying(false);
+      showToast('Sharing updated');
     } catch (err) {
       setApplyError((err as Error).message || 'Failed to apply sharing changes.');
     } finally {

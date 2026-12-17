@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { discoverLabels, getAnnotatedStems, listImages } from './datasetApi';
 import { deleteDatasetRecord, deleteLabel } from './brokerApi';
+import { showToast } from '../../store/toastStore';
 
 type DeleteMode = 'label' | 'artifact';
 
@@ -127,6 +128,7 @@ const DeleteArtifactModal: React.FC<DeleteArtifactModalProps> = ({
         // commit using the broker's own credentials.
         onLabelDeleteSuccess?.(currentLabel);
         setShowDeleteModal(false);
+        showToast(`Label ${currentLabel} deleted`);
       }
     } catch (e: any) {
       console.error('Delete failed:', e);

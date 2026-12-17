@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import DatasetOverview from './DatasetOverview';
 import { recallFlowCounts } from './datasetFlow';
+import { useToastStore } from '../../store/toastStore';
 
 /**
  * The next-step strip, MOUNTED.
@@ -605,6 +606,7 @@ describe('dropping files on the dataset page', () => {
 // Asked beside the image, not in a browser popup, and a failure is said
 // there too, with the question still open.
 describe('deleting an image on the dataset page', () => {
+  beforeEach(() => useToastStore.setState({ open: false, message: '', id: 0 }));
   const openConfirm = async () => {
     world({ images: ['a', 'b'], labels: ['cells'], collaborators: 0, annotated: [] });
     mountIt();
@@ -623,6 +625,8 @@ describe('deleting an image on the dataset page', () => {
     await waitFor(() => expect(mockDeleteImageEverywhere).toHaveBeenCalledTimes(1));
     expect(mockDeleteImageEverywhere.mock.calls[0][2]).toBe('a');
     await waitFor(() => expect(screen.queryByTestId('confirm-delete-image')).toBeNull());
+    // Success is said once, in the site-wide toast.
+    expect(useToastStore.getState()).toMatchObject({ open: true, message: 'Image deleted' });
     popup.mockRestore();
   });
 
@@ -639,6 +643,8 @@ describe('deleting an image on the dataset page', () => {
     await userEvent.click(within(strip).getByRole('button', { name: 'Delete' }));
     expect(await screen.findByTestId('delete-image-error')).toHaveTextContent('Permission denied');
     expect(screen.getByTestId('confirm-delete-image')).toBeInTheDocument();
+    // A failure is said beside its cause, never as a success toast.
+    expect(useToastStore.getState().message).not.toBe('Image deleted');
   });
 });
 

@@ -61,6 +61,7 @@ import { useTrainingCapabilities } from '../../hooks/useTrainingCapabilities';
 import { isSmallImageDims, readImageDimensions, SMALL_IMAGE_WARNING_TEXT } from '../../utils/imageSize';
 import HintTooltip from '../HintTooltip';
 import LabelManager from './LabelManager';
+import { showToast } from '../../store/toastStore';
 import LabelOverlayPreview from './LabelOverlayPreview';
 import { LABEL_COLOUR_UNCOLOURED, inStoredOrder, labelColoursFor } from './labelColours';
 import FinetuneView, { CheckpointSource, ResumableSession } from '../training/FinetuneView';
@@ -1189,6 +1190,7 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
       );
       setConfirmingPairDelete(false);
       handleRefresh();
+      showToast('Annotation deleted');
     } catch (err) {
       setPairDeleteError((err as Error).message || 'Could not delete the annotation.');
     } finally {
@@ -1602,7 +1604,10 @@ print("Service registered successfully", end='')
     // A failure stays beside the image, with the question still open, so
     // trying again is one press.
     if (failure) setImageDeleteError(failure);
-    else setConfirmImageDelete(null);
+    else {
+      showToast(confirmImageDelete.state === 'remote' ? 'Source removed' : 'Image deleted');
+      setConfirmImageDelete(null);
+    }
   };
 
   const handleDeleteCloudImage = async (stem: string, state: ImageState | undefined, e: React.MouseEvent) => {

@@ -4,6 +4,7 @@ import { labelProgress } from './labelProgress';
 import { createLabel, LabelExample, updateLabelDescription } from './brokerApi';
 import { exampleStems } from './labelExamples';
 import { MAX_LABELS_PER_DATASET, MAX_SHOWN_LABELS, OVER_CAP_NOTE, needsOutline, overCapCountNote } from './labelColours';
+import { showToast } from '../../store/toastStore';
 
 /** Annotators read a label's description every time they pick it, so it is one short line. */
 export const MAX_LABEL_DESCRIPTION_CHARS = 140;
@@ -100,6 +101,7 @@ const LabelManager: React.FC<LabelManagerProps> = ({
       setSavedDescriptions((prev) => ({ ...prev, [labelName]: text }));
       setEditing(null);
       onDescriptionChanged?.();
+      showToast('Description saved');
     } catch (err) {
       const msg = String((err as Error)?.message ?? '');
       setDescriptionError(
@@ -152,6 +154,7 @@ const LabelManager: React.FC<LabelManagerProps> = ({
       setDescription('');
       setShowForm(false);
       onLabelsChanged();
+      showToast(`Label ${name.trim()} added`);
     } catch (err) {
       setError((err as Error).message || 'Failed to create label.');
     } finally {

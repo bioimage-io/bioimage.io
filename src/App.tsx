@@ -8,6 +8,7 @@ import { useHyphaStore } from './store/hyphaStore';
 import ArtifactGrid from './components/ArtifactGrid';
 import ArtifactDetails from './components/ArtifactDetails';
 import Snackbar from './components/Snackbar';
+import { TOAST_MS, useToastStore } from './store/toastStore';
 import About from './components/About';
 import Footer from './components/Footer';
 import Upload from './components/Upload';
@@ -73,9 +74,8 @@ const AppContent: React.FC = () => {
   const hideFooter = shouldHideFooter(location.pathname);
   const hideNavbar = shouldHideNavbar(location.pathname);
 
-  // Add state for Snackbar
-  const [snackbarOpen, setSnackbarOpen] = React.useState(false);
-  const [snackbarMessage, setSnackbarMessage] = React.useState('');
+  // One toast for the whole site, opened with showToast (store/toastStore).
+  const toast = useToastStore();
 
   // Add search handlers
   const handleSearchChange = (value: string) => {
@@ -106,9 +106,12 @@ const AppContent: React.FC = () => {
       <GlobalErrorDialog />
       {!hideNavbar && <Navbar />}
       <Snackbar
-        isOpen={snackbarOpen}
-        message={snackbarMessage}
-        onClose={() => setSnackbarOpen(false)}
+        isOpen={toast.open}
+        message={toast.message}
+        messageId={toast.id}
+        type={toast.type}
+        duration={TOAST_MS}
+        onClose={toast.close}
       />
       <main className="w-full overflow-x-hidden">
         <Routes>
