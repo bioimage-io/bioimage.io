@@ -50,6 +50,13 @@ export interface TrainingSessionDoc {
   checkpoint_available?: boolean | null;
   train_losses?: (number | null)[] | null;
   test_losses?: (number | null)[] | null;
+  /**
+   * The curve as the Cellpose trainer writes it WHILE the run goes, one entry
+   * per finished epoch. `train_losses` arrives only at the end, so this is the
+   * only curve a running run has. `val_loss` is null in a live entry: the
+   * trainer validates on its own cadence and fills it in at the end.
+   */
+  epochs?: { epoch?: number | null; train_loss?: number | null; val_loss?: number | null }[] | null;
   config?: Record<string, unknown> | null;
   [key: string]: unknown;
 }
@@ -149,6 +156,22 @@ export function lossSeriesOf(session: TrainingSessionDoc | null | undefined): Lo
   const val: LossPoint[] = [];
   const trainRaw = Array.isArray(session?.train_losses) ? session!.train_losses! : [];
   const valRaw = Array.isArray(session?.test_losses) ? session!.test_losses! : [];
+
+  // A run still training has no `train_losses` yet, only the per-epoch
+  // entries the trainer writes as each epoch closes. Read those then, so the
+  // curve grows while the run goes. The end-of-run arrays win when present:
+  // they carry the reconciled validation losses.
+  if (trainRaw.length === 0 && Array.isArray(session?.epochs)) {
+    session!.epochs!.forEach((entry, i) => {
+      const epoch = Number.isInteger(entry?.epoch) && (entry!.epoch as number) >= 0 ? (entry!.epoch as number) : i;
+      const t = finite(entry?.train_loss);
+      if (t !== null) train.push({ epoch, value: t });
+      const v = finite(entry?.val_loss);
+      if (v !== null) val.push({ epoch, value: v });
+    });
+    const nEpochs = finite(session?.n_epochs);
+    return { train, val, nEpochs, lengthMatchesRequest: nEpochs !== null && session!.epochs!.length === nEpochs };
+  }
 
   trainRaw.forEach((v, epoch) => {
     const value = finite(v);

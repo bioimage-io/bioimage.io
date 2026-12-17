@@ -210,6 +210,39 @@ describe('lossSeriesOf', () => {
     expect(series.lengthMatchesRequest).toBe(false);
   });
 
+  // The Cellpose trainer writes `epochs[]` after every epoch and the arrays
+  // only at the end, so this is the curve of a run still training.
+  it('reads the per-epoch entries of a run still training, which has no arrays yet', () => {
+    const live: TrainingSessionDoc = {
+      status: 'TRAINING',
+      n_epochs: 10,
+      epochs: [
+        { epoch: 0, train_loss: 3.1, val_loss: null },
+        { epoch: 1, train_loss: 2.9, val_loss: null },
+        { epoch: 2, train_loss: 2.6, val_loss: null },
+      ],
+    };
+    const series = lossSeriesOf(live);
+    expect(series.train).toEqual([
+      { epoch: 0, value: 3.1 },
+      { epoch: 1, value: 2.9 },
+      { epoch: 2, value: 2.6 },
+    ]);
+    expect(series.val).toEqual([]);
+    expect(series.lengthMatchesRequest).toBe(false);
+  });
+
+  it('prefers the end-of-run arrays to the per-epoch entries', () => {
+    const done: TrainingSessionDoc = {
+      n_epochs: 2,
+      train_losses: [1.0, 0.5],
+      test_losses: [1.2, 0.7],
+      epochs: [{ epoch: 0, train_loss: 9 }, { epoch: 1, train_loss: 9 }],
+    };
+    expect(lossSeriesOf(done).train.map((p) => p.value)).toEqual([1.0, 0.5]);
+    expect(lossSeriesOf(done).val).toHaveLength(2);
+  });
+
   it('drops a non-finite value instead of plotting it', () => {
     const broken: TrainingSessionDoc = {
       n_epochs: 4,

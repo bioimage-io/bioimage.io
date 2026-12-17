@@ -10,7 +10,7 @@ import {
   RunSummary,
   waitingSecondsOf,
 } from '../../utils/trainingRuns';
-import { epochProgressOf, outcomeForStatus } from '../../utils/trainingProgress';
+import { epochProgressOf, etaSecondsOf, outcomeForStatus } from '../../utils/trainingProgress';
 import { runTitle } from '../../utils/trainingRuns';
 import {
   formatRunConfigValue,
@@ -187,6 +187,7 @@ const RunDetail: React.FC<{
   const elapsed = formatElapsed(run.elapsedSeconds);
   const running = run.outcome === 'running';
   const waiting = waitingSecondsOf(run);
+  const eta = running ? etaSecondsOf(progress, run.elapsedSeconds) : null;
 
   return (
     <div className="p-4">
@@ -205,7 +206,10 @@ const RunDetail: React.FC<{
         {run.modelType && <span className="font-mono">{run.modelType}</span>}
         {run.nTrainInputs !== null && <span>{trainingImageCount(run.nTrainInputs)}</span>}
         {elapsed ? (
-          <span>{running ? `Running for ${elapsed}` : elapsed}</span>
+          <>
+            <span>{running ? `Running for ${elapsed}` : elapsed}</span>
+            {eta !== null && <span data-testid="run-eta">About {formatElapsed(eta)} left</span>}
+          </>
         ) : waiting !== null ? (
           // A run in flight that has not begun training. The service sets
           // start_time only when training starts, so this one has no elapsed
@@ -277,7 +281,9 @@ const RunDetail: React.FC<{
         </div>
       )}
 
-      {run.doc.config && <ConfigTable config={run.doc.config} />}
+      {/* Not while the run goes: then the page shows progress, loss, time
+          left and Stop, and nothing to read that the run does not need. */}
+      {run.doc.config && !running && <ConfigTable config={run.doc.config} />}
 
       <div className="mt-4 flex flex-wrap gap-2">
         {/* EVERY run is offered to the actions provider, and the provider

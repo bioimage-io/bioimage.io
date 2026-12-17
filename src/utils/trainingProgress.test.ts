@@ -1,4 +1,4 @@
-import { epochProgressLabel, epochProgressOf, outcomeForStatus } from './trainingProgress';
+import { epochProgressLabel, epochProgressOf, etaSecondsOf, outcomeForStatus } from './trainingProgress';
 
 // The whole point of this module is knowing when NOT to show a number, so most
 // of these assert a refusal. The Cellpose case is the one the issue calls out
@@ -181,5 +181,28 @@ describe('the total-branch label pluralises', () => {
   it('says "1 epoch" rather than "1 epochs" when the total is 1', () => {
     const p = epochProgressOf({ n_epochs: 1, n_epochs_completed: 0, n_epochs_completed_basis: 'measured' });
     expect(epochProgressLabel(p)).toBe('0 of 1 epoch completed');
+  });
+});
+
+describe('etaSecondsOf', () => {
+  const measured = (completed: number, total: number | null) =>
+    epochProgressOf({ n_epochs_completed: completed, n_epochs: total, n_epochs_completed_basis: 'measured' });
+
+  it('is the time per finished epoch times the epochs to go', () => {
+    // 2 of 10 epochs in 120 s: 60 s each, 8 to go.
+    expect(etaSecondsOf(measured(2, 10), 120)).toBe(480);
+  });
+
+  it('says nothing from a count that was not measured', () => {
+    const inferred = epochProgressOf({ n_epochs_completed: 2, n_epochs: 10, n_epochs_completed_basis: 'floor_if_completed' });
+    expect(etaSecondsOf(inferred, 120)).toBeNull();
+  });
+
+  it('says nothing before the first epoch, after the last, or without a total or a time', () => {
+    expect(etaSecondsOf(measured(0, 10), 120)).toBeNull();
+    expect(etaSecondsOf(measured(10, 10), 120)).toBeNull();
+    expect(etaSecondsOf(measured(2, null), 120)).toBeNull();
+    expect(etaSecondsOf(measured(2, 10), null)).toBeNull();
+    expect(etaSecondsOf(measured(2, 10), 0)).toBeNull();
   });
 });

@@ -351,4 +351,57 @@ describe('TrainingRunsView', () => {
     renderView({ error: 'Could not reach the training service.' });
     expect(screen.getByText(/could not reach the training service/i)).toBeInTheDocument();
   });
+
+  // While a run trains, the page shows its progress, its loss, the time left
+  // and Stop, and not the configuration table.
+  describe('a run still training', () => {
+    const TRAINING: TrainingSessionDoc = {
+      session_id: '2026-12-17-100000-bbbbbbbb',
+      status: 'TRAINING',
+      backend: 'cellpose',
+      model_type: 'cpsam',
+      label: 'cells',
+      n_epochs: 10,
+      n_epochs_completed: 2,
+      n_epochs_completed_basis: 'measured',
+      created_at: 1794600000,
+      start_time: 1794600010,
+      elapsed_s: 120,
+      checkpoint_available: false,
+      epochs: [
+        { epoch: 0, train_loss: 3.1, val_loss: null },
+        { epoch: 1, train_loss: 2.9, val_loss: null },
+      ],
+      config: { model_type: 'cpsam', n_epochs: 10 },
+    };
+    const live = runsFromSessions({ t: TRAINING });
+    const renderLive = () =>
+      render(<TrainingRunsView runs={live} selectedId={live[0].sessionId} onSelect={() => {}} artifactAlias="annotation-abc" />);
+
+    it('says how long is left, from the measured epochs', () => {
+      renderLive();
+      // 2 of 10 epochs in 120 s: 8 min to go.
+      expect(screen.getByTestId('run-eta')).toHaveTextContent('About 8 min left');
+    });
+
+    it('draws the live loss curve, not the no-loss sentence', () => {
+      renderLive();
+      expect(screen.queryByTestId('no-loss-note')).toBeNull();
+    });
+
+    it('leaves the configuration table out until the run is over', () => {
+      renderLive();
+      expect(screen.queryByRole('heading', { name: 'Configuration' })).toBeNull();
+    });
+
+    it('shows the configuration table once a run is over (control)', () => {
+      renderView({ selectedId: CELLPOSE.session_id });
+      expect(screen.getByRole('heading', { name: 'Configuration' })).toBeInTheDocument();
+    });
+
+    it('says no time left about a finished run', () => {
+      renderView({ selectedId: CELLPOSE.session_id });
+      expect(screen.queryByTestId('run-eta')).toBeNull();
+    });
+  });
 });

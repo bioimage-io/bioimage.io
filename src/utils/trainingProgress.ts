@@ -81,6 +81,21 @@ export function epochProgressOf(session: EpochFields | null | undefined): EpochP
 }
 
 /**
+ * Seconds of training left, or `null` when that cannot honestly be said.
+ *
+ * Only from a MEASURED epoch count (see epochProgressOf), at least one
+ * finished epoch, a known total, and the time training has run: the time per
+ * finished epoch so far, times the epochs still to go. Anything less is a
+ * guess, and an estimate that is a guess is worse than none.
+ */
+export function etaSecondsOf(progress: EpochProgress, elapsedSeconds: number | null): number | null {
+  if (progress.kind !== 'measured' || progress.total === null) return null;
+  if (elapsedSeconds === null || !Number.isFinite(elapsedSeconds) || elapsedSeconds <= 0) return null;
+  if (progress.completed < 1 || progress.completed >= progress.total) return null;
+  return (elapsedSeconds / progress.completed) * (progress.total - progress.completed);
+}
+
+/**
  * The sentence for a card. `null` when nothing may be claimed, which the
  * caller should render as nothing at all rather than as "unknown": a run on an
  * older worker is not a run with unknown progress, it is a run whose progress
