@@ -39,6 +39,7 @@ const mockLabelTotals = jest.fn();
 const mockAnnotatedStems = jest.fn();
 const mockListSplits = jest.fn();
 const mockGetSplit = jest.fn();
+const mockDeleteImageEverywhere = jest.fn();
 
 jest.mock('./brokerApi', () => ({
   ...jest.requireActual('./brokerApi'),
@@ -54,6 +55,7 @@ jest.mock('./datasetApi', () => ({
   getLabelTotals: (...a: unknown[]) => mockLabelTotals(...a),
   getAnnotatedStems: (...a: unknown[]) => mockAnnotatedStems(...a),
   listImages: (...a: unknown[]) => mockListImages(...a),
+  deleteImageEverywhere: (...a: unknown[]) => mockDeleteImageEverywhere(...a),
 }));
 
 const mockUploadLocalImages = jest.fn();
@@ -599,3 +601,44 @@ describe('dropping files on the dataset page', () => {
     await waitFor(() => expect(screen.getByTestId('label-colour-cells')).toHaveAttribute('data-colour', '#56b4e9'));
   });
 });
+
+// Asked beside the image, not in a browser popup, and a failure is said
+// there too, with the question still open.
+describe('deleting an image on the dataset page', () => {
+  const openConfirm = async () => {
+    world({ images: ['a', 'b'], labels: ['cells'], collaborators: 0, annotated: [] });
+    mountIt();
+    const deleteButtons = await screen.findAllByRole('button', { name: 'Delete image from the dataset' });
+    await userEvent.click(deleteButtons[0]);
+    return screen.findByTestId('confirm-delete-image');
+  };
+
+  it('asks inline, not with a browser popup, and deletes only on Delete', async () => {
+    const popup = jest.spyOn(window, 'confirm');
+    mockDeleteImageEverywhere.mockResolvedValue(undefined);
+    const strip = await openConfirm();
+    expect(popup).not.toHaveBeenCalled();
+    expect(mockDeleteImageEverywhere).not.toHaveBeenCalled();
+    await userEvent.click(within(strip).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(mockDeleteImageEverywhere).toHaveBeenCalledTimes(1));
+    expect(mockDeleteImageEverywhere.mock.calls[0][2]).toBe('a');
+    await waitFor(() => expect(screen.queryByTestId('confirm-delete-image')).toBeNull());
+    popup.mockRestore();
+  });
+
+  it('deletes nothing on Cancel', async () => {
+    const strip = await openConfirm();
+    await userEvent.click(within(strip).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByTestId('confirm-delete-image')).toBeNull();
+    expect(mockDeleteImageEverywhere).not.toHaveBeenCalled();
+  });
+
+  it('says a failure beside the image and keeps the question open', async () => {
+    mockDeleteImageEverywhere.mockRejectedValue(new Error('Permission denied'));
+    const strip = await openConfirm();
+    await userEvent.click(within(strip).getByRole('button', { name: 'Delete' }));
+    expect(await screen.findByTestId('delete-image-error')).toHaveTextContent('Permission denied');
+    expect(screen.getByTestId('confirm-delete-image')).toBeInTheDocument();
+  });
+});
+

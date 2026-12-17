@@ -1165,10 +1165,18 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   const canDeletePair = canManage || isOwnPair;
 
   const [isDeletingPair, setIsDeletingPair] = useState(false);
+  // Asked inline, beside the button, not in a browser popup: the question
+  // and any failure sit next to the annotation they are about.
+  const [confirmingPairDelete, setConfirmingPairDelete] = useState(false);
+  const [pairDeleteError, setPairDeleteError] = useState<string | null>(null);
+  useEffect(() => {
+    setConfirmingPairDelete(false);
+    setPairDeleteError(null);
+  }, [currentPair]);
 
   const handleDeletePair = useCallback(async () => {
     if (!currentPair || !selectedLabel) return;
-    if (!window.confirm('Delete this annotation? This cannot be undone.')) return;
+    setPairDeleteError(null);
     setIsDeletingPair(true);
     try {
       await deleteAnnotation(
@@ -1179,9 +1187,10 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
         currentPair.stem,
         currentPair.timestamp,
       );
+      setConfirmingPairDelete(false);
       handleRefresh();
     } catch (err) {
-      window.alert((err as Error).message || 'Failed to delete the annotation.');
+      setPairDeleteError((err as Error).message || 'Could not delete the annotation.');
     } finally {
       setIsDeletingPair(false);
     }
@@ -1550,7 +1559,8 @@ print("Service registered successfully", end='')
     }
   };
 
-  const performDeleteCloudImage = async (stem: string, state?: ImageState) => {
+  /** Null on success, otherwise the sentence to show beside the image. */
+  const performDeleteCloudImage = async (stem: string, state?: ImageState): Promise<string | null> => {
     try {
       // Annotations and embeddings go either way. Only the pixels differ:
       // a local image has a file to remove, a remote one has a manifest
@@ -1570,8 +1580,9 @@ print("Service registered successfully", end='')
       // deleted stem's manifest entry.
       await reconcileImageManifest();
       handleRefresh();
+      return null;
     } catch (err) {
-      setError((err as Error).message || 'Failed to delete image.');
+      return (err as Error).message || 'Could not delete the image.';
     }
   };
 
@@ -1579,6 +1590,21 @@ print("Service registered successfully", end='')
   // there is no clean "remove from split" path. A stem that's a member of
   // any split, for any label, simply cannot be deleted, hence a live
   // all-labels lookup instead of the old single dataset-global split state.
+  const [confirmImageDelete, setConfirmImageDelete] = useState<{ stem: string; state: ImageState | undefined } | null>(null);
+  const [deletingImage, setDeletingImage] = useState(false);
+  const [imageDeleteError, setImageDeleteError] = useState<string | null>(null);
+  const confirmAndDeleteImage = async () => {
+    if (!confirmImageDelete) return;
+    setDeletingImage(true);
+    setImageDeleteError(null);
+    const failure = await performDeleteCloudImage(confirmImageDelete.stem, confirmImageDelete.state);
+    setDeletingImage(false);
+    // A failure stays beside the image, with the question still open, so
+    // trying again is one press.
+    if (failure) setImageDeleteError(failure);
+    else setConfirmImageDelete(null);
+  };
+
   const handleDeleteCloudImage = async (stem: string, state: ImageState | undefined, e: React.MouseEvent) => {
     e.stopPropagation();
     try {
@@ -1596,12 +1622,9 @@ print("Service registered successfully", end='')
       setError((err as Error).message || 'Failed to check dataset splits.');
       return;
     }
-    const question =
-      state === 'remote'
-        ? `Remove "${stem}" and all of its annotations from this dataset? The remote source itself is not touched. This cannot be undone.`
-        : `Delete image "${stem}" and all of its annotations? This cannot be undone.`;
-    if (!window.confirm(question)) return;
-    await performDeleteCloudImage(stem, state);
+    // Asked inline, under the row, not in a browser popup.
+    setImageDeleteError(null);
+    setConfirmImageDelete({ stem, state });
   };
 
   const imageRows: ImageRow[] = useMemo(() => {
@@ -2004,6 +2027,43 @@ print("Service registered successfully", end='')
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
             </svg>
           </button>
+        )}
+        {confirmImageDelete?.stem === row.stem && (
+          <div
+            className="px-4 pb-2.5 flex flex-wrap items-center gap-2"
+            data-testid="confirm-delete-image"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <span className="text-xs text-gray-600">
+              {row.state === 'remote'
+                ? 'Remove this source and its annotations? The remote data is not touched.'
+                : 'Delete this image and its annotations?'}
+            </span>
+            <button
+              type="button"
+              onClick={() => void confirmAndDeleteImage()}
+              disabled={deletingImage}
+              className="px-2 py-0.5 text-xs font-medium text-white bg-red-600 rounded hover:bg-red-700 active:scale-[0.97] transition-colors disabled:opacity-50"
+            >
+              {deletingImage ? (row.state === 'remote' ? 'Removing...' : 'Deleting...') : row.state === 'remote' ? 'Remove' : 'Delete'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setConfirmImageDelete(null);
+                setImageDeleteError(null);
+              }}
+              disabled={deletingImage}
+              className="px-2 py-0.5 text-xs font-medium text-gray-600 rounded hover:bg-gray-100 transition-colors disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            {imageDeleteError && (
+              <p className="w-full text-xs text-red-600" role="alert" data-testid="delete-image-error">
+                {imageDeleteError}
+              </p>
+            )}
+          </div>
         )}
       </div>
     );
@@ -2704,8 +2764,9 @@ print("Service registered successfully", end='')
                         </p>
                         {currentPair && canDeletePair && (
                           <button
-                            onClick={handleDeletePair}
-                            disabled={isDeletingPair}
+                            onClick={() => setConfirmingPairDelete(true)}
+                            disabled={isDeletingPair || confirmingPairDelete}
+                            data-testid="delete-annotation"
                             title="Delete this annotation"
                             aria-label="Delete this annotation"
                             className="p-0.5 rounded text-gray-300 hover:text-red-500 hover:bg-red-50 active:scale-90 transition-all disabled:opacity-40"
@@ -2721,6 +2782,32 @@ print("Service registered successfully", end='')
                           </button>
                         )}
                       </div>
+                      {currentPair && confirmingPairDelete && (
+                        <div className="mt-1 flex items-center justify-center gap-2" data-testid="confirm-delete-annotation">
+                          <span className="text-xs text-gray-600">Delete this annotation?</span>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeletePair()}
+                            disabled={isDeletingPair}
+                            className="px-2 py-0.5 text-xs font-medium text-white bg-red-600 rounded hover:bg-red-700 active:scale-[0.97] transition-colors disabled:opacity-50"
+                          >
+                            {isDeletingPair ? 'Deleting...' : 'Delete'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmingPairDelete(false)}
+                            disabled={isDeletingPair}
+                            className="px-2 py-0.5 text-xs font-medium text-gray-600 rounded hover:bg-gray-100 transition-colors disabled:opacity-50"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      )}
+                      {pairDeleteError && (
+                        <p className="mt-1 text-xs text-red-600" role="alert" data-testid="delete-annotation-error">
+                          {pairDeleteError}
+                        </p>
+                      )}
                       <p className="text-xs text-gray-400">
                         {currentPair
                           ? `${formatTimestamp(currentPair.timestamp)} · ${browserIndex} of ${pairs.length}`
