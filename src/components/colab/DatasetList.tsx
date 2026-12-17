@@ -12,6 +12,7 @@ import {
 } from './datasetApi';
 import { SharedDatasetSummary, getDataset, listMyDatasets as listSharedDatasets } from './brokerApi';
 import { datasetProgress } from './datasetProgress';
+import { DatasetSources, DatasetThumb, sourcesOf } from './datasetSources';
 import DatasetCard from './DatasetCard';
 import { inStoredOrder } from './labelColours';
 import CreateDatasetModal from './CreateDatasetModal';
@@ -65,6 +66,8 @@ const DatasetList: React.FC<DatasetListProps> = ({ user, server, artifactManager
   // answered, or was refused, stays absent rather than 0, so the row says
   // nothing instead of claiming the dataset is empty.
   const [imageTotals, setImageTotals] = useState<Record<string, number>>({});
+  // By source, from the same listing. Absent until it answers, like the total.
+  const [imageSources, setImageSources] = useState<Record<string, DatasetSources>>({});
   const [error, setError] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [labelDialogFor, setLabelDialogFor] = useState<SharedDatasetSummary | null>(null);
@@ -119,7 +122,10 @@ const DatasetList: React.FC<DatasetListProps> = ({ user, server, artifactManager
       limit(async () => {
         try {
           const images = await listImages(artifactManager, artifactId);
-          if (active) setImageTotals((prev) => ({ ...prev, [artifactId]: images.length }));
+          if (active) {
+            setImageTotals((prev) => ({ ...prev, [artifactId]: images.length }));
+            setImageSources((prev) => ({ ...prev, [artifactId]: sourcesOf(images) }));
+          }
         } catch {
           // Left ABSENT, not zeroed. An annotator refused the listing would
           // otherwise see "0 of 0" on a dataset full of images.
@@ -266,6 +272,14 @@ const DatasetList: React.FC<DatasetListProps> = ({ user, server, artifactManager
                   labelsLoading={ownLabels[dataset.artifact_id] === undefined}
                   labelOrderKnown={ownLabelOrderKnown[dataset.artifact_id] ?? false}
                   progress={progressOf(dataset.artifact_id, ownLabels[dataset.artifact_id] ?? [])}
+                  sources={imageSources[dataset.artifact_id] ?? null}
+                  thumbnail={
+                    <DatasetThumb
+                      server={server}
+                      artifactId={dataset.artifact_id}
+                      stem={imageSources[dataset.artifact_id]?.firstStem ?? null}
+                    />
+                  }
                   onOpen={() => openOwnDataset(dataset.artifact_id)}
                 />
               ))}
@@ -292,6 +306,14 @@ const DatasetList: React.FC<DatasetListProps> = ({ user, server, artifactManager
                   role={dataset.role}
                   labels={dataset.labels}
                   progress={progressOf(dataset.artifact_id, dataset.labels)}
+                  sources={imageSources[dataset.artifact_id] ?? null}
+                  thumbnail={
+                    <DatasetThumb
+                      server={server}
+                      artifactId={dataset.artifact_id}
+                      stem={imageSources[dataset.artifact_id]?.firstStem ?? null}
+                    />
+                  }
                   onOpen={() => openSharedDataset(dataset)}
                 />
               ))}

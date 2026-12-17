@@ -482,3 +482,37 @@ describe('label colours on the dataset page', () => {
     expect(screen.getByTestId('label-colour-background')).toHaveAttribute('data-colour', '#56b4e9');
   });
 });
+
+describe('dropping files on the dataset page', () => {
+  const fileDragEvent = (type: string) => {
+    const e = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(e, 'dataTransfer', { value: { types: ['Files'], files: [], items: [] } });
+    window.dispatchEvent(e);
+    return e;
+  };
+
+  // Review nit: the listener sat above the page's early returns, so a drop on
+  // the loading spinner, or by someone who may not add images, was uploaded.
+  it('takes no drop before the dataset and the role are known', async () => {
+    let resolveDataset: (v: unknown) => void = () => {};
+    mockGetDataset.mockReturnValue(new Promise((r) => { resolveDataset = r; }));
+    mountIt();
+    expect(fileDragEvent('drop').defaultPrevented).toBe(false);
+    resolveDataset({
+      artifact_id: ARTIFACT, owner: OWNER, managers: [], annotators: [], public: false,
+      labels: [{ name: 'cells', description: '' }], role: 'owner', access_requests: [],
+    });
+    await waitFor(() => expect(fileDragEvent('drop').defaultPrevented).toBe(true));
+  });
+
+  it('takes no drop from an annotator', async () => {
+    mockGetDataset.mockResolvedValue({
+      artifact_id: ARTIFACT, owner: OWNER, managers: [], annotators: [], public: false,
+      labels: [{ name: 'cells', description: '' }], role: 'annotator', access_requests: [],
+    });
+    mountIt();
+    await waitFor(() => expect(mockGetDataset).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(fileDragEvent('drop').defaultPrevented).toBe(false);
+  });
+});

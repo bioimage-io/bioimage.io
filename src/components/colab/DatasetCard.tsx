@@ -3,6 +3,7 @@ import { labelColoursFor, needsOutline } from './labelColours';
 import { BrokerRole } from './brokerApi';
 import { formatDatasetDescription } from './datasetApi';
 import { DatasetProgress } from './datasetProgress';
+import type { DatasetSources } from './datasetSources';
 
 export interface DatasetCardLabel {
   name: string;
@@ -30,6 +31,13 @@ export interface DatasetCardProps {
    * means not known yet, and nothing is rendered.
    */
   progress?: DatasetProgress | null;
+  /**
+   * Images by source. Absent or null until the listing answers, and then
+   * nothing is drawn rather than a zero that has not been measured.
+   */
+  sources?: Pick<DatasetSources, 'uploaded' | 'linked'> | null;
+  /** The thumbnail tile, rendered by the caller (it needs the server). */
+  thumbnail?: React.ReactNode;
   onOpen: () => void;
 }
 
@@ -63,6 +71,8 @@ const DatasetCard: React.FC<DatasetCardProps> = ({
   labelsLoading,
   labelOrderKnown = true,
   progress,
+  sources,
+  thumbnail,
   onOpen,
 }) => {
   const pill = role && ROLE_STYLES[role] ? role : null;
@@ -72,8 +82,10 @@ const DatasetCard: React.FC<DatasetCardProps> = ({
       type="button"
       onClick={onOpen}
       data-testid="dataset-row"
-      className="group w-full text-left bg-white rounded-xl border border-gray-200 hover:border-blue-300 hover:shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 active:scale-[0.998] transition-all px-5 py-4"
+      className="group w-full text-left bg-white rounded-xl border border-gray-200 hover:border-blue-300 hover:shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 active:scale-[0.998] transition-all px-5 py-4 flex gap-4"
     >
+      {thumbnail}
+      <div className="min-w-0 flex-1">
       <div className="flex items-baseline gap-2">
         <h3 className="font-semibold text-gray-900 truncate" title={name}>
           {name}
@@ -100,6 +112,33 @@ const DatasetCard: React.FC<DatasetCardProps> = ({
       </div>
 
       <p className="text-sm text-gray-500 truncate mt-0.5">{formatDatasetDescription(description)}</p>
+
+      {sources && sources.uploaded + sources.linked > 0 && (
+        <div className="mt-1.5 flex items-center gap-1.5" data-testid="dataset-sources">
+          {sources.uploaded > 0 && (
+            <span
+              data-testid="dataset-source-uploaded"
+              className="inline-flex items-center gap-1 rounded-md bg-gray-100 px-1.5 py-0.5 text-[11px] font-medium text-gray-600 tabular-nums"
+            >
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
+                <path d="M12 16V4m0 0l-4 4m4-4l4 4M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              {sources.uploaded} uploaded
+            </span>
+          )}
+          {sources.linked > 0 && (
+            <span
+              data-testid="dataset-source-linked"
+              className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700 tabular-nums"
+            >
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
+                <path d="M10 14a4 4 0 005.66 0l3-3a4 4 0 00-5.66-5.66l-1 1M14 10a4 4 0 00-5.66 0l-3 3a4 4 0 005.66 5.66l1-1" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              {sources.linked} OME-Zarr
+            </span>
+          )}
+        </div>
+      )}
 
       <div className="mt-3 flex items-center gap-3">
         <div className="flex flex-wrap gap-1.5 min-h-[1.25rem]">
@@ -159,6 +198,7 @@ const DatasetCard: React.FC<DatasetCardProps> = ({
             </div>
           </div>
         )}
+      </div>
       </div>
     </button>
   );

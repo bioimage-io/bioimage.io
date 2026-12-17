@@ -90,6 +90,7 @@ import {
   summariseUploads,
   uploadLocalImages,
 } from './uploadLocalImages';
+import { useFileDrop } from './fileDrop';
 import ShareModal from './ShareModal';
 import DeleteArtifactModal from './DeleteArtifactModal';
 import LoginButton, { hasSavedToken } from '../LoginButton';
@@ -1364,6 +1365,11 @@ print("Service registered successfully", end='')
     // event. Without this a failed upload could not be retried from the
     // picker at all.
     event.target.value = '';
+    await uploadFiles(files);
+  };
+
+  /** The picker and a drop on the page upload the same way. */
+  const uploadFiles = async (files: File[]) => {
     if (files.length === 0) return;
     setError(null);
     setPickedUploading(true);
@@ -1394,6 +1400,24 @@ print("Service registered successfully", end='')
       setPickedUploading(false);
     }
   };
+
+  // Images or a folder dropped anywhere on the page are added like "Add
+  // images", by someone who may add them, once the dataset has loaded. Off
+  // while the training view is open or anything is already adding images, so
+  // a drop cannot start a second batch over the first. Ignored (but still
+  // swallowed) while a dialog is open, so files dropped on it do not go to
+  // the dataset behind it.
+  const dropEnabled =
+    canManage && !!dataset && !finetuneViewOpen && !pickedUploading && !mounting && !waitingForKernel;
+  const dialogOpen =
+    showImportRemoteModal ||
+    showShareModal ||
+    showDeleteDatasetModal ||
+    showAnnotateDialog ||
+    showFinetuneLabelDialog ||
+    !!deleteLabelTarget ||
+    !!blockedDeleteInfo;
+  const draggingFiles = useFileDrop(dropEnabled, (files) => void uploadFiles(files), dialogOpen);
 
   const handleUploadClick = async () => {
     // Checked BEFORE the kernel is requested as well as before the picker is
@@ -2124,6 +2148,26 @@ print("Service registered successfully", end='')
 
   return (
     <div className="max-w-7xl mx-auto pb-10">
+      {/* Shown while files are dragged over the window. Always mounted, so it
+          fades in and out instead of popping. Never takes the pointer: the
+          window listener handles the drop. */}
+      <div
+        aria-hidden={!draggingFiles}
+        data-testid="file-drop-overlay"
+        data-active={draggingFiles ? 'true' : 'false'}
+        className={`fixed inset-3 z-[1200] pointer-events-none rounded-2xl border-2 border-dashed border-blue-400 bg-blue-50/70 backdrop-blur-[2px] flex items-center justify-center transition-opacity duration-150 ease-out motion-reduce:transition-none ${
+          draggingFiles ? 'opacity-100' : 'opacity-0'
+        }`}
+      >
+        <div
+          className={`text-center transition-transform duration-150 ease-out motion-reduce:transition-none ${
+            draggingFiles ? 'scale-100' : 'scale-95'
+          }`}
+        >
+          <p className="text-lg font-semibold text-blue-700">Drop images to add them</p>
+          <p className="text-sm text-blue-600/80 mt-1">PNG, JPEG or TIFF, or a folder of them</p>
+        </div>
+      </div>
       {error && (
         <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-600 flex items-center justify-between">
           {error}

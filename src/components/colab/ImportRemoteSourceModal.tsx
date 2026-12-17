@@ -20,6 +20,9 @@ import {
 } from './brokerApi';
 import { describeDtype, displayedPlanesForProbe, materialiseBytes } from './ngffLayout';
 import { openImageSource } from './imageSource';
+import { hyphaErrorText } from './hyphaErrorText';
+import { checkLinkInBrowser, isTranslated, toStoreUrl } from './ngffLinkCheck';
+import type { LinkCheck } from './ngffLinkCheck';
 import type { ImageSourceHandle } from './imageSource';
 
 interface ImportRemoteSourceModalProps {
@@ -44,20 +47,9 @@ const PREVIEW_LONG_AXIS = 640;
  */
 const MAX_PREVIEW_PIXELS = 8_000_000;
 
-/**
- * A Hypha RPC error carries the remote exception's text, which for a rejected
- * import is exactly the sentence we want to show. Some errors arrive with a
- * Python traceback in front of it; the last non-empty line is the message in
- * that case, and is the whole string otherwise.
- */
+/** The broker's own rejection texts are written to be read, so they are kept. */
 function readableError(err: unknown): string {
-  const raw = String((err as Error)?.message ?? err ?? '').trim();
-  if (!raw) return 'The import failed.';
-  if (!raw.includes('Traceback (most recent call last)')) return raw;
-  const lines = raw.split('\n').filter((line) => line.trim());
-  const last = lines[lines.length - 1] ?? raw;
-  // Strip the `ValueError: ` style prefix the traceback's final line carries.
-  return last.replace(/^[A-Za-z_][A-Za-z0-9_.]*(Error|Exception):\s*/, '');
+  return hyphaErrorText(err, 'The import failed.');
 }
 
 function formatBytes(bytes: number): string {
@@ -100,6 +92,10 @@ const ImportRemoteSourceModal: React.FC<ImportRemoteSourceModalProps> = ({
   onImported,
 }) => {
   const [storeRoot, setStoreRoot] = useState('');
+  // What is actually read: s3:// and gs:// translated, a metadata file trimmed
+  // to its group. The broker only accepts http(s).
+  const storeUrl = useMemo(() => toStoreUrl(storeRoot), [storeRoot]);
+  const [linkCheck, setLinkCheck] = useState<LinkCheck | 'checking' | null>(null);
   const [name, setName] = useState('');
   const [multiscale, setMultiscale] = useState('');
   const [probe, setProbe] = useState<NgffProbe | null>(null);
@@ -174,7 +170,7 @@ const ImportRemoteSourceModal: React.FC<ImportRemoteSourceModalProps> = ({
       try {
         const handle = await openImageSource({
           kind: 'ngff',
-          storeRoot: storeRoot.trim(),
+          storeRoot: storeUrl,
           multiscalePath: multiscale.trim() || undefined,
           // The preview is shown AT the plane this import is about to record,
           // so what the dialog says, what it draws and what it writes are one
@@ -208,7 +204,7 @@ const ImportRemoteSourceModal: React.FC<ImportRemoteSourceModalProps> = ({
       // only when the dialog closes or the source changes.
       open.handle?.close();
     };
-  }, [probe, storeRoot, multiscale, planeChoice]);
+  }, [probe, storeUrl, multiscale, planeChoice]);
 
   /** Clamp a region into the store and refuse an empty one. */
   const commitRegion = useCallback(
@@ -279,22 +275,76 @@ const ImportRemoteSourceModal: React.FC<ImportRemoteSourceModalProps> = ({
     };
   };
 
+  // The broker's answer for the latest request only: a slow probe of an
+  // address the user has since edited must not open step two on it.
+  const probeSeq = useRef(0);
+  const probeRef = useRef<NgffProbe | null>(null);
+  probeRef.current = probe;
+
+  const runProbe = useCallback(
+    async (root: string) => {
+      const seq = ++probeSeq.current;
+      setChecking(true);
+      setError(null);
+      try {
+        const found = await probeNgffSource(server, root, multiscale.trim() || undefined);
+        if (seq === probeSeq.current) setProbe(found);
+      } catch (err) {
+        if (seq === probeSeq.current) setError(readableError(err));
+      } finally {
+        if (seq === probeSeq.current) setChecking(false);
+      }
+    },
+    [server, multiscale],
+  );
+
+  // An edited address makes any probe still in flight stale, whether or not
+  // the new address ever gets a probe of its own (one the browser check
+  // refuses never does). Without this, the old answer still matched the
+  // sequence, opened step two on the old store and linked the new one.
+  useEffect(() => {
+    probeSeq.current += 1;
+    setChecking(false);
+  }, [storeUrl]);
+
   const handleCheck = async () => {
-    const root = storeRoot.trim();
-    if (!root || busy) return;
-    setChecking(true);
-    setError(null);
-    try {
-      const found = await probeNgffSource(server, root, multiscale.trim() || undefined);
-      setProbe(found);
-    } catch (err) {
-      setError(readableError(err));
-    } finally {
-      setChecking(false);
-    }
+    if (!storeUrl || busy) return;
+    await runProbe(storeUrl);
   };
 
+  /**
+   * Check on paste. Half a second after the address stops changing, the
+   * browser reads the group's metadata itself (ngffLinkCheck) and names a
+   * wrong paste without a round trip. When that read succeeds, or fails with
+   * no detail (CORS looks like that from here), the broker is asked, and its
+   * answer opens step two or says what the browser could not.
+   */
+  useEffect(() => {
+    setError(null);
+    if (probeRef.current || !/^https?:\/\/[^/]+\/./i.test(storeUrl) || /[?#]/.test(storeUrl)) {
+      setLinkCheck(null);
+      return;
+    }
+    const ctrl = new AbortController();
+    const timer = setTimeout(async () => {
+      setLinkCheck('checking');
+      try {
+        const result = await checkLinkInBrowser(storeUrl, fetch, ctrl.signal);
+        if (ctrl.signal.aborted) return;
+        setLinkCheck(result);
+        if (result.ok || result.cause === 'opaque') void runProbe(storeUrl);
+      } catch {
+        // Aborted by a newer address.
+      }
+    }, 500);
+    return () => {
+      clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [storeUrl, runProbe]);
+
   const handleBack = () => {
+    probeSeq.current += 1;
     setProbe(null);
     setPreviewUrl(null);
     setPreviewNote(null);
@@ -323,7 +373,7 @@ const ImportRemoteSourceModal: React.FC<ImportRemoteSourceModalProps> = ({
       const result = await importNgffImage(
         server,
         artifactId,
-        storeRoot.trim(),
+        storeUrl,
         name.trim() || undefined,
         multiscale.trim() || undefined,
         region,
@@ -446,14 +496,15 @@ const ImportRemoteSourceModal: React.FC<ImportRemoteSourceModalProps> = ({
                   value={storeRoot}
                   onChange={(e) => setStoreRoot(e.target.value)}
                   disabled={busy}
-                  placeholder="https://example.org/data/my-sample.zarr/"
+                  placeholder="https://… or s3://bucket/sample.zarr"
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg font-mono text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 disabled:bg-gray-50"
                 />
-                <p className="text-xs text-gray-500 mt-1.5">
-                  The group that holds the multiscales metadata, not one of its arrays. For a source that needs a token,
-                  use the path form (https://host/t/TOKEN/zarr/id/) rather than a query string. The token is kept by the
-                  broker and never written into the dataset.
-                </p>
+                <LinkCheckLine
+                  input={storeRoot}
+                  storeUrl={storeUrl}
+                  check={linkCheck}
+                  onUse={(next) => setStoreRoot(next)}
+                />
               </div>
 
               <details className="group">
@@ -473,6 +524,10 @@ const ImportRemoteSourceModal: React.FC<ImportRemoteSourceModalProps> = ({
                     placeholder="Only needed when the store holds several"
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 disabled:bg-gray-50"
                   />
+                  <p className="text-xs text-gray-500 mt-3">
+                    A source that needs a token takes it in the path (https://host/t/TOKEN/zarr/id/), not in a query
+                    string. The broker keeps the token and never writes it into the dataset.
+                  </p>
                 </div>
               </details>
             </>
@@ -494,6 +549,11 @@ const ImportRemoteSourceModal: React.FC<ImportRemoteSourceModalProps> = ({
                       ? channelNames.join(', ')
                       : 'No channel names in the store'}
                   </p>
+                  {probe.axes && probe.level0_shape && probe.axes.length === probe.level0_shape.length && (
+                    <p className="text-xs text-gray-500 font-mono tabular-nums mt-0.5" data-testid="ngff-axes">
+                      {probe.axes.map((axis, i) => `${axis} ${probe.level0_shape![i]}`).join('  ·  ')}
+                    </p>
+                  )}
                   {/* The untokened root, so a credential in the pasted URL is
                       not put back on screen. */}
                   <p className="text-[11px] text-gray-400 font-mono truncate mt-1" title={probe.store_root}>
@@ -662,7 +722,7 @@ const ImportRemoteSourceModal: React.FC<ImportRemoteSourceModalProps> = ({
           </button>
           <button
             type="submit"
-            disabled={busy || !storeRoot.trim() || !!planeChoice.error}
+            disabled={busy || !storeUrl || !!planeChoice.error}
             className="px-5 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 disabled:bg-gray-300 disabled:cursor-not-allowed text-sm font-medium shadow-sm flex items-center gap-2 transition-colors active:scale-[0.98]"
           >
             {busy && (
@@ -681,6 +741,50 @@ const ImportRemoteSourceModal: React.FC<ImportRemoteSourceModalProps> = ({
           </button>
         </div>
       </form>
+    </div>
+  );
+};
+
+/**
+ * The one line under the address: what will be read when the input was
+ * translated, then what the browser found. Success says nothing here, because
+ * step two opening is the answer.
+ */
+const LinkCheckLine: React.FC<{
+  input: string;
+  storeUrl: string;
+  check: LinkCheck | 'checking' | null;
+  onUse: (next: string) => void;
+}> = ({ input, storeUrl, check, onUse }) => {
+  const failed = check && check !== 'checking' && !check.ok && check.cause !== 'opaque' ? check : null;
+  return (
+    <div className="mt-1.5 min-h-[1.25rem] space-y-1" aria-live="polite">
+      {isTranslated(input) && (
+        <p className="text-[11px] text-gray-400 font-mono truncate" title={storeUrl} data-testid="ngff-translated">
+          {storeUrl}
+        </p>
+      )}
+      {check === 'checking' && <p className="text-xs text-gray-500">Checking...</p>}
+      {failed && (
+        <p className="text-xs text-red-600" data-testid="ngff-link-check" data-cause={failed.cause}>
+          {failed.message}
+          {failed.suggestion && (
+            <>
+              {' '}
+              <button
+                type="button"
+                onClick={() => onUse(failed.suggestion as string)}
+                className="underline underline-offset-2 hover:text-red-800"
+              >
+                {failed.cause === 'container' ? 'Use the first image' : 'Use the folder above'}
+              </button>
+            </>
+          )}
+        </p>
+      )}
+      {!check && !isTranslated(input) && (
+        <p className="text-xs text-gray-500">The folder that holds .zattrs or zarr.json. s3:// works.</p>
+      )}
     </div>
   );
 };
