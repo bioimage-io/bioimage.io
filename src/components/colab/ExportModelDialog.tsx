@@ -26,7 +26,7 @@ interface AuthorRow {
   affiliation: string;
 }
 
-type Phase = 'form' | 'building' | 'creating' | 'pushing' | 'done' | 'error';
+type Phase = 'form' | 'building' | 'built' | 'creating' | 'pushing' | 'done' | 'error';
 
 type ExportStatus = {
   status: 'PENDING' | 'BUILDING' | 'READY' | 'FAILED';
@@ -120,6 +120,9 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
   const [artifactId, setArtifactId] = useState<string | null>(null);
 
   const abortRef = useRef<{ aborted: boolean }>({ aborted: false });
+  // A package that is built and not yet published: Download stops here, and
+  // Publish from this state goes on without building it again.
+  const builtRef = useRef<{ svc: any; exportId: string; finalStatus: ExportStatus } | null>(null);
 
   useEffect(() => {
     return () => {
@@ -130,12 +133,17 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
   if (!open) return null;
 
   const handleClose = () => {
-    if (phase !== 'form' && phase !== 'done' && phase !== 'error') return;
+    if (phase !== 'form' && phase !== 'built' && phase !== 'done' && phase !== 'error') return;
     abortRef.current.aborted = true;
     onClose();
   };
 
-  const runExport = async () => {
+  /**
+   * Build the package, then either stop with its download link (`publish`
+   * false) or go on to publish it. Both are the same build, so a package
+   * downloaded first can still be published from the built state.
+   */
+  const runExport = async (publish: boolean) => {
     abortRef.current = { aborted: false };
     const localAbort = abortRef.current;
     setErrorMessage('');
@@ -144,6 +152,7 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
     // made the next export announce a draft from its build phase onward,
     // about an artifact the new attempt had not created.
     setArtifactId(null);
+    builtRef.current = null;
 
     try {
       setPhase('building');
@@ -202,89 +211,120 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
       // `exportStatus.download_url`, and the live run caught an export that
       // finished with nothing to download.
       setExportStatus({ ...finalStatus, message: undefined });
-      setPhase('creating');
-      setStatusMessage('Creating the model artifact...');
-      const collection = await artifactManager.read({ artifact_id: 'bioimage-io/bioimage.io', _rkwargs: true });
-      const reviewerPermissions = buildReviewerPermissions(collection?.config, undefined);
-
-      const manifest = {
-        type: 'model',
-        name,
-        description,
-        authors: authors.filter((a) => a.name.trim().length > 0),
-        license,
-        tags: tagsForModel(session.model_type),
-        uploader: { email: user?.email },
-      };
-
-      // Record where the resumable weights sit inside the package, so this
-      // model can later be picked as a starting checkpoint for another run.
-      // The filename comes from the backend rather than a convention here, and
-      // the architecture comes with it because start_training rejects a resume
-      // whose model_type does not match the checkpoint. See
-      // utils/finetuneCheckpoints.ts, which is the only reader of this key.
-      const config: Record<string, any> = {
-        publish_to: 'sandbox_zenodo',
-        permissions: reviewerPermissions,
-      };
-      if (finalStatus.resume_checkpoint_file && session.model_type) {
-        config[FINETUNE_RESUME_CONFIG_KEY] = {
-          checkpoint_file: finalStatus.resume_checkpoint_file,
-          model_type: session.model_type,
-          session_id: session.session_id,
-        };
+      builtRef.current = { svc, exportId: export_id, finalStatus };
+      if (!publish) {
+        setPhase('built');
+        return;
       }
-
-      const artifact = await artifactManager.create({
-        parent_id: 'bioimage-io/bioimage.io',
-        alias: '{animal_adjective}-{animal}',
-        type: 'model',
-        manifest,
-        config,
-        stage: true,
-        _rkwargs: true,
-        overwrite: true,
-      });
-
-      const shortId = artifact.id.split('/').pop() || '';
-      const noun = extractNounFromId(shortId);
-      const emoji = findEmoji(collection.config, 'model', noun);
-      const updatedManifest = { ...manifest, id: shortId, id_emoji: emoji, status: 'draft' };
-      await artifactManager.edit({ artifact_id: artifact.id, manifest: updatedManifest, stage: true, _rkwargs: true });
-      setArtifactId(artifact.id);
-
-      if (localAbort.aborted) return;
-      setPhase('pushing');
-      // The SIZE, because it is the only thing that predicts this wait and it
-      // is known by now. Measured on a cpsam export: 1.07 GB of package, of
-      // which model_weights.pth is 1.22 GB uncompressed. The bytes do not
-      // pass through the browser (the service PUTs them to the presigned URLs
-      // minted just above), but the user is still waiting on them.
-      setStatusMessage(
-        finalStatus.size_bytes
-          ? `Uploading model files (${(finalStatus.size_bytes / 1e9).toFixed(2)} GB)...`
-          : 'Uploading model files...',
-      );
-      const filesMap: Record<string, string> = {};
-      for (const f of finalStatus.files || []) {
-        const putUrl = await artifactManager.put_file({ artifact_id: artifact.id, file_path: f.name, _rkwargs: true });
-        filesMap[f.name] = putUrl;
-      }
-      await svc.push_export({ export_id, files: filesMap, _rkwargs: true });
-
-      if (localAbort.aborted) return;
-      onExported(artifact.id);
-      setPhase('done');
+      await publishBuilt(localAbort);
     } catch (err) {
       if (localAbort.aborted) return;
-      // NOT the raw text. A failed export used to print six frames of Ray
-      // internals, a process id and a container address, with the one line
-      // that means anything at the bottom.
-      const failure = exportFailureMessage(err);
-      setErrorMessage(failure.sentence);
-      setErrorDetails(failure.details);
-      setPhase('error');
+      showFailure(err);
     }
+  };
+
+  const showFailure = (err: unknown) => {
+    // NOT the raw text. A failed export used to print six frames of Ray
+    // internals, a process id and a container address, with the one line
+    // that means anything at the bottom.
+    const failure = exportFailureMessage(err);
+    setErrorMessage(failure.sentence);
+    setErrorDetails(failure.details);
+    setPhase('error');
+  };
+
+  /** Publish from the built state, without building the package again. */
+  const publishFromBuilt = async () => {
+    abortRef.current = { aborted: false };
+    const localAbort = abortRef.current;
+    setErrorMessage('');
+    setErrorDetails(undefined);
+    try {
+      await publishBuilt(localAbort);
+    } catch (err) {
+      if (localAbort.aborted) return;
+      showFailure(err);
+    }
+  };
+
+  /** Create the draft and push the built package's files into it. */
+  const publishBuilt = async (localAbort: { aborted: boolean }) => {
+    const built = builtRef.current;
+    if (!built) return;
+    const { svc, exportId: export_id, finalStatus } = built;
+    setPhase('creating');
+    setStatusMessage('Creating the model artifact...');
+    const collection = await artifactManager.read({ artifact_id: 'bioimage-io/bioimage.io', _rkwargs: true });
+    const reviewerPermissions = buildReviewerPermissions(collection?.config, undefined);
+
+    const manifest = {
+      type: 'model',
+      name,
+      description,
+      authors: authors.filter((a) => a.name.trim().length > 0),
+      license,
+      tags: tagsForModel(session.model_type),
+      uploader: { email: user?.email },
+    };
+
+    // Record where the resumable weights sit inside the package, so this
+    // model can later be picked as a starting checkpoint for another run.
+    // The filename comes from the backend rather than a convention here, and
+    // the architecture comes with it because start_training rejects a resume
+    // whose model_type does not match the checkpoint. See
+    // utils/finetuneCheckpoints.ts, which is the only reader of this key.
+    const config: Record<string, any> = {
+      publish_to: 'sandbox_zenodo',
+      permissions: reviewerPermissions,
+    };
+    if (finalStatus.resume_checkpoint_file && session.model_type) {
+      config[FINETUNE_RESUME_CONFIG_KEY] = {
+        checkpoint_file: finalStatus.resume_checkpoint_file,
+        model_type: session.model_type,
+        session_id: session.session_id,
+      };
+    }
+
+    const artifact = await artifactManager.create({
+      parent_id: 'bioimage-io/bioimage.io',
+      alias: '{animal_adjective}-{animal}',
+      type: 'model',
+      manifest,
+      config,
+      stage: true,
+      _rkwargs: true,
+      overwrite: true,
+    });
+
+    const shortId = artifact.id.split('/').pop() || '';
+    const noun = extractNounFromId(shortId);
+    const emoji = findEmoji(collection.config, 'model', noun);
+    const updatedManifest = { ...manifest, id: shortId, id_emoji: emoji, status: 'draft' };
+    await artifactManager.edit({ artifact_id: artifact.id, manifest: updatedManifest, stage: true, _rkwargs: true });
+    setArtifactId(artifact.id);
+
+    if (localAbort.aborted) return;
+    setPhase('pushing');
+    // The SIZE, because it is the only thing that predicts this wait and it
+    // is known by now. Measured on a cpsam export: 1.07 GB of package, of
+    // which model_weights.pth is 1.22 GB uncompressed. The bytes do not
+    // pass through the browser (the service PUTs them to the presigned URLs
+    // minted just above), but the user is still waiting on them.
+    setStatusMessage(
+      finalStatus.size_bytes
+        ? `Uploading model files (${(finalStatus.size_bytes / 1e9).toFixed(2)} GB)...`
+        : 'Uploading model files...',
+    );
+    const filesMap: Record<string, string> = {};
+    for (const f of finalStatus.files || []) {
+      const putUrl = await artifactManager.put_file({ artifact_id: artifact.id, file_path: f.name, _rkwargs: true });
+      filesMap[f.name] = putUrl;
+    }
+    await svc.push_export({ export_id, files: filesMap, _rkwargs: true });
+
+    if (localAbort.aborted) return;
+    onExported(artifact.id);
+    setPhase('done');
   };
 
   return (
@@ -305,7 +345,7 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
           <h2 id="export-model-dialog-title" className="text-base font-semibold text-gray-900">
             Export as model
           </h2>
-          {(phase === 'form' || phase === 'done' || phase === 'error') && (
+          {(phase === 'form' || phase === 'built' || phase === 'done' || phase === 'error') && (
             <button onClick={handleClose} className="text-gray-400 hover:text-gray-600 transition-colors">
               <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
@@ -513,6 +553,32 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
             </div>
           )}
 
+          {phase === 'built' && (
+            <div className="space-y-3" data-testid="export-built">
+              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-sm text-emerald-700">
+                Package built. It is not published.
+              </div>
+              {exportStatus?.download_url ? (
+                <>
+                  <a
+                    href={exportStatus.download_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="export-download-link"
+                    className="block px-4 py-2 bg-purple-600 text-white rounded-lg text-sm font-medium text-center hover:bg-purple-700 transition-colors active:scale-[0.97]"
+                  >
+                    Download package
+                  </a>
+                  <p className="text-xs text-gray-400 text-center">(download link expires in 6 hours)</p>
+                </>
+              ) : (
+                <p className="text-sm text-gray-600" data-testid="export-no-download">
+                  This training service gives no download link. Publish to get the package.
+                </p>
+              )}
+            </div>
+          )}
+
           {phase === 'done' && artifactId && (
             <div className="space-y-4">
               <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-sm text-emerald-700">
@@ -561,11 +627,37 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
               </button>
               <button
                 type="button"
-                onClick={runExport}
+                onClick={() => void runExport(false)}
+                disabled={name.trim().length === 0}
+                className="px-4 py-2 bg-white border border-gray-200 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors active:scale-[0.97]"
+              >
+                Download package
+              </button>
+              <button
+                type="button"
+                onClick={() => void runExport(true)}
                 disabled={name.trim().length === 0}
                 className="px-4 py-2 bg-purple-600 text-white rounded-lg text-sm font-medium hover:bg-purple-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors active:scale-[0.97]"
               >
-                Export as model
+                Publish
+              </button>
+            </>
+          )}
+          {phase === 'built' && (
+            <>
+              <button
+                type="button"
+                onClick={handleClose}
+                className="px-4 py-2 text-sm font-medium text-gray-600 hover:text-gray-800 transition-colors"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => void publishFromBuilt()}
+                className="px-4 py-2 bg-purple-600 text-white rounded-lg text-sm font-medium hover:bg-purple-700 transition-colors active:scale-[0.97]"
+              >
+                Publish
               </button>
             </>
           )}

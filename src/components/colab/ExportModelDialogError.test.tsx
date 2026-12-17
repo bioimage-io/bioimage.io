@@ -61,7 +61,7 @@ describe('the export dialog when the service fails', () => {
     // The name field is reachable by its label, which it was not before:
     // both labels here were plain text beside an input.
     await userEvent.type(screen.getByLabelText(/model name/i), 'A model');
-    await userEvent.click(screen.getByRole('button', { name: /^export as model$/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^publish$/i }));
 
     const panel = await screen.findByText(/could not be built/i, {}, { timeout: 5000 });
 
@@ -87,7 +87,7 @@ describe('the export dialog when the service fails', () => {
   it('shows the raw text once the reader asks for it', async () => {
     renderDialog();
     await userEvent.type(screen.getByLabelText(/model name/i), 'A model');
-    await userEvent.click(screen.getByRole('button', { name: /^export as model$/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^publish$/i }));
     await screen.findByText(/could not be built/i, {}, { timeout: 5000 });
 
     const element = screen.getByTestId('export-error-details').closest('details') as HTMLDetailsElement;
