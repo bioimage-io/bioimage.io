@@ -98,4 +98,26 @@ describe('the export dialog, download without publishing', () => {
     await userEvent.click(screen.getByRole('button', { name: /^download package$/i }));
     expect(await screen.findByTestId('export-no-download', {}, { timeout: 5000 })).toBeInTheDocument();
   });
+
+  // The service keeps the package six hours but mints the link with the
+  // storage default of one hour, so the page must not promise six.
+  it('says the link lasts one hour, which is how long the service mints it for', async () => {
+    renderDialog();
+    await userEvent.click(screen.getByRole('button', { name: /^download package$/i }));
+    await screen.findByTestId('export-download-link', {}, { timeout: 5000 });
+    expect(screen.getByText('(download link expires in 1 hour)')).toBeInTheDocument();
+    expect(screen.queryByText(/6 hours/)).toBeNull();
+  });
+
+  it('creates one draft for a double press on Publish', async () => {
+    renderDialog();
+    await userEvent.click(screen.getByRole('button', { name: /^download package$/i }));
+    await screen.findByTestId('export-download-link', {}, { timeout: 5000 });
+    const publish = screen.getByRole('button', { name: /^publish$/i });
+    publish.click();
+    publish.click();
+    await waitFor(() => expect(svc.push_export).toHaveBeenCalledTimes(1), { timeout: 5000 });
+    expect(artifactManager.create).toHaveBeenCalledTimes(1);
+  });
 });
+

@@ -123,6 +123,9 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
   // A package that is built and not yet published: Download stops here, and
   // Publish from this state goes on without building it again.
   const builtRef = useRef<{ svc: any; exportId: string; finalStatus: ExportStatus } | null>(null);
+  // Set before the first await, so a second press before the re-render
+  // cannot create a second draft.
+  const publishingRef = useRef(false);
 
   useEffect(() => {
     return () => {
@@ -250,7 +253,19 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
   /** Create the draft and push the built package's files into it. */
   const publishBuilt = async (localAbort: { aborted: boolean }) => {
     const built = builtRef.current;
-    if (!built) return;
+    if (!built || publishingRef.current) return;
+    publishingRef.current = true;
+    try {
+      await publishBuiltOnce(built, localAbort);
+    } finally {
+      publishingRef.current = false;
+    }
+  };
+
+  const publishBuiltOnce = async (
+    built: { svc: any; exportId: string; finalStatus: ExportStatus },
+    localAbort: { aborted: boolean },
+  ) => {
     const { svc, exportId: export_id, finalStatus } = built;
     setPhase('creating');
     setStatusMessage('Creating the model artifact...');
@@ -569,7 +584,10 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
                   >
                     Download package
                   </a>
-                  <p className="text-xs text-gray-400 text-center">(download link expires in 6 hours)</p>
+                  {/* ONE hour, not six. The service keeps the package for six
+                      hours, but mints its download link with the storage
+                      default of 3600 s, once, when the build is READY. */}
+                  <p className="text-xs text-gray-400 text-center">(download link expires in 1 hour)</p>
                 </>
               ) : (
                 <p className="text-sm text-gray-600" data-testid="export-no-download">
@@ -608,7 +626,7 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
                   </a>
                 )}
                 {exportStatus?.download_url && (
-                  <p className="text-xs text-gray-400 text-center">(download link expires in 6 hours)</p>
+                  <p className="text-xs text-gray-400 text-center">(download link expires in 1 hour)</p>
                 )}
               </div>
             </div>
