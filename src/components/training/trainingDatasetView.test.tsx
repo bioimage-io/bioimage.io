@@ -50,6 +50,7 @@ jest.mock('../colab/brokerApi', () => ({
 jest.mock('../colab/datasetApi', () => ({
   ...jest.requireActual('../colab/datasetApi'),
   discoverLabels: (...a: unknown[]) => mockDiscoverLabels(...a),
+  discoverLabelsWithStatus: async (...a: unknown[]) => ({ labels: await mockDiscoverLabels(...a), listed: true }),
   listImages: (...a: unknown[]) => mockListImages(...a),
   getLabelTotals: (...a: unknown[]) => mockLabelTotals(...a),
   getAnnotatedStems: (...a: unknown[]) => mockAnnotatedStems(...a),

@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   DatasetLabelRef,
   DatasetSummaryBasic,
-  discoverLabels,
+  discoverLabelsWithStatus,
   getAnnotatedStems,
   listImages,
   listMyDatasetsBasic,
@@ -150,18 +150,20 @@ const DatasetList: React.FC<DatasetListProps> = ({ user, server, artifactManager
             let files: DatasetLabelRef[] = [];
             let order: Array<{ name: string }> | null = null;
             const [filesRead, orderRead] = await Promise.allSettled([
-              discoverLabels(artifactManager, d.artifact_id),
+              discoverLabelsWithStatus(artifactManager, d.artifact_id),
               server ? getDataset(server, d.artifact_id) : Promise.reject(new Error('not connected')),
             ]);
-            if (filesRead.status === 'fulfilled') files = filesRead.value;
+            if (filesRead.status === 'fulfilled') files = filesRead.value.labels;
+            const filesComplete = filesRead.status === 'fulfilled' && filesRead.value.listed;
             if (orderRead.status === 'fulfilled') order = orderRead.value.labels ?? [];
             if (!active) return [];
             // The broker's stored order first (the chip colours come from
             // it, as on the dataset page), then any label only the files have.
-            // When the files were read, they are the whole listing, so a label
-            // only the record lists is left out, as on the dataset page.
+            // When the files were really read, they are the whole listing, so
+            // a label only the record lists is left out, as on the dataset
+            // page. A refused listing is not: the record's labels then stay.
             const labels = order
-              ? (inStoredOrder(order, files, filesRead.status === 'fulfilled') as DatasetLabelRef[])
+              ? (inStoredOrder(order, files, filesComplete) as DatasetLabelRef[])
               : files;
             setOwnLabels((prev) => ({ ...prev, [d.artifact_id]: labels }));
             setOwnLabelOrderKnown((prev) => ({ ...prev, [d.artifact_id]: order !== null }));

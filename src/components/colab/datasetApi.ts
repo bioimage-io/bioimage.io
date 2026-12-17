@@ -200,6 +200,15 @@ async function listFilesSafe(
   artifactId: string,
   dirPath: string,
 ): Promise<any[]> {
+  return (await listFilesChecked(artifactManager, artifactId, dirPath)).files;
+}
+
+/** As listFilesSafe, and says whether the listing was actually read. */
+async function listFilesChecked(
+  artifactManager: any,
+  artifactId: string,
+  dirPath: string,
+): Promise<{ files: any[]; listed: boolean }> {
   try {
     const files = await withStageRetry(() =>
       artifactManager.list_files({
@@ -209,9 +218,9 @@ async function listFilesSafe(
         _rkwargs: true,
       }),
     );
-    return files ?? [];
+    return { files: files ?? [], listed: true };
   } catch {
-    return [];
+    return { files: [], listed: false };
   }
 }
 
@@ -377,7 +386,22 @@ export async function discoverLabels(
   artifactManager: any,
   artifactId: string,
 ): Promise<DatasetLabelRef[]> {
-  const rootEntries = await listFilesSafe(artifactManager, artifactId, '');
+  return (await discoverLabelsWithStatus(artifactManager, artifactId)).labels;
+}
+
+/**
+ * The dataset's labels, as discoverLabels, and whether the dataset's file
+ * listing was actually read. A refused or failed listing gives no labels and
+ * `listed: false`, so a caller can tell "this dataset has these labels" from
+ * "the files could not be read". Only the first may stand in for the whole
+ * file listing (see inStoredOrder): taking an empty failed read as complete
+ * would drop every label the record lists.
+ */
+export async function discoverLabelsWithStatus(
+  artifactManager: any,
+  artifactId: string,
+): Promise<{ labels: DatasetLabelRef[]; listed: boolean }> {
+  const { files: rootEntries, listed } = await listFilesChecked(artifactManager, artifactId, '');
   const labelNames = rootEntries
     .filter(isDirectoryEntry)
     .map(entryName)
@@ -386,7 +410,7 @@ export async function discoverLabels(
     .filter(Boolean);
 
   const limit = pLimit(4);
-  return Promise.all(
+  const labels = await Promise.all(
     labelNames.map((label) =>
       limit(async (): Promise<DatasetLabelRef> => {
         try {
@@ -417,6 +441,7 @@ export async function discoverLabels(
       }),
     ),
   );
+  return { labels, listed };
 }
 
 /**

@@ -18,6 +18,9 @@ jest.mock('react-router-dom', () => ({
 
 const mockListMyDatasetsBasic = jest.fn();
 const mockDiscoverLabels = jest.fn();
+// Whether the mocked file listing was really read (a refused one is not).
+const mockLabelsListed = { value: true };
+beforeEach(() => { mockLabelsListed.value = true; });
 const mockGetAnnotatedStems = jest.fn();
 const mockListImages = jest.fn();
 const mockListShared = jest.fn();
@@ -27,6 +30,7 @@ jest.mock('./datasetApi', () => ({
   ...jest.requireActual('./datasetApi'),
   listMyDatasetsBasic: (...a: unknown[]) => mockListMyDatasetsBasic(...a),
   discoverLabels: (...a: unknown[]) => mockDiscoverLabels(...a),
+  discoverLabelsWithStatus: async (...a: unknown[]) => ({ labels: await mockDiscoverLabels(...a), listed: mockLabelsListed.value }),
   getAnnotatedStems: (...a: unknown[]) => mockGetAnnotatedStems(...a),
   listImages: (...a: unknown[]) => mockListImages(...a),
 }));
@@ -83,5 +87,20 @@ describe('own dataset label chips', () => {
       expect(screen.getByTestId('dataset-label-chip-cells')).toHaveAttribute('data-colour', LABEL_COLOUR_PALETTE[0]),
     );
     expect(screen.queryByTestId('dataset-label-chip-gone')).toBeNull();
+  });
+
+  // A refused listing is not the whole listing: the record's labels stay as
+  // chips, in their record colours, rather than vanishing.
+  it('keep the record labels when the file listing was refused', async () => {
+    mockLabelsListed.value = false;
+    mockDiscoverLabels.mockResolvedValue([]);
+    mockGetDataset.mockResolvedValue({
+      labels: [{ name: 'gone', description: '' }, { name: 'cells', description: '' }],
+    });
+    mount();
+    await waitFor(() =>
+      expect(screen.getByTestId('dataset-label-chip-gone')).toHaveAttribute('data-colour', LABEL_COLOUR_PALETTE[0]),
+    );
+    expect(screen.getByTestId('dataset-label-chip-cells')).toHaveAttribute('data-colour', LABEL_COLOUR_PALETTE[1]);
   });
 });

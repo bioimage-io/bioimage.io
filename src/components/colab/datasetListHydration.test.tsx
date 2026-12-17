@@ -49,6 +49,7 @@ jest.mock('./datasetApi', () => ({
   ...jest.requireActual('./datasetApi'),
   listMyDatasetsBasic: (...a: unknown[]) => mockListMyDatasetsBasic(...a),
   discoverLabels: (...a: unknown[]) => mockDiscoverLabels(...a),
+  discoverLabelsWithStatus: async (...a: unknown[]) => ({ labels: await mockDiscoverLabels(...a), listed: true }),
   getAnnotatedStems: (...a: unknown[]) => mockGetAnnotatedStems(...a),
   listImages: (...a: unknown[]) => mockListImages(...a),
 }));

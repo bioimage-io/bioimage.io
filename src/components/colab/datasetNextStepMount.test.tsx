@@ -31,6 +31,9 @@ jest.mock('./KernelContext', () => ({
 
 const mockGetDataset = jest.fn();
 const mockDiscoverLabels = jest.fn();
+// Whether the mocked file listing was really read (a refused one is not).
+const mockLabelsListed = { value: true };
+beforeEach(() => { mockLabelsListed.value = true; });
 const mockListImages = jest.fn();
 const mockLabelTotals = jest.fn();
 const mockAnnotatedStems = jest.fn();
@@ -47,6 +50,7 @@ jest.mock('./brokerApi', () => ({
 jest.mock('./datasetApi', () => ({
   ...jest.requireActual('./datasetApi'),
   discoverLabels: (...a: unknown[]) => mockDiscoverLabels(...a),
+  discoverLabelsWithStatus: async (...a: unknown[]) => ({ labels: await mockDiscoverLabels(...a), listed: mockLabelsListed.value }),
   getLabelTotals: (...a: unknown[]) => mockLabelTotals(...a),
   getAnnotatedStems: (...a: unknown[]) => mockAnnotatedStems(...a),
   listImages: (...a: unknown[]) => mockListImages(...a),
@@ -554,5 +558,24 @@ describe('dropping files on the dataset page', () => {
     await waitFor(() => expect(mockGetDataset).toHaveBeenCalled());
     await new Promise((r) => setTimeout(r, 50));
     expect(fileDragEvent('drop').defaultPrevented).toBe(false);
+  });
+
+  // The record is kept when the files could not be read: a refused listing
+  // that happened to hold one label must not move it to the first colour.
+  it('keeps the record order when the file listing was not really read', async () => {
+    mockLabelsListed.value = false;
+    world({ images: ['a'], labels: ['cells'], collaborators: 0, annotated: [] });
+    mockGetDataset.mockResolvedValue({
+      artifact_id: ARTIFACT,
+      owner: OWNER,
+      managers: [],
+      annotators: [],
+      public: false,
+      labels: [{ name: 'gone', description: '' }, { name: 'cells', description: '' }],
+      role: 'owner',
+      access_requests: [],
+    });
+    mountIt();
+    await waitFor(() => expect(screen.getByTestId('label-colour-cells')).toHaveAttribute('data-colour', '#56b4e9'));
   });
 });

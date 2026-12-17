@@ -16,7 +16,7 @@ import SamBoxModelDialog from '../components/annotate/SamBoxModelDialog';
 import { useHyphaService, AnnotationServiceConfig, AllAnnotatedResult, NoImagesResult, CellposeFlowsResult, maskDataToPolygons } from '../components/annotate/hooks/useHyphaService';
 import { DatasetIndex, BrokerRole, classifyBrokerError, getDataset } from '../components/colab/brokerApi';
 import { imageLoadBanner } from '../components/colab/imageLoadBanner';
-import { toArtifactId, toAlias, discoverLabels } from '../components/colab/datasetApi';
+import { toArtifactId, toAlias, discoverLabelsWithStatus } from '../components/colab/datasetApi';
 import { offersNextTrain, recallFlowCounts, rememberAnnotationSaved } from '../components/colab/datasetFlow';
 import { openImageSource, ImageSourceHandle } from '../components/colab/imageSource';
 import { imageSourceRefFor } from '../components/colab/brokerApi';
@@ -633,11 +633,18 @@ print('CLAHE packages ready')
         // does. Passing the alias through made `list_files` fail, and because
         // the catch below is deliberately silent, the only symptom was a guide
         // that never appeared.
-        const discovered = await discoverLabels(artifactManager, toArtifactId(artifactId));
+        const { labels: discovered, listed } = await discoverLabelsWithStatus(
+          artifactManager,
+          toArtifactId(artifactId),
+        );
         if (!active) return;
         const mapped = toAnnotationLabels(discovered, sessionLabel);
-        labelsCompleteRef.current = true;
-        const coloured = withDatasetColours(mapped.labels, labelOrderRef.current, true);
+        // Complete only when the files were really read. A refused listing
+        // (a screening-link annotator on a private dataset) comes back empty,
+        // and taking that as the whole set would drop every other label from
+        // the colour order and give this one the first colour.
+        labelsCompleteRef.current = listed;
+        const coloured = withDatasetColours(mapped.labels, labelOrderRef.current, listed);
         setLabels(coloured, coloured.find((l) => l.id === sessionLabel) ?? mapped.active);
         labelsReadyRef.current?.resolve(coloured);
       } catch (err) {

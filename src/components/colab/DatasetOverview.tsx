@@ -11,7 +11,7 @@ import {
   LabelUserRef,
   buildAnnotateQuery,
   deleteImageEverywhere,
-  discoverLabels,
+  discoverLabelsWithStatus,
   formatDatasetDescription,
   getAnnotatedStems,
   annotatedCountOf,
@@ -284,6 +284,9 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   const [waitingForKernel, setWaitingForKernel] = useState(false);
 
   const [labels, setLabels] = useState<DatasetLabelRef[] | null>(null);
+  // Whether `labels` came from a file listing that was really read. A refused
+  // listing gives no labels, and must not count as the dataset having none.
+  const [labelsListed, setLabelsListed] = useState(false);
   const [selectedLabel, setSelectedLabel] = useState(finetuneLabel ?? '');
   // Round 35: lets the images-loading effect below read the current label
   // without depending on it directly, so a label switch alone doesn't
@@ -321,13 +324,13 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
       for (const l of labels ?? []) out[l.name] = null;
       return out;
     }
-    // `labels` is the whole file listing once it has been read, so a label
-    // only the record lists cannot hold one of the eight colours.
-    const colours = labelColoursFor(inStoredOrder(dataset.labels ?? [], labels ?? [], labels !== null));
+    // `labels` is the whole file listing once it has really been read, so a
+    // label only the record lists cannot hold one of the eight colours.
+    const colours = labelColoursFor(inStoredOrder(dataset.labels ?? [], labels ?? [], labelsListed));
     // A label past the first eight has no colour: grey, as on every page.
     for (const l of labels ?? []) out[l.name] = colours[l.name] ?? LABEL_COLOUR_UNCOLOURED;
     return out;
-  }, [dataset, labels]);
+  }, [dataset, labels, labelsListed]);
   const [labelTotals, setLabelTotals] = useState<Record<string, LabelTotals>>({});
   const [annotatedStems, setAnnotatedStems] = useState<Set<string>>(new Set());
   const [labelStats, setLabelStats] = useState<Record<string, number>>({});
@@ -733,8 +736,9 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   // --- Labels + per-label annotated counts ---
   const reloadLabels = useCallback(async () => {
     try {
-      const found = await discoverLabels(artifactManager, artifactId);
+      const { labels: found, listed } = await discoverLabelsWithStatus(artifactManager, artifactId);
       setLabels(found);
+      setLabelsListed(listed);
       // IN CONFIGURATION MODE THERE IS NO FALLBACK. The dataset page may
       // sensibly drop to the first label when the selected one disappears,
       // because the user is browsing. The configuration view is addressed
@@ -889,12 +893,13 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
 
   // The label list is in the broker's stored order, the order the colours and
   // the annotate page's number keys follow, so a label's place in the list is
-  // its key. Before the record has arrived the files' order is kept.
+  // its key. Before the record has arrived the files' order is kept. Labels
+  // the record does not list go last, by name, as their colours do.
   const sortedLabels = useMemo(() => {
     if (!labels) return [];
     if (!dataset) return labels;
     const position = new Map(
-      inStoredOrder(dataset.labels ?? [], labels, true).map((l, i) => [l.name, i] as const),
+      inStoredOrder(dataset.labels ?? [], labels).map((l, i) => [l.name, i] as const),
     );
     return [...labels].sort((a, b) => (position.get(a.name) ?? 0) - (position.get(b.name) ?? 0));
   }, [labels, dataset]);
