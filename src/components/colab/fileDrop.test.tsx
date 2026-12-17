@@ -94,7 +94,10 @@ describe('useFileDrop', () => {
     expect(onFiles.mock.calls[0][0].map((f: File) => f.name)).toEqual(['a.png']);
   });
 
-  it('ignores a drag of text, and everything while disabled', () => {
+  // Disabled (before the dataset has loaded, or for someone who may not add
+  // images) the drop is still swallowed: one nobody prevents makes the
+  // browser open the file in place of the page.
+  it('ignores a drag of text, and swallows but ignores everything while disabled', async () => {
     const onFiles = jest.fn();
     const { rerender } = render(<Probe enabled onFiles={onFiles} />);
     fire('dragenter', { types: ['text/plain'] });
@@ -102,9 +105,27 @@ describe('useFileDrop', () => {
     rerender(<Probe enabled={false} onFiles={onFiles} />);
     const dt = dropOf([fileEntry('a.png')]);
     fire('dragenter', dt);
-    expect(fire('drop', dt).defaultPrevented).toBe(false);
     expect(screen.getByTestId('state')).toHaveTextContent('idle');
+    expect(fire('drop', dt).defaultPrevented).toBe(true);
+    await new Promise((r) => setTimeout(r, 0));
     expect(onFiles).not.toHaveBeenCalled();
+  });
+
+  it('swallows a drop on a page that never enabled drops', async () => {
+    const onFiles = jest.fn();
+    render(<Probe enabled={false} onFiles={onFiles} />);
+    const dt = dropOf([fileEntry('a.png')]);
+    expect(fire('drop', dt).defaultPrevented).toBe(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(onFiles).not.toHaveBeenCalled();
+  });
+
+  it('takes drops again once enabled', async () => {
+    const onFiles = jest.fn();
+    const { rerender } = render(<Probe enabled={false} onFiles={onFiles} />);
+    rerender(<Probe enabled onFiles={onFiles} />);
+    fire('drop', dropOf([fileEntry('a.png')]));
+    await waitFor(() => expect(onFiles).toHaveBeenCalledTimes(1));
   });
 
   // Files dropped on a dialog are not meant for the dataset behind it. The

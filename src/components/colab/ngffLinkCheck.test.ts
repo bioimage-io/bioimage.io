@@ -22,6 +22,18 @@ describe('toStoreUrl', () => {
   it('says when it translated', () => {
     expect(isTranslated('s3://b/k')).toBe(true);
     expect(isTranslated('https://h/k')).toBe(false);
+    expect(isTranslated('https://s3.amazonaws.com/b/k')).toBe(true);
+    expect(isTranslated('https://s3.amazonaws.com/my.bucket/k')).toBe(false);
+  });
+  // The path-style host answers only for us-east-1 buckets. Any other region
+  // gets a 301 without CORS headers, which no page can read or explain.
+  it('moves a path-style S3 address to the virtual-hosted one, which every region answers', () => {
+    expect(toStoreUrl('https://s3.amazonaws.com/esa-worldcover/a.zarr')).toBe('https://esa-worldcover.s3.amazonaws.com/a.zarr/');
+    expect(toStoreUrl('http://S3.amazonaws.com/b/x.zarr/zarr.json')).toBe('https://b.s3.amazonaws.com/x.zarr/');
+  });
+  it('leaves a dotted bucket, and a regional path-style host, as they are', () => {
+    expect(toStoreUrl('https://s3.amazonaws.com/my.bucket/x.zarr')).toBe('https://s3.amazonaws.com/my.bucket/x.zarr/');
+    expect(toStoreUrl('https://s3.eu-central-1.amazonaws.com/b/x.zarr')).toBe('https://s3.eu-central-1.amazonaws.com/b/x.zarr/');
   });
 });
 

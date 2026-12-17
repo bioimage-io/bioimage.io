@@ -63,8 +63,10 @@ export async function filesFromDrop(dt: DataTransfer): Promise<File[]> {
  * whether one is over it now. Counting enter and leave is what keeps the
  * overlay from flickering as the pointer crosses child elements.
  *
- * While `blocked`, or while any dialog is open, a drop is swallowed and
- * ignored: no overlay, no files handed over.
+ * While `blocked`, while not `enabled`, or while any dialog is open, a drop is
+ * swallowed and ignored: no overlay, no files handed over. Swallowed, not
+ * left alone: a file drop nobody prevents makes the browser open the file in
+ * place of the page, so the listeners stay on whether or not drops are taken.
  */
 export function useFileDrop(enabled: boolean, onFiles: (files: File[]) => void, blocked = false): boolean {
   const [dragging, setDragging] = useState(false);
@@ -76,15 +78,21 @@ export function useFileDrop(enabled: boolean, onFiles: (files: File[]) => void, 
   // A dialog in front of the page, the caller's or any other: files dropped on
   // it are not meant for the dataset behind it. The drop is still swallowed,
   // so the browser does not navigate away to the file.
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
   const isBlocked = () =>
-    blockedRef.current || !!document.querySelector('[role="dialog"], [role="alertdialog"], [aria-modal="true"]');
+    !enabledRef.current ||
+    blockedRef.current ||
+    !!document.querySelector('[role="dialog"], [role="alertdialog"], [aria-modal="true"]');
 
   useEffect(() => {
     if (!enabled) {
       depth.current = 0;
       setDragging(false);
-      return;
     }
+  }, [enabled]);
+
+  useEffect(() => {
     const enter = (e: DragEvent) => {
       if (!isFileDrag(e.dataTransfer)) return;
       e.preventDefault();
@@ -124,7 +132,9 @@ export function useFileDrop(enabled: boolean, onFiles: (files: File[]) => void, 
       window.removeEventListener('dragleave', leave);
       window.removeEventListener('drop', drop);
     };
-  }, [enabled]);
+    // isBlocked reads refs, so the listeners never need replacing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return dragging;
 }

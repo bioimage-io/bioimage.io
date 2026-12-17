@@ -56,6 +56,12 @@ jest.mock('./datasetApi', () => ({
   listImages: (...a: unknown[]) => mockListImages(...a),
 }));
 
+const mockUploadLocalImages = jest.fn();
+jest.mock('./uploadLocalImages', () => ({
+  ...jest.requireActual('./uploadLocalImages'),
+  uploadLocalImages: (...a: unknown[]) => mockUploadLocalImages(...a),
+}));
+
 jest.mock('../../hooks/useTrainingCapabilities', () => ({
   useTrainingCapabilities: () => ({ capabilities: null, loading: false, error: null }),
 }));
@@ -528,12 +534,18 @@ describe('label colours on the dataset page', () => {
 });
 
 describe('dropping files on the dataset page', () => {
+  // A drop that carries one real file, so a drop the page TAKES reaches the
+  // upload. Whether the browser default was prevented says nothing about
+  // that: every file drop is swallowed, taken or not.
   const fileDragEvent = (type: string) => {
+    const file = new File(['x'], 'dropped.png', { type: 'image/png' });
     const e = new Event(type, { bubbles: true, cancelable: true });
-    Object.defineProperty(e, 'dataTransfer', { value: { types: ['Files'], files: [], items: [] } });
+    Object.defineProperty(e, 'dataTransfer', { value: { types: ['Files'], files: [file], items: [] } });
     window.dispatchEvent(e);
     return e;
   };
+  const settle = () => new Promise((r) => setTimeout(r, 50));
+  beforeEach(() => mockUploadLocalImages.mockResolvedValue([]));
 
   // Review nit: the listener sat above the page's early returns, so a drop on
   // the loading spinner, or by someone who may not add images, was uploaded.
@@ -541,12 +553,18 @@ describe('dropping files on the dataset page', () => {
     let resolveDataset: (v: unknown) => void = () => {};
     mockGetDataset.mockReturnValue(new Promise((r) => { resolveDataset = r; }));
     mountIt();
-    expect(fileDragEvent('drop').defaultPrevented).toBe(false);
+    // Swallowed, so the browser does not open the file, but not uploaded.
+    expect(fileDragEvent('drop').defaultPrevented).toBe(true);
+    await settle();
+    expect(mockUploadLocalImages).not.toHaveBeenCalled();
     resolveDataset({
       artifact_id: ARTIFACT, owner: OWNER, managers: [], annotators: [], public: false,
       labels: [{ name: 'cells', description: '' }], role: 'owner', access_requests: [],
     });
-    await waitFor(() => expect(fileDragEvent('drop').defaultPrevented).toBe(true));
+    await waitFor(() => expect(screen.getByTestId('label-colour-cells')).toBeInTheDocument());
+    await settle();
+    fileDragEvent('drop');
+    await waitFor(() => expect(mockUploadLocalImages).toHaveBeenCalledTimes(1));
   });
 
   it('takes no drop from an annotator', async () => {
@@ -556,8 +574,10 @@ describe('dropping files on the dataset page', () => {
     });
     mountIt();
     await waitFor(() => expect(mockGetDataset).toHaveBeenCalled());
-    await new Promise((r) => setTimeout(r, 50));
-    expect(fileDragEvent('drop').defaultPrevented).toBe(false);
+    await settle();
+    expect(fileDragEvent('drop').defaultPrevented).toBe(true);
+    await settle();
+    expect(mockUploadLocalImages).not.toHaveBeenCalled();
   });
 
   // The record is kept when the files could not be read: a refused listing

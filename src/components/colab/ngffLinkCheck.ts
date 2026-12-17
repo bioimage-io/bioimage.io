@@ -43,7 +43,16 @@ const METADATA_FILE = /\/(\.zattrs|\.zgroup|\.zarray|zarr\.json)$/;
  * public Google Cloud Storage host. A link to a metadata FILE is trimmed to
  * the group that holds it. Anything else is returned trimmed, so the broker
  * still gives its own reason for a value this does not understand.
+ *
+ * A path-style `https://s3.amazonaws.com/<bucket>/...` address is moved to the
+ * same virtual-hosted address. The path-style host answers only for buckets
+ * in us-east-1: for any other region it sends a 301 with no CORS headers,
+ * which a browser cannot read and the broker reports as a body that "is not
+ * JSON", neither of which says what to fix. A dotted bucket keeps the
+ * path-style address, for the certificate reason above.
  */
+const PATH_STYLE_S3 = /^https?:\/\/s3\.amazonaws\.com\/([^/.]+)(?:\/(.*))?$/i;
+
 export function toStoreUrl(input: string): string {
   let url = input.trim();
   if (!url) return '';
@@ -56,6 +65,9 @@ export function toStoreUrl(input: string): string {
       : `https://${bucket}.s3.amazonaws.com/${key}`;
   } else if (gs) {
     url = `https://storage.googleapis.com/${gs[1]}/${gs[2]}`;
+  } else {
+    const pathStyle = PATH_STYLE_S3.exec(url);
+    if (pathStyle) url = `https://${pathStyle[1]}.s3.amazonaws.com/${pathStyle[2] ?? ''}`;
   }
   if (!/^https?:\/\//i.test(url) || /[?#]/.test(url)) return url;
   url = url.replace(/\/+$/, '').replace(METADATA_FILE, '');
@@ -64,7 +76,8 @@ export function toStoreUrl(input: string): string {
 
 /** True when `toStoreUrl` turned the input into a different address. */
 export function isTranslated(input: string): boolean {
-  return /^(s3|gs):\/\//i.test(input.trim());
+  const t = input.trim();
+  return /^(s3|gs):\/\//i.test(t) || PATH_STYLE_S3.test(t);
 }
 
 function parentOf(root: string): string {

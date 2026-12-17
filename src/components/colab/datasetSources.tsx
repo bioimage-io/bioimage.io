@@ -89,6 +89,15 @@ export function stretchContrast(rgba: Uint8ClampedArray): void {
 export const THUMB_CONCURRENCY = 2;
 const thumbLimit = pLimit(THUMB_CONCURRENCY);
 
+/**
+ * How long one thumbnail may hold its slot. A store that never answers (a
+ * stalled remote OME-Zarr) would otherwise keep the slot for good, and two
+ * of them would stop every later thumbnail on the list. The image read
+ * itself cannot be cancelled, so a thumbnail that arrives after this is
+ * dropped and its tile stays neutral.
+ */
+export const THUMB_TIMEOUT_MS = 20_000;
+
 export const DatasetThumb: React.FC<{ server: any; artifactId: string; stem: string | null }> = ({
   server,
   artifactId,
@@ -100,12 +109,14 @@ export const DatasetThumb: React.FC<{ server: any; artifactId: string; stem: str
   useEffect(() => {
     if (!server || !stem) return;
     let cancelled = false;
+    let timedOut = false;
+    const gone = () => cancelled || timedOut;
     let close: (() => void) | null = null;
-    void thumbLimit(async () => {
-      if (cancelled) return;
+    const work = async () => {
+      if (gone()) return;
       try {
         const handle = await openImageSource(imageSourceRefFor(await getImageUrl(server, artifactId, stem)));
-        if (cancelled) {
+        if (gone()) {
           handle.close();
           return;
         }
@@ -125,7 +136,7 @@ export const DatasetThumb: React.FC<{ server: any; artifactId: string; stem: str
         stretchContrast(pixels.data);
         ctx.putImageData(pixels, 0, 0);
         const blob = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, 'image/png'));
-        if (cancelled || !blob) return;
+        if (gone() || !blob) return;
         const objectUrl = URL.createObjectURL(blob);
         const closeHandle = close;
         close = () => {
@@ -136,6 +147,16 @@ export const DatasetThumb: React.FC<{ server: any; artifactId: string; stem: str
       } catch {
         // Neutral tile.
       }
+    };
+    void thumbLimit(() => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const limit = new Promise<void>((done) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          done();
+        }, THUMB_TIMEOUT_MS);
+      });
+      return Promise.race([work(), limit]).finally(() => clearTimeout(timer));
     });
     return () => {
       cancelled = true;
