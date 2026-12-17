@@ -378,10 +378,22 @@ describe('TrainingRunsView', () => {
     const renderLive = () =>
       render(<TrainingRunsView runs={live} selectedId={live[0].sessionId} onSelect={() => {}} artifactAlias="annotation-abc" />);
 
-    it('says how long is left, from the measured epochs', () => {
-      renderLive();
-      // 2 of 10 epochs in 120 s: 8 min to go.
-      expect(screen.getByTestId('run-eta')).toHaveTextContent('About 8 min left');
+    it('says how long is left only once it has seen epochs close, timed without the start-up', () => {
+      // First poll: epoch 1 closed after 40 s of start-up and 5 s of training.
+      const at = (completed: number, elapsed: number) =>
+        runsFromSessions({ t: { ...TRAINING, n_epochs_completed: completed, elapsed_s: elapsed } });
+      const one = at(1, 45);
+      const { rerender } = render(
+        <TrainingRunsView runs={one} selectedId={one[0].sessionId} onSelect={() => {}} artifactAlias="annotation-abc" />,
+      );
+      // One close seen is no rate yet.
+      expect(screen.queryByTestId('run-eta')).toBeNull();
+      // Next poll: epoch 3 at 55 s, so 5 s an epoch and 7 to go.
+      const three = at(3, 55);
+      rerender(
+        <TrainingRunsView runs={three} selectedId={three[0].sessionId} onSelect={() => {}} artifactAlias="annotation-abc" />,
+      );
+      expect(screen.getByTestId('run-eta')).toHaveTextContent('About 35 s left');
     });
 
     it('draws the live loss curve, not the no-loss sentence', () => {

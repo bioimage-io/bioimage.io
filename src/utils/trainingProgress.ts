@@ -80,19 +80,52 @@ export function epochProgressOf(session: EpochFields | null | undefined): EpochP
   return { kind: 'measured', completed, total, fraction };
 }
 
+/** One moment of a run as the page saw it: time run so far, epochs closed. */
+export interface EpochObservation {
+  elapsed: number;
+  completed: number;
+}
+
 /**
  * Seconds of training left, or `null` when that cannot honestly be said.
  *
- * Only from a MEASURED epoch count (see epochProgressOf), at least one
- * finished epoch, a known total, and the time training has run: the time per
- * finished epoch so far, times the epochs still to go. Anything less is a
- * guess, and an estimate that is a guess is worse than none.
+ * The rate comes from epochs the page WATCHED close: the time between the
+ * first observation with at least one closed epoch (`first`) and now, over
+ * the epochs closed in between. Not elapsed / completed: the service's elapsed
+ * time starts before the trainer has even loaded the model, so that ratio
+ * spreads the start-up over the epochs and, on a short run, says several
+ * times the real time left. Nothing is said until two closes have been seen,
+ * from a count that is not measured, without a total, or after the last
+ * epoch: an estimate that is a guess is worse than none.
  */
-export function etaSecondsOf(progress: EpochProgress, elapsedSeconds: number | null): number | null {
-  if (progress.kind !== 'measured' || progress.total === null) return null;
-  if (elapsedSeconds === null || !Number.isFinite(elapsedSeconds) || elapsedSeconds <= 0) return null;
-  if (progress.completed < 1 || progress.completed >= progress.total) return null;
-  return (elapsedSeconds / progress.completed) * (progress.total - progress.completed);
+export function etaSecondsOf(
+  progress: EpochProgress,
+  elapsedSeconds: number | null,
+  first: EpochObservation | null,
+): number | null {
+  if (progress.kind !== 'measured' || progress.total === null || first === null) return null;
+  if (elapsedSeconds === null || !Number.isFinite(elapsedSeconds)) return null;
+  if (progress.completed >= progress.total) return null;
+  const epochs = progress.completed - first.completed;
+  const seconds = elapsedSeconds - first.elapsed;
+  if (epochs < 1 || seconds <= 0) return null;
+  return (seconds / epochs) * (progress.total - progress.completed);
+}
+
+/**
+ * The first observation worth timing from: kept once a run has closed an
+ * epoch, so the start-up before epoch one is never in the rate. Pure, so the
+ * caller only has to hold it.
+ */
+export function nextFirstObservation(
+  first: EpochObservation | null,
+  progress: EpochProgress,
+  elapsedSeconds: number | null,
+): EpochObservation | null {
+  if (first !== null) return first;
+  if (progress.kind !== 'measured' || progress.completed < 1) return null;
+  if (elapsedSeconds === null || !Number.isFinite(elapsedSeconds)) return null;
+  return { elapsed: elapsedSeconds, completed: progress.completed };
 }
 
 /**

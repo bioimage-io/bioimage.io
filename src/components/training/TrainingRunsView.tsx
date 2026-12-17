@@ -10,7 +10,13 @@ import {
   RunSummary,
   waitingSecondsOf,
 } from '../../utils/trainingRuns';
-import { epochProgressOf, etaSecondsOf, outcomeForStatus } from '../../utils/trainingProgress';
+import {
+  EpochObservation,
+  epochProgressOf,
+  etaSecondsOf,
+  nextFirstObservation,
+  outcomeForStatus,
+} from '../../utils/trainingProgress';
 import { runTitle } from '../../utils/trainingRuns';
 import {
   formatRunConfigValue,
@@ -187,7 +193,13 @@ const RunDetail: React.FC<{
   const elapsed = formatElapsed(run.elapsedSeconds);
   const running = run.outcome === 'running';
   const waiting = waitingSecondsOf(run);
-  const eta = running ? etaSecondsOf(progress, run.elapsedSeconds) : null;
+  // Timed only from epochs this view saw close (see etaSecondsOf). Held per
+  // run, so switching runs never mixes two runs' clocks.
+  const firstSeen = React.useRef<{ sessionId: string; at: EpochObservation | null }>({ sessionId: run.sessionId, at: null });
+  if (firstSeen.current.sessionId !== run.sessionId) firstSeen.current = { sessionId: run.sessionId, at: null };
+  const firstAt = running ? nextFirstObservation(firstSeen.current.at, progress, run.elapsedSeconds) : null;
+  firstSeen.current.at = firstAt;
+  const eta = running ? etaSecondsOf(progress, run.elapsedSeconds, firstAt) : null;
 
   return (
     <div className="p-4">

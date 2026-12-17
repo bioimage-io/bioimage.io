@@ -1,4 +1,4 @@
-import { epochProgressLabel, epochProgressOf, etaSecondsOf, outcomeForStatus } from './trainingProgress';
+import { epochProgressLabel, epochProgressOf, etaSecondsOf, nextFirstObservation, outcomeForStatus } from './trainingProgress';
 
 // The whole point of this module is knowing when NOT to show a number, so most
 // of these assert a refusal. The Cellpose case is the one the issue calls out
@@ -188,21 +188,42 @@ describe('etaSecondsOf', () => {
   const measured = (completed: number, total: number | null) =>
     epochProgressOf({ n_epochs_completed: completed, n_epochs: total, n_epochs_completed_basis: 'measured' });
 
-  it('is the time per finished epoch times the epochs to go', () => {
-    // 2 of 10 epochs in 120 s: 60 s each, 8 to go.
-    expect(etaSecondsOf(measured(2, 10), 120)).toBe(480);
+  // The reviewer's case: 40 s of start-up before epoch 1, then 5 s an epoch.
+  // elapsed / completed would say (40+5)*9 = 405 s after epoch 1, against a
+  // real 45 s; the rate has to come from epochs seen closing.
+  it('times only the epochs seen closing, not the start-up before them', () => {
+    const first = { elapsed: 45, completed: 1 };
+    // Epoch 3 closed at 55 s: 10 s for 2 epochs, 7 to go.
+    expect(etaSecondsOf(measured(3, 10), 55, first)).toBe(35);
+  });
+
+  it('says nothing until a second close has been seen', () => {
+    expect(etaSecondsOf(measured(1, 10), 45, { elapsed: 45, completed: 1 })).toBeNull();
+    expect(etaSecondsOf(measured(2, 10), 50, null)).toBeNull();
   });
 
   it('says nothing from a count that was not measured', () => {
-    const inferred = epochProgressOf({ n_epochs_completed: 2, n_epochs: 10, n_epochs_completed_basis: 'floor_if_completed' });
-    expect(etaSecondsOf(inferred, 120)).toBeNull();
+    const inferred = epochProgressOf({ n_epochs_completed: 3, n_epochs: 10, n_epochs_completed_basis: 'floor_if_completed' });
+    expect(etaSecondsOf(inferred, 55, { elapsed: 45, completed: 1 })).toBeNull();
   });
 
-  it('says nothing before the first epoch, after the last, or without a total or a time', () => {
-    expect(etaSecondsOf(measured(0, 10), 120)).toBeNull();
-    expect(etaSecondsOf(measured(10, 10), 120)).toBeNull();
-    expect(etaSecondsOf(measured(2, null), 120)).toBeNull();
-    expect(etaSecondsOf(measured(2, 10), null)).toBeNull();
-    expect(etaSecondsOf(measured(2, 10), 0)).toBeNull();
+  it('says nothing after the last epoch, or without a total or a time', () => {
+    const first = { elapsed: 45, completed: 1 };
+    expect(etaSecondsOf(measured(10, 10), 90, first)).toBeNull();
+    expect(etaSecondsOf(measured(3, null), 55, first)).toBeNull();
+    expect(etaSecondsOf(measured(3, 10), null, first)).toBeNull();
+    expect(etaSecondsOf(measured(3, 10), 45, first)).toBeNull();
+  });
+});
+
+describe('nextFirstObservation', () => {
+  const measured = (completed: number) =>
+    epochProgressOf({ n_epochs_completed: completed, n_epochs: 10, n_epochs_completed_basis: 'measured' });
+
+  it('waits for a closed epoch, then keeps the first one it saw', () => {
+    expect(nextFirstObservation(null, measured(0), 30)).toBeNull();
+    const first = nextFirstObservation(null, measured(1), 45);
+    expect(first).toEqual({ elapsed: 45, completed: 1 });
+    expect(nextFirstObservation(first, measured(3), 55)).toBe(first);
   });
 });
