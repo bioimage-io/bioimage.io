@@ -65,9 +65,14 @@ test.describe('a visitor with no account', () => {
 
     // A CANVAS, which is what makes this arm discriminate. Measured on the
     // live page: the public dataset renders 1 canvas and the private one
-    // renders 0, while BOTH render the same tool chrome, the same label chip
-    // and the same single img. So asserting on the chrome would pass for a
-    // dataset the visitor cannot read, and only the canvas separates them.
+    // renders 0.
+    //
+    // This used to add that BOTH render the same tool chrome, so that only the
+    // canvas separated them. That is no longer true, and the change is
+    // deliberate: the tool chrome is now withheld on a refusal rather than
+    // rendered disabled, which the two arms below measure. The canvas is still
+    // the sharper signal of the two, because it needs an image the visitor can
+    // actually read, so it stays the assertion here.
     await expect(page.locator('canvas').first()).toBeVisible({ timeout: 90000 });
 
     await page.screenshot({ path: 'test-results/anon-public-dataset.png' });
@@ -142,6 +147,103 @@ test.describe('a visitor with no account', () => {
     expect(shown).not.toMatch(/\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/);
 
     await page.screenshot({ path: 'test-results/anon-private-deeplink-refused.png' });
+  });
+
+  test('a refused visitor gets the prompt and NO tool panel, and no traceback in the console', async ({
+    page,
+  }) => {
+    // Two separate problems in one view, both measured on the live page before
+    // this was written.
+    //
+    // 1. The tool chrome rendered behind the login prompt. It was passed
+    //    `disabled`, which dims it to 45% and turns off pointer events but
+    //    leaves the whole toolbar and every tool's help text in the DOM. A
+    //    visitor who cannot read the dataset was offered a tour of tools they
+    //    cannot use, implying the page was partly theirs.
+    // 2. The console carried the broker's refusal as Hypha delivers it, a raw
+    //    server traceback, logged before the error was classified. Being
+    //    signed out of a private dataset is the NORMAL answer to that request,
+    //    not a fault, so a stack trace is the wrong register for it.
+    //
+    // The sibling arm above already proves no traceback reaches the PAGE. The
+    // console is a different surface and was not covered by it.
+    test.setTimeout(180000);
+
+    // Captured from the first navigation, so a line logged during load is not
+    // missed. `console` fires for every level; the assertion below is about
+    // the TEXT, not the level, because a traceback is just as wrong at info.
+    const consoleLines: string[] = [];
+    page.on('console', (msg) => consoleLines.push(`${msg.type()}: ${msg.text()}`));
+
+    await page.goto(annotateUrl(PRIVATE_DATASET));
+    await assertLoggedOut(page);
+
+    // The refusal must be on screen before anything is concluded from an
+    // ABSENCE. Without this wait, every assertion below would also pass on a
+    // page that simply had not finished loading.
+    await expect(page.getByText('This dataset is private', { exact: false })).toBeVisible({
+      timeout: 90000,
+    });
+
+    // CLAUSE 1. The prompt is present AND the tool panels are not. Asserting
+    // only the prompt passes on the old page, which showed both.
+    await expect(page.getByRole('toolbar', { name: 'Annotation tools' })).toHaveCount(0);
+    await expect(page.getByRole('toolbar', { name: 'Annotation actions' })).toHaveCount(0);
+    // A specific tool, and a specific piece of its help text. The panels could
+    // in principle be renamed; this is the content the finding was about.
+    await expect(page.locator('[data-tool="polygon"]')).toHaveCount(0);
+    await expect(page.getByText('Click to place vertices', { exact: false })).toHaveCount(0);
+
+    // The one thing they CAN act on is still there.
+    await expect(page.getByRole('button', { name: /log ?in/i }).first()).toBeVisible();
+
+    await page.screenshot({ path: 'test-results/anon-private-no-toolpanel.png' });
+
+    // CLAUSE 2. No traceback in the console on an expected refusal.
+    const tracebacks = consoleLines.filter((l) => /Traceback/.test(l));
+    expect(
+      tracebacks,
+      `the signed-out refusal must not log a traceback; got:\n${tracebacks.join('\n')}`,
+    ).toHaveLength(0);
+
+    // And the CONTROL for that assertion, in this same harness: an empty
+    // capture and a clean one look identical, so prove the capture is live and
+    // would have caught the thing being asserted absent. Without this, a
+    // listener attached to the wrong page, or a Playwright version that
+    // renamed the event, reads as a pass.
+    const before = consoleLines.length;
+    await page.evaluate(() =>
+      // eslint-disable-next-line no-console
+      console.error('[spec control] Traceback (most recent call last): this line is logged on purpose'),
+    );
+    await expect
+      .poll(() => consoleLines.filter((l) => /Traceback/.test(l)).length, { timeout: 10000 })
+      .toBe(1);
+    expect(consoleLines.length, 'the console listener must be live').toBeGreaterThan(before);
+  });
+
+  test('CONTROL: a visitor who CAN read the dataset still gets the full tool panel', async ({
+    page,
+  }) => {
+    // Without this, withholding the tool panel unconditionally would satisfy
+    // the clause-1 assertions above, and the fix would have replaced a
+    // confusing page with a useless one.
+    //
+    // This uses the anonymously readable PUBLIC dataset rather than a
+    // signed-in user, because this spec injects no token anywhere by design
+    // and that is what keeps the refusal arms honest. What the clause is for
+    // is the positive half of the gate, and a visitor with read access
+    // exercises exactly that: `permissionDenied` is false, so the panels
+    // render.
+    test.setTimeout(180000);
+    await page.goto(annotateUrl(PUBLIC_DATASET));
+    await assertLoggedOut(page);
+
+    await expect(page.getByRole('toolbar', { name: 'Annotation tools' })).toBeVisible({
+      timeout: 90000,
+    });
+    await expect(page.getByRole('toolbar', { name: 'Annotation actions' })).toBeVisible();
+    await expect(page.locator('[data-tool="polygon"]').first()).toBeVisible();
   });
 
   test('CONTROL: the guide DOES still open on a dataset the visitor can read', async ({ page }) => {

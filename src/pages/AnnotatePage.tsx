@@ -768,6 +768,25 @@ print('CLAHE packages ready')
   // of the generic error banner).
   const [permissionDenied, setPermissionDenied] = useState(false);
 
+  // Whether it was the DATASET INDEX READ that was refused, as opposed to some
+  // later action.
+  //
+  // `permissionDenied` is set from three places: this page's initial index
+  // read, a refused image load, and a refused SAVE. Those are not the same
+  // situation, and the difference only started to matter once the tool panels
+  // began being withheld rather than dimmed. Saving on a PUBLIC dataset
+  // always requires a login, by design, so an anonymous visitor who annotates
+  // a public image and presses Save sets `permissionDenied` on a dataset they
+  // can read perfectly well. Gating the panels on that flag would take the
+  // whole toolbar away from them, mid-task, until the recheck poll cleared it.
+  //
+  // So the panels are gated on THIS flag, which only the index read sets, and
+  // which means what the finding was about: the visitor cannot read the
+  // dataset at all, so there is nothing for a tool to act on. Everything else
+  // about `permissionDenied`, including the access card and its poll, is
+  // unchanged.
+  const [indexRefused, setIndexRefused] = useState(false);
+
   // Auto-open the tutorial on a first visit, but ONLY once ACCESS IS KNOWN.
   //
   // It used to open on mount, before access was known. Measured on the live
@@ -819,6 +838,7 @@ print('CLAHE packages ready')
     if (!service) return;
     let cancelled = false;
     setPermissionDenied(false);
+    setIndexRefused(false);
     setRequestAccessState('idle');
     setRequestAccessError(null);
     service.getDatasetIndex()
@@ -829,14 +849,27 @@ print('CLAHE packages ready')
         }
       })
       .catch((err: any) => {
-        if (!cancelled) {
+        if (cancelled) return;
+        const message = err.message || 'Failed to load dataset index';
+        // Classify BEFORE logging. Being signed out of, or under-privileged
+        // on, a private dataset is the normal answer to this request, not a
+        // fault, and the broker answers it with a `RemoteError` whose message
+        // carries a full server-side traceback. Logging the rejection object
+        // first meant anyone who opened devtools on a link they cannot read
+        // met a stack trace, which reads as a crash on what is in fact a
+        // working refusal.
+        const refused = /PermissionError/i.test(message) || /or higher is required/i.test(message);
+        if (refused) {
+          setPermissionDenied(true);
+          setIndexRefused(true);
+          // Short, and deliberately not the error object: enough to find this
+          // path in a console log, with no traceback. The refusal is still
+          // handled, which is the part that matters; silencing the log while
+          // leaving it unhandled would only move the problem.
+          console.info('[AnnotatePage] dataset index refused: this visitor may not read this dataset');
+        } else {
           console.error('[AnnotatePage] Failed to load dataset index:', err);
-          const message = err.message || 'Failed to load dataset index';
-          if (/PermissionError/i.test(message) || /or higher is required/i.test(message)) {
-            setPermissionDenied(true);
-          } else {
-            setError(message);
-          }
+          setError(message);
         }
       });
     return () => { cancelled = true; };
@@ -873,6 +906,7 @@ print('CLAHE packages ready')
   const handleRetryConnection = useCallback(() => {
     setError(null);
     setPermissionDenied(false);
+    setIndexRefused(false);
     retryService();
   }, [setError, retryService]);
 
@@ -889,6 +923,9 @@ print('CLAHE packages ready')
         setDatasetIndex(index);
         lastIndexFetchAtRef.current = Date.now();
         setPermissionDenied(false);
+        // The read just SUCCEEDED, so whatever refused it no longer does and
+        // the panels come back as the card goes away.
+        setIndexRefused(false);
       } catch {
         // still denied, wait for the next tick
       }
@@ -2512,59 +2549,72 @@ print("CLAHE_RESULT:" + result_b64)
           tools and actions float on top as separate edge-anchored panels
           (left/right in landscape, top/bottom in portrait). */}
       <Box sx={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>
-      <ToolBar
-        onOpenCellposeConfig={openCellposeConfig}
-        cellposeConfigOpen={cellposeConfigOpen}
-        cellposeAvailable={cellposeAvailable}
-        microSamAvailable={microSamAvailable}
-        aiBoxReady={aiBoxReady}
-        isRunningCellpose={isRunningCellpose}
-        disabled={!!permissionDenied}
-        onOpenSamBoxConfig={() => setSamBoxConfigOpen(true)}
-        onExpanderClick={handleExpanderClick}
-      />
-      <ActionPanel
-        onSave={handleSave}
-        onUndo={handleUndo}
-        onResetView={() => resetView?.()}
-        onZoomIn={handleZoomIn}
-        onZoomOut={handleZoomOut}
-        onClearAll={handleClearAll}
-        onToggleCLAHE={handleToggleCLAHE}
-        onOpenMaskFilter={() => setMaskFilterOpen(true)}
-        onUploadAnnotation={handleUploadAnnotation}
-        imageName={currentImageStem || undefined}
-        isSaving={isSaving}
-        isCLAHEActive={isCLAHEActive}
-        isLowContrast={isLowContrast}
-        disabled={!!permissionDenied}
-      />
-      {/* Every label of the dataset, beside the tool bar: pick the one to draw,
-          hide others, set the mask opacity, and keep the active label's guide
-          in view. Landscape only: in portrait the header chip switches labels. */}
-      {serviceConfig?.label && !isMobile && labels.length > 0 && (
-        <Box
-          sx={{
-            position: 'absolute',
-            top: 'calc(var(--annotate-header-h) + 12px)',
-            // Beside the tool bar, whose width depends on its content.
-            left: toolBarRight + 12,
-            zIndex: LABEL_BAR_Z,
-            maxHeight: 'calc(100% - var(--annotate-header-h) - 24px)',
-            overflowY: 'auto',
-          }}
-        >
-          <LabelBar
-            labels={labels}
-            activeLabel={activeLabel}
-            onSelectLabel={selectLabelById}
-            hiddenLabels={hiddenLabels}
-            onToggleHidden={toggleLabelHidden}
-            opacity={maskOpacity}
-            onOpacityChange={setMaskOpacity}
-            examples={labelExamples}
+      {/* `indexRefused`: this visitor cannot read the dataset at all, so there
+          is nothing for a tool to act on and the panels are WITHHELD. Dimming
+          them would still put every tool and its help text behind the login
+          prompt.
+
+          `permissionDenied` also covers a refused save and a refused image
+          load, where the visitor CAN read the dataset. There the panels stay,
+          disabled under the access card, so assistive tech is not told that
+          they are live. */}
+      {!indexRefused && (
+        <>
+          <ToolBar
+            disabled={!!permissionDenied}
+            onOpenCellposeConfig={openCellposeConfig}
+            cellposeConfigOpen={cellposeConfigOpen}
+            cellposeAvailable={cellposeAvailable}
+            microSamAvailable={microSamAvailable}
+            aiBoxReady={aiBoxReady}
+            isRunningCellpose={isRunningCellpose}
+            onOpenSamBoxConfig={() => setSamBoxConfigOpen(true)}
+            onExpanderClick={handleExpanderClick}
           />
-        </Box>
+          <ActionPanel
+            disabled={!!permissionDenied}
+            onSave={handleSave}
+            onUndo={handleUndo}
+            onResetView={() => resetView?.()}
+            onZoomIn={handleZoomIn}
+            onZoomOut={handleZoomOut}
+            onClearAll={handleClearAll}
+            onToggleCLAHE={handleToggleCLAHE}
+            onOpenMaskFilter={() => setMaskFilterOpen(true)}
+            onUploadAnnotation={handleUploadAnnotation}
+            imageName={currentImageStem || undefined}
+            isSaving={isSaving}
+            isCLAHEActive={isCLAHEActive}
+            isLowContrast={isLowContrast}
+          />
+          {/* Every label of the dataset, beside the tool bar: pick the one to draw,
+              hide others, set the mask opacity, and keep the active label's guide
+              in view. Landscape only: in portrait the header chip switches labels. */}
+          {serviceConfig?.label && !isMobile && labels.length > 0 && (
+            <Box
+              sx={{
+                position: 'absolute',
+                top: 'calc(var(--annotate-header-h) + 12px)',
+                // Beside the tool bar, whose width depends on its content.
+                left: toolBarRight + 12,
+                zIndex: LABEL_BAR_Z,
+                maxHeight: 'calc(100% - var(--annotate-header-h) - 24px)',
+                overflowY: 'auto',
+              }}
+            >
+              <LabelBar
+                labels={labels}
+                activeLabel={activeLabel}
+                onSelectLabel={selectLabelById}
+                hiddenLabels={hiddenLabels}
+                onToggleHidden={toggleLabelHidden}
+                opacity={maskOpacity}
+                onOpacityChange={setMaskOpacity}
+                examples={labelExamples}
+              />
+            </Box>
+          )}
+        </>
       )}
       {/* Bounded to the area below the floating header bar (not the full page
           height), so the map's own fit-to-image centering matches what is
