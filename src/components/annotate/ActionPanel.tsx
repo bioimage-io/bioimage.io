@@ -36,7 +36,7 @@ export interface ActionPanelProps {
   onClearAll: () => void;
   onToggleCLAHE: () => void;
   onOpenMaskFilter: () => void;
-  onUploadGeoJSON: (file: File) => void;
+  onUploadAnnotation: (file: File) => void;
   imageName?: string;
   isSaving: boolean;
   isCLAHEActive: boolean;
@@ -49,7 +49,7 @@ export interface ActionPanelProps {
 }
 
 const ActionPanel: React.FC<ActionPanelProps> = ({
-  onSave, onUndo, onResetView, onZoomIn, onZoomOut, onClearAll, onToggleCLAHE, onOpenMaskFilter, onUploadGeoJSON,
+  onSave, onUndo, onResetView, onZoomIn, onZoomOut, onClearAll, onToggleCLAHE, onOpenMaskFilter, onUploadAnnotation,
   imageName, isSaving, isCLAHEActive, isLowContrast = false, disabled = false,
 }) => {
   const canUndo = useAnnotationStore((s) => s.canUndo);
@@ -84,10 +84,10 @@ const ActionPanel: React.FC<ActionPanelProps> = ({
       type="file"
       ref={fileInputRef}
       style={{ display: 'none' }}
-      accept=".geojson,.json,application/geo+json,application/json"
+      accept=".geojson,.json,.png,.tif,.tiff,application/geo+json,application/json,image/png,image/tiff"
       onChange={(e) => {
         const f = e.target.files?.[0];
-        if (f) { onUploadGeoJSON(f); e.target.value = ''; }
+        if (f) { onUploadAnnotation(f); e.target.value = ''; }
       }}
     />
   );
@@ -477,7 +477,7 @@ const ActionPanel: React.FC<ActionPanelProps> = ({
             <Box>
               <Typography variant="caption" fontWeight={600} display="block" data-testid="row-title">Import Annotation</Typography>
               <Typography variant="caption" color="text.secondary" display="block" sx={{ fontSize: '0.63rem', lineHeight: 1.3, mt: 0.1 }}>
-                Uploads a GeoJSON file
+                From a mask image (PNG or TIFF) or a GeoJSON file
               </Typography>
             </Box>
           </ButtonBase>

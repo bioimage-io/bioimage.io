@@ -328,4 +328,6 @@ it('says why Auto-distribute has nothing to do when only the held-out images are
   // By hand it is still the user's choice.
   await userEvent.click(screen.getByRole('button', { name: /^c is unused/i }));
   expect(await screen.findByRole('button', { name: /^c is train/i })).toBeInTheDocument();
+  // And then "the 2 images left are kept out" is no longer true.
+  expect(screen.queryByTestId('held-out-only')).toBeNull();
 });

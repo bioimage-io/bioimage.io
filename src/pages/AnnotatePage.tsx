@@ -27,7 +27,8 @@ import { useMicroSamDecoder } from '../components/annotate/hooks/useMicroSamDeco
 import { MICRO_SAM_MODEL_TYPE } from '../utils/microSamService';
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
 import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
-import { exportGeoJSON, renderInstanceSegmentationPNG, importGeoJSON } from '../components/annotate/exportAnnotation';
+import { exportGeoJSON, renderInstanceSegmentationPNG } from '../components/annotate/exportAnnotation';
+import { importAnnotationFile } from '../components/annotate/importAnnotationFile';
 import { useAnnotationStore, Label } from '../store/annotationStore';
 import { useHyphaStore } from '../store/hyphaStore';
 import LabelChip from '../components/annotate/LabelChip';
@@ -2290,25 +2291,23 @@ print("CLAHE_RESULT:" + result_b64)
     }
   }, [measurePhase, measurePt1, getOlMap]);
 
-  const handleUploadGeoJSON = useCallback((file: File) => {
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      try {
-        const content = e.target?.result as string;
-        const data = JSON.parse(content);
-        const vs = getVectorSource?.();
-        if (vs) {
-          handleSaveUndo(); // Save current state to undo stack before loading
-          importGeoJSON(vs, data, imageHeight, activeLabel);
-          addBanner('GeoJSON loaded successfully', 'success');
-        }
-      } catch (err: any) {
-        console.error('Failed to parse GeoJSON:', err);
-        addBanner('Failed to load GeoJSON: ' + err.message, 'error');
-      }
-    };
-    reader.readAsText(file);
-  }, [getVectorSource, imageHeight, activeLabel, addBanner, handleSaveUndo]);
+  const handleUploadAnnotation = useCallback(async (file: File) => {
+    const source = getVectorSource?.();
+    if (!source) return;
+    try {
+      const said = await importAnnotationFile(file, {
+        source,
+        width: imageWidth,
+        height: imageHeight,
+        label: activeLabel,
+        beforeChange: handleSaveUndo,
+      });
+      addBanner(said, 'success');
+    } catch (err: any) {
+      console.error('Failed to import annotation:', err);
+      addBanner(`Could not load ${file.name}. ${err?.message ?? ''}`.trim(), 'error');
+    }
+  }, [getVectorSource, imageWidth, imageHeight, activeLabel, addBanner, handleSaveUndo]);
 
   if (!serviceConfig) {
     return (
@@ -2506,7 +2505,7 @@ print("CLAHE_RESULT:" + result_b64)
         onClearAll={handleClearAll}
         onToggleCLAHE={handleToggleCLAHE}
         onOpenMaskFilter={() => setMaskFilterOpen(true)}
-        onUploadGeoJSON={handleUploadGeoJSON}
+        onUploadAnnotation={handleUploadAnnotation}
         imageName={currentImageStem || undefined}
         isSaving={isSaving}
         isCLAHEActive={isCLAHEActive}

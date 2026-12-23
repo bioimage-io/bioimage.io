@@ -61,7 +61,7 @@ import { useTrainingCapabilities } from '../../hooks/useTrainingCapabilities';
 import { isSmallImageDims, readImageDimensions, SMALL_IMAGE_WARNING_TEXT } from '../../utils/imageSize';
 import HintTooltip from '../HintTooltip';
 import LabelManager from './LabelManager';
-import { splitAfterListing, splitContentsKnown, splitPendingText } from '../../utils/splitSelection';
+import { hasUnsavedChoices, splitAfterListing, splitContentsKnown, splitPendingText } from '../../utils/splitSelection';
 import { showToast } from '../../store/toastStore';
 import { heldOutStems, onlyHeldOutLeft, planAutoDistribute } from '../../utils/heldOut';
 import LabelOverlayPreview from './LabelOverlayPreview';
@@ -1761,7 +1761,10 @@ print("Service registered successfully", end='')
     const outside = heldOutStems(Array.from(annotatedStems), activeSplit).filter((s) => !poolSet.has(s));
     return { pool, alreadyHeldOut: outside.length };
   }, [activeSplit, displayedImageRows, annotatedStems]);
-  const heldOutOnly = splitKnown ? onlyHeldOutLeft(distributePool, annotatedStems, alreadyHeldOut) : 0;
+  // Not once the user has put one of them to use by hand: "the 2 images left
+  // are kept out" is then no longer true.
+  const heldOutOnly =
+    splitKnown && !hasUnsavedChoices(assignment) ? onlyHeldOutLeft(distributePool, annotatedStems, alreadyHeldOut) : 0;
   const autoDistribute = useCallback(() => {
     if (!splitKnown) return;
     setAssignment(
