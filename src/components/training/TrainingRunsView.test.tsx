@@ -141,6 +141,50 @@ describe('TrainingRunsView', () => {
     );
   });
 
+  it('promises the curve to a run that has not finished an epoch yet', () => {
+    // Seen live: a Cellpose run seconds old was told its trainer reports no
+    // loss values, and drew its curve half a minute later.
+    const young: TrainingSessionDoc = { ...CELLPOSE, status: 'TRAINING', n_epochs_completed: 0, end_time: undefined, train_losses: undefined, test_losses: undefined };
+    const { rerender } = renderView({ runs: runsFromSessions({ a: young }), selectedId: CELLPOSE.session_id });
+    const note = screen.getByTestId('no-loss-note');
+    expect(note).toHaveTextContent('The loss curve appears after the first epoch.');
+    expect(note).not.toHaveTextContent(/does not report/);
+
+    rerender(
+      <TrainingRunsView
+        runs={runsFromSessions({ a: { ...young, train_losses: [4.8] } })}
+        artifactAlias="nuclei"
+        selectedId={CELLPOSE.session_id!}
+        onSelect={() => {}}
+      />,
+    );
+    expect(screen.queryByTestId('no-loss-note')).toBeNull();
+  });
+
+  it.each(['microsam', 'microsam-interactive', 'stardist'])(
+    'promises no curve to a running %s run, whose trainer never sends one',
+    (backend) => {
+      const running: TrainingSessionDoc = { ...MICROSAM, backend, status: 'TRAINING', end_time: undefined };
+      renderView({ runs: runsFromSessions({ b: running }), selectedId: MICROSAM.session_id });
+      expect(screen.getByTestId('no-loss-note')).toHaveTextContent(
+        `The ${backend} trainer does not report loss values, so there is no curve for this run.`,
+      );
+    },
+  );
+
+  it('stops promising the curve once an epoch closed without a loss value', () => {
+    const late: TrainingSessionDoc = { ...CELLPOSE, status: 'TRAINING', end_time: undefined, n_epochs_completed: 2, train_losses: undefined, test_losses: undefined };
+    renderView({ runs: runsFromSessions({ a: late }), selectedId: CELLPOSE.session_id });
+    expect(screen.getByTestId('no-loss-note')).toHaveTextContent('This run has not reported any loss values yet.');
+  });
+
+  it('does not blame the trainer when a Cellpose run ended before its first epoch', () => {
+    renderView({ selectedId: FAILED.session_id });
+    expect(screen.getByTestId('no-loss-note')).toHaveTextContent(
+      'This run reported no loss values, so there is no curve.',
+    );
+  });
+
   it('shows a failure with its REASON, not just a badge', () => {
     renderView({ selectedId: FAILED.session_id });
     const message = screen.getByTestId('run-message');

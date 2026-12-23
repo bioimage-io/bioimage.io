@@ -183,6 +183,20 @@ const ConfigTable: React.FC<{ config: Record<string, unknown> }> = ({ config }) 
   );
 };
 
+/**
+ * Why there is no curve. Cellpose is the one trainer that sends loss values,
+ * so only its runs are promised a curve, and only before an epoch has closed.
+ */
+function noLossNote(run: RunSummary, running: boolean): string {
+  if (run.backend && run.backend !== 'cellpose') {
+    return `The ${run.backend} trainer does not report loss values, so there is no curve for this run.`;
+  }
+  if (!running) return 'This run reported no loss values, so there is no curve.';
+  return run.backend && !run.doc.n_epochs_completed
+    ? 'The loss curve appears after the first epoch.'
+    : 'This run has not reported any loss values yet.';
+}
+
 const RunDetail: React.FC<{
   run: RunSummary;
   artifactAlias: string;
@@ -282,14 +296,7 @@ const RunDetail: React.FC<{
         </div>
       ) : (
         <div className="mt-4 text-xs text-gray-500" data-testid="no-loss-note">
-          {/* NAMES THE TRAINER when it can. "some model families" left the
-              reader to work out whether theirs was one, on the page that had
-              just promised them a loss curve. The page header no longer
-              promises one at all unless this run has it: see
-              `lossPromiseFor`. */}
-          {run.backend
-            ? `The ${run.backend} trainer does not report loss values, so there is no curve for this run.`
-            : 'This run reported no loss values. The trainer records them only for some model families.'}
+          {noLossNote(run, running)}
         </div>
       )}
 
