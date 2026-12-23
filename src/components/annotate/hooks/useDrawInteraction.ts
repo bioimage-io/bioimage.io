@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, MutableRefObject } from 'react';
+import { editPoints } from './pointEditing';
 import Map from 'ol/Map';
 import MapBrowserEvent from 'ol/MapBrowserEvent';
 import VectorSource from 'ol/source/Vector';
@@ -1021,9 +1022,8 @@ export function useDrawInteraction(
         // reverse of the order they were added), letting a drag that starts
         // on a selected mask's vertex still modify it instead of starting a
         // box.
-        const modify = new Modify({ features: selectedFeatures });
-        // Changed by hand, so no longer an AI mask the next run may replace.
-        modify.on('modifyend', (e) => e.features.forEach((f) => f.unset('_cellpose_preview')));
+        const { modify, stop } = editPoints(vectorSource, selectedFeatures, saveUndo);
+        extraCleanups.push(stop);
         map.addInteraction(modify);
         refs.modify = modify;
 
@@ -1033,8 +1033,10 @@ export function useDrawInteraction(
             if (selectedFeatures.getLength() > 0) {
               e.preventDefault();
               saveUndo();
-              selectedFeatures.forEach((f) => vectorSource.removeFeature(f));
-              console.log('[Select] Deleted', selectedFeatures.getLength(), 'features');
+              // A copy, since a removed mask leaves the selection at once.
+              const doomed = selectedFeatures.getArray().slice();
+              doomed.forEach((f) => vectorSource.removeFeature(f));
+              console.log('[Select] Deleted', doomed.length, 'features');
               selectedFeatures.clear();
             }
           }

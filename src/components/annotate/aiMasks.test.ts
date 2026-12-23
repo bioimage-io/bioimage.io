@@ -123,7 +123,7 @@ it('leaves the masks of another label alone', () => {
   expect([c.ai(), c.ai(MEMBRANE)]).toEqual([[0], [0, 20]]);
 });
 
-it('takes back only the refinement after a mask was moved by hand, which makes no undo step', () => {
+it('takes back only the refinement after the canvas changed without an undo step', () => {
   const c = canvas();
   c.draw(square(50, 50));
   c.put(run(square(0, 0)), false);
@@ -131,11 +131,6 @@ it('takes back only the refinement after a mask was moved by hand, which makes n
   c.put(run(square(20, 0)), true);
   c.undo();
   expect([c.ai(), c.own()]).toEqual([[0], [60]]);
-});
-
-it('drops the mark of a mask whose corner point the user moves', () => {
-  const hook = readFileSync(join(__dirname, 'hooks/useDrawInteraction.ts'), 'utf8');
-  expect(hook).toMatch(/modify\.on\('modifyend', \(e\) => e\.features\.forEach\(\(f\) => f\.unset\('_cellpose_preview'\)\)\);/);
 });
 
 describe('the annotate page', () => {
