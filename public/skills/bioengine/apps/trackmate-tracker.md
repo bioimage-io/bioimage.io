@@ -76,9 +76,9 @@ final = await tracker.get_tracks(session_id=sid, include=["tracks", "segments"])
 await tracker.end_session(session_id=sid, export="trackmate_xml")
 ```
 
-- **Always pass `frame=`.** Frame numbers are acquisition indices: a skipped number counts as a missing frame and uses up the `max_frame_gap` budget, as in TrackMate. With an explicit frame number, `add_frame` is safe to retry. If the reply to a call was lost, calling again with the same `frame` returns the same answer (`replayed: true`) instead of adding the frame twice.
+- **Always pass `frame=`.** Frame numbers are acquisition indices: a skipped number counts as a missing frame and uses up the `max_frame_gap` budget, as in TrackMate. With an explicit frame number, `add_frame` is safe to retry. If the reply to a call was lost, calling again with the same `frame`, if it was the last one added, returns the same answer (`replayed: true`) instead of adding the frame twice.
 - With masks you already have, pass `mask=` instead of `image=`. Also passing `image=` fills `MEAN_INTENSITY`.
-- A session lives in the app's memory until `end_session`, or 6 h without a call. The app runs one replica for that reason.
+- A session lives in the app's memory until `end_session`, or 6 h without a call. The app runs one replica for that reason. **A restart of the app loses it**, and the next call raises `unknown session_id`. Save each frame's `mask_labels` as you go (download it at once if it is a URL: it expires after 1 h). To recover, start a new session and replay the saved masks with `add_frame(mask=..., frame=t)`.
 
 ### Which track ids are final
 

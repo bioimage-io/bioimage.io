@@ -6,7 +6,7 @@ Read this when: the user wants a better segmentation model than an off-the-shelf
 ## Before you start
 
 - **The intake decides the held-out images.** Keep them out of `start_training` entirely: not in `train_images`, and not in `val_images` either, because the validation split picks the checkpoint. Train and validate on the rest; score on the held-out images only.
-- **Labels are dense instance masks**: a 2-D integer map, one id per object, every object in the image annotated. `.tif`, `.png`, `.npy`, or a `.geojson` FeatureCollection of polygons in image pixels `(x, y)` with the origin at the top-left and y increasing downward. A y-up GeoJSON rasterises mirrored and trains on wrong masks without any error: flip y before uploading.
+- **Labels are dense instance masks**: a 2-D integer map, one id per object, every object in the image annotated. `.tif`, `.png`, `.npy`, or a `.geojson` FeatureCollection of polygons in image pixels `(x, y)` with the origin at the top-left and y increasing downward. A y-up GeoJSON rasterises mirrored and trains on wrong masks without any error: flip y before uploading. Masks from the browser annotation page are RGB-packed PNGs, not label images: decode them with `decode_mask` ([annotation.md § Read the masks back](annotation.md#read-the-masks-back)) and pass the arrays. Passed as they are, preflight refuses them with `label is not 2-D`.
 - No annotations yet: see [annotation.md](annotation.md) to have the user annotate in the browser.
 - A model family this app does not train: see [add-trainer.md](add-trainer.md).
 - Several sites training one model without sharing their images: see [community-training.md](community-training.md).
@@ -25,7 +25,8 @@ If the short id fails because several replicas are registered, resolve the concr
 
 ```python
 caps = await ft.get_training_capabilities()
-trainable = [m["model_type"] for m in caps["models"] if m["trainable"]]
+trainable = [m["model_type"] for m in caps["models"]
+             if m["trainable"] and not m["model_type"].endswith("-interactive")]  # those cannot segment
 ```
 
 Each entry carries `model_type`, `backend`, `min_gpu_memory_mb`, `trainable` and a `reason`. The `start_training` default, `vit_l_lm`, needs about 24 GB and is not trainable on a 16 GB GPU, so choose from `trainable`. For nuclei and cells in light microscopy, `cpsam` or `vit_b_lm` are the usual choices.
@@ -63,7 +64,7 @@ st = await ft.get_training_status(session_id=sid)
 ```
 
 - `status` is one of `PREPARING`, `QUEUED` (another run holds the one training slot), `TRAINING`, `COMPLETED`, `FAILED`, `STOPPED`. Poll every 30 to 60 s.
-- micro-SAM knobs: `n_objects_per_batch` (the main GPU-memory knob, default 8) and `patch_size` (default 512). The cellpose knobs are `diam_mean` and `train_tile_size`.
+- micro-SAM knobs: `n_objects_per_batch` (the main GPU-memory knob, default 8) and `patch_size` (default 512). The cellpose knobs are `diam_mean` and, for `cpdino` and `cpdino-vitb` only, `train_tile_size` (`cpsam` accepts 256 and nothing else).
 - A COMPLETED micro-SAM run may show `n_epochs_completed < n_epochs`. That is early stopping, not truncation.
 - `val_reused_train: true` in the status means no validation set could be split off, so the in-app metrics were measured on training data.
 - `stop_training(session_id=sid)` requests cancellation. The current epoch may finish first.
@@ -101,6 +102,6 @@ Report by the [check before reporting success](../SKILL.md): the fine-tuned F1, 
 
 ## Deploying your own instance
 
-Use the public deployment unless the user runs their own worker. To deploy it, `hypha_token` is required (the app refuses to start without one) and `version` should be passed explicitly. `MODEL_FINETUNE_BACKENDS` selects `microsam` and/or `cellpose`. `disable_gpu=True` serves preflight and inference without training. Details: [apps/model-finetune.md § Deploying it](../apps/model-finetune.md#deploying-it).
+Use the public deployment unless the user runs their own worker. To deploy it, `hypha_token` is required (the app refuses to start without one) and `version` should be passed explicitly. `MODEL_FINETUNE_BACKENDS` selects `microsam` and/or `cellpose`. `MODEL_FINETUNE_TRAINING=disabled` keeps inference and refuses training; `disable_gpu=True` runs the app on CPU, which suits preflight only. Details: [apps/model-finetune.md § Deploying it](../apps/model-finetune.md#deploying-it).
 
 `bioimage-io/cellpose-finetuning` is an older, separate Cellpose-SAM app that is not deployed. Use `model-finetune` with `model_type="cpsam"` instead.

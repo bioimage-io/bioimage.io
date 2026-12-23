@@ -7,7 +7,9 @@ Read this when: the user wants cells tracked, counted per frame, or measured ove
 
 - **2D time-lapses only.** A z-stack or a multichannel image is refused with a message saying so. A 3D `.npy` array is read as `(T, Y, X)`.
 - Frames as separate TIFF, PNG or NPY files (ordered by file name), or one `(T, Y, X)` TIFF stack. All frames must have the same size.
-- One file is at most 256 MB, and one run at most 900 MB including its results. Split a longer time-lapse into parts.
+- One file is at most 256 MB, and a user's open uploads at most 300 MB of **decoded** pixels. One run is at most 900 MB, counting the images plus 4 bytes per pixel for results. Split a longer time-lapse into parts.
+- **Zero-pad frame numbers** (`t002.tif`, not `t2.tif`): names are sorted as text.
+- **`start_tracking` uses up the dataset.** To try other parameters, create a new dataset and upload the frames again.
 - A signed-in user. Each user sees only their own runs. Finished runs are kept for 14 days (at most 20 per user), and they survive app restarts.
 - Each user may have 2 runs queued or running at a time.
 
@@ -16,13 +18,15 @@ The app also has a web page for people who want to click through it. The calls b
 ## Run it
 
 ```python
+import asyncio
 from hypha_rpc import connect_to_server
 server = await connect_to_server({"server_url": "https://hypha.aicell.io", "token": HYPHA_TOKEN})
 ct = await server.get_service("bioimage-io/cell-tracker")
 
 ds = await ct.create_dataset(name="hela-run-1")
-files = [{"name": p.name, "data": p.read_bytes()} for p in sorted(frame_paths)]
-await ct.add_frames(dataset_id=ds["dataset_id"], files=files)
+for p in sorted(frame_paths):                 # one file per call keeps messages small
+    await ct.add_frames(dataset_id=ds["dataset_id"],
+                        files=[{"name": p.name, "data": p.read_bytes()}])
 
 job = await ct.start_tracking(
     dataset_id=ds["dataset_id"],
@@ -34,7 +38,8 @@ job = await ct.start_tracking(
     pixel_size_um=0.65,              # optional calibration
     frame_interval_min=10.0,         # optional calibration
 )
-st = await ct.get_job(job_id=job["job_id"])   # poll until state is completed or failed
+while (st := await ct.get_job(job_id=job["job_id"]))["state"] in ("queued", "running"):
+    await asyncio.sleep(10)
 ```
 
 - **Large files.** Above a few MB, send a file in pieces with `add_file_chunk(dataset_id, name, index, total, data)`. Chunks may be re-sent, and the file is decoded when its last chunk arrives.

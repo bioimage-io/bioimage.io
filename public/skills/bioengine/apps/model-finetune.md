@@ -6,7 +6,7 @@ Fine-tune micro-SAM, Cellpose-SAM (`cpsam`) or Cellpose-DINO (`cpdino`, `cpdino-
 
 The reference implementation is [`apps/model-finetune`](https://github.com/aicell-lab/bioengine/tree/main/apps/model-finetune) in the BioEngine repo. Read it before writing a new one — everything below is implemented and measured there.
 
-Newest published version at the time of writing: **0.29.0** (54 committed versions on the artifact). Check the live one before you pin anything — `get_app_status` reports what a given deployment actually runs, which is not necessarily the newest published.
+Check the live version before you pin anything — `get_app_status` reports what a given deployment actually runs, which is not necessarily the newest published.
 
 ## Use this skill when
 
@@ -23,7 +23,7 @@ variables. See [§ Add a trainer](../references/add-trainer.md).
 
 ## The API surface
 
-18 RPC methods at 0.29.0. The ones most callers need:
+The methods most callers need:
 
 | Task | Method |
 |---|---|
@@ -91,7 +91,7 @@ It is a good first target precisely because it is untidy: the Ganglioneuroblasto
 deployed = await worker.deploy_app(
     artifact_id="bioimage-io/model-finetune",
     application_id="model-finetune",      # stable id, or you get a random one
-    version="0.29.0",                     # pass it explicitly
+    version="<newest non-dev version>",   # pass it explicitly
     hypha_token=TOKEN,                    # REQUIRED — see below
 )
 ```
@@ -100,8 +100,9 @@ deployed = await worker.deploy_app(
 
 **Pass `version` explicitly.** On an `application_id` that is already running, omitting it yields `version_source: "inherited"` — a deploy that reports success while shipping the code already there.
 
-Two deployment-time controls:
+Three deployment-time controls:
 
+- **`MODEL_FINETUNE_TRAINING=disabled`** (through `application_env_vars={"*": {"MODEL_FINETUNE_TRAINING": "disabled"}}`) makes a serve-only deployment: inference keeps its GPU and `start_training` is refused with the reason.
 - **`disable_gpu=True`** forces every GPU reservation to zero, so the app runs CPU-only. Use it for anything that does not train — `preflight_training_dataset` is pure CPU work — and you will not take a GPU from a worker that is sharing it with production services.
 - **`MODEL_FINETUNE_BACKENDS`**, a comma list over `microsam` and `cellpose`, chooses which runtimes get composed. Unset or empty means **both**; an unrecognised value raises and names the valid ones. A disabled backend's class is left as `None`, so the composition graph drops it entirely — it reserves no GPU and never builds its pip environment. `MODEL_FINETUNE_MAX_CONCURRENT_TRAINING` (default 1) serialises training so autoscaled replicas stay free for inference; raise it only when there is a distinct GPU per concurrent run.
 

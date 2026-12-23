@@ -916,9 +916,8 @@ The screening pool is the **union** of two model sources; gather both before sco
 
 1. **model-runner models that pass the inference check.** Derive "passes the inference check" from the `bioimage-io/test-reports` collection: each per-model child artifact carries `manifest["score"]` (`+1` valid format, `+2` inference check passed, `+4` reproducible core test, `+0…1` metadata completeness). A model passes the inference check when **`score >= 3`** (the `+2` tier). `search_models(ignore_checks=False)` also returns only passing models and is the convenient default; use the test-reports score when you need the explicit signal.
 
-   **Passing the check is not the same as being runnable on the live runner.** Two models in that
-   pool have been reported failing every call: `stupendous-sheep`, whose inference child cannot
-   import `empanada`, and `good-microbe`. So make the FIRST call of a screening pass a one-image
+   **Passing the check is not the same as being runnable on the live runner.** `good-microbe`, for
+   example, has been reported failing every call. So make the FIRST call of a screening pass a one-image
    smoke call per candidate and drop whatever fails, instead of discovering it part way through a
    run of hundreds of calls. The cost is one call per candidate; the alternative is a screening
    table with holes in it and no record of why.
@@ -1022,7 +1021,7 @@ doc = await mr.get_model_documentation(model_id="affable-shark")
 # search_models(limit=500) returns, which is 168 that pass the inference checks
 # (185 with ignore_checks=True):
 #     131  model-specific text
-#      24  None            <- including stupendous-sheep
+#      24  None            (stupendous-sheep was one; it returns its README as of 2026-12-23)
 #      13  the generic bioimage.io SPEC readme, not this model's (see below)
 #       0  the empty string
 # So `if doc == "":` guards nothing today, and `if doc is None:` is the branch
@@ -1847,24 +1846,21 @@ For Human Protein Atlas fluorescence images, use these keywords in order of reli
 | "Denoising / restoration" | `dazzling-spider` | Output key is `"prediction"`, not `"output0"`. |
 | "Mitochondria in EM (2D)" | `territorial-cricket` | BiaPy 2D U-Net trained on **Lucchi++**. Declares a fixed `256x256` single-channel input and returns ONE sigmoid probability channel under `output0`, so it needs connected-component labelling for a count. Alternatives with the same shape and training set: `poisonous-spider` (Attention U-Net), `gleeful-skunk` (Residual U-Net), `sensible-cat` (U-NeXt V2). |
 
-Two traps in that corner of the zoo, both measured 2026-11-26:
+Two notes on that corner of the zoo:
 
-- **`stupendous-sheep` (2D MitoNet) is advertised and currently unusable.** It is the only
-  mitochondria *instance* model, so it is the obvious first pick for a counting task, and
-  `search_models` returns it. Inference fails after ~12 s with
-  `ModuleNotFoundError: No module named 'empanada'` from the inference child: the runner's
-  environment lacks the package. `get_model_documentation` also returns `None` for it (measured
-  2026-12-01; it is one of 24 that do, and nothing in the collection returns an empty string),
-  while returning full READMEs for the BiaPy models beside it.
+- **`stupendous-sheep` (2D MitoNet) is the mitochondria *instance* model**, so try it first for
+  a counting task: it returns an `int16` label image under `output0`, one id per mitochondrion,
+  with no connected-component step. Measured 2026-12-23 on the public runner: its own
+  1250 x 1250 test image gave 34 objects in 30 s. Runners older than the empanada fix fail with
+  `ModuleNotFoundError: No module named 'empanada'` from the inference child.
 - **The `shallow2deep` models are not standalone segmenters.** `hiding-blowfish`,
   `dazzling-crab` and `independent-shrimp` are prediction *enhancers*, and their
   `search_models` descriptions read exactly like a segmenter's.
 
 Ten BiaPy models answer `search_models(["mitochondria"])` with the identical description
 "Mitochondria segmentation for electron microscopy", and only the RDF tells 2D from 3D and
-Lucchi++ from MitoEM or VNC. `search_models` returns `{"model_id": ..., "description": ...}` and
-nothing else, so the axes, the declared size and the tags all need a `get_model_rdf` per
-candidate.
+Lucchi++ from MitoEM or VNC. A `search_models` hit does not carry the axes, the declared size or
+the tags, so those need a `get_model_rdf` per candidate.
 
 When in doubt, call `search_models(keywords=[...])` first — these IDs are stable but the zoo evolves and fine-tuned variants of cellpose are published as their own nicknames.
 

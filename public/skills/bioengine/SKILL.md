@@ -3,7 +3,7 @@ name: bioengine
 description: Run, screen, fine-tune and build bioimage analysis on BioEngine. Use when asked to segment, count, restore or track cells (also live, during acquisition) in images with BioImage Model Zoo models, to rank models on annotated images or by eye in a gallery of raw images, to fine-tune a model, to build and deploy a BioEngine app, or to set up a BioEngine worker.
 license: MIT
 metadata:
-  version: "1.8"
+  version: "1.9"
   cli-package: bioengine[cli] (pip install "bioengine[cli] @ git+https://github.com/aicell-lab/bioengine.git")
 ---
 
@@ -11,7 +11,7 @@ metadata:
 
 Fetch raw with `curl -sSL`, not WebFetch or web search: those return a summary without code.
 
-BioEngine serves AI models and analysis apps as Hypha services, on public GPU workers or the user's own. The public `bioimage-io` workspace runs Model Runner (any zoo model), Model Fine-tune and Cell Tracker, so most requests need no worker of their own. Smart microscopy chains them: segment (zoo or fine-tuned model), then link into tracks, live with the TrackMate-compatible tracker.
+BioEngine serves AI models and analysis apps as Hypha services, on public GPU workers or the user's own. The public `bioimage-io` workspace runs Model Runner (any zoo model), Model Fine-tune and Cell Tracker, so most requests need no worker of their own.
 
 ## How to use this skill
 
@@ -62,6 +62,7 @@ Metric:  instance F1 at IoU 0.5
 
 | the user wants to | read |
 |---|---|
+| set up smart microscopy (segment, fine-tune, track while acquiring) | [smart-microscopy.md](references/smart-microscopy.md) |
 | build a tracking app | these, in order: [build-app.md](references/build-app.md), [run-models.md](references/run-models.md) (sections 3 and 5), [apps/trackmate-tracker.md](apps/trackmate-tracker.md) (to link your own masks), [frontend.md](references/frontend.md) if it has a page |
 | run a model on their images (segment, count, restore) | [run-models.md](references/run-models.md) |
 | find or rank the best model on their images (scored on annotated images, or a visual gallery with no ground truth) | [screen-models.md](references/screen-models.md) |
