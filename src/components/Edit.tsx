@@ -14,6 +14,13 @@ import { useModelRunnerConnection } from '../hooks/useModelRunnerConnection';
 import ReviewPublishArtifact from './ReviewPublishArtifact';
 import yaml from 'js-yaml';
 import RDFEditor from './RDFEditor';
+import { uploadFile } from '../utils/uploadInParts';
+import { createUploadLog, describeError, scrubbedError } from '../utils/uploadLog';
+import { keepTrying } from '../utils/serverPatience';
+import { holdSession } from '../utils/sessionHold';
+import { showToast } from '../store/toastStore';
+import { UploadHttpError } from '../utils/uploadRetry';
+import { previewContent, storedFileProblem, waitingMessage, wholePercent } from '../utils/editPageUpload';
 import { calculateSHA256, calculateFileSHA256 } from '../utils/sha256';
 import { getArtifactRights, getIsReviewer, buildContributorPermissions } from '../utils/roles';
 import { isInternalArtifactFile } from '../utils/internalFiles';
@@ -989,11 +996,11 @@ const Edit: React.FC = () => {
     }
   };
 
-  const handleSave = async (file: FileNode, contentOverride?: string, sha256Override?: { path: string, sha: string }) => {
+  const handleSave = async (file: FileNode, contentOverride?: string, sha256Override?: { path: string, sha: string }): Promise<boolean> => {
     // Determine content to save: priority to override, then unsaved changes
     const contentToSave = contentOverride || unsavedChanges[file.path];
     
-    if (!artifactManager || !contentToSave) return;
+    if (!artifactManager || !contentToSave) return false;
 
     // Saving is only allowed when the artifact is in staging mode.
     // Use the "Stage for Editing" button to create a staged session first.
@@ -1002,7 +1009,7 @@ const Edit: React.FC = () => {
         message: 'Stage this artifact for editing before saving.',
         severity: 'error'
       });
-      return;
+      return false;
     }
 
     // Check if this is an RDF file with changes that haven't been validated
@@ -1011,7 +1018,7 @@ const Edit: React.FC = () => {
       // If it's an RDF file and has changes that haven't been validated, run validation first
       if (!user?.email) {
         setValidationErrors(['You must be logged in to save changes']);
-        return;
+        return false;
       }
 
       // Validate the content
@@ -1029,7 +1036,7 @@ const Edit: React.FC = () => {
           message: 'Validation failed. Please fix the errors before saving.',
           severity: 'error'
         });
-        return;
+        return false;
       }
       
       // Mark content as valid if validation passes
@@ -1051,7 +1058,7 @@ const Edit: React.FC = () => {
         if (endsWithRdfFileName(file.path)) {
           if (!user?.email) {
             setValidationErrors(['You must be logged in to save changes']);
-            return;
+            return false;
           }
 
           // Parse the YAML content
@@ -1088,7 +1095,7 @@ const Edit: React.FC = () => {
 
           if (!validation.success) {
             setValidationErrors(validation.errors);
-            return;
+            return false;
           }
 
           try {
@@ -1237,7 +1244,7 @@ const Edit: React.FC = () => {
               message: `Error saving ${rdfFileName}`,
               severity: 'error'
             });
-            return;
+            return false;
           }
         } else {
           // Handle non-RDF files
@@ -1409,6 +1416,7 @@ const Edit: React.FC = () => {
             // Leave the current mtime/outdated flag unchanged if the re-list fails
           }
         }
+        return true;
 
       } catch (error) {
         console.error('Error in save process:', error);
@@ -1426,6 +1434,7 @@ const Edit: React.FC = () => {
       });
       showError('Error saving changes', error, file?.path);
     }
+    return false;
   };
 
   const handlePublish = async () => {
@@ -1930,9 +1939,43 @@ const Edit: React.FC = () => {
     </MuiDialog>
   );
 
+  // What the page holds at this moment, for work that outlives the render it started in.
+  // The server as it is reached NOW. After a dropped connection the site makes a new one, and an
+  // upload that began on the old one would go on calling something that no longer answers.
+  const liveManager = useMemo(() => {
+    const call = (method: string) => (config: Record<string, unknown>) => {
+      const manager = useHyphaStore.getState().artifactManager;
+      if (!manager) return Promise.reject(new Error('Connection is closed'));
+      return manager[method](config);
+    };
+    return {
+      put_file: call('put_file'),
+      put_file_start_multipart: call('put_file_start_multipart'),
+      put_file_complete_multipart: call('put_file_complete_multipart'),
+      list_files: call('list_files'),
+      get_file: call('get_file'),
+      read: call('read'),
+      edit: call('edit')
+    };
+  }, []);
+
+  // The files being uploaded right now, by name.
+  const uploadingRef = useRef(new Set<string>());
+  // That includes the functions that talk to the server, which hold the connection they were made with.
+  const latestRef = useRef({ files, unsavedChanges, handleSave, loadArtifactFiles });
+  latestRef.current = { files, unsavedChanges, handleSave, loadArtifactFiles };
+
   // Add file upload handler
-  const onDrop = useCallback(async (acceptedFiles: File[]) => {
-    if (!artifactManager || !artifactId) return;
+  const onDrop = useCallback(async (acceptedFiles: File[], source: string = 'the page') => {
+    // Every file gets an account in the console that a contributor can copy and send to us.
+    const refuseAll = (reason: string) =>
+      acceptedFiles.forEach((f) => createUploadLog(f.name).notUploaded(`given through ${source}, ${reason}`));
+    if (acceptedFiles.length === 0) createUploadLog('(no file)').notUploaded(`a drop on ${source} held no file`);
+
+    if (!artifactManager || !artifactId) {
+      refuseAll('the page is not connected to the server');
+      return;
+    }
 
     // Uploading files requires staging mode. Use "Stage for Editing" first.
     if (!isStaged) {
@@ -1940,6 +1983,7 @@ const Edit: React.FC = () => {
         message: 'Stage this artifact for editing before uploading files.',
         severity: 'error'
       });
+      refuseAll('the model is not open for editing');
       return;
     }
 
@@ -1971,10 +2015,37 @@ const Edit: React.FC = () => {
         }
       }
     } catch (error) {
-      console.error('Error checking for weight files:', error);
+      acceptedFiles.forEach((f) =>
+        createUploadLog(f.name).warn(`could not read ${rdfFileName} to see which files are weights, ${describeError(error)}`));
     }
 
     for (const file of acceptedFiles) {
+      const log = createUploadLog(file.name);
+      // Given again while it is still on its way, which is what people do when an upload seems stuck.
+      // A second copy would only slow the first, so say so and leave the running one alone.
+      if (uploadingRef.current.has(file.name)) {
+        log.notUploaded('a file of this name is still being uploaded, and that upload goes on');
+        showToast(`${file.name} is already being uploaded. Please wait for it to finish.`, 'info');
+        continue;
+      }
+      uploadingRef.current.add(file.name);
+      const releaseSession = holdSession();
+      const stopWatching = log.watchPage();
+      let shownPercent = 0;
+      const showPause = (waitMs: number) =>
+        setUploadStatus({
+          message: waitingMessage(file.name, shownPercent, waitMs, navigator.onLine),
+          severity: 'info',
+          progress: shownPercent
+        });
+      // A call to the server as a step of the log, made again when the connection lets it down.
+      const ask = <T,>(name: string, call: () => Promise<T>, result?: (value: T) => string) =>
+        log.step(name, () => keepTrying(call, {
+          onWait: (error, attempt, delay) => {
+            log.waiting(name, error, attempt, delay);
+            showPause(delay);
+          }
+        }), result);
       try {
         // Check if this is a weight file
         const isWeightFile = weightFilePaths.some((weightPath: string) => {
@@ -1994,11 +2065,17 @@ const Edit: React.FC = () => {
             severity: 'error'
           });
           setWeightGuard({ fileName: file.name });
+          log.notUploaded('it is a weights file, and a published version is being edited in place');
           continue; // Skip this file, keep processing the rest
         }
 
         // Check if a file with this name already exists
         const existingFile = files.find(f => f.name === file.name || f.path === file.name);
+        log.environment(
+          `${artifactId}, staged as ${stagingIntent ?? 'unknown'}, ${artifactInfo?.versions?.length ?? 0} published version(s) | ` +
+            `file of ${file.size} bytes given through ${source}, ${existingFile ? 'replaces an existing file' : 'new file'}` +
+            `${isWeightFile ? ', weights' : ''}`
+        );
         if (existingFile) {
           const shouldOverwrite = await promptOverwrite(file.name);
           if (!shouldOverwrite) {
@@ -2006,6 +2083,7 @@ const Edit: React.FC = () => {
               message: `Upload of ${file.name} cancelled`,
               severity: 'info'
             });
+            log.notUploaded('overwriting the existing file was declined');
             continue; // Skip this file and continue with the next one
           }
         }
@@ -2018,20 +2096,17 @@ const Edit: React.FC = () => {
         // Calculate SHA256 using chunked reading for large files
         let fileSha256: string | null = null;
         try {
-          fileSha256 = await calculateFileSHA256(file, (progress) => {
+          fileSha256 = await log.step('checksum', () => calculateFileSHA256(file, (progress) => {
             if (file.size > 10 * 1024 * 1024) { // Only show progress for files > 10MB
               setUploadStatus({
                 message: `Calculating checksum for ${file.name}... ${Math.round(progress)}%`,
-                severity: 'info'
+                severity: 'info',
+                progress
               });
             }
-          });
-          console.log('📄 File checksum:', {
-            name: file.name,
-            sha256: fileSha256
-          });
+          }), (sha) => `sha256 ${sha}`);
         } catch (error) {
-          console.error('Error calculating SHA256:', error);
+          log.carryOn('going on without a checksum');
         }
 
         // Check if file is referenced in rdf.yaml and if SHA mismatches
@@ -2061,19 +2136,27 @@ const Edit: React.FC = () => {
                     message: `Upload of ${file.name} aborted by user.`,
                     severity: 'info'
                   });
+                  log.notUploaded(`updating the reference in ${rdfFileName} was declined`);
                   continue; // Abort operation
                 }
               }
             }
           }
         } catch (error) {
-          console.error(`Error checking ${rdfFileName} references:`, error);
+          log.warn(`could not check the reference in ${rdfFileName}, ${describeError(error)}`);
         }
 
-        setUploadStatus({
-          message: `Uploading ${file.name}...`,
-          severity: 'info'
+        // The numeric progress is also what keeps this line on screen: a status without one is
+        // cleared after three seconds, which left a long upload showing nothing at all.
+        const showUploadProgress = wholePercent((percent) => {
+          shownPercent = percent;
+          setUploadStatus({
+            message: `Uploading ${file.name}... ${percent}%`,
+            severity: 'info',
+            progress: percent
+          });
         });
+        showUploadProgress(0);
 
         // Get presigned URL for upload
         const putConfig: {
@@ -2091,37 +2174,68 @@ const Edit: React.FC = () => {
           putConfig.download_weight = 1;
         }
         
-        const presignedUrl = await artifactManager.put_file(putConfig);
-
-        // Upload file content
-        const response = await fetch(presignedUrl, {
-          method: 'PUT',
-          body: file,
-          headers: {
-            'Content-Type': '' // important for s3
-          }
-        });
-
-        if (!response.ok) {
-          throw new Error('Failed to upload file');
+        // Closing or reloading the tab cuts the upload off, so the browser asks first.
+        const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
+          event.preventDefault();
+          event.returnValue = '';
+        };
+        window.addEventListener('beforeunload', warnBeforeLeaving);
+        try {
+          await uploadFile({
+            artifactManager: liveManager,
+            putConfig,
+            body: file,
+            log,
+            onProgress: showUploadProgress,
+            onFailure: (failure) => {
+              if (failure.willRetry) showPause(failure.delayMs);
+            },
+            onWait: showPause
+          });
+        } finally {
+          window.removeEventListener('beforeunload', warnBeforeLeaving);
         }
+
+        // Ask the server what it holds before calling this a success. Failing to ask is not
+        // evidence of a bad upload, so only an answer that disagrees stops here.
+        let listing: Array<{ name?: string; size?: number }> | null = null;
+        try {
+          listing = await ask('check the stored size', () => liveManager.list_files({
+            artifact_id: artifactId,
+            version: 'stage',
+            _rkwargs: true
+          }), (held: Array<{ name?: string; size?: number }>) =>
+            `the server holds ${held.find((f) => f.name === file.name)?.size ?? 'NO such file, not'} of ${file.size} bytes`);
+        } catch (error) {
+          log.carryOn('could not ask the server what it holds, going on');
+        }
+        const problem = listing && storedFileProblem(listing, file.name, file.size);
+        if (problem) throw new Error(problem);
 
         // Update manifest with file_sha256 map (Metadata update)
         if (fileSha256) {
           // Read fresh from the server so back-to-back drops don't
           // overwrite each other's file_sha256 entries via a stale snapshot.
-          const existingManifest = await readLatestManifest();
-          await artifactManager.edit({
-            artifact_id: artifactId,
-            manifest: {
-              ...existingManifest,
-              file_sha256: {
-                ...((existingManifest as any).file_sha256 || {}),
-                [file.name]: fileSha256
-              }
-            },
-            stage: isStaged,
-            _rkwargs: true
+          await ask('update the manifest', async () => {
+            // Read here and not through readLatestManifest, which answers a lost connection with the
+            // page's older copy, and that would then be written over what the server holds.
+            const existingManifest = (await liveManager.read({
+              artifact_id: artifactId,
+              version: 'stage',
+              _rkwargs: true
+            }))?.manifest || {};
+            await liveManager.edit({
+              artifact_id: artifactId,
+              manifest: {
+                ...existingManifest,
+                file_sha256: {
+                  ...((existingManifest as any).file_sha256 || {}),
+                  [file.name]: fileSha256
+                }
+              },
+              stage: isStaged,
+              _rkwargs: true
+            });
           });
 
           // Update local artifactInfo
@@ -2139,12 +2253,14 @@ const Edit: React.FC = () => {
           // Update rdf.yaml content (Case 1: Execution)
           try {
             // Re-fetch or reuse content (content may have changed if we process multiple files)
-            const rdfFile = files.find(f => endsWithRdfFileName(f.path));
+            // Read NOW rather than as it was at the drop. An upload takes minutes, and whatever was
+            // typed meanwhile would be overwritten by the older text.
+            const { files: filesNow, unsavedChanges: unsavedNow } = latestRef.current;
+            const rdfFile = filesNow.find(f => endsWithRdfFileName(f.path));
             let rdfContent = rdfContentForPrompt; // Reuse what we read earlier if valid
 
-            // Just to be safe, get latest content again if it's not the first file being processed
-            if (unsavedChanges[rdfFileName]) {
-                rdfContent = unsavedChanges[rdfFileName];
+            if (unsavedNow[rdfFileName]) {
+                rdfContent = unsavedNow[rdfFileName];
             } else if (rdfFile && rdfFile.content && typeof rdfFile.content === 'string') {
                 rdfContent = rdfFile.content;
             }
@@ -2174,7 +2290,8 @@ const Edit: React.FC = () => {
                     : prev
                 );
 
-                // Trigger save for the RDF spec file
+                // Trigger save for the RDF spec file. It outlives the upload, so it holds the session itself.
+                const releaseAfterSaving = holdSession();
                 const rdfFileNode: FileNode = {
                   name: rdfFileName,
                   path: rdfFileName,
@@ -2183,7 +2300,16 @@ const Edit: React.FC = () => {
                   edited: true
                 };
                 setTimeout(() => {
-                  handleSave(rdfFileNode, newRdfContent, { path: file.name, sha: fileSha256! });
+                  const saving = `save the new checksum into ${rdfFileName}`;
+                  // Saving is several calls that report a failure on the page and keep the text there
+                  // unsaved, so it starts only once the server answers.
+                  ask('wait for the server before saving', () => liveManager.read({ artifact_id: artifactId, version: 'stage', _rkwargs: true }))
+                    .then(() => latestRef.current.handleSave(rdfFileNode, newRdfContent, { path: file.name, sha: fileSha256! }))
+                    .then((saved) => saved
+                      ? log.info(`${saving}: done`)
+                      : log.warn(`${saving}: FAILED, the text is still in the page and Save sends it again`))
+                    .catch((error) => log.warn(`${saving}: FAILED, ${describeError(error)}, the text is still in the page and Save sends it again`))
+                    .finally(releaseAfterSaving);
                 }, 100);
               }
             }
@@ -2193,7 +2319,10 @@ const Edit: React.FC = () => {
         }
 
         // Add or update file in local state
-        const content = await file.text();
+        const content = await previewContent(
+          file,
+          isTextFile(file.name) ? 'text' : isImageFile(file.name) ? 'image' : 'other'
+        );
         const newFile: FileNode = {
           name: file.name,
           path: file.name,
@@ -2221,23 +2350,33 @@ const Edit: React.FC = () => {
         });
 
         // If we uploaded a weight file, refresh to update artifact info with new download_weights
+        const held = listing?.find((f) => f.name === file.name)?.size;
+        log.succeeded(held === undefined ? 'stored size not confirmed' : `${held} bytes stored`);
         if (isWeightFile) {
-          loadArtifactFiles();
+          latestRef.current.loadArtifactFiles();
         }
       } catch (error) {
-        console.error('Error uploading file:', error);
+        log.failed(error);
+        logFailure(scrubbedError(error), { operation: 'upload', step: 'edit-page', artifactId, version: 'stage' });
         setUploadStatus({
           message: `Error uploading ${file.name}`,
           severity: 'error'
         });
-        showError(`Error uploading ${file.name}`, error, artifactId);
+        showError(`Error uploading ${file.name}`, scrubbedError(error), artifactId);
+      } finally {
+        uploadingRef.current.delete(file.name);
+        releaseSession();
+        stopWatching();
       }
     }
 
-  }, [artifactId, artifactInfo, artifactManager, files, isReviewer, canEditArtifact, isStaged, isEditingPublishedInPlace, unsavedChanges, fetchFileContent, handleSave]);
+  }, [artifactId, artifactInfo, artifactManager, files, isReviewer, canEditArtifact, isStaged, stagingIntent, isEditingPublishedInPlace, unsavedChanges, fetchFileContent, handleSave]);
 
-  const { getRootProps, getInputProps } = useDropzone({ 
-    onDrop,
+  const { getRootProps, isDragActive } = useDropzone({
+    onDrop: (accepted, _rejected, event) => {
+      const target = event?.target instanceof Element ? event.target : null;
+      onDrop(accepted, target?.closest('[data-file-list]') ? 'a drop on the file list' : 'a drop on the page');
+    },
     noClick: true,
     noKeyboard: true
   });
@@ -2349,7 +2488,7 @@ const Edit: React.FC = () => {
 
   // Modify the file list rendering to include delete button and drag-drop zone
   const renderFileList = () => (
-    <div {...getRootProps()} className="flex-1 overflow-y-auto">
+    <div className="flex-1 overflow-y-auto" data-file-list>
       {/* Add Files section with + File button */}
       <div className="mt-4">
         <div className="flex items-center justify-between px-4 mb-2">
@@ -2363,7 +2502,7 @@ const Edit: React.FC = () => {
                 aria-label="Upload files"
                 onChange={(e) => {
                   if (e.target.files) {
-                    onDrop(Array.from(e.target.files));
+                    onDrop(Array.from(e.target.files), 'the plus button');
                     // Reset the input so the same file can be selected again
                     e.target.value = '';
                   }
@@ -2842,6 +2981,7 @@ const Edit: React.FC = () => {
     if (!artifactManager || isCreatingVersion) return;
 
     setIsCreatingVersion(true);
+    const releaseSession = holdSession();
     setCopyProgress(null);
 
     // Files that could not be copied into the new version, reported to the user
@@ -2906,41 +3046,45 @@ const Edit: React.FC = () => {
                 file: file.name
               });
 
+              const copyLog = createUploadLog(`${file.name} (copied from ${previousVersion})`);
+              const copyStep = <T,>(name: string, call: () => Promise<T>, result?: (value: T) => string) =>
+                copyLog.step(name, () => keepTrying(call, {
+                  onWait: (error, attempt, delay) => copyLog.waiting(name, error, attempt, delay)
+                }), result);
               try {
-                // Download from previous committed version
-                const downloadUrl = await artifactManager.get_file({
-                  artifact_id: artifactId,
-                  file_path: file.name,
-                  version: previousVersion,
-                  _rkwargs: true
-                });
+                copyLog.environment(`${artifactId}, file ${i + 1} of ${filesToCopy.length}, ${file.size} bytes`);
+                // Download from previous committed version. The address and the download belong
+                // together: a new try gets a new address.
+                const fileContent = await copyStep('download from the previous version', async () => {
+                  const downloadUrl = await liveManager.get_file({
+                    artifact_id: artifactId,
+                    file_path: file.name,
+                    version: previousVersion,
+                    _rkwargs: true
+                  });
+                  const response = await fetch(downloadUrl);
+                  if (!response.ok) throw new UploadHttpError(response.status, `Failed to download ${file.name}`);
+                  return response.blob();
+                }, (blob) => `${blob.size} bytes`);
 
-                const response = await fetch(downloadUrl);
-                if (!response.ok) {
-                  throw new Error(`Failed to download ${file.name}`);
-                }
-                const fileContent = await response.blob();
-
-                // Upload to new version staging
-                const presignedUrl = await artifactManager.put_file({
-                  artifact_id: artifactId,
-                  file_path: file.name,
-                  _rkwargs: true
-                });
-
-                const uploadResponse = await fetch(presignedUrl, {
-                  method: 'PUT',
+                // Upload to new version staging, with the same retries as a dropped file. A
+                // model's weights are by far the largest part, so its percentage is shown.
+                await uploadFile({
+                  artifactManager: liveManager,
+                  log: copyLog,
+                  putConfig: { artifact_id: artifactId, file_path: file.name, _rkwargs: true },
                   body: fileContent,
-                  headers: { 'Content-Type': '' }
+                  onProgress: wholePercent((percent) =>
+                    setUploadStatus({
+                      message: `Copying ${file.name}... ${percent}%`,
+                      severity: 'info',
+                      progress: percent
+                    })
+                  )
                 });
-
-                if (!uploadResponse.ok) {
-                  throw new Error(`Failed to upload ${file.name}`);
-                }
-
-                console.log(`Copied ${file.name} (${i + 1}/${filesToCopy.length})`);
+                copyLog.succeeded(`${fileContent.size} bytes sent`);
               } catch (fileError) {
-                console.error(`Error copying ${file.name}:`, fileError);
+                copyLog.failed(fileError);
                 copyFailures.push(file.name);
                 setUploadStatus({
                   message: `Warning: Failed to copy ${file.name}. Continuing...`,
@@ -2998,6 +3142,7 @@ const Edit: React.FC = () => {
       });
       showError('Error creating new version', error, artifactId);
     } finally {
+      releaseSession();
       setIsCreatingVersion(false);
     }
   };
@@ -3332,8 +3477,16 @@ const Edit: React.FC = () => {
   );
 
   return (
-    <div className="flex flex-col">
-
+    // The WHOLE page takes a drop. It used to be the file list alone, and a file dropped anywhere
+    // else was swallowed without a word.
+    <div {...getRootProps()} className="flex flex-col" data-testid="edit-drop-zone">
+      {isDragActive && (
+        <div className="fixed inset-0 z-[100] pointer-events-none flex items-center justify-center bg-blue-50 bg-opacity-80 border-4 border-dashed border-blue-400">
+          <div className="bg-white rounded-lg shadow px-6 py-4 text-lg font-medium text-blue-700">
+            {isStaged ? 'Drop files to add them' : 'Start editing before adding files'}
+          </div>
+        </div>
+      )}
 
       {/* Header - make it fixed for small screens */}
       <div className="bg-white px-4 py-2 flex justify-between items-center sticky top-0 border-b border-gray-200">

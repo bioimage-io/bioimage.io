@@ -1,4 +1,6 @@
 import { create } from 'zustand';
+import { isSessionHeld } from '../utils/sessionHold';
+import { waitForConnection } from '../utils/serverPatience';
 import { searchModels, reportAliasToModelAlias } from '../utils/modelSearch';
 import { createCorpusLoader } from '../utils/corpusCache';
 import { buildDefaultListingPage } from '../utils/defaultListingOrder';
@@ -17,6 +19,7 @@ let reconnectPromise: Promise<boolean> | null = null;
 let lastReconnectAt = 0;
 const RECONNECT_MAX_ATTEMPTS = 2;      // "once or twice" before logging out
 const RECONNECT_RETRY_DELAY_MS = 1500; // brief backoff between the two attempts
+const RECONNECT_HELD_DELAY_MS = 5000; // between attempts while something holds the session
 const RECONNECT_COOLDOWN_MS = 8000;    // ignore repeat triggers within this window
 
 // Read the cached login token, honoring its stored expiry. Mirrors
@@ -110,7 +113,7 @@ export interface HyphaState {
   // canonical boolean other code reads; this is the 3-state UI signal.
   connectionStatus: ConnectionStatus;
   setConnectionStatus: (status: ConnectionStatus) => void;
-  connect: (config: ConnectionConfig, opts?: { suppressBanner?: boolean }) => Promise<any>;
+  connect: (config: ConnectionConfig, opts?: { suppressBanner?: boolean; keepSession?: boolean }) => Promise<any>;
   isLoggingIn: boolean;
   isAuthenticated: boolean;
   login: (username: string, password: string) => Promise<void>;
@@ -292,7 +295,7 @@ export const useHyphaStore = create<HyphaState>((set, get) => ({
       // Show the reconnecting state as soon as an attempt actually starts.
       set({ connectionStatus: 'reconnecting' });
       try {
-        for (let attempt = 1; attempt <= RECONNECT_MAX_ATTEMPTS; attempt++) {
+        for (let attempt = 1; attempt <= RECONNECT_MAX_ATTEMPTS || isSessionHeld(); attempt++) {
           const savedToken = getSavedToken();
           // No valid cached token -> nothing to reconnect with; fall through
           // to the logout below so the UI clearly shows "not logged in".
@@ -308,11 +311,13 @@ export const useHyphaStore = create<HyphaState>((set, get) => ({
               server_url: HYPHA_SERVER_URL,
               token: savedToken,
               method_timeout: 300,
-            }, { suppressBanner: true });
+            }, { suppressBanner: true, keepSession: isSessionHeld() });
             return true; // reconnected; connect() refreshed server + artifactManager
           } catch (err) {
             console.warn(`Hypha reconnect attempt ${attempt} failed:`, err);
-            if (attempt < RECONNECT_MAX_ATTEMPTS) {
+            if (isSessionHeld()) {
+              await waitForConnection(RECONNECT_HELD_DELAY_MS);
+            } else if (attempt < RECONNECT_MAX_ATTEMPTS) {
               await new Promise(resolve => setTimeout(resolve, RECONNECT_RETRY_DELAY_MS));
             }
           }
@@ -356,7 +361,7 @@ export const useHyphaStore = create<HyphaState>((set, get) => ({
   setTotalItems: (total) => set({ totalItems: total }),
   setLoggedIn: (status: boolean) => set({ isLoggedIn: status }),
   setSelectedResource: (artifact) => set({ selectedResource: artifact }),
-  connect: async (config: ConnectionConfig, opts?: { suppressBanner?: boolean }) => {
+  connect: async (config: ConnectionConfig, opts?: { suppressBanner?: boolean; keepSession?: boolean }) => {
     const connectKey = `${config.server_url}|${config.token || ''}`;
     const currentState = get();
 
@@ -441,6 +446,12 @@ export const useHyphaStore = create<HyphaState>((set, get) => ({
       } catch (error) {
         console.error('Failed to connect to Hypha:', error);
         activeConnectKey = null;
+        if (opts?.keepSession) {
+          // Not reachable right now, and somebody is in the middle of something. Only the
+          // connection is gone: who they are and the page they are on stay as they were.
+          set({ isConnected: false, isConnecting: false });
+          throw error;
+        }
         set({
           client: null,
           server: null,

@@ -33,7 +33,7 @@
     "src/components/colab/DatasetOverview.tsx|TS2345|Argument of type 'unknown' is not assignable to parameter of type 'ImageSourceRef'.": 1,
     "src/components/colab/DatasetOverview.tsx|TS2345|Argument of type 'unknown' is not assignable to parameter of type 'SetStateAction<string>'.": 1,
     "src/components/colab/DatasetOverview.tsx|TS2802|Type 'Set<string>' can only be iterated through when using the '--downlevelIteration' flag or with a '--target' of 'es2015' or higher.": 2,
-    "src/components/colab/datasetApi.ts|TS2345|Argument of type '([a]: [any], [b]: [any]) => 1 | 0 | -1' is not assignable to parameter of type '(a: unknown, b: unknown) => number'.": 1,
+    "src/components/colab/datasetApi.ts|TS2345|Argument of type '([a]: [any], [b]: [any]) => 0 | 1 | -1' is not assignable to parameter of type '(a: unknown, b: unknown) => number'.": 1,
     "src/components/colab/datasetApi.ts|TS2461|Type 'unknown' is not an array type.": 1,
     "src/components/colab/datasetApi.ts|TS2740|Type '{}' is missing the following properties from type 'any[]': length, pop, push, concat, and 35 more.": 1,
     "src/components/colab/datasetApi.ts|TS2769|No overload matches this call.": 4,

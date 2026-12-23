@@ -152,6 +152,19 @@ export async function readDraft(): Promise<any> {
   return call('read', { artifact_id: DRAFT_ID, version: 'stage' });
 }
 
+/** The files the artifact store holds for the draft, with their sizes. */
+export async function stagedFiles(): Promise<Array<{ name: string; size: number }>> {
+  return call('list_files', { artifact_id: DRAFT_ID, version: 'stage' });
+}
+
+/** The text of one of the draft's files, as the artifact store holds it now. */
+export async function stagedText(name: string): Promise<string> {
+  const url = await call('get_file', { artifact_id: DRAFT_ID, file_path: name, version: 'stage' });
+  const res = await fetch(typeof url === 'string' ? url : url.url, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`reading ${name} answered ${res.status}`);
+  return res.text();
+}
+
 /**
  * The editor route for the fixture draft.
  *
