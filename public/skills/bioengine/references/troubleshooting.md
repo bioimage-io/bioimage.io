@@ -45,10 +45,10 @@ Git filtering applies only inside a git work tree. Outside one, a `.gitignore` i
 It still uploaded. Check the artifact version, not the console output.
 
 ### `Version '<v>' of '<artifact>' is currently deployed as application '<app>'. Stop it first with stop_app().`
-You are deleting a version that is still deployed, usually the newest `-dev` pre-release under `<app>-dev`. Stop the app, poll `get_app_status(application_ids=['<app>-dev'])` until it reads `NOT_RUNNING`, then delete the pre-releases newest-first, and only then upload the release. Never delete a released version. `scripts/upload_app.py` does this sequence for you.
+You are deleting a version. Leave it in place instead: a delete moves the later versions onto other versions' files, and the next upload can contain the deleted version's files ([amun-ai/hypha#1072](https://github.com/amun-ai/hypha/issues/1072)). `scripts/upload_app.py` publishes a release without deleting anything.
 
-### A released version serves a dev bundle
-The pre-releases were deleted after the release was uploaded; deleting a version re-points later versions at the earlier payload. Delete pre-releases newest-first, before uploading the release.
+### A released version serves a dev bundle, or files you removed
+A version of this artifact was deleted at some point. The released version cannot be repaired. Raise `version` and publish again with `scripts/upload_app.py --release`, which compares the stored files with your folder and exits 1 while they differ. One new version may not be enough: every deleted version can put its files into one later upload. Repeat until the script accepts the release. Delete no version.
 
 ## Deploy and resources
 

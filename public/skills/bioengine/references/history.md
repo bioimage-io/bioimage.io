@@ -660,22 +660,15 @@ A committed artifact version is **immutable** and its content is exactly what a 
 - **Never delete-and-recreate a committed version to change its code, and never deploy a staged (uncommitted) version** — deploy pinned, committed versions only.
 - Upload only through the worker (`upload_app` / `scripts/upload_app.py`): it uploads the **whole folder** and rejects any `manifest.yaml` version that isn't strictly greater than every existing one (PEP 440).
 
-To iterate without inflating the release history, use pre-releases: upload `X.Y.Z-dev1`, `-dev2`, … (each a real, deployable, strictly-increasing pre-release), then delete the `-dev*` pre-releases and publish the verified bundle **once** as `X.Y.Z`. Hypha supports `delete(artifact_id, version=…)`; pre-releases have no consumers so deleting them is safe — **never delete a *released* version** (it breaks `list_apps().artifact_versions` consumers).
+To iterate, use pre-releases: upload `X.Y.Z-dev1`, `-dev2`, … (each a real, deployable, strictly-increasing version), then publish the verified bundle **once** as `X.Y.Z`. The pre-releases stay in the version list. Deploy the release with `version='X.Y.Z'`: an `application_id` that already runs keeps its old version when you leave `version` out. A pre-release you give up still blocks every lower version, so after `1.2.0-dev1` you can no longer publish `1.1.1`.
 
-**Order matters: delete the pre-releases BEFORE uploading the release, and delete them newest-first.** Deleting a version re-points every later version at the preceding slot's payload, so deleting afterwards leaves `X.Y.Z` silently serving a dev bundle — it still resolves and still deploys, it just returns the wrong files. Deleting first is safe because the pre-releases are the newest versions at that point, so nothing follows them to shift; within them, working backwards keeps that true for every single delete. `worker.delete_app_version` enforces this from BioEngine 0.16.53 — it refuses any version that has a later committed version, naming the ones at risk.
-
-**Stop `<app>-dev` before deleting its pre-releases, and WAIT for it to be gone.** `delete_app_version` also refuses a version that is *currently deployed* (`Version 'X' of 'Y' is currently deployed as application 'Z'. Stop it first with stop_app().`), and a `--dev` run always leaves `<app>-dev` running on the newest pre-release. So the full order is: `stop_app('<app>-dev')`, wait until it is really gone, delete the pre-releases newest-first, then upload the release.
-
-The wait is the part that is easy to miss, because **`stop_app` is fire and forget**: it starts the teardown in a background task and returns at once, while the worker keeps the application in the table the delete guard reads. That teardown covers a `serve.delete` that can take up to a minute, plus a confirmation window after it. Stop and delete back to back and you get the very refusal the stop was meant to clear. Poll `get_app_status(application_ids=['<app>-dev'])` until it answers `NOT_RUNNING`, which the worker returns exactly when the application has left that table, and put a deadline on the loop (three minutes is generous).
-
-On a worker older than 0.16.53 there is no `delete_app_version` at all and the delete falls through to `public/artifact-manager`, which has **no deployed-version guard**: there, deleting a still-deployed version is not refused, it simply happens, and the release then serves the dev bundle. So confirm the app is gone whichever worker you are on. The helper does all of this:
+**Delete no version of an artifact, not even a pre-release.** On Hypha a version's files are found by its position in the version list ([amun-ai/hypha#1072](https://github.com/amun-ai/hypha/issues/1072)). Deleting a version makes every later version serve another version's files, with no error, and the next upload can overwrite an existing version. Deleting only the newest version is not safe either: its files stay behind, and the next upload contains them.
 
 ```bash
 # iterate — uploads <version>-devN (auto), deploys <app>-dev; test, fix, repeat
 python scripts/upload_app.py ./my-app --worker <worker_service_id> --dev [--disable-gpu]
 
-# publish — stops <app>-dev and waits for it to go, deletes the -dev* pre-releases,
-#           THEN uploads the SAME folder as the clean release <version>
+# publish — uploads the SAME folder as the clean release <version>, then stops <app>-dev
 python scripts/upload_app.py ./my-app --worker <worker_service_id> --release
 ```
 
@@ -1218,7 +1211,7 @@ async def main():
 asyncio.run(main())
 PY
 ```
-This is irreversible and removes the whole app artifact (all versions) — only run it against artifacts you created for testing. If you only need to drop one pre-release "dev" version rather than the whole artifact, use `worker.delete_app_version` instead — it takes only versions tagged `…dev…`, and only the artifact's newest, since deleting any earlier one would corrupt everything committed after it.
+This is irreversible and removes the whole app artifact (all versions) — only run it against artifacts you created for testing. Do not delete a single version instead, not even a pre-release: see [Versioning & the dev-iteration workflow](#versioning--the-dev-iteration-workflow).
 
 > **Verifying deletion.** `delete_app` returns `None` on success — don't treat the return value as confirmation either way. Verify with `bioengine apps list` (artifact should be gone) or `bioengine apps status <id>`. After deletion, `apps status <id>` can report the app as `NOT_RUNNING` rather than an outright "not found" error — treat `NOT_RUNNING` or absence from `apps list` as "gone".
 

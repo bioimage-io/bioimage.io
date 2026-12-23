@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
 """Upload a BioEngine app the right way: whole-folder, version-bump enforced,
-with a dev-iteration workflow that keeps the release namespace clean.
+with a dev-iteration workflow: test pre-releases, publish the release once.
 
 Why this exists
 ---------------
 A committed artifact version is IMMUTABLE and its content is what a deploy
 runs. Never let a version string point at two different bundles over time
 (don't delete+recreate a version to change code, and don't deploy a *staged*
-version). Iterate on throwaway pre-releases, publish the verified bundle once.
+version). Iterate on pre-releases, publish the verified bundle once.
+
+This script deletes no version, and you should not either. On Hypha a delete moves
+the later versions onto other versions' files, and the next upload can contain
+leftover files of a deleted version: https://github.com/amun-ai/hypha/issues/1072
+After every upload it compares the stored files with the folder and exits 1 if they
+differ, because versions of your artifact may have been deleted before.
 
 Workflow
 --------
@@ -15,10 +21,8 @@ Workflow
   python upload_app.py ./my-app --worker <worker_service_id> --dev
   # ... test the -dev deployment, fix, repeat ...
 
-  # publish — stop <app>-dev and WAIT for it to go, delete the throwaway -dev*
-  # pre-releases, THEN upload the SAME folder as the clean release <version>
-  # (deleting after publishing would re-point the release at a dev bundle, and
-  # deleting before the -dev app is really gone is refused)
+  # publish — upload the SAME folder as the clean release <version>, then stop
+  # <app>-dev. The -dev* pre-releases stay in the version list.
   python upload_app.py ./my-app --worker <worker_service_id> --release
 
 `<version>` is read from manifest.yaml; the local manifest is never modified
@@ -29,7 +33,6 @@ import asyncio
 import os
 import re
 import sys
-import time
 
 # ⚠ EVERY runtime dependency is imported defensively, and for one reason:
 # `--self-test` has to run on a machine with nothing installed, because that is
@@ -216,8 +219,8 @@ def _is_missing_artifact(exc: Exception) -> bool:
 
     Both markers are required, and anything unrecognised is treated as a FAILURE rather
     than as absence. That is the safe direction: if the server reworded this tomorrow,
-    a first release stops with an error a human can read, instead of silently publishing
-    over pre-releases it never tried to delete.
+    a first release stops with an error a human can read, instead of carrying on without
+    knowing which versions exist.
     """
     text = str(exc)
     return "KeyError" in text and "does not exist" in text
@@ -227,9 +230,8 @@ async def _existing_versions(server, artifact_id: str) -> list:
     """The artifact's released versions, or [] if the artifact does not exist yet.
 
     Raises VersionReadFailed if the list could not be read. Never conflate the two:
-    the caller uses this to decide whether a version is already published, how to
-    number the next pre-release, and which pre-releases to delete before publishing.
-    An empty list switches all three of those guards off at once.
+    the caller uses this to decide whether a version is already published and how to
+    number the next pre-release. An empty list switches both off at once.
     """
     am = await server.get_service("public/artifact-manager")
     try:
@@ -239,10 +241,51 @@ async def _existing_versions(server, artifact_id: str) -> list:
             return []
         raise VersionReadFailed(
             f"could not read the existing versions of {artifact_id}, so it is not known "
-            f"whether pre-releases are waiting to be cleaned up. Nothing was uploaded.\n"
+            f"which versions are taken. Nothing was uploaded.\n"
             f"  {e!r}"
         ) from e
     return [v["version"] for v in (art.get("versions") or [])]
+
+
+async def _stored_files(am, artifact_id: str, version: str, folder: str = "") -> set:
+    """Every file of a version. `list_files` answers for one folder at a time."""
+    names = set()
+    where = {"dir_path": folder} if folder else {}
+    for entry in await am.list_files(
+        artifact_id=artifact_id, version=version, limit=10000, **where
+    ):
+        path = f"{folder}/{entry['name']}" if folder else entry["name"]
+        if entry.get("type") == "directory":
+            names |= await _stored_files(am, artifact_id, version, path)
+        else:
+            names.add(path)
+    return names
+
+
+async def _exit_if_not_what_was_sent(server, artifact_id, version, files, what_next):
+    """STOP unless the new version holds exactly the files this run sent.
+
+    If a version of this artifact was ever deleted, its files may still be where a
+    new version is written, and the new version then contains them. Each deleted
+    version can do that to one later upload.
+    """
+    sent = {f["name"] for f in files}
+    try:
+        am = await server.get_service("public/artifact-manager")
+        stored = await _stored_files(am, artifact_id, version)
+    except Exception as e:  # noqa: BLE001 - reported, and the exit code says so
+        sys.exit(f"ERROR: {artifact_id}@{version} is uploaded, but its files could not be "
+                 f"listed, so it is not known whether it is right.\n  {e!r}")
+    if stored == sent:
+        return
+    lines = [f"ERROR: {artifact_id}@{version} is uploaded, but it is not the folder you sent."]
+    if stored - sent:
+        lines.append(f"  Files that do not belong to it: {', '.join(sorted(stored - sent))}")
+        lines.append("  They are left over from a version of this artifact that was deleted.")
+    if sent - stored:
+        lines.append(f"  Missing files: {', '.join(sorted(sent - stored))}")
+    lines.append(f"  Do not use this version, and do not delete it. {what_next}")
+    sys.exit("\n".join(lines))
 
 
 class WorkerWorkspaceUnknown(Exception):
@@ -265,8 +308,8 @@ def artifact_workspace(worker):
     the string you passed on the command line. An unqualified id is resolved in
     the CALLER's workspace, not in the public one, so a worker reached as
     ``bioengine-worker`` is in whatever workspace you are signed in to, and a
-    guess of ``bioimage-io`` there would aim the release's refusal check and its
-    pre-release deletes at a different app that happens to share the id.
+    guess of ``bioimage-io`` there would aim the release's refusal check at a
+    different app that happens to share the id.
 
     There is no fallback, deliberately. The resolved id always carries the
     answer, so anything else is a bug worth stopping on rather than guessing
@@ -281,45 +324,6 @@ def artifact_workspace(worker):
     )
 
 
-# How long to wait for a stopped application to actually leave the worker's
-# tracking table. The worker's own numbers set the floor: `serve.delete` is
-# commented as taking up to 60 s, and after it returns there is a confirmation
-# window of 5 polls at 3 s. 180 s is three times that, so a timeout here means
-# something is wrong rather than merely slow.
-STOP_WAIT_SECONDS = 180
-STOP_POLL_SECONDS = 3
-
-
-async def _wait_until_gone(worker, application_id):
-    """Seconds waited once `application_id` is no longer deployed, else None.
-
-    `stop_app` returns as soon as it has STARTED the teardown, so this is what
-    makes "stopped" mean stopped. The condition is `get_app_status` reporting
-    `NOT_RUNNING`, which the worker returns exactly when the application is
-    absent from its deployed-application table -- the same table
-    `delete_app_version`'s guard walks, which is why this is the right question
-    rather than a sleep or a Ray Serve query.
-
-    The result is always a dict keyed by application id, including for a single
-    id, so an absent key means the worker answered about something else. That
-    counts as "still there": guessing the other way would resume exactly the
-    sequence this wait exists to prevent.
-    """
-    deadline = time.monotonic() + STOP_WAIT_SECONDS
-    started = time.monotonic()
-    while True:
-        try:
-            status = await worker.get_app_status(application_ids=[application_id])
-            entry = status.get(application_id) if isinstance(status, dict) else None
-            if entry is not None and str(entry.get("status")) == "NOT_RUNNING":
-                return time.monotonic() - started
-        except Exception as e:  # noqa: BLE001 - a transient read must not end the wait
-            print(f"  note: could not read {application_id} status: {e!r}")
-        if time.monotonic() >= deadline:
-            return None
-        await asyncio.sleep(STOP_POLL_SECONDS)
-
-
 def _abort_if_elsewhere(returned, derived, did_what):
     """STOP if the upload did not land where this run's id points.
 
@@ -331,9 +335,8 @@ def _abort_if_elsewhere(returned, derived, did_what):
     If they ever disagree, every remaining call in this run is aimed at an
     artifact nothing was written to, so this exits instead of warning. An
     earlier version printed a warning and carried on, which in --dev meant the
-    very next line deployed `derived` -- an artifact this run did not upload --
-    and in --release meant the pre-release cleanup had already been aimed at
-    the wrong app. Continuing is the failure the check exists to prevent.
+    very next line deployed `derived` -- an artifact this run did not upload.
+    Continuing is the failure the check exists to prevent.
 
     `did_what` says what already happened, because the two call sites leave the
     world in different states and a reader has to know which one they are in.
@@ -358,7 +361,7 @@ async def main() -> None:
     ap.add_argument("--disable-gpu", action="store_true", help="deploy the -dev instance CPU-only")
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dev", action="store_true", help="upload next <version>-devN + deploy <app>-dev")
-    mode.add_argument("--release", action="store_true", help="delete -dev* pre-releases + upload clean <version>")
+    mode.add_argument("--release", action="store_true", help="upload clean <version> + stop <app>-dev")
     args = ap.parse_args()
 
     if _MISSING:
@@ -396,8 +399,8 @@ async def main() -> None:
     print("Packing %d file(s) from %s" % (len(files), args.directory), file=sys.stderr)
     # Stop here rather than proceeding on an assumed-empty list. Both paths below
     # read `existing` as authoritative: --release checks it to refuse republishing a
-    # version and to find the pre-releases to delete, and --dev numbers the next
-    # pre-release from it. A wrong empty switches all three off at once.
+    # version, and --dev numbers the next pre-release from it. A wrong empty
+    # switches both off at once.
     try:
         existing = await _existing_versions(server, artifact_id)
     except VersionReadFailed as e:
@@ -413,6 +416,9 @@ async def main() -> None:
         _abort_if_elsewhere(returned, artifact_id,
                             f"the pre-release {version} was uploaded to {returned!r}. "
                             f"Nothing was deployed.")
+        await _exit_if_not_what_was_sent(
+            server, artifact_id, version, files,
+            "Nothing was deployed. Run --dev again: it uploads the next number.")
         await worker.deploy_app(artifact_id=artifact_id, application_id=f"{app_id}-dev",
                                 version=version, disable_gpu=args.disable_gpu, hypha_token=args.token)
         print(f"uploaded + deployed {artifact_id}@{version} as application_id={app_id}-dev")
@@ -420,146 +426,27 @@ async def main() -> None:
     else:  # --release
         if base in existing:
             sys.exit(f"ERROR: {base} already exists — bump manifest.yaml version for the next release.")
-        # Stop the pre-release deployment FIRST, before deleting its versions.
-        # `--dev` always leaves `<app_id>-dev` running at the newest pre-release,
-        # and the worker refuses to delete a version that is deployed:
-        #
-        #     Version '0.1.2-dev1' of '<ws>/<app>' is currently deployed as
-        #     application '<app>-dev'. Stop it first with stop_app().
-        #
-        # so a --release that deleted first aborted every single time it followed
-        # a --dev run. It failed safe (nothing was published), but it also never
-        # succeeded, which made the documented dev-then-release workflow a dead
-        # end.
-        #
-        # Unconditional and tolerant. There may be no such deployment at all -- a
-        # --release with no --dev before it, or one already stopped by hand -- and
-        # that is an ordinary first release, not an error. The worker raises
-        # "Application '<id>' is not currently deployed" for that case.
-        #
-        # AND THEN WAIT FOR IT, which is the part that is easy to miss. `stop_app`
-        # is FIRE AND FORGET: it starts the teardown in a background task and
-        # returns at once, while the application stays in the worker's tracking
-        # table with its `is_deployed` flag still set. That table, and that flag,
-        # are exactly what the delete guard walks. So stopping and deleting back to
-        # back hits the very refusal the stop was meant to clear -- a round trip is
-        # nowhere near the teardown, which covers a `serve.delete` the worker's own
-        # comments measure at up to 60 s plus a 5 x 3 s confirmation window.
-        #
-        # `get_app_status` answers `NOT_RUNNING` precisely when the application is
-        # no longer in that table, so that is the condition to poll on rather than
-        # a sleep. Anything else (RUNNING, DELETING, DEPLOYING, UNHEALTHY) means it
-        # is still there and the delete would still be refused.
+        # The pre-releases stay. Deleting one, even the newest, leaves files behind
+        # that the next upload then contains (amun-ai/hypha#1072), so the release
+        # would not be the folder it was made from.
+        returned = await worker.upload_app(files=_set_files_version(files, base))
+        _abort_if_elsewhere(returned, artifact_id,
+                            f"the release {base} was uploaded to {returned!r}.")
+        await _exit_if_not_what_was_sent(
+            server, artifact_id, base, files,
+            "Raise `version` in manifest.yaml and run --release again. That can be "
+            "needed more than once.")
+        print(f"published release {artifact_id}@{base}")
+        # After the upload, so a failed release leaves the tested -dev app running.
         dev_app_id = f"{app_id}-dev"
-        dev_stopped = False
         try:
             await worker.stop_app(application_id=dev_app_id)
-            dev_stopped = True
-            print(f"  stopping {dev_app_id} before deleting its pre-releases")
-        except Exception as e:  # noqa: BLE001 - absence is the ordinary first-release case
-            print(f"  note: stop_app({dev_app_id}) did not run: {e!r}")
-            print(f"        Expected when there is no -dev deployment. The check below "
-                  f"confirms that either way, and aborts if it is still up.")
-
-        # Confirm it either way, INCLUDING when the stop above failed. Two reasons
-        # not to make this conditional on the stop having succeeded. A stop can
-        # fail for a reason that is not absence (a permissions error, a worker that
-        # lost the application's record), and then the app is still up. And on a
-        # worker older than 0.16.53 the delete below falls through to the
-        # artifact-manager, which has NO deployed-version guard at all: there,
-        # deleting a deployed version is not refused, it simply happens. So the
-        # confirmation is this script's own guard, not a convenience. When there
-        # genuinely is no such application the first poll answers NOT_RUNNING, so
-        # the ordinary first release pays one status call and no wait.
-        waited = await _wait_until_gone(worker, dev_app_id)
-        if waited is None:
-            sys.exit(
-                f"ERROR: {dev_app_id} is still deployed {STOP_WAIT_SECONDS}s after "
-                f"{'the stop was requested' if dev_stopped else 'the stop could not be requested'}.\n"
-                f"  Nothing was deleted and nothing was published. Deleting a pre-release that "
-                f"is still deployed is either refused (0.16.53+) or silently destructive (older "
-                f"workers, where the delete falls through to the unguarded artifact-manager), "
-                f"and neither is worth risking.\n"
-                f"  Check `bioengine apps status` for {dev_app_id} and re-run --release once it "
-                f"is gone."
-            )
-        if dev_stopped:
-            print(f"  {dev_app_id} is gone after {waited:.0f}s")
-        # Drop the throwaway pre-releases BEFORE publishing. Deleting a version
-        # re-points every later version at the preceding slot's payload, so
-        # deleting afterwards makes the release silently serve the dev bundle.
-        # The pre-releases are the newest versions here, so nothing follows
-        # them to shift — and going newest-first keeps that true for each one
-        # in turn, which is also what worker.delete_app_version now enforces.
-        # Prefer the worker API — it only permits versions tagged '…dev…'. Decide
-        # up front whether this worker has it; workers before 0.16.53 do not.
-        # Catching the call instead would also catch the guard's refusal and fall
-        # through to the unguarded artifact-manager delete, performing exactly the
-        # corrupting delete the guard exists to prevent, and printing success.
-        dev_re = re.compile(rf"^{re.escape(base)}[-.]dev\d+$")
-        delete_version = getattr(worker, "delete_app_version", None)
-        am = None
-        # At most one, because the loop below stops at the first failure. A list here
-        # would be dead generality, and a plural message would misdescribe the state.
-        failed: "tuple[str, str] | None" = None
-        for v in reversed([v for v in existing if dev_re.match(v)]):
-            try:
-                if delete_version is not None:
-                    await delete_version(artifact_id=artifact_id, version=v)
-                else:
-                    if am is None:
-                        am = await server.get_service("public/artifact-manager")
-                    await am.delete(artifact_id=artifact_id, version=v)
-                print(f"  deleted pre-release {v}")
-            except Exception as e:
-                failed = (v, repr(e))
-                # STOP. Do not go on to older pre-releases. The loop walks newest-first, so
-                # once this delete has failed, `v` still exists and every remaining candidate
-                # now has a successor. Deleting one of those is the corrupting delete the
-                # comment below says is unsafe: it re-points `v` at the preceding slot's
-                # payload. Continuing would also make the abort message a lie, because it
-                # says nothing was published and implies the state is retryable, while an
-                # older version had already been destroyed under a surviving successor.
-                break
-        if failed:
-            # Abort rather than publish. This is the ONLY moment these deletes are
-            # safe: the pre-releases are the newest versions, so nothing follows them
-            # to shift. Publish first and each one acquires a successor, after which
-            # deleting it re-points that successor at the preceding slot's payload --
-            # so the guard then refuses forever and the pre-releases are stuck in the
-            # version list for good. Publishing over a failed cleanup trades a
-            # retryable error now for an unfixable one later.
-            #
-            # Printed once, here, and not also at the point of failure. A remote error
-            # arrives as a traceback the transport has already truncated mid-frame, so
-            # the full repr is what distinguishes a permissions problem from a missing
-            # version, and printing it twice only buries it.
-            stopped_at, err = failed
-            print(f"\nERROR: refusing to publish the release: pre-release {stopped_at} "
-                  f"could not be deleted.\n  {err}", file=sys.stderr)
-            # Say what DID change. Nothing was published, but the dev deployment
-            # was taken down a few lines up, so "nothing was published" on its own
-            # would read as "nothing happened" and leave the reader wondering why
-            # their -dev app is gone.
-            if dev_stopped:
-                print(f"  note: {dev_app_id} was stopped before this failure and is still down; "
-                      f"re-deploy it with --dev if you want it back.", file=sys.stderr)
-            sys.exit("Nothing was published. Fix the cause above and re-run --release; "
-                     "the deletes are only safe while these are still the newest versions.")
-        returned = await worker.upload_app(files=_set_files_version(files, base))
-        # Here the world is already half-changed: the pre-release deletes above
-        # ran against `artifact_id`, and the release has landed at `returned`.
-        # Say both plainly and exit non-zero rather than printing a success line
-        # that names the wrong artifact.
-        _abort_if_elsewhere(returned, artifact_id,
-                            f"the pre-release cleanup ran against {artifact_id!r}, and the "
-                            f"release {base} was then uploaded to {returned!r}.")
-        print(f"published release {artifact_id}@{base}")
-        # No stop_app here any more: it moved above the deletes, which is the only
-        # place it can run and still let them succeed. Reaching this line means
-        # every pre-release delete went through, and the worker's guard would have
-        # refused each one had `<app_id>-dev` still been deployed on it, so there
-        # is nothing left to stop.
+            print(f"  stopping {dev_app_id}")
+        except Exception as e:  # noqa: BLE001 - the release is out, so only report it
+            if "is not currently deployed" in str(e):
+                print(f"  {dev_app_id} was not running")
+            else:
+                print(f"  WARNING: {dev_app_id} could not be stopped and may still run: {e!r}")
         print(f"deploy the release:  worker.deploy_app('{artifact_id}', application_id='{app_id}', version='{base}')")
 
 
@@ -632,6 +519,36 @@ def _self_test():
     check("a credential is classed as one", "credential" in reasons.get(".env", ""), True)
     check("bytecode is not classed as a credential",
           "credential" in reasons.get("pkg/mod.pyc", ""), False)
+
+    # --- the new version is compared with what was sent
+    class _Store:
+        """Lists one folder at a time, as the artifact manager does."""
+
+        def __init__(self, paths):
+            self.paths = paths
+
+        async def get_service(self, _):
+            return self
+
+        async def list_files(self, artifact_id, version, limit, dir_path=""):
+            prefix = f"{dir_path}/" if dir_path else ""
+            inside = [p[len(prefix):] for p in self.paths if p.startswith(prefix)]
+            return [{"name": p, "type": "file"} for p in inside if "/" not in p] + [
+                {"name": d, "type": "directory"}
+                for d in sorted({p.split("/")[0] for p in inside if "/" in p})]
+
+    def verdict(stored, sent=("entry.py", "pkg/sub/mod.py")):
+        try:
+            asyncio.run(_exit_if_not_what_was_sent(
+                _Store(stored), "ws/app", "1.0.0", [{"name": n} for n in sent], "NEXT"))
+        except SystemExit as e:
+            return str(e)
+        return "accepted"
+
+    check("the same files are accepted", verdict(["entry.py", "pkg/sub/mod.py"]), "accepted")
+    check("a leftover file in a subfolder is named",
+          "pkg/sub/old.py" in verdict(["entry.py", "pkg/sub/mod.py", "pkg/sub/old.py"]), True)
+    check("a missing file is named", "Missing files: entry.py" in verdict(["pkg/sub/mod.py"]), True)
 
     # --- the version is read as written, not as a YAML float
     if yaml is not None:
