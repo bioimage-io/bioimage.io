@@ -156,18 +156,20 @@ function withLimit<T>(read: (signal: AbortSignal) => Promise<T>, outer: AbortSig
   });
 }
 
-/** How long to wait before asking a worker that did not answer once more. */
+/** How long to wait before a failed read is tried once more. */
 export const RETRY_MS = 1000;
 
-async function readAppsWithRetry(workerId: string, signal: AbortSignal) {
-  const read = () => withLimit((s) => fetchWorkerAppsHttp(workerId, TRAINER_WORKSPACE, s), signal);
+/** One read with its time limit, and one more after a failure that came quickly. */
+async function readWithRetry<T>(read: (signal: AbortSignal) => Promise<T>, signal: AbortSignal): Promise<T> {
   try {
-    return await read();
+    return await withLimit(read, signal);
   } catch (err) {
-    // One full wait is enough: asking a silent worker again would double it.
+    // One full wait is enough: asking a silent server again would double it.
     if (signal.aborted || err instanceof ReadLimitError) throw err;
     await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
-    return read();
+    // The page may have been left during the pause.
+    if (signal.aborted) throw err;
+    return withLimit(read, signal);
   }
 }
 
@@ -193,11 +195,13 @@ export function useTrainingWorkers(): TrainingWorkersState {
 
     (async () => {
       try {
-        const discovered = await withLimit((s) => discoverWorkersHttp(TRAINER_WORKSPACE, s), controller.signal);
+        const discovered = await readWithRetry((s) => discoverWorkersHttp(TRAINER_WORKSPACE, s), controller.signal);
         // One worker's apps failing must not hide the others, so the results
         // are settled rather than awaited together.
         const perWorker = await Promise.allSettled(
-          discovered.map((w) => readAppsWithRetry(w.id, controller.signal)),
+          discovered.map((w) =>
+            readWithRetry((s) => fetchWorkerAppsHttp(w.id, TRAINER_WORKSPACE, s), controller.signal),
+          ),
         );
         if (!active) return;
 

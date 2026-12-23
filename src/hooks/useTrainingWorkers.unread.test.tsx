@@ -26,9 +26,15 @@ const BASE_KEY = 'bioimage_pinned_training_service_base';
 let mockAnswers: Record<string, (string | null | Error)[]> = {};
 let mockReads: Record<string, number> = {};
 let mockListHangs = false;
+let mockListFailures = 0;
+let mockListReads = 0;
 const mockNever = () => new Promise<never>(() => {});
 jest.mock('../components/bioengine/workerDiscovery', () => ({
-  discoverWorkersHttp: async () => mockListHangs ? mockNever() : Object.keys(mockAnswers).map((id) => ({ id, name: id, description: '' })),
+  discoverWorkersHttp: async () => {
+    mockListReads += 1;
+    if (mockListReads <= mockListFailures) throw new TypeError('Failed to fetch');
+    return mockListHangs ? mockNever() : Object.keys(mockAnswers).map((id) => ({ id, name: id, description: '' }));
+  },
   fetchWorkerAppsHttp: async (workerId: string) => {
     const n = mockReads[workerId] ?? 0;
     mockReads[workerId] = n + 1;
@@ -64,6 +70,8 @@ beforeEach(() => {
   mockAnswers = {};
   mockReads = {};
   mockListHangs = false;
+  mockListFailures = 0;
+  mockListReads = 0;
   jest.spyOn(console, 'warn').mockImplementation(() => {});
 });
 
@@ -181,6 +189,25 @@ describe('where a run goes while a worker is unread', () => {
   });
 });
 
+describe('the list of workers', () => {
+  it('is read once more when the first read fails', async () => {
+    mockListFailures = 1;
+    mockAnswers = { [DENBI_WORKER]: [DENBI] };
+    const state = await settle();
+    expect(mockListReads).toBe(2);
+    expect(state).toMatchObject({ error: null });
+    expect(state.workers.map((w) => w.serviceId)).toEqual([DENBI]);
+  });
+
+  it('is not read a third time, and the failure is said', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    mockListFailures = 9;
+    const state = await settle();
+    expect(mockListReads).toBe(2);
+    expect(state).toMatchObject({ workers: [], error: 'Failed to fetch' });
+  });
+});
+
 describe('a read that never answers', () => {
   beforeEach(() => { jest.useFakeTimers(); });
   afterEach(() => { jest.useRealTimers(); });
@@ -217,6 +244,7 @@ describe('a read that never answers', () => {
     expect(await afterTheLimit()).toMatchObject({
       loading: false, workers: [], error: 'The server did not answer in time.',
     });
+    expect(mockListReads).toBe(1);
   });
 });
 
