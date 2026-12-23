@@ -977,20 +977,24 @@ const RDFEditor: React.FC<RDFEditorProps> = ({
           {renderForm()}
         </div>
       ) : (
-        <Editor
-          height="100%"
-          language="yaml"
-          value={editorContent}
-          onChange={handleEditorChange}
-          options={{
-            minimap: { enabled: false },
-            scrollBeyondLastLine: true,
-            wordWrap: 'on',
-            lineNumbers: 'on',
-            renderWhitespace: 'selection',
-            readOnly
-          }}
-        />
+        // Only what the mode bar above leaves. At a plain 100% the editor was taller than its box by
+        // the height of that bar, and its last lines were below the window.
+        <div className="flex-1 min-h-0">
+          <Editor
+            height="100%"
+            language="yaml"
+            value={editorContent}
+            onChange={handleEditorChange}
+            options={{
+              minimap: { enabled: false },
+              scrollBeyondLastLine: true,
+              wordWrap: 'on',
+              lineNumbers: 'on',
+              renderWhitespace: 'selection',
+              readOnly
+            }}
+          />
+        </div>
       )}
     </div>
   );

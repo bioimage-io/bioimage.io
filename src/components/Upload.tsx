@@ -13,6 +13,7 @@ import HintTooltip from './HintTooltip';
 import { useModelRunnerConnection } from '../hooks/useModelRunnerConnection';
 import { HYPHA_SERVER_URL } from '../config/hypha';
 import RDFEditor from './RDFEditor';
+import { useFillToWindowBottom } from '../hooks/useFillToWindowBottom';
 import TermsOfService from './TermsOfService';
 import { calculateSHA256, calculateFileSHA256 } from '../utils/sha256';
 import { updateManifestSha256 } from '../utils/sha-handling';
@@ -517,6 +518,11 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
     directory: undefined,
     mozdirectory: undefined
   };
+
+  // The code editors fill what is left under the toolbar, so their last line stays in the window.
+  const statusBarRef = React.useRef<HTMLDivElement>(null);
+  const { ref: contentAreaRef, height: contentAreaHeight } =
+    useFillToWindowBottom<HTMLDivElement>(statusBarRef);
 
   // Create refs for the file and folder inputs
   const fileInputRef = React.useRef<HTMLInputElement>(null);
@@ -1611,7 +1617,7 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
         <div className="w-full flex flex-col overflow-hidden min-h-screen">
           {/* Status bar */}
           {files.length > 0 && (
-            <div className="border-b border-gray-200 bg-white sticky top-0 z-50">
+            <div ref={statusBarRef} className="border-b border-gray-200 bg-white sticky top-0 z-50">
               {/* Container with padding */}
               <div className="p-2">
                 {/* Flex container that stacks below 1024px */}
@@ -1711,7 +1717,7 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
           )}
 
           {/* Content area - update height calculation */}
-          <div className="flex-1 overflow-auto min-h-[calc(100vh-145px)]">
+          <div ref={contentAreaRef} className="flex-1 overflow-auto min-h-[calc(100vh-145px)]">
             {showingTos ? (
               <div className="relative">
                 {/* Notification Banner */}
@@ -1913,17 +1919,19 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
                     </div>
                   </div>
                 ) : isRdfFileName(selectedFile.name) ? (
-                  <RDFEditor
-                    content={typeof selectedFile.content === 'string' ? selectedFile.content : ''}
-                    onChange={(value) => handleEditorChange(value, selectedFile)}
-                    readOnly={false}
-                    showModeSwitch={true}
-                    userEmail={user?.email}
-                  />
+                  <div style={{ height: contentAreaHeight }}>
+                    <RDFEditor
+                      content={typeof selectedFile.content === 'string' ? selectedFile.content : ''}
+                      onChange={(value) => handleEditorChange(value, selectedFile)}
+                      readOnly={false}
+                      showModeSwitch={true}
+                      userEmail={user?.email}
+                    />
+                  </div>
                 ) : isTextFile(selectedFile.name) ? (
-                  <div className="flex flex-col gap-4">
+                  <div style={{ height: contentAreaHeight }}>
                     <Editor
-                      height="calc(100vh - 177px)" // 145px + 32px (p-4 top and bottom)
+                      height="100%"
                       language={getEditorLanguage(selectedFile.name)}
                       value={typeof selectedFile.content === 'string' ? selectedFile.content : ''}
                       onChange={(value) => handleEditorChange(value, selectedFile)}

@@ -5,6 +5,7 @@ import { LinearProgress, Dialog as MuiDialog, TextField, FormControlLabel, Check
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArtifactInfo } from '../types/artifact';
 import { useDropzone } from 'react-dropzone';
+import { useFillToWindowBottom } from '../hooks/useFillToWindowBottom';
 import ModelTester, { TestResult } from './ModelTester';
 import ModelValidator from './ModelValidator';
 import AdvancedOptions from './AdvancedOptions';
@@ -158,6 +159,10 @@ const Edit: React.FC = () => {
   const [showPublishDialog, setShowPublishDialog] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState<string | null>(null);
   const [isStaged, setIsStaged] = useState<boolean>(version === 'stage');
+  // The code editors fill what is left under the toolbars, so their last line stays in the window.
+  const statusBarRef = useRef<HTMLDivElement>(null);
+  const { ref: contentAreaRef, height: contentAreaHeight } =
+    useFillToWindowBottom<HTMLDivElement>(statusBarRef);
   // Whether the artifact has a pending staged version on the server. `isStaged`
   // only tracks the ROUTE (/edit/<id>/stage), so on the published route it is
   // false even for an artifact that is in fact staged. `read()` without a
@@ -183,6 +188,18 @@ const Edit: React.FC = () => {
   const [isSidebarOpen, setIsSidebarOpen] = useState(() => {
     return window.innerWidth >= 1024; // 1024px is the lg breakpoint in Tailwind
   });
+  // On a wide window the file panel is a column beside the editor. On a narrow one it lies ON TOP of
+  // the editor, so a panel left open while the window shrinks, or while the browser is zoomed in,
+  // hides the text and the caret. It closes when that happens and the menu button reopens it.
+  useEffect(() => {
+    if (!window.matchMedia) return;
+    const wide = window.matchMedia('(min-width: 1024px)');
+    const onChange = (event: MediaQueryListEvent) => {
+      if (!event.matches) setIsSidebarOpen(false);
+    };
+    wide.addEventListener('change', onChange);
+    return () => wide.removeEventListener('change', onChange);
+  }, []);
   // Reviewer = may edit/commit/discard ANY model (collection rw+ or site-admin).
   // See utils/roles.ts. Whole-model deletion is not available from the editor —
   // it goes through the Deletion Request flow (mark) + admin finalize.
@@ -1541,7 +1558,7 @@ const Edit: React.FC = () => {
 
     if (endsWithRdfFileName(selectedFile.name)) {
       return (
-        <div className="h-[calc(100vh-145px)]">
+        <div style={{ height: contentAreaHeight }}>
           <RDFEditor
             content={unsavedChanges[selectedFile.path] ?? 
               (typeof selectedFile.content === 'string' ? selectedFile.content : '')}
@@ -1637,10 +1654,10 @@ const Edit: React.FC = () => {
 
     if (isTextFile(selectedFile.name)) {
       return (
-        <div className="flex flex-col gap-4 p-4">
+        <div className="p-4 box-border" style={{ height: contentAreaHeight }}>
           <Editor
             key={selectedFile.path}
-            height="calc(100vh - 177px)"
+            height="100%"
             language={getEditorLanguage(selectedFile.name)}
             value={unsavedChanges[selectedFile.path] ?? 
               (typeof selectedFile.content === 'string' ? selectedFile.content : '')}
@@ -3429,7 +3446,7 @@ const Edit: React.FC = () => {
         <div className="w-full flex flex-col overflow-hidden min-h-[80vh]">
           {/* Status bar - only show when not in review tab */}
           {files.length > 0 && activeTab !== 'review' && (
-            <div className="border-b border-gray-200 bg-white sticky top-0 z-10">
+            <div ref={statusBarRef} className="border-b border-gray-200 bg-white sticky top-0 z-10">
               <div className={`p-2 ${uploadStatus?.progress !== undefined ? 'pb-0' : ''}`}>
                 <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
                   {/* Status section - add max width for large screens */}
@@ -3477,7 +3494,7 @@ const Edit: React.FC = () => {
           )}
 
           {/* Content area - update height calculation */}
-          <div className="flex-1 overflow-auto min-h-[calc(80vh-145px)]">
+          <div ref={contentAreaRef} className="flex-1 overflow-auto min-h-[calc(80vh-145px)]">
             {renderContent()}
           </div>
         </div>
