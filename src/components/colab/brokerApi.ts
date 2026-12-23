@@ -536,6 +536,42 @@ export class BrokerAccessError extends Error {
   }
 }
 
+/**
+ * Whether a broker error is a REFUSAL: the caller may not do this here. The
+ * one predicate for it in this tree, so the pages and the image-load banner
+ * cannot disagree about what a refusal is.
+ *
+ * It recognises the two shapes the broker answers a refusal with, both
+ * measured against the live broker:
+ * - the role check: `PermissionError: User 'anonymous' has role 'none' on
+ *   '<dataset>'; 'public' or higher is required.` Matched without case, so a
+ *   change of capitals in the broker does not split the tree again.
+ * - a screening link's refusal, which carries a stable CODE first:
+ *   `PermissionError: screening_unknown: This screening link is not
+ *   recognised. ...`. Only the codes that refuse ACCESS are listed. Codes
+ *   such as `screening_no_label` refuse an action for another reason.
+ *
+ * Deliberately NOT "any message containing PermissionError": a server-side
+ * filesystem error says that too, and is not about the visitor.
+ */
+const SCREENING_ACCESS_REFUSAL = /\bscreening_(unknown|expired|revoked|out_of_scope|wrong_dataset)\b/;
+export function isPermissionRefusal(message: string): boolean {
+  return /or higher is required/i.test(message) || SCREENING_ACCESS_REFUSAL.test(message);
+}
+
+/**
+ * Log a failed broker call. A refusal is the normal answer to a visitor who
+ * may not do this, and arrives with the server's traceback in its text, so it
+ * gets one short line. Anything else is logged whole.
+ */
+export function logBrokerFailure(what: string, err: unknown, level: 'error' | 'warn' = 'error'): void {
+  if (isPermissionRefusal(String((err as Error)?.message ?? err))) {
+    console.info(`${what}: refused, this visitor may not do this here`);
+  } else {
+    console[level](`${what}:`, err);
+  }
+}
+
 export function classifyBrokerError(err: unknown): BrokerErrorCode {
   if (err instanceof BrokerReconnectFailedError) {
     return err.message === AUTH_EXPIRED_MESSAGE ? 'auth-expired' : 'unavailable';
@@ -543,7 +579,7 @@ export function classifyBrokerError(err: unknown): BrokerErrorCode {
   const message = String((err as Error)?.message ?? err);
   if (/annotation-broker service is not available/.test(message)) return 'unavailable';
   if (/is not registered with the broker/.test(message)) return 'not-registered';
-  if (/or higher is required/.test(message)) return 'permission-denied';
+  if (isPermissionRefusal(message)) return 'permission-denied';
   return 'unknown';
 }
 

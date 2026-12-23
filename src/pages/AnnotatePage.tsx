@@ -14,7 +14,7 @@ import MaskFilterDialog from '../components/annotate/MaskFilterDialog';
 import HelpTutorial from '../components/annotate/HelpTutorial';
 import SamBoxModelDialog from '../components/annotate/SamBoxModelDialog';
 import { useHyphaService, AnnotationServiceConfig, AllAnnotatedResult, NoImagesResult, CellposeFlowsResult, maskDataToPolygons } from '../components/annotate/hooks/useHyphaService';
-import { DatasetIndex, BrokerRole, classifyBrokerError, getDataset } from '../components/colab/brokerApi';
+import { DatasetIndex, BrokerRole, classifyBrokerError, getDataset, isPermissionRefusal, logBrokerFailure } from '../components/colab/brokerApi';
 import { imageLoadBanner } from '../components/colab/imageLoadBanner';
 import { toArtifactId, toAlias, discoverLabelsWithStatus } from '../components/colab/datasetApi';
 import { offersNextTrain, recallFlowCounts, rememberAnnotationSaved } from '../components/colab/datasetFlow';
@@ -81,7 +81,7 @@ const VIEWER_LONG_AXIS_PX = 4096;
 // spinner before this rework surfaced prep failures at all.
 function describeSamBoxPrepareError(e: unknown): string {
   const message = e instanceof Error ? e.message : String(e);
-  if (message.includes('or higher is required')) {
+  if (isPermissionRefusal(message)) {
     if (message.includes("User 'anonymous'")) {
       return 'Sign in with annotation access to prepare this image.';
     }
@@ -858,7 +858,7 @@ print('CLAHE packages ready')
         // first meant anyone who opened devtools on a link they cannot read
         // met a stack trace, which reads as a crash on what is in fact a
         // working refusal.
-        const refused = /PermissionError/i.test(message) || /or higher is required/i.test(message);
+        const refused = isPermissionRefusal(message);
         if (refused) {
           setPermissionDenied(true);
           setIndexRefused(true);
@@ -892,7 +892,7 @@ print('CLAHE packages ready')
           lastIndexFetchAtRef.current = Date.now();
         })
         .catch((err: any) => {
-          console.warn('[AnnotatePage] Silent index refetch on visibilitychange failed:', err);
+          logBrokerFailure('[AnnotatePage] Silent index refetch on visibilitychange failed', err, 'warn');
         });
     };
     document.addEventListener('visibilitychange', handleVisibility);
@@ -1014,7 +1014,7 @@ print('CLAHE packages ready')
     };
   }, [getVectorSource]);
 
-  const toolBarRight = useRightEdgeOf('[role="toolbar"][aria-label="Annotation tools"]', 248);
+  const toolBarRight = useRightEdgeOf('[role="toolbar"][aria-label="Annotation tools"]', 248, indexRefused);
   const hiddenLabels = useAnnotationStore((st) => st.hiddenLabels);
   const toggleLabelHidden = useAnnotationStore((st) => st.toggleLabelHidden);
   const maskOpacity = useAnnotationStore((st) => st.maskOpacity);
@@ -1244,7 +1244,7 @@ print('CLAHE packages ready')
       // height.
       await restoreSavedAnnotation(stem, source.height, mySeq);
     } catch (err: any) {
-      console.error('[AnnotatePage] loadImageByStem failed:', err);
+      logBrokerFailure('[AnnotatePage] loadImageByStem failed', err);
       // Same sequence guard as the success path: a load the user has already
       // switched away from must not replace the current image with its error.
       if (mySeq === imageLoadSeqRef.current) {
@@ -2071,7 +2071,7 @@ print('CLAHE packages ready')
       const fullError = err.message || 'Unknown error';
       console.error('[AnnotatePage] Save failed:', fullError);
       removeBanner(saveBannerId);
-      if (/PermissionError/i.test(fullError) || /or higher is required/i.test(fullError)) {
+      if (isPermissionRefusal(fullError)) {
         // Public datasets allow anonymous viewing but saving always
         // requires a Hypha login (colab-rework-plan.md F5, revised).
         addBanner('Log in to save annotations', 'warning', 8000);

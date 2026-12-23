@@ -3,6 +3,7 @@ import VectorSource from 'ol/source/Vector';
 import { importGeoJSON } from '../exportAnnotation';
 import { Label, useAnnotationStore } from '../../../store/annotationStore';
 import { groupByLabel, labelSnapshot } from '../perLabelSave';
+import { isPermissionRefusal } from '../../colab/brokerApi';
 
 /**
  * Put the caller's own saved annotation for (label, stem) back on the canvas.
@@ -89,6 +90,9 @@ export const useRestoreSavedAnnotation = ({
   const activeLabelRef = useRef(activeLabel);
   activeLabelRef.current = activeLabel;
 
+  // Said once per dataset, not again on every image.
+  const toldForRef = useRef<AnnotationUrlSource | null>(null);
+
   return useCallback(
     async (stem: string, imageHeightPx: number, mySeq: number) => {
       if (!service) {
@@ -161,6 +165,21 @@ export const useRestoreSavedAnnotation = ({
         );
       } catch (err: any) {
         const detail = err?.message || String(err);
+        if (isPermissionRefusal(detail)) {
+          // The normal answer to a visitor who may look but not annotate, so
+          // there is no annotation of theirs to miss, and no fault to log.
+          console.info('[AnnotatePage] no saved annotation to restore: this visitor may not annotate here');
+          if (mySeq !== imageLoadSeqRef.current || toldForRef.current === service) return;
+          toldForRef.current = service;
+          addBanner(
+            detail.includes("User 'anonymous'")
+              ? 'You can look at this dataset. Log in to save annotations.'
+              : 'You can look at this dataset, but your account cannot save annotations to it.',
+            'info',
+            8000,
+          );
+          return;
+        }
         console.error('[AnnotatePage] restoreSavedAnnotation failed:', detail);
         if (mySeq !== imageLoadSeqRef.current) return;
         addBanner(

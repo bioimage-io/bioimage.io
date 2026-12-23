@@ -8,13 +8,14 @@ export const POLL_LIMIT = 40;
  * The right edge, in viewport pixels, of the first element matching
  * `selector`, kept current as that element resizes (a tool bar that
  * collapses or expands) and as the window resizes. `fallback` until the
- * element exists.
+ * element exists. Pass a `remountKey` that changes when the element is taken
+ * away and put back, so that the new one is found and observed.
  *
  * Used to place a floating panel beside another one whose width depends on
  * its content, instead of guessing a fixed offset that the other panel's
  * width can overrun.
  */
-export function useRightEdgeOf(selector: string, fallback: number): number {
+export function useRightEdgeOf(selector: string, fallback: number, remountKey?: unknown): number {
   const [edge, setEdge] = useState(fallback);
   useEffect(() => {
     let el: Element | null = null;
@@ -48,6 +49,6 @@ export function useRightEdgeOf(selector: string, fallback: number): number {
       window.removeEventListener('resize', measure);
       ro?.disconnect();
     };
-  }, [selector]);
+  }, [selector, remountKey]);
   return edge;
 }

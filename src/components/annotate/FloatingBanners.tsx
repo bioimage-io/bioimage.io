@@ -121,7 +121,9 @@ const FloatingBanners: React.FC<FloatingBannersProps> = ({ banners }) => {
                 bgcolor: typeColors[banner.type],
                 color: '#fff',
                 borderRadius: 1.5,
-                pointerEvents: 'auto',
+                // A banner lies over the action panel. Only its own button takes
+                // clicks, so everything beneath it stays usable.
+                pointerEvents: 'none',
               }}
             >
               <TypeIcon type={banner.type} />
@@ -132,7 +134,8 @@ const FloatingBanners: React.FC<FloatingBannersProps> = ({ banners }) => {
                 <IconButton
                   size="small"
                   onClick={() => handleShowDetails(banner)}
-                  sx={{ color: '#fff', p: 0.5, ml: 0.5 }}
+                  aria-label="Show details"
+                  sx={{ color: '#fff', p: 0.5, ml: 0.5, pointerEvents: 'auto' }}
                 >
                   <DescriptionOutlinedIcon sx={{ fontSize: 18 }} />
                 </IconButton>

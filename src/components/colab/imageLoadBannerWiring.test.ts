@@ -29,9 +29,9 @@ const read = (rel: string) => fs.readFileSync(path.join(__dirname, rel), 'utf8')
 
 const PAGE = read('../../pages/AnnotatePage.tsx');
 
-/** The image-load catch, from the console.error that opens it to the finally. */
+/** The image-load catch, from the logBrokerFailure that opens it to the finally. */
 function imageLoadCatch(source: string): string {
-  const start = source.indexOf("console.error('[AnnotatePage] loadImageByStem failed:'");
+  const start = source.indexOf("logBrokerFailure('[AnnotatePage] loadImageByStem failed'");
   expect(start).toBeGreaterThan(-1);
   const end = source.indexOf('} finally {', start);
   expect(end).toBeGreaterThan(start);

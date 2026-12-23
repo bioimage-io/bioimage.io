@@ -171,3 +171,43 @@ describe('and still stamps the CURRENT label, not the one it was built with', ()
     expect(service.getMyAnnotationUrl).toHaveBeenCalledWith('stem-1', 'nuclei');
   });
 });
+
+describe('when the saved annotation cannot be read', () => {
+  const run = async (message: string) => {
+    const logged: string[] = [];
+    const spies = (['log', 'info', 'warn', 'error'] as const).map((level) =>
+      jest.spyOn(console, level).mockImplementation((...a: unknown[]) => { logged.push(`${level}: ${a.join(' ')}`); }));
+    const service = { getMyAnnotationUrl: jest.fn(async () => { throw new Error(message); }) };
+    const { hook, options } = setUp({ service, activeLabel: LOADED } as any);
+    await act(async () => { await hook.result.current('stem-1', 512, 0); });
+    spies.forEach((spy) => spy.mockRestore());
+    return { said: (options.addBanner as jest.Mock).mock.calls, logged: logged.join('\n') };
+  };
+  const refusal = (user: string) =>
+    `RemoteError: Traceback (most recent call last):\n  File "/srv/broker.py", line 282\nPermissionError: User '${user}' has role 'public' on 'x/annotation-a'; 'annotator' or higher is required.`;
+
+  it.each([
+    ['anonymous', 'You can look at this dataset. Log in to save annotations.'],
+    ['github|7', 'You can look at this dataset, but your account cannot save annotations to it.'],
+  ])('tells %s what they can do here, and logs no traceback', async (user, sentence) => {
+    const { said, logged } = await run(refusal(user));
+    expect(said).toEqual([[sentence, 'info', 8000]]);
+    expect(logged).not.toMatch(/Traceback/);
+  });
+
+  it('says it once, not again on every image', async () => {
+    jest.spyOn(console, 'info').mockImplementation(() => {});
+    const service = { getMyAnnotationUrl: jest.fn(async () => { throw new Error(refusal('anonymous')); }) };
+    const { hook, options } = setUp({ service, activeLabel: LOADED } as any);
+    await act(async () => { await hook.result.current('stem-1', 512, 0); });
+    await act(async () => { await hook.result.current('stem-2', 512, 0); });
+    expect(service.getMyAnnotationUrl).toHaveBeenCalledTimes(2);
+    expect(options.addBanner).toHaveBeenCalledTimes(1);
+  });
+
+  it('still warns, and logs the whole error, when it is a real failure', async () => {
+    const { said, logged } = await run('RemoteError: Traceback (most recent call last):\nOSError: storage is down');
+    expect(said[0][0]).toMatch(/^Could not load your saved annotation for this image\./);
+    expect(logged).toMatch(/^error: .*Traceback[\s\S]*storage is down/);
+  });
+});

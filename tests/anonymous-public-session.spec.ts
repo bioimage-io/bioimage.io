@@ -119,6 +119,8 @@ test.describe('a visitor with no account', () => {
     // link and logs in later never sees the guide at all, and nothing on
     // screen afterwards shows that it was spent.
     test.setTimeout(180000);
+    const consoleLines: string[] = [];
+    page.on('console', (msg) => consoleLines.push(`${msg.type()}: ${msg.text()}`));
     await page.addInitScript(() => localStorage.removeItem('bioimage-annotation-tutorial-seen'));
     await page.goto(annotateUrl(PRIVATE_DATASET, 'any-stem'));
     await assertLoggedOut(page);
@@ -145,6 +147,13 @@ test.describe('a visitor with no account', () => {
     expect(shown).not.toMatch(/broker\.py/);
     // An IPv4 literal, which is how the cluster address appeared.
     expect(shown).not.toMatch(/\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/);
+
+    // Nor in the console, also after leaving the tab and coming back to it.
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await expect
+      .poll(() => consoleLines.filter((l) => /index refetch.*refused/.test(l)).length, { timeout: 30000 })
+      .toBeGreaterThan(0);
+    expect(consoleLines.filter((l) => /Traceback/.test(l))).toEqual([]);
 
     await page.screenshot({ path: 'test-results/anon-private-deeplink-refused.png' });
   });

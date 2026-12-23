@@ -46,7 +46,7 @@ const PAGE = fs.readFileSync(
 
 /** The dataset-index read's catch, from its classify line to the end of the effect. */
 function indexCatch(source: string): string {
-  const start = source.indexOf("const refused = /PermissionError/i.test(message)");
+  const start = source.indexOf("const refused = isPermissionRefusal(message)");
   expect(start).toBeGreaterThan(-1);
   const end = source.indexOf('return () => { cancelled = true; };', start);
   expect(end).toBeGreaterThan(start);

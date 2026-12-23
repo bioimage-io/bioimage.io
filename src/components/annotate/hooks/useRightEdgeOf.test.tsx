@@ -2,8 +2,8 @@ import React from 'react';
 import { act, render, screen } from '@testing-library/react';
 import { POLL_LIMIT, POLL_MS, useRightEdgeOf } from './useRightEdgeOf';
 
-function Probe() {
-  const edge = useRightEdgeOf('#bar', 248);
+function Probe({ gone = false }: { gone?: boolean }) {
+  const edge = useRightEdgeOf('#bar', 248, gone);
   return <p data-testid="edge">{edge}</p>;
 }
 
@@ -29,6 +29,29 @@ describe('useRightEdgeOf', () => {
       jest.advanceTimersByTime(POLL_MS);
     });
     expect(screen.getByTestId('edge')).toHaveTextContent('236');
+  });
+
+  it('observes the new element when the old one was taken away and put back', () => {
+    const observed: Element[] = [];
+    const original = (global as any).ResizeObserver;
+    (global as any).ResizeObserver = class {
+      observe(el: Element) { observed.push(el); }
+      disconnect() {}
+    };
+    try {
+      mountBar(236);
+      const { rerender } = render(<Probe />);
+      act(() => { jest.advanceTimersByTime(POLL_MS); });
+      document.querySelector('#bar')!.remove();
+      rerender(<Probe gone />);
+      mountBar(300);
+      rerender(<Probe />);
+      act(() => { jest.advanceTimersByTime(POLL_MS); });
+      expect(screen.getByTestId('edge')).toHaveTextContent('300');
+      expect(observed[observed.length - 1]).toBe(document.querySelector('#bar'));
+    } finally {
+      (global as any).ResizeObserver = original;
+    }
   });
 
   it('stops polling on a page that never renders the element', () => {
