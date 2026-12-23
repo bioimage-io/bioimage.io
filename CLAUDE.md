@@ -212,8 +212,11 @@ The precise claim is: **a new `src/` type error cannot pass `npm test` or `pnpm 
 shares a key with a baseline entry fixed in the same change.**
 
 It costs about 22 seconds, and `pretest` pays that on every `npm test`, watch mode included.
-That is deliberate: the alternative, leaving it to a workflow, is how `src/` went unchecked for
-as long as it did. Run it alone with `npm run typecheck:src` when you only want the gate.
+That is deliberate: the alternative, leaving it ONLY to a workflow, is how `src/` went unchecked
+for as long as it did. The Tests workflow runs this same gate as well, in a step of its own, so
+the two are not alternatives any more. The hook is what stops an error before it is committed;
+the workflow is what catches one from a checkout that never ran the hook. Run it alone with
+`npm run typecheck:src` when you only want the gate.
 
 It fetches that compiler the same way `typecheck:tests` does, with `npx -y -p typescript@5.6`,
 so the first run on a machine needs the network and later ones come from the npx cache. If it

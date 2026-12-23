@@ -68,7 +68,14 @@ jobs:
           node-version: '22'
           cache: 'pnpm'
 
+      # IT HAS AN id BECAUSE THE TWO `!cancelled()` STEPS BELOW HAVE TO ASK ABOUT IT.
+      #
+      # `!cancelled()` alone runs a step even when the install failed, so a run that never got its
+      # dependencies showed three red steps instead of one, and the later two carried errors about
+      # react-scripts not being found, which is a true message about the wrong thing. Those steps
+      # now also require this one to have succeeded, so a broken install leaves them SKIPPED.
       - name: Install dependencies
+        id: install
         run: pnpm install
 
       # Prove the punctuation check can still go RED before trusting it when it says green. It
@@ -112,14 +119,19 @@ jobs:
       # third check in front of the suite would have made it worse. These conditions make the
       # three checks report independently on one run, which is the point of giving each its own
       # name. `!cancelled()` rather than `always()`, so cancelling a run still stops it.
+      #
+      # AND WHY EACH ALSO ASKS ABOUT THE INSTALL. `!cancelled()` on its own is too generous: it
+      # also runs these when Checkout, Setup or Install dependencies failed, and neither of them
+      # can say anything useful without `node_modules`. The second half of the condition keeps
+      # them SKIPPED in that case, so a broken install reports as one red step rather than three.
       - name: Type check src/
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm run typecheck:src
 
       # CI=true is set by the runner, so react-scripts test runs once instead of watching.
       # --watchAll=false states that rather than relying on it.
       - name: Test suite
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm exec react-scripts test --watchAll=false
 
       # STILL NO `tsc --noEmit` STEP, and that remains deliberate. The pinned compiler exits 1
