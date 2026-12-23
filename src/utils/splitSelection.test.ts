@@ -1,4 +1,4 @@
-import { splitAfterListing } from './splitSelection';
+import { splitAfterListing, splitContentsKnown } from './splitSelection';
 
 const found = [{ name: 'trained' }, { name: 'other' }];
 
@@ -12,8 +12,25 @@ describe('splitAfterListing', () => {
     expect(splitAfterListing(null, found, { a: 'train', b: 'unused' })).toBeNull();
     expect(splitAfterListing(null, found, { a: 'test' })).toBeNull();
   });
+  it('stays on the new split once it has been given a name', () => {
+    expect(splitAfterListing(null, found, {}, true)).toBeNull();
+  });
   it('keeps a selection that still exists, with or without choices', () => {
     expect(splitAfterListing('other', found, {})).toBe('other');
     expect(splitAfterListing('other', found, { a: 'train' })).toBe('other');
+  });
+});
+
+describe('splitContentsKnown', () => {
+  it('is true for a new split, which has none', () => {
+    expect(splitContentsKnown(null, 'cells', null)).toBe(true);
+  });
+  it('is false for another label\'s split of the same name', () => {
+    expect(splitContentsKnown('default', 'nuclei', { name: 'default', label: 'cells' })).toBe(false);
+  });
+  it('is false until the contents are those of the split selected now', () => {
+    expect(splitContentsKnown('b', 'cells', null)).toBe(false);
+    expect(splitContentsKnown('b', 'cells', { name: 'a', label: 'cells' })).toBe(false);
+    expect(splitContentsKnown('b', 'cells', { name: 'b', label: 'cells' })).toBe(true);
   });
 });

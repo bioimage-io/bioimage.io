@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import TrainingPage from './TrainingPage';
 
 /**
@@ -208,5 +208,98 @@ describe('choices made while the saved splits are still loading', () => {
     await screen.findByRole('button', { name: /auto-distribute/i });
     await arrive();
     await waitFor(() => expect(picker().value).toBe('trained-split'));
+  });
+
+  it('stay on the new split when only its name was typed', async () => {
+    const arrive = lateSplits();
+    walkTo(`?label=${LABEL}`);
+    const name = await screen.findByPlaceholderText('Split name');
+    await userEvent.clear(name);
+    await userEvent.type(name, 'mine');
+    await arrive();
+    expect(await screen.findByRole('option', { name: 'trained-split (trained)' })).toBeInTheDocument();
+    expect(picker().value).toBe('__new__');
+    expect(screen.getByPlaceholderText('Split name')).toHaveValue('mine');
+  });
+});
+
+/**
+ * A saved split is selected by name before its contents have been read, and
+ * until then every image looks unused. Auto-distribute worked in that gap and
+ * put held-out images into a split a model was already trained on.
+ */
+describe('a saved split whose contents are still loading', () => {
+  const TRAINED = { name: 'trained-split', label: LABEL, checkpoint: { session_id: 's1', model_type: 'cpsam' } };
+  const auto = () => screen.findByRole('button', { name: /auto-distribute/i });
+  const picker = () => screen.getByRole('option', { name: '+ New split' }).closest('select') as HTMLSelectElement;
+
+  it('takes no assignment, by button or by image, until they arrive', async () => {
+    let arrive: (v: unknown) => void = () => {};
+    mockListSplits.mockResolvedValue([TRAINED]);
+    mockGetSplit.mockReturnValue(new Promise((r) => { arrive = r; }));
+    walkTo(`?label=${LABEL}`);
+    await waitFor(() => expect(picker().value).toBe('trained-split'));
+    expect(await auto()).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^a is unused/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /extend split/i })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: /^a is unused/i }));
+    expect(screen.queryByRole('button', { name: /^a is train/i })).toBeNull();
+    await act(async () => { arrive({ ...TRAINED, train: ['b'], test: [] }); });
+    expect(await auto()).toBeEnabled();
+    await userEvent.click(screen.getByRole('button', { name: /^a is unused/i }));
+    expect(await screen.findByRole('button', { name: /^a is train/i })).toBeInTheDocument();
+  });
+
+  it('takes none when they could not be read at all', async () => {
+    mockListSplits.mockResolvedValue([TRAINED]);
+    mockGetSplit.mockRejectedValue(new Error('connection lost'));
+    walkTo(`?label=${LABEL}`);
+    await screen.findByText(/connection lost/);
+    expect(await auto()).toBeDisabled();
+  });
+});
+
+/** Every label's split is often called "default", so its name does not say whose it is. */
+describe('changing to another label', () => {
+  const OTHER = 'other';
+  const split = (label: string) => ({ name: 'default', label, checkpoint: { session_id: `s-${label}`, model_type: 'cpsam' } });
+  const auto = () => screen.findByRole('button', { name: /auto-distribute/i });
+  const walkBetween = () => {
+    const both = [{ name: LABEL, description: '' }, { name: OTHER, description: '' }];
+    mockDiscoverLabels.mockResolvedValue(both);
+    render(
+      <MemoryRouter initialEntries={[`/training/${ALIAS}/finetune?label=${LABEL}`]}>
+        <Link to={`/training/${ALIAS}/finetune?label=${OTHER}`}>go to other</Link>
+        <Routes>
+          <Route path="/training/*" element={<TrainingPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+  };
+
+  it('does not take the first label\'s split for the second one\'s, though both are named the same', async () => {
+    let arrive: (v: unknown) => void = () => {};
+    mockListSplits.mockImplementation(async (_s: unknown, _a: unknown, label: string) => [split(label)]);
+    mockGetSplit.mockImplementation((_s: unknown, _a: unknown, label: string) =>
+      label === LABEL
+        ? Promise.resolve({ ...split(LABEL), train: ['b'], test: [] })
+        : new Promise((r) => { arrive = r; }),
+    );
+    walkBetween();
+    await waitFor(async () => expect(await auto()).toBeEnabled());
+    await userEvent.click(screen.getByText('go to other'));
+    await waitFor(() => expect(mockGetSplit).toHaveBeenCalledWith(expect.anything(), ARTIFACT, OTHER, 'default'));
+    expect(await auto()).toBeDisabled();
+    await act(async () => { arrive({ ...split(OTHER), train: ['b'], test: [] }); });
+    expect(await auto()).toBeEnabled();
+  });
+
+  it('leaves the choices made for the first label behind', async () => {
+    walkBetween();
+    await userEvent.click(await screen.findByRole('button', { name: /^a is unused/i }));
+    expect(await screen.findByRole('button', { name: /^a is train/i })).toBeInTheDocument();
+    await userEvent.click(screen.getByText('go to other'));
+    expect(await screen.findByRole('button', { name: /^a is unused/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^a is train/i })).toBeNull();
   });
 });

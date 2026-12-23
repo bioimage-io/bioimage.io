@@ -45,6 +45,8 @@ export interface FinetuneViewProps {
   // train/test membership isn't known yet, so staging changes or starting
   // training during this window would race against stale (empty) state.
   activeSplitLoading: boolean;
+  /** False until the selected saved split's own contents have been read. */
+  splitKnown: boolean;
   onSelectSplit: (name: string | null) => void;
   newSplitName: string;
   onNewSplitNameChange: (value: string) => void;
@@ -160,6 +162,7 @@ const FinetuneView: React.FC<FinetuneViewProps> = ({
   activeSplitName,
   activeSplit,
   activeSplitLoading,
+  splitKnown,
   onSelectSplit,
   newSplitName,
   onNewSplitNameChange,
@@ -210,7 +213,7 @@ const FinetuneView: React.FC<FinetuneViewProps> = ({
   const hasStagedChanges = stagedTrainCount > 0 || stagedTestCount > 0;
   const saveDisabled =
     isSaving ||
-    (!isNewSplit && activeSplitLoading) ||
+    !splitKnown ||
     (!isNewSplit && !hasStagedChanges) ||
     (isNewSplit && stagedTrainCount === 0);
 
@@ -398,7 +401,7 @@ const FinetuneView: React.FC<FinetuneViewProps> = ({
           />
           <button
             onClick={onAutoDistribute}
-            disabled={stagedUnusedCount === 0}
+            disabled={stagedUnusedCount === 0 || !splitKnown}
             className="px-3 py-1.5 bg-white border border-gray-200 rounded-lg hover:border-purple-300 hover:bg-purple-50 text-xs font-medium text-gray-700 transition-colors disabled:opacity-50 shrink-0"
           >
             Auto-distribute

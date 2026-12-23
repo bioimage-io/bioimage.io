@@ -61,7 +61,7 @@ import { useTrainingCapabilities } from '../../hooks/useTrainingCapabilities';
 import { isSmallImageDims, readImageDimensions, SMALL_IMAGE_WARNING_TEXT } from '../../utils/imageSize';
 import HintTooltip from '../HintTooltip';
 import LabelManager from './LabelManager';
-import { splitAfterListing } from '../../utils/splitSelection';
+import { splitAfterListing, splitContentsKnown } from '../../utils/splitSelection';
 import { showToast } from '../../store/toastStore';
 import { heldOutStems, planAutoDistribute } from '../../utils/heldOut';
 import LabelOverlayPreview from './LabelOverlayPreview';
@@ -434,6 +434,13 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   // Read when the split list arrives, so choices made while it loaded count.
   const assignmentRef = useRef(assignment);
   assignmentRef.current = assignment;
+  const newSplitNamedRef = useRef(false);
+  // Choices belong to the label they were made for: another label has its own
+  // annotated images and its own splits.
+  useEffect(() => {
+    setAssignment({});
+    newSplitNamedRef.current = false;
+  }, [selectedLabel]);
   const [isSavingSplit, setIsSavingSplit] = useState(false);
   const [splitSaveError, setSplitSaveError] = useState<string | null>(null);
   const [ftModelType, setFtModelType] = useState<string>('vit_t_lm');
@@ -604,7 +611,7 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
         const found = await listSplits(server, artifactId, selectedLabel);
         if (!active) return;
         setExistingSplits(found);
-        setActiveSplitName((prev) => splitAfterListing(prev, found, assignmentRef.current));
+        setActiveSplitName((prev) => splitAfterListing(prev, found, assignmentRef.current, newSplitNamedRef.current));
       } catch (err) {
         if (active) setSplitSaveError((err as Error).message || 'Failed to load splits.');
       } finally {
@@ -1732,20 +1739,23 @@ print("Service registered successfully", end='')
   // Click-to-cycle assignment badge (§23.4 item 3, replacing the old §20
   // drag-and-drop interaction). No-op on a stem that's already a locked
   // member of the active split — add-only splits can't un-assign a member.
+  const splitKnown = splitContentsKnown(activeSplitName, selectedLabel, activeSplit);
   const cycleAssignment = useCallback((stem: string) => {
+    if (!splitKnown) return;
     if (activeSplit?.train.includes(stem) || activeSplit?.test.includes(stem)) return;
     setAssignment((prev) => {
       const current = prev[stem] ?? 'unused';
       const next: 'train' | 'test' | 'unused' = current === 'unused' ? 'train' : current === 'train' ? 'test' : 'unused';
       return { ...prev, [stem]: next };
     });
-  }, [activeSplit]);
+  }, [activeSplit, splitKnown]);
 
   // Shuffle only the unused pool (unlocked, currently-displayed stems) into
   // train/test at `trainPercent`; locked split members are never touched.
   // Two annotated images stay unused, so a trained model can be scored on
   // images it never saw (see utils/heldOut).
   const autoDistribute = useCallback(() => {
+    if (!splitKnown) return;
     const lockedTrain = new Set(activeSplit?.train ?? []);
     const lockedTest = new Set(activeSplit?.test ?? []);
     const pool = displayedImageRows
@@ -1758,7 +1768,7 @@ print("Service registered successfully", end='')
         [...xs].sort(() => Math.random() - 0.5),
       ),
     );
-  }, [activeSplit, displayedImageRows, trainPercent, annotatedStems]);
+  }, [activeSplit, displayedImageRows, trainPercent, annotatedStems, splitKnown]);
 
   const handleSaveSplit = async () => {
     setIsSavingSplit(true);
@@ -1771,6 +1781,7 @@ print("Service registered successfully", end='')
         result = await createSplit(server, artifactId, selectedLabel, newSplitName, train, test, trainPercent / 100);
         setExistingSplits((prev) => [...prev, splitDocToSummary(result)]);
         setActiveSplitName(newSplitName);
+        newSplitNamedRef.current = false;
       } else {
         result = await updateSplit(server, artifactId, selectedLabel, activeSplitName, train, test);
         setExistingSplits((prev) => prev.map((s) => (s.name === result.name ? splitDocToSummary(result) : s)));
@@ -1863,7 +1874,8 @@ print("Service registered successfully", end='')
           e.stopPropagation();
           cycleAssignment(row.stem);
         }}
-        className={`px-2.5 py-1 rounded-full text-xs font-medium transition-colors shrink-0 ${splitBadgeClass(value)}`}
+        disabled={!splitKnown}
+        className={`px-2.5 py-1 rounded-full text-xs font-medium transition-colors shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${splitBadgeClass(value)}`}
         title={SPLIT_CYCLE_HINT}
         aria-label={`${row.stem} is ${SPLIT_LABELS[value].toLowerCase()}. ${SPLIT_CYCLE_HINT}`}
       >
@@ -2916,9 +2928,13 @@ print("Service registered successfully", end='')
                 activeSplitName={activeSplitName}
                 activeSplit={activeSplit}
                 activeSplitLoading={activeSplitLoading}
+                splitKnown={splitKnown}
                 onSelectSplit={setActiveSplitName}
                 newSplitName={newSplitName}
-                onNewSplitNameChange={setNewSplitName}
+                onNewSplitNameChange={(name) => {
+                  newSplitNamedRef.current = name.trim().length > 0;
+                  setNewSplitName(name);
+                }}
                 trainPercent={trainPercent}
                 onTrainPercentChange={setTrainPercent}
                 onAutoDistribute={autoDistribute}
