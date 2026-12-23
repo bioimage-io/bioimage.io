@@ -20,6 +20,12 @@ const mount = (props: object) =>
     />,
   );
 
+it('says when the service only has trainers this page cannot name, and not that it has none', () => {
+  mount({ unknownTrainersOnly: true });
+  expect(screen.getByText('This service has no trainer that this page can start. Pick another service under Advanced.')).toBeInTheDocument();
+  expect(screen.queryByText(/did not report any training method/)).toBeNull();
+});
+
 it('says no site accepts runs only when that is known', () => {
   mount({});
   expect(screen.getByText(/No site is accepting training runs/)).toBeInTheDocument();

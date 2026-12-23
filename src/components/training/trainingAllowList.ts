@@ -88,35 +88,48 @@ export const ALLOW_LISTED_TRAINERS: TrainerOption[] = [
 ];
 
 /**
- * The trainers to offer for a capabilities response, allow-list first and any
- * backend the trainer reports that this build has never heard of after it.
- *
- * The second half is the "plus any registered plugin" the review asked for, and
- * it is derivation rather than another list: a plugin that registers a new
- * backend is offered under its own key, which is worse than a written name and
- * far better than being invisible. When the training application grows an
- * interface for declaring its own trainers, this function is where it replaces
- * both halves.
+ * The trainers to offer for a capabilities response: the ones named above that
+ * the service reports. A backend this page has no name for is not offered,
+ * because nothing here could tell a reader what they would be picking.
  *
  * @param backends Every `backend` the trainer reported, in any order.
  */
 export function trainersFor(backends: string[]): TrainerOption[] {
   const seen = new Set(backends);
   // An allow-listed trainer whose backend the service does not report is not
-  // offered: it would be a name with no base model under it.
-  const known = ALLOW_LISTED_TRAINERS.filter((t) => t.backends.some((b) => seen.has(b)));
-  const claimed = new Set(ALLOW_LISTED_TRAINERS.flatMap((t) => t.backends));
-  const plugins: TrainerOption[] = backends
-    .filter((b) => !claimed.has(b))
-    // Duplicates are expected: `backends` comes from one entry per MODEL.
-    .filter((b, i, all) => all.indexOf(b) === i)
-    .map((b) => ({
-      id: b,
-      name: b,
-      about: `A training plugin this page does not know by name. It was registered on the trainer as "${b}", and its base models are listed beside it.`,
-      backends: [b],
-    }));
-  return [...known, ...plugins];
+  // offered either: it would be a name with no base model under it.
+  return ALLOW_LISTED_TRAINERS.filter((t) => t.backends.some((b) => seen.has(b)));
+}
+
+/** Whether a run made by this backend can be continued from this page. Older runs name none. */
+export function isListedBackend(backend: string | null | undefined): boolean {
+  return !backend || ALLOW_LISTED_TRAINERS.some((t) => t.backends.includes(backend));
+}
+
+/**
+ * A base model as a reader sees it. The prompts-only trainer marks its models
+ * with a suffix of its own, which the trainer's name already says.
+ */
+export function modelTypeText(modelType: string): string {
+  return modelType.replace(/-interactive$/, '');
+}
+
+/**
+ * What a reader calls the trainer of a past run, or null when this page has no
+ * name for it. Wider than the list above: a run made elsewhere still shows.
+ */
+export function trainerNameOf(backend: string | null | undefined): string | null {
+  switch (backend) {
+    case 'microsam':
+      return 'micro-SAM';
+    case 'microsam-interactive':
+      return 'micro-SAM (prompts only)';
+    // Not "Cellpose-SAM": the same trainer also fine-tunes Cellpose-DINO.
+    case 'cellpose':
+      return 'Cellpose';
+    default:
+      return null;
+  }
 }
 
 /** The trainer an individual model's backend belongs to, or null. */

@@ -13,7 +13,9 @@ import {
   siteOfServiceId,
   TRAINER_APP_ID,
   TRAINING_SITES,
+  isListedBackend,
   trainerForBackend,
+  trainerNameOf,
   trainersFor,
 } from './trainingAllowList';
 import {
@@ -46,22 +48,20 @@ describe('the trainer allow-list', () => {
     expect(trainers.map((t) => t.id)).toEqual(['cellpose']);
   });
 
-  it('offers a backend it has never heard of, under its own key', () => {
-    // The "plus any registered plugin" half of the review. A plugin whose
-    // backend is not in the written list must still be reachable, because
-    // invisible is the one outcome a plugin author cannot debug.
-    const trainers = trainersFor(['microsam', 'nnunet']);
-    expect(trainers.map((t) => t.id)).toEqual(['microsam', 'nnunet']);
-    const plugin = trainers.find((t) => t.id === 'nnunet')!;
-    expect(plugin.backends).toEqual(['nnunet']);
-    expect(plugin.about).toContain('nnunet');
+  it.each(['microsam-interactive', 'nnunet'])('does not offer %s, which it has no name for', (unknown) => {
+    expect(trainersFor(['microsam', unknown, 'cellpose', unknown]).map((t) => t.id)).toEqual(['microsam', 'cellpose']);
+    expect(trainersFor([unknown])).toEqual([]);
   });
 
-  it('does not list one plugin backend twice, however many models report it', () => {
-    // `backends` arrives as one entry per MODEL, so duplicates are the norm
-    // rather than the exception.
-    const trainers = trainersFor(['nnunet', 'nnunet', 'nnunet']);
-    expect(trainers).toHaveLength(1);
+  it('continues runs of the trainers it lists, and old ones that name none', () => {
+    expect(['microsam', 'cellpose', undefined, null].map(isListedBackend)).toEqual([true, true, true, true]);
+    expect(['microsam-interactive', 'nnunet'].map(isListedBackend)).toEqual([false, false]);
+  });
+
+  it('names the trainer of a past run, never by its id', () => {
+    expect(['microsam', 'microsam-interactive', 'cellpose'].map(trainerNameOf))
+      .toEqual(['micro-SAM', 'micro-SAM (prompts only)', 'Cellpose']);
+    expect(['nnunet', undefined].map(trainerNameOf)).toEqual([null, null]);
   });
 
   it('maps a model back to the trainer that trains it', () => {

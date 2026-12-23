@@ -37,6 +37,9 @@ const mockGetTrainingUrls = jest.fn();
 configure({ asyncUtilTimeout: 8000 });
 jest.setTimeout(30000);
 
+// null: no answer yet, so the page shows its own list of models.
+const mockCapabilities = { value: null as unknown };
+beforeEach(() => { mockCapabilities.value = null; });
 const mockListSplits = jest.fn();
 const mockGetSplit = jest.fn();
 const mockCreateSplit = jest.fn();
@@ -64,8 +67,21 @@ jest.mock('../colab/datasetApi', () => ({
   getAnnotatedStems: (...a: unknown[]) => mockAnnotatedStems(...a),
 }));
 
+// Runs and exported models that could be continued from.
+const mockSessions = { value: {} as Record<string, unknown> };
+const mockExports = { value: [] as unknown[] };
+beforeEach(() => { mockSessions.value = {}; mockExports.value = []; });
+jest.mock('../../utils/trainingServicePin', () => ({
+  ...jest.requireActual('../../utils/trainingServicePin'),
+  resolvePinnedTrainingService: async () => ({ list_training_sessions: async () => mockSessions.value }),
+}));
+jest.mock('../../utils/finetuneCheckpoints', () => ({
+  ...jest.requireActual('../../utils/finetuneCheckpoints'),
+  listExportedCheckpoints: async () => mockExports.value,
+}));
+
 jest.mock('../../hooks/useTrainingCapabilities', () => ({
-  useTrainingCapabilities: () => ({ capabilities: null, loading: false, error: null }),
+  useTrainingCapabilities: () => ({ capabilities: mockCapabilities.value, loading: false, error: null }),
 }));
 
 jest.mock('../../hooks/useTrainingWorkers', () => ({
@@ -411,5 +427,95 @@ describe('what the split builder says when a split cannot be saved or read', () 
     walkTo(`?label=${LABEL}`);
     expect(await screen.findByText('The split is not readable.')).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(/Traceback/);
+  });
+});
+
+describe('which trainers the page offers', () => {
+  const model = (model_type: string, backend: string, family: string) => ({ model_type, backend, family, size: 'base', trainable: true });
+  const interactive = model('vit_b_lm-interactive', 'microsam-interactive', 'lm');
+
+  it('leaves out the ones it has no name for, with their base models', async () => {
+    mockCapabilities.value = { models: [model('vit_b_lm', 'microsam', 'lm'), model('cpsam', 'cellpose', 'cellpose'), interactive] };
+    walkTo(`?label=${LABEL}`);
+    expect(await screen.findByRole('button', { name: 'micro-SAM' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cellpose-SAM' })).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/interactive/);
+    expect(screen.getAllByRole('button', { name: 'Base' })).toHaveLength(1);
+  });
+
+  const both = [model('vit_b_lm', 'microsam', 'lm'), model('cpsam', 'cellpose', 'cellpose'), interactive];
+  const run = (session_id: string, model_type: string, backend?: string) =>
+    ({ session_id, model_type, backend, label: LABEL, status: 'COMPLETED', checkpoint_available: true, end_time: 1 });
+  const exported = (name: string, modelType: string) =>
+    ({ artifactId: `x/${name}`, name, modelType, checkpointFile: 'w.pt', staged: false });
+
+  it('continues no run and no exported model of such a trainer', async () => {
+    mockCapabilities.value = { models: both, parameters: [] };
+    mockSessions.value = { a: run('2026-01-01-000000-aaaaaaaa', 'vit_b_lm-interactive', 'microsam-interactive') };
+    mockExports.value = [exported('prompts', 'vit_b_lm-interactive')];
+    walkTo(`?label=${LABEL}`);
+    expect(await screen.findByRole('button', { name: 'Exported model' })).toBeDisabled();
+    await waitFor(() => expect(screen.queryByText(/Looking for checkpoints/)).toBeNull());
+    expect(screen.getByRole('button', { name: 'Previous run' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Exported model' })).toBeDisabled();
+  });
+
+  it('control: continues the runs and exported models of the trainers it offers', async () => {
+    mockCapabilities.value = { models: both, parameters: [] };
+    mockSessions.value = { a: run('2026-01-01-000000-aaaaaaaa', 'cpsam', 'cellpose'), b: run('2026-01-01-000000-bbbbbbbb', 'vit_b_lm-interactive', 'microsam-interactive') };
+    mockExports.value = [exported('prompts', 'vit_b_lm-interactive'), exported('cells', 'cpsam')];
+    walkTo(`?label=${LABEL}`);
+    const source = await screen.findByRole('button', { name: 'Exported model' });
+    await waitFor(() => expect(source).toBeEnabled());
+    await userEvent.click(source);
+    expect(screen.getByRole('option', { name: /cells/ })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /prompts/ })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Previous run' }));
+    expect(screen.getByRole('option', { name: /aaaa/ })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /bbbb/ })).toBeNull();
+  });
+
+  it('leaves out a trainer the service refuses to start', async () => {
+    mockCapabilities.value = { models: [{ ...both[0], allowlisted: false }, both[1]] };
+    walkTo(`?label=${LABEL}`);
+    expect(await screen.findByRole('button', { name: 'Cellpose-SAM' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'micro-SAM' })).toBeNull();
+  });
+
+  it('says so, and starts nothing, when the service has only such ones', async () => {
+    mockCapabilities.value = { models: [interactive] };
+    mockListSplits.mockResolvedValue([{ name: 'saved', label: LABEL, checkpoint: null }]);
+    mockGetSplit.mockResolvedValue({ name: 'saved', label: LABEL, train: ['a'], test: [], annotation_counts: { a: 1 }, history: [], checkpoint: null });
+    walkTo(`?label=${LABEL}`);
+    expect(await screen.findByText(/This service has no trainer that this page can start/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Base' })).toBeNull();
+    const next = screen.getByRole('button', { name: 'Continue to training' });
+    await waitFor(() => expect(next).toHaveAttribute('title', 'This service has no trainer that this page can start.'));
+    expect(next).toBeDisabled();
+  });
+
+  it('asks for a base model when the preset one is not on this service', async () => {
+    mockCapabilities.value = { models: [both[1]] };
+    mockListSplits.mockResolvedValue([{ name: 'saved', label: LABEL, checkpoint: null }]);
+    mockGetSplit.mockResolvedValue({ name: 'saved', label: LABEL, train: ['a'], test: [], annotation_counts: { a: 1 }, history: [], checkpoint: null });
+    walkTo(`?label=${LABEL}`);
+    const next = await screen.findByRole('button', { name: 'Continue to training' });
+    await waitFor(() => expect(next).toHaveAttribute('title', 'Pick a base model.'));
+    expect(next).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Base' }));
+    await waitFor(() => expect(next).toBeEnabled());
+  });
+
+  it.each([['vit_b_lm-interactive', true], ['cpsam', false]])('refuses it in the page address too: %s', async (type, refused) => {
+    mockCapabilities.value = { models: both, parameters: [] };
+    walkTo(`?label=${LABEL}&split=saved&model=${type}`);
+    const start = await screen.findByRole('button', { name: /start training/i });
+    if (refused) {
+      expect(await screen.findByText(/This page cannot start runs with this trainer/)).toBeInTheDocument();
+      expect(start).toBeDisabled();
+    } else {
+      expect(screen.queryByText(/This page cannot start runs with this trainer/)).toBeNull();
+    }
+    expect(document.body).not.toHaveTextContent(/interactive/);
   });
 });

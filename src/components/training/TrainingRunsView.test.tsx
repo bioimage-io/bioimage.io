@@ -110,7 +110,7 @@ describe('TrainingRunsView', () => {
     // validation epoch (2 of the 4 here).
     expect(container.querySelectorAll('svg path')).toHaveLength(1);
     expect(container.querySelectorAll('svg circle')).toHaveLength(2);
-    expect(screen.getByText(/reported by cellpose/)).toBeInTheDocument();
+    expect(screen.getByText(/reported by Cellpose/)).toBeInTheDocument();
   });
 
   it('does NOT claim epoch progress for a basis that is not measured', () => {
@@ -137,7 +137,7 @@ describe('TrainingRunsView', () => {
     // subtitle no longer promises one, and this sentence answers the question
     // instead of restating it.
     expect(screen.getByTestId('no-loss-note')).toHaveTextContent(
-      /microsam trainer does not report loss values/i,
+      /micro-SAM trainer does not report loss values/,
     );
   });
 
@@ -161,16 +161,30 @@ describe('TrainingRunsView', () => {
     expect(screen.queryByTestId('no-loss-note')).toBeNull();
   });
 
-  it.each(['microsam', 'microsam-interactive', 'stardist'])(
-    'promises no curve to a running %s run, whose trainer never sends one',
-    (backend) => {
+  it.each([
+    ['microsam', 'The micro-SAM trainer', 'micro-SAM'],
+    ['microsam-interactive', 'The micro-SAM (prompts only) trainer', 'micro-SAM (prompts only)'],
+    ['stardist', 'This trainer', 'Another trainer'],
+  ])(
+    'promises no curve to a running %s run, whose trainer never sends one, and names it in words',
+    (backend, subject, shown) => {
       const running: TrainingSessionDoc = { ...MICROSAM, backend, status: 'TRAINING', end_time: undefined };
       renderView({ runs: runsFromSessions({ b: running }), selectedId: MICROSAM.session_id });
       expect(screen.getByTestId('no-loss-note')).toHaveTextContent(
-        `The ${backend} trainer does not report loss values, so there is no curve for this run.`,
+        `${subject} does not report loss values, so there is no curve for this run.`,
       );
+      expect(screen.getAllByText(shown)).toHaveLength(2);
+      if (shown !== backend) expect(document.body).not.toHaveTextContent(backend);
     },
   );
+
+  it('names the trainer in the list and nowhere shows its id', () => {
+    const past = { ...MICROSAM, backend: 'microsam-interactive', model_type: 'vit_b_lm-interactive', config: { model_type: 'vit_b_lm-interactive', n_epochs: 2 } };
+    renderView({ runs: runsFromSessions({ b: past }), selectedId: MICROSAM.session_id });
+    expect(within(screen.getByText('organelles', { selector: 'button span' }).closest('button')!).getByText('micro-SAM (prompts only)')).toBeInTheDocument();
+    expect(screen.getAllByText('vit_b_lm')).toHaveLength(3);
+    expect(document.body).not.toHaveTextContent(/-interactive/);
+  });
 
   it('stops promising the curve once an epoch closed without a loss value', () => {
     const late: TrainingSessionDoc = { ...CELLPOSE, status: 'TRAINING', end_time: undefined, n_epochs_completed: 2, train_losses: undefined, test_losses: undefined };

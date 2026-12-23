@@ -36,6 +36,8 @@ export interface TrainingTargetPickerProps {
   selectedTrainerId: string | null;
   onSelectTrainer: (id: string) => void;
   trainersLoading: boolean;
+  /** The service does report trainers, but none that this page can name. */
+  unknownTrainersOnly?: boolean;
   workers: TrainingWorker[];
   workersLoading: boolean;
   workersError: string | null;
@@ -51,6 +53,7 @@ const TrainingTargetPicker: React.FC<TrainingTargetPickerProps> = ({
   selectedTrainerId,
   onSelectTrainer,
   trainersLoading,
+  unknownTrainersOnly = false,
   workers,
   workersLoading,
   workersError,
@@ -117,7 +120,9 @@ const TrainingTargetPicker: React.FC<TrainingTargetPickerProps> = ({
           <p className="text-[0.65rem] text-gray-400">Asking the trainer what it can train...</p>
         ) : trainers.length === 0 ? (
           <p className="text-[0.65rem] text-amber-700">
-            The trainer did not report any training method, so there is nothing to pick.
+            {unknownTrainersOnly
+              ? 'This service has no trainer that this page can start. Pick another service under Advanced.'
+              : 'The trainer did not report any training method, so there is nothing to pick.'}
           </p>
         ) : (
           <div className="flex gap-2">

@@ -29,6 +29,7 @@ import DatasetOverview from '../colab/DatasetOverview';
 import { getAnnotatedStems, pLimit } from '../colab/datasetApi';
 import { useDatasetName } from './useDatasetName';
 import { useTrainingCapabilities } from '../../hooks/useTrainingCapabilities';
+import { isListedBackend, modelTypeText } from './trainingAllowList';
 import {
   backendOfModel,
   buildTrainingModelOptions,
@@ -352,12 +353,6 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
   const haveTrainingTarget =
     !!trainingOverride || !!workersError || (!workersLoading && trainingWorkers.length > 0);
 
-  // `haveTrainingTarget` is derived just above, from the live worker list.
-  // It is in this gate rather than only in the picker's wording because a
-  // review found the two disagreeing: the picker said no site would take a run
-  // while this button happily started one.
-  const canStart =
-    hasPendingRun && !trainerUnreachable && readiness.state === 'ready' && haveTrainingTarget;
   // Which parameters start_training accepts depends on the backend the chosen
   // architecture belongs to: micro-sam takes n_objects_per_batch and
   // patch_size, Cellpose takes diam_mean, the rest are shared. The trainer
@@ -366,6 +361,16 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
   const pendingBackend = pendingModelType
     ? backendOfModel(buildTrainingModelOptions(trainingCapabilities), pendingModelType)
     : undefined;
+  // The address can name any model. One of a trainer this page does not offer
+  // is not started from here either.
+  const trainerOffered = isListedBackend(pendingBackend);
+
+  // `haveTrainingTarget` is derived just above, from the live worker list.
+  // It is in this gate rather than only in the picker's wording because a
+  // review found the two disagreeing: the picker said no site would take a run
+  // while this button happily started one.
+  const canStart =
+    hasPendingRun && trainerOffered && !trainerUnreachable && readiness.state === 'ready' && haveTrainingTarget;
   // VALIDATION FRACTION IS NOT A FIELD ANY MORE, and it is dropped here rather
   // than only hidden, so it is not sent either. The trainer reads it only
   // inside `if not val:` and its own description is "Val split fraction when
@@ -745,7 +750,7 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
           <p className="text-sm text-gray-500 mb-4">
             Split <span className="font-medium text-gray-700">{pendingSplit}</span> of label{' '}
             <span className="font-medium text-gray-700">{pendingLabel}</span>, training{' '}
-            <span className="font-medium text-gray-700">{pendingModelType}</span>
+            <span className="font-medium text-gray-700">{modelTypeText(pendingModelType)}</span>
             {pendingResumeId ? (
               <>
                 {' '}from the checkpoint of run{' '}
@@ -766,6 +771,12 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
             ) : null}
             .
           </p>
+
+          {!trainerOffered && (
+            <div className="mb-3 px-3.5 py-2.5 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-800">
+              This page cannot start runs with this trainer. Go back to the dataset and pick another base model.
+            </div>
+          )}
 
           {/* What the run would actually train on, resolved before the button
               is live rather than after it is pressed. */}
@@ -954,7 +965,9 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
               onClick={() => handleStartTraining()}
               disabled={starting || !canStart}
               title={
-                trainerUnreachable
+                !trainerOffered
+                  ? 'This page cannot start runs with this trainer.'
+                  : trainerUnreachable
                   ? 'The training service did not answer.'
                   : readiness.state === 'checking'
                     ? 'Checking what this split holds.'

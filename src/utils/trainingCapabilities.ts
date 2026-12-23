@@ -55,6 +55,8 @@ export interface TrainingModelCapability {
   backend: string;
   min_gpu_memory_mb?: number;
   trainable: boolean | null;
+  /** False when this deployment does not let its trainer start runs. Absent on older ones. */
+  allowlisted?: boolean;
   /** Human-readable, e.g. 'fits' or 'needs ~24000 MB, GPU has 14912 MB'. */
   reason?: string;
   /**

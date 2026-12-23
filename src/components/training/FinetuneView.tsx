@@ -294,6 +294,11 @@ const FinetuneView: React.FC<FinetuneViewProps> = ({
   const trainers = trainersFor(allModelOptions.map((o) => o.backend));
   const selectedBackend = backendOfModel(allModelOptions, effectiveModelType);
   const selectedTrainer = trainerForBackend(trainers, selectedBackend) ?? trainers[0] ?? null;
+  // The preset model may belong to a trainer this service does not have.
+  const baseModelMissing =
+    checkpointSource === 'base' &&
+    !!selectedTrainer &&
+    !allModelOptions.some((o) => o.modelType === modelType && selectedTrainer.backends.includes(o.backend));
   const workerState = useTrainingWorkers();
 
   const handleSelectTrainer = (id: string) => {
@@ -312,7 +317,7 @@ const FinetuneView: React.FC<FinetuneViewProps> = ({
   // is what made the picker read as a list of unrelated architectures.
   const modelOptions = selectedTrainer
     ? allModelOptions.filter((o) => selectedTrainer.backends.includes(o.backend))
-    : allModelOptions;
+    : [];
   const modelGroups = trainingGroupsOf(modelOptions);
 
   // Only explain the greying when there is something greyed out. With no
@@ -491,6 +496,7 @@ const FinetuneView: React.FC<FinetuneViewProps> = ({
           selectedTrainerId={selectedTrainer?.id ?? null}
           onSelectTrainer={handleSelectTrainer}
           trainersLoading={trainingCapabilitiesLoading}
+          unknownTrainersOnly={trainers.length === 0 && allModelOptions.length > 0}
           workers={workerState.workers}
           workersLoading={workerState.loading}
           workersError={workerState.error}
@@ -575,7 +581,9 @@ const FinetuneView: React.FC<FinetuneViewProps> = ({
           </div>
         ) : (
           <>
-            <label className="block text-xs font-medium text-gray-500 mb-1.5">Base model</label>
+            {selectedTrainer && (
+              <label className="block text-xs font-medium text-gray-500 mb-1.5">Base model</label>
+            )}
             <div className="mb-3 space-y-2">
               {modelGroups.map((group) => {
                 const optionsInGroup = modelOptions.filter((o: TrainingModelOption) => o.group === group);
@@ -638,7 +646,7 @@ const FinetuneView: React.FC<FinetuneViewProps> = ({
 
         <button
           onClick={onContinueToTraining}
-          disabled={isNewSplit || activeSplitLoading || trainPoolEmpty || !checkpointChosen}
+          disabled={isNewSplit || activeSplitLoading || trainPoolEmpty || !selectedTrainer || baseModelMissing || !checkpointChosen}
           title={
             isNewSplit
               ? 'Create the split first.'
@@ -646,6 +654,10 @@ const FinetuneView: React.FC<FinetuneViewProps> = ({
               ? 'Loading split details...'
               : trainPoolEmpty
               ? 'This split has no training images yet.'
+              : !selectedTrainer
+              ? 'This service has no trainer that this page can start.'
+              : baseModelMissing
+              ? 'Pick a base model.'
               : !checkpointChosen
               ? 'Pick the checkpoint to start from.'
               : undefined

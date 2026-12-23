@@ -23,6 +23,7 @@ import {
   patchClampNote,
   runConfigLabel,
 } from '../../utils/runConfigDisplay';
+import { modelTypeText, trainerNameOf } from './trainingAllowList';
 import EpochProgress from '../colab/EpochProgress';
 import LossChart from './LossChart';
 import {
@@ -140,8 +141,9 @@ const RunRow: React.FC<{
         </span>
         <OutcomeBadge outcome={run.outcome} status={run.status} />
       </div>
-      <div className="mt-0.5 flex items-center gap-2 text-[11px] text-gray-500">
-        {run.modelType && <span className="font-mono">{run.modelType}</span>}
+      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-gray-500">
+        {run.backend && <span>{trainerNameOf(run.backend) ?? 'Another trainer'}</span>}
+        {run.modelType && <span className="font-mono">{modelTypeText(run.modelType)}</span>}
         {when && <span>{when}</span>}
         {/* No TRAINING duration for a run that has not trained, rather than a
             zero: substituting the queue time would report a training time
@@ -170,7 +172,9 @@ const ConfigTable: React.FC<{ config: Record<string, unknown> }> = ({ config }) 
         {rows.map(([key, value]) => (
           <React.Fragment key={key}>
             <dt className="text-gray-500 truncate">{runConfigLabel(key)}</dt>
-            <dd className="text-gray-800 font-mono truncate">{formatRunConfigValue(value)}</dd>
+            <dd className="text-gray-800 font-mono truncate">
+              {key === 'model_type' ? modelTypeText(String(value)) : formatRunConfigValue(value)}
+            </dd>
           </React.Fragment>
         ))}
       </dl>
@@ -189,7 +193,8 @@ const ConfigTable: React.FC<{ config: Record<string, unknown> }> = ({ config }) 
  */
 function noLossNote(run: RunSummary, running: boolean): string {
   if (run.backend && run.backend !== 'cellpose') {
-    return `The ${run.backend} trainer does not report loss values, so there is no curve for this run.`;
+    const name = trainerNameOf(run.backend);
+    return `${name ? `The ${name} trainer` : 'This trainer'} does not report loss values, so there is no curve for this run.`;
   }
   if (!running) return 'This run reported no loss values, so there is no curve.';
   return run.backend && !run.doc.n_epochs_completed
@@ -228,8 +233,8 @@ const RunDetail: React.FC<{
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-gray-600">
-        {run.backend && <span>Backend {run.backend}</span>}
-        {run.modelType && <span className="font-mono">{run.modelType}</span>}
+        {run.backend && <span>{trainerNameOf(run.backend) ?? 'Another trainer'}</span>}
+        {run.modelType && <span className="font-mono">{modelTypeText(run.modelType)}</span>}
         {run.nTrainInputs !== null && <span>{trainingImageCount(run.nTrainInputs)}</span>}
         {elapsed ? (
           <>
@@ -291,7 +296,7 @@ const RunDetail: React.FC<{
           <LossChart
             series={series}
             title="Loss"
-            note={run.backend ? `reported by ${run.backend}` : null}
+            note={trainerNameOf(run.backend) ? `reported by ${trainerNameOf(run.backend)}` : null}
           />
         </div>
       ) : (

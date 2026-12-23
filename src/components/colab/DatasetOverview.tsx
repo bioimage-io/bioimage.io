@@ -66,6 +66,7 @@ import { showToast } from '../../store/toastStore';
 import { heldOutStems, onlyHeldOutLeft, planAutoDistribute } from '../../utils/heldOut';
 import LabelOverlayPreview from './LabelOverlayPreview';
 import { LABEL_COLOUR_UNCOLOURED, inStoredOrder, labelColoursFor } from './labelColours';
+import { isListedBackend, trainerForBackend, trainersFor } from '../training/trainingAllowList';
 import FinetuneView, { CheckpointSource, ResumableSession } from '../training/FinetuneView';
 // ONE NAME FOR THIS ACTION, and it is not this component's to invent. A
 // click-through found three ("Train a model", "Fine-tune a model", "Finetune"),
@@ -81,7 +82,7 @@ import {
   NO_LOCAL_FOLDER_SUPPORT,
 } from '../../utils/localFolderSupport';
 import { ExportedCheckpoint, listExportedCheckpoints } from '../../utils/finetuneCheckpoints';
-import { supportsInitCheckpoint } from '../../utils/trainingModels';
+import { backendOfModel, buildTrainingModelOptions, supportsInitCheckpoint } from '../../utils/trainingModels';
 import AnnotationStatsView from './AnnotationStatsView';
 import CopyId from './CopyId';
 import KernelStatusPill from './KernelStatusPill';
@@ -712,7 +713,7 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
         const all = await svc.list_training_sessions({ _rkwargs: true });
         if (!active) return;
         const mine = Object.values(all || {})
-          .filter((s: any) => s?.checkpoint_available && s?.status === 'COMPLETED')
+          .filter((s: any) => s?.checkpoint_available && s?.status === 'COMPLETED' && isListedBackend(s?.backend))
           .sort((a: any, b: any) => (b?.end_time ?? 0) - (a?.end_time ?? 0)) as ResumableSession[];
         setResumableSessions(mine);
       } catch (err) {
@@ -749,7 +750,10 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
     (async () => {
       try {
         const found = await listExportedCheckpoints(artifactManager, user);
-        if (active) setExportedCheckpoints(found);
+        // Only those whose trainer this page offers and this service has.
+        const models = buildTrainingModelOptions(trainingCapabilities);
+        const trainers = trainersFor(models.map((m) => m.backend));
+        if (active) setExportedCheckpoints(found.filter((c) => trainerForBackend(trainers, backendOfModel(models, c.modelType))));
       } catch (err) {
         if (active) {
           console.warn('[DatasetOverview] Could not list exported checkpoints:', err);
