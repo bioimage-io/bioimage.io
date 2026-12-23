@@ -1,5 +1,6 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import TrainingPage from './TrainingPage';
 
@@ -173,5 +174,39 @@ describe('the reported click: training route, dataset, label chip', () => {
     // dataset view at all, so it would stay green if the view were removed.
     walkTo('');
     expect(await screen.findByText(/Choose what to train on/i)).toBeInTheDocument();
+  });
+});
+
+/**
+ * The split list takes seconds to load, and Auto-distribute works before it
+ * does. When the list arrived, the page opened the first saved split and laid
+ * the unsaved choices over it, so saving would have added images to a split a
+ * model was already trained on.
+ */
+describe('choices made while the saved splits are still loading', () => {
+  const TRAINED = { name: 'trained-split', label: LABEL, checkpoint: { session_id: 's1', model_type: 'cpsam' } };
+  const lateSplits = () => {
+    let arrive: (v: unknown) => void = () => {};
+    mockListSplits.mockReturnValue(new Promise((r) => { arrive = r; }));
+    mockGetSplit.mockResolvedValue({ ...TRAINED, train: ['b'], test: [] });
+    return () => act(async () => { arrive([TRAINED]); });
+  };
+  const picker = () => screen.getByRole('option', { name: '+ New split' }).closest('select') as HTMLSelectElement;
+
+  it('stay on the new split when the list arrives', async () => {
+    const arrive = lateSplits();
+    walkTo(`?label=${LABEL}`);
+    await userEvent.click(await screen.findByRole('button', { name: /auto-distribute/i }));
+    await arrive();
+    expect(await screen.findByRole('option', { name: 'trained-split (trained)' })).toBeInTheDocument();
+    expect(picker().value).toBe('__new__');
+  });
+
+  it('control: with nothing started, the saved split opens as before', async () => {
+    const arrive = lateSplits();
+    walkTo(`?label=${LABEL}`);
+    await screen.findByRole('button', { name: /auto-distribute/i });
+    await arrive();
+    await waitFor(() => expect(picker().value).toBe('trained-split'));
   });
 });

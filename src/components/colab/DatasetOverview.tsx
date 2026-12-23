@@ -61,6 +61,7 @@ import { useTrainingCapabilities } from '../../hooks/useTrainingCapabilities';
 import { isSmallImageDims, readImageDimensions, SMALL_IMAGE_WARNING_TEXT } from '../../utils/imageSize';
 import HintTooltip from '../HintTooltip';
 import LabelManager from './LabelManager';
+import { splitAfterListing } from '../../utils/splitSelection';
 import { showToast } from '../../store/toastStore';
 import { heldOutStems, planAutoDistribute } from '../../utils/heldOut';
 import LabelOverlayPreview from './LabelOverlayPreview';
@@ -430,6 +431,9 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   const [newSplitName, setNewSplitName] = useState('default');
   const [trainPercent, setTrainPercent] = useState(80);
   const [assignment, setAssignment] = useState<Record<string, 'train' | 'test' | 'unused'>>({});
+  // Read when the split list arrives, so choices made while it loaded count.
+  const assignmentRef = useRef(assignment);
+  assignmentRef.current = assignment;
   const [isSavingSplit, setIsSavingSplit] = useState(false);
   const [splitSaveError, setSplitSaveError] = useState<string | null>(null);
   const [ftModelType, setFtModelType] = useState<string>('vit_t_lm');
@@ -600,7 +604,7 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
         const found = await listSplits(server, artifactId, selectedLabel);
         if (!active) return;
         setExistingSplits(found);
-        setActiveSplitName((prev) => (prev && found.some((s) => s.name === prev) ? prev : found[0]?.name ?? null));
+        setActiveSplitName((prev) => splitAfterListing(prev, found, assignmentRef.current));
       } catch (err) {
         if (active) setSplitSaveError((err as Error).message || 'Failed to load splits.');
       } finally {
