@@ -41,12 +41,16 @@ const mockAnnotatedStems = jest.fn();
 const mockListSplits = jest.fn();
 const mockGetSplit = jest.fn();
 const mockDeleteImageEverywhere = jest.fn();
+const mockMarkLabelExample = jest.fn();
+const mockPairs = { value: [] as object[] };
+beforeEach(() => { mockPairs.value = []; });
 
 jest.mock('./brokerApi', () => ({
   ...jest.requireActual('./brokerApi'),
   getDataset: (...a: unknown[]) => mockGetDataset(...a),
   listSplits: (...a: unknown[]) => mockListSplits(...a),
   getSplit: (...a: unknown[]) => mockGetSplit(...a),
+  markLabelExample: (...a: unknown[]) => mockMarkLabelExample(...a),
 }));
 
 jest.mock('./datasetApi', () => ({
@@ -57,6 +61,8 @@ jest.mock('./datasetApi', () => ({
   getAnnotatedStems: (...a: unknown[]) => mockAnnotatedStems(...a),
   listImages: (...a: unknown[]) => mockListImages(...a),
   deleteImageEverywhere: (...a: unknown[]) => mockDeleteImageEverywhere(...a),
+  listAnnotationPairs: async () => mockPairs.value,
+  getLabelUsers: async () => ({}),
 }));
 
 const mockUploadLocalImages = jest.fn();
@@ -648,3 +654,22 @@ describe('deleting an image on the dataset page', () => {
   });
 });
 
+// Recording an example takes the service seconds, and a button that only went
+// pale in that time read as if the press had not registered.
+it('says it is saving while an annotation is being marked as an example', async () => {
+  const pair = { userFolder: 'user-x', stem: 'a', timestamp: '20261223-120000', pngPath: 'p.png', geojsonPath: 'p.geojson' };
+  mockPairs.value = [pair];
+  let answer: (v: unknown) => void = () => {};
+  mockMarkLabelExample.mockReturnValue(new Promise((r) => { answer = r; }));
+  world({ images: ['a'], labels: ['cells'], collaborators: 0, annotated: ['a'] });
+  mountIt();
+  await userEvent.click(await screen.findByRole('button', { name: /browse annotations/i }));
+  const button = await screen.findByTestId('toggle-label-example');
+  expect(button).toHaveTextContent('Use as example (0 of 3)');
+  await userEvent.click(button);
+  expect(button).toHaveTextContent('Saving...');
+  expect(button).toBeDisabled();
+  answer({ examples: [{ user_folder: 'user-x', stem: 'a', timestamp: '20261223-120000' }] });
+  await waitFor(() => expect(button).toHaveTextContent('Example'));
+  expect(button).toHaveAttribute('aria-pressed', 'true');
+});

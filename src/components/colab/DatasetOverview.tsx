@@ -2851,6 +2851,7 @@ print("Service registered successfully", end='')
                           disabled={exampleBusy || (!currentPairIsExample && examplesFull)}
                           data-testid="toggle-label-example"
                           aria-pressed={currentPairIsExample}
+                          aria-busy={exampleBusy}
                           title={
                             currentPairIsExample
                               ? 'Annotators see this annotation as an example of the label. Click to stop.'
@@ -2874,7 +2875,11 @@ print("Service registered successfully", end='')
                           >
                             <path strokeLinejoin="round" d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9L12 3z" />
                           </svg>
-                          {currentPairIsExample
+                          {/* It takes seconds: the service records it before the
+                              button may say so. */}
+                          {exampleBusy
+                            ? 'Saving...'
+                            : currentPairIsExample
                             ? 'Example'
                             : `Use as example (${currentExamples.length} of ${MAX_LABEL_EXAMPLES})`}
                         </button>
