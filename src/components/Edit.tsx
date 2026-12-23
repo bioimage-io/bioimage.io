@@ -3528,6 +3528,9 @@ const Edit: React.FC = () => {
           z-20
           overflow-hidden
         `}>
+          {/* As high as the window below the two bars, so a long file list scrolls by itself. When it
+              made the page longer instead, the editor's first line went under the site header. */}
+          <div className="flex flex-col h-full lg:max-h-[calc(100vh-105px)]">
 
           {/* Artifact Info Box - always visible */}
           <div className="border-t border-gray-200 bg-white p-4 space-y-2">
@@ -3592,7 +3595,7 @@ const Edit: React.FC = () => {
 
           {/* Files list - always visible */}
           {renderFileList()}
-
+          </div>
         </div>
 
         {/* Main content area */}

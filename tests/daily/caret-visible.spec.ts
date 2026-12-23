@@ -1,6 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
 import { LIVE, signIn } from './live';
-import { ensureDraft, draftEditUrl, draftManifest, putDraftFile, yamlFor } from './draft';
+import { ensureDraft, draftEditUrl, draftManifest, putDraftFile, stagedFiles, yamlFor } from './draft';
 
 /**
  * Nobody should ever type somewhere they cannot see. A contributor reported exactly that: the
@@ -19,6 +19,15 @@ const WINDOWS = [
   // A 1440x900 window zoomed in to 200%.
   { width: 720, height: 450 },
 ];
+
+/**
+ * The editor takes on a new window size a moment after the window has it. A key pressed in the same
+ * instant is answered for the old size, which no person can do and a test does.
+ */
+async function resizeTo(page: Page, size: { width: number; height: number }) {
+  await page.setViewportSize(size);
+  await page.waitForTimeout(300);
+}
 
 /** What a person would see at the caret: is it inside the window, and is anything on top of it? */
 async function caretState(page: Page) {
@@ -100,7 +109,7 @@ for (const name of ['edit', 'upload'] as const) {
     // From wide to narrow in ONE open page, not a fresh load per size. That order is what left
     // the file panel lying over the editor.
     for (const size of WINDOWS) {
-      await page.setViewportSize(size);
+      await resizeTo(page, size);
       await input.focus();
       for (const key of ['Control+Home', 'PageDown', 'Control+End']) {
         await page.keyboard.press(key);
@@ -133,13 +142,16 @@ for (const name of ['edit', 'upload'] as const) {
     if (name === 'edit') {
       await ensureDraft();
       await putDraftFile('notes.md', text);
+      // More files than the window has room for: the list used to make the page longer, and the
+      // first line of the editor could be scrolled under the site header.
+      for (let n = (await stagedFiles()).length; n < 20; n += 1) await putDraftFile(`filler-${n}.txt`, 'x');
     }
     await openPage(page, name, [{ name: 'notes.md', text }]);
     await page.getByText('notes.md', { exact: true }).first().click();
     const input = page.locator('.monaco-editor textarea').first();
     await input.waitFor({ state: 'attached', timeout: 30000 });
     for (const size of WINDOWS) {
-      await page.setViewportSize(size);
+      await resizeTo(page, size);
       for (const key of ['Control+End', 'Control+Home']) {
         // From the bottom of the page, where the first line has gone furthest up.
         await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
@@ -204,7 +216,7 @@ for (const [name, route, open] of PAGES_WITH_FIELDS) {
     );
     await expect(fields.first()).toBeVisible({ timeout: 90000 });
     for (const size of WINDOWS) {
-      await page.setViewportSize(size);
+      await resizeTo(page, size);
       const result = await page.evaluate(() => {
         const hidden: string[] = [];
         let checked = 0;
