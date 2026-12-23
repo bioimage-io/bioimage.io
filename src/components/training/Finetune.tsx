@@ -752,26 +752,32 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
           <h2 className="text-base font-semibold text-gray-900 mb-1">New training run</h2>
           <p className="text-sm text-gray-500 mb-4">
             Split <span className="font-medium text-gray-700">{pendingSplit}</span> of label{' '}
-            <span className="font-medium text-gray-700">{pendingLabel}</span>, training{' '}
-            <span className="font-medium text-gray-700">{modelTypeText(pendingModelType)}</span>
-            {pendingResumeId ? (
+            <span className="font-medium text-gray-700">{pendingLabel}</span>
+            {/* Not for a refused model: its shown name can be that of one that is offered. */}
+            {!trainerRefused && (
               <>
-                {' '}from the checkpoint of run{' '}
-                <span className="font-mono text-gray-700">{pendingResumeId.slice(0, 8)}</span>
+                , training{' '}
+                <span className="font-medium text-gray-700">{modelTypeText(pendingModelType)}</span>
+                {pendingResumeId ? (
+                  <>
+                    {' '}from the checkpoint of run{' '}
+                    <span className="font-mono text-gray-700">{pendingResumeId.slice(0, 8)}</span>
+                  </>
+                ) : pendingInitArtifact ? (
+                  <>
+                    {' '}from the weights in{' '}
+                    <span className="font-mono text-gray-700">{pendingInitArtifact.split('/').pop()}</span>
+                  </>
+                ) : (
+                  ' from its base weights'
+                )}
+                {targetWorker ? (
+                  <>
+                    {' '}on <span className="font-medium text-gray-700">{targetWorker.site.name}</span>
+                  </>
+                ) : null}
               </>
-            ) : pendingInitArtifact ? (
-              <>
-                {' '}from the weights in{' '}
-                <span className="font-mono text-gray-700">{pendingInitArtifact.split('/').pop()}</span>
-              </>
-            ) : (
-              ' from its base weights'
             )}
-            {targetWorker ? (
-              <>
-                {' '}on <span className="font-medium text-gray-700">{targetWorker.site.name}</span>
-              </>
-            ) : null}
             .
           </p>
 

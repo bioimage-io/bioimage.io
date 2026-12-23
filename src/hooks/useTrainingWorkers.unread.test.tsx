@@ -1,5 +1,5 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { activeTrainingWorker, READ_LIMIT_MS, useTrainingWorkers } from './useTrainingWorkers';
+import { activeTrainingWorker, READ_LIMIT_MS, RETRY_MS, useTrainingWorkers } from './useTrainingWorkers';
 import {
   getEffectiveTrainingServiceId,
   getPublishedTrainingWorkers,
@@ -206,6 +206,24 @@ describe('the list of workers', () => {
     expect(mockListReads).toBe(2);
     expect(state).toMatchObject({ workers: [], error: 'Failed to fetch' });
   });
+});
+
+it('sends no second request when the page was left during the pause', async () => {
+  jest.useFakeTimers();
+  try {
+    mockListFailures = 9;
+    const flush = () => act(async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); });
+    const { unmount } = renderHook(() => useTrainingWorkers());
+    await flush();
+    expect(mockListReads).toBe(1);
+    act(() => { jest.advanceTimersByTime(RETRY_MS / 2); });
+    unmount();
+    act(() => { jest.advanceTimersByTime(RETRY_MS * 5); });
+    await flush();
+    expect(mockListReads).toBe(1);
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 describe('a read that never answers', () => {

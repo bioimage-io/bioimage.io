@@ -1939,13 +1939,17 @@ print('CLAHE packages ready')
       // bump the counter that drives the dialog's Compute Flow Field -> Refine
       // Results auto-collapse and its Cancel -> Done button flip.
       setCellposeCompletedRunId((v) => v + 1);
+      // Also with no masks: a lower threshold can still find some in this result.
+      if (usedLocalPath && n !== undefined) {
+        setLivePreviewReady(true);
+        setHasCellposeResult(true);
+      }
 
       if (n === undefined || n === 0) {
         addBanner('No masks detected by Cellpose', 'warning', 5000);
         return;
       }
       console.log('[AnnotatePage] Cellpose added', n, 'masks (local=' + usedLocalPath + ')');
-      if (usedLocalPath) setLivePreviewReady(true);
       setHasCellposeResult(true);
       addBanner(`Added ${n} mask${n !== 1 ? 's' : ''} from Cellpose`, 'success', 5000);
     } catch (err: any) {

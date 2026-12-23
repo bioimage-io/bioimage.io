@@ -83,6 +83,12 @@ describe('the annotate page', () => {
     expect(page).toMatch(/forgetFlows\(\);\s*shownRunRef\.current = shownRun\(flowKey\(cfg, currentImageStem, useEnhanced\), cfg, true\);/);
   });
 
+  it('lets a result without masks be refined, which is said before the run is reported empty', () => {
+    expect(page).toMatch(
+      /if \(usedLocalPath && n !== undefined\) \{\s*setLivePreviewReady\(true\);\s*setHasCellposeResult\(true\);\s*\}\s*if \(n === undefined \|\| n === 0\) \{/,
+    );
+  });
+
   it('tells the dialog which settings wait', () => {
     expect(page).toMatch(/needsRerun: \(config\) => needsRerunRef\.current\(config\)/);
     expect(page).toMatch(/needsRerunRef\.current = \(cfg\) => needsNewRun\(\s*shownRunRef\.current,/);

@@ -691,6 +691,17 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
     setFtCheckpointSource((prev) => (prev === 'session' ? 'base' : prev));
   }, [activeSplit, splitRun, splitRunOffered]);
 
+  // A run picked by hand can leave the list, when the service turns out not to
+  // train its model. The picker would then show another run than the one it
+  // holds, so the choice goes back to the base model.
+  const pickedRunGone =
+    ftResumeSessionId !== null && !resumableSessions.some((s) => s.session_id === ftResumeSessionId);
+  useEffect(() => {
+    if (!pickedRunGone) return;
+    setFtResumeSessionId(null);
+    setFtCheckpointSource((prev) => (prev === 'session' ? 'base' : prev));
+  }, [pickedRunGone]);
+
   // Switching source picks that source's newest entry, so the select and the
   // Continue button are never left pointing at nothing.
   const handleCheckpointSourceChange = (next: CheckpointSource) => {

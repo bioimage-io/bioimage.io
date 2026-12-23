@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, configure, render, screen, waitFor } from '@testing-library/react';
+import { act, configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import TrainingPage from './TrainingPage';
@@ -516,6 +516,29 @@ describe('which trainers the page offers', () => {
     expect(screen.getByRole('button', { name: 'Previous run' })).toBeDisabled();
   });
 
+  it('goes back to the base model when the run picked by hand leaves the list', async () => {
+    mockListSplits.mockResolvedValue([{ name: 'saved', label: LABEL, checkpoint: null }]);
+    mockGetSplit.mockResolvedValue({ name: 'saved', label: LABEL, train: ['a'], test: [], annotation_counts: { a: 1 }, history: [], checkpoint: null });
+    mockSessions.value = {
+      a: { ...run('2026-01-01-000000-aaaaaaaa', 'cpsam', 'cellpose'), end_time: 2 },
+      b: run('2026-01-01-000000-bbbbbbbb', 'vit_b_lm', 'microsam'),
+    };
+    walkTo(`?label=${LABEL}`);
+    const previous = await screen.findByRole('button', { name: 'Previous run' });
+    await waitFor(() => expect(previous).toBeEnabled());
+    await userEvent.click(previous);
+    const pick = screen.getByRole('option', { name: /bbbb/ });
+    await userEvent.selectOptions(pick.closest('select')!, pick);
+    // The list of the service arrives, and has no micro-SAM.
+    mockCapabilities.value = { models: [{ ...both[1], model_type: 'cpsam' }], parameters: [] };
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '60' } });
+    await waitFor(() => expect(screen.queryByRole('option', { name: /aaaa|bbbb/ })).toBeNull());
+    // The one that is left can be picked, and is then the one that is used.
+    await userEvent.click(screen.getByRole('button', { name: 'Previous run' }));
+    expect(screen.getByRole('option', { name: /aaaa/ })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Continue to training' })).toBeEnabled());
+  });
+
   describe('with a model in the page address, and everything else ready', () => {
     const REFUSAL = 'This page cannot start runs with this model. Go back to the dataset and pick another base model.';
     const openWith = async (type: string) => {
@@ -533,19 +556,22 @@ describe('which trainers the page offers', () => {
     it('starts a model of the service', async () => {
       mockCapabilities.value = { models: both, parameters: [] };
       expect(await openWith('cpsam')).toBeEnabled();
+      expect(document.body).toHaveTextContent(/training cpsam from its base weights/);
       expect(screen.queryByText(REFUSAL)).toBeNull();
     });
 
     it.each([
-      ['of a trainer the page does not offer', both],
-      ['the service does not allow', [both[1], { ...interactive, allowlisted: false }]],
-      ['the service does not know', [both[1]]],
-      ['when the service lists none', []],
-    ])('refuses one %s', async (_why, models) => {
+      ['of a trainer the page does not offer', 'vit_b_lm-interactive', both],
+      ['the service does not allow', 'vit_b_lm-interactive', [both[1], { ...interactive, allowlisted: false }]],
+      ['the service does not know', 'vit_b_lm', [both[1]]],
+      // One the page has in its own list, which is not asked here.
+      ['when the service lists none', 'cpsam', []],
+    ])('refuses one %s', async (_why, type, models) => {
       mockCapabilities.value = { models, parameters: [] };
-      expect(await openWith('vit_b_lm-interactive')).toBeDisabled();
+      expect(await openWith(type)).toBeDisabled();
       expect(screen.getByText(REFUSAL)).toBeInTheDocument();
-      expect(document.body).not.toHaveTextContent(/interactive/);
+      // Nor is a model named, which would read as the one that can be trained.
+      expect(document.body).not.toHaveTextContent(/interactive|vit_b_lm|cpsam|base weights/);
     });
 
     it('waits for the list of the service, and does not call that a refusal', async () => {
