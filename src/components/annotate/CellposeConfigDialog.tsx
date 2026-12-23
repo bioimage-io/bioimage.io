@@ -429,7 +429,7 @@ const CellposeConfigDialog: React.FC<CellposeConfigDialogProps> = ({
   const previewHeldRef = useRef(false);
 
   // Reset hold/spinner state whenever the dialog closes, in case a pointer
-  // capture release was missed (e.g. the dialog closed via Escape mid-hold).
+  // capture release was missed (e.g. the dialog closed mid-hold).
   useEffect(() => {
     if (!open) {
       previewHeldRef.current = false;
@@ -467,8 +467,13 @@ const CellposeConfigDialog: React.FC<CellposeConfigDialogProps> = ({
     }
   }, []);
 
+  // While a run goes, the one button is Cancel, also when an earlier run's
+  // result is there. Nothing else closes the dialog then: the page behind it
+  // stays covered until the run ends, with no way left to stop it.
+  const showDone = !!isResultReady && !isRunning;
+
   const handleDone = useCallback(async () => {
-    if (isResultReady) {
+    if (showDone) {
       if (!isMicroSam && !isDino && livePreviewReady && onShowPreview && !postprocessing) {
         setPostprocessing(true);
         try {
@@ -486,12 +491,12 @@ const CellposeConfigDialog: React.FC<CellposeConfigDialogProps> = ({
       onClose();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isResultReady, isMicroSam, isDino, livePreviewReady, onShowPreview, postprocessing, config]);
+  }, [showDone, isMicroSam, isDino, livePreviewReady, onShowPreview, postprocessing, config]);
 
   return (
     <Dialog
       open={open}
-      onClose={onClose}
+      onClose={isRunning ? undefined : onClose}
       maxWidth="sm"
       fullWidth
       hideBackdrop={previewHeld}
@@ -532,7 +537,7 @@ const CellposeConfigDialog: React.FC<CellposeConfigDialogProps> = ({
                 onClick={handleRunAnyway}
                 variant="contained"
                 color="warning"
-                disabled={isRunning}
+                disabled={isRunning || postprocessing}
               >
                 Run Anyway
               </Button>
@@ -705,7 +710,7 @@ const CellposeConfigDialog: React.FC<CellposeConfigDialogProps> = ({
                   onClick={handleRunClick}
                   variant="contained"
                   color="secondary"
-                  disabled={isRunning || bothUnavailable}
+                  disabled={isRunning || postprocessing || bothUnavailable}
                   fullWidth
                   sx={{ mt: 2 }}
                 >
@@ -765,15 +770,20 @@ const CellposeConfigDialog: React.FC<CellposeConfigDialogProps> = ({
                       <InfoTip text="Cellpose-SAM is scale-robust and was trained on diameters of 7.5 to 120 px (mean 30 px). Setting a diameter inside that range is not recommended. When set, the image is rescaled so objects match the trained scale. Leave empty to run at the original scale, or use Measure in image to read the diameter off a representative object." />
                       {onMeasureDiameter && (
                         <Tooltip title="Measure a representative object in the image to set the diameter automatically" placement="top" arrow>
-                          <Button
-                            size="small"
-                            variant="outlined"
-                            startIcon={<StraightenIcon fontSize="small" />}
-                            onClick={handleMeasure}
-                            sx={{ ml: 'auto', textTransform: 'none' }}
-                          >
-                            Measure in image
-                          </Button>
+                          {/* The span carries the tooltip while the button is
+                              disabled. Measuring closes the dialog too. */}
+                          <Box component="span" sx={{ ml: 'auto' }}>
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              startIcon={<StraightenIcon fontSize="small" />}
+                              onClick={handleMeasure}
+                              disabled={isRunning}
+                              sx={{ textTransform: 'none' }}
+                            >
+                              Measure in image
+                            </Button>
+                          </Box>
                         </Tooltip>
                       )}
                     </Box>
@@ -829,7 +839,7 @@ const CellposeConfigDialog: React.FC<CellposeConfigDialogProps> = ({
                         onClick={handleRunClick}
                         variant="contained"
                         color="secondary"
-                        disabled={isRunning || bothUnavailable}
+                        disabled={isRunning || postprocessing || bothUnavailable}
                         fullWidth
                       >
                         {livePreviewReady ? 'Re-run on Server' : 'Compute Flow Field'}
@@ -934,7 +944,7 @@ const CellposeConfigDialog: React.FC<CellposeConfigDialogProps> = ({
                           variant="outlined"
                           color="secondary"
                           fullWidth
-                          disabled={!livePreviewReady || postprocessing}
+                          disabled={!livePreviewReady || postprocessing || isRunning}
                           startIcon={postprocessing ? <CircularProgress size={16} /> : <VisibilityIcon fontSize="small" />}
                           onPointerDown={handleShowPreviewPointerDown}
                           onPointerUp={handleShowPreviewRelease}
@@ -967,12 +977,12 @@ const CellposeConfigDialog: React.FC<CellposeConfigDialogProps> = ({
           )}
           <Button
             onClick={handleDone}
-            color={isResultReady ? 'primary' : 'inherit'}
-            variant={isResultReady ? 'outlined' : 'text'}
-            disabled={postprocessing}
-            startIcon={postprocessing && isResultReady ? <CircularProgress size={16} /> : undefined}
+            color={showDone ? 'primary' : 'inherit'}
+            variant={showDone ? 'outlined' : 'text'}
+            disabled={postprocessing && showDone}
+            startIcon={postprocessing && showDone ? <CircularProgress size={16} /> : undefined}
           >
-            {isResultReady ? 'Done' : 'Cancel'}
+            {showDone ? 'Done' : 'Cancel'}
           </Button>
         </DialogActions>
       )}
