@@ -36,7 +36,7 @@
  * reset next to it, so it cannot silently outlive its usefulness.
  */
 import { MICRO_SAM_SERVICE_ID } from './microSamService';
-import { siteOfServiceId } from '../components/training/trainingAllowList';
+import { siteOfServiceId, TRAINER_APP_ID } from '../components/training/trainingAllowList';
 
 /** The service every fine-tuning call targets unless overridden. */
 export const DEFAULT_TRAINING_SERVICE_ID = MICRO_SAM_SERVICE_ID;
@@ -196,7 +196,9 @@ export function publishTrainingWorkers(
   // past the checks on it: the site choice and the allow-list then apply to it
   // like to any other replica, and the page, which shows this map, cannot name
   // one site while the run goes to another.
-  const pinned = getPinnedTrainingServiceId();
+  // The pin can name another app, one set by hand under Advanced: not a trainer.
+  const pin = getPinnedTrainingServiceId();
+  const pinned = pin?.endsWith(`:${TRAINER_APP_ID}`) ? pin : null;
   [...allPublishedReplicas(), ...(pinned ? [pinned] : [])].forEach((id) => {
     const site = siteOfServiceId(id);
     if (!site || !site.trains || !runsOnOneOf(id, unreadWorkers)) return;

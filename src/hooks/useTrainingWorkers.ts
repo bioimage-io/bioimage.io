@@ -133,16 +133,41 @@ export interface TrainingWorkersState {
   incomplete: boolean;
 }
 
+/** How long one read may take before the worker, or the list, counts as not answering. */
+export const READ_LIMIT_MS = 20000;
+
+class ReadLimitError extends Error {}
+
+/** Runs one read, and gives up on it after `READ_LIMIT_MS`. */
+function withLimit<T>(read: (signal: AbortSignal) => Promise<T>, outer: AbortSignal): Promise<T> {
+  const inner = new AbortController();
+  const stop = () => inner.abort();
+  outer.addEventListener('abort', stop);
+  let timer: ReturnType<typeof setTimeout>;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new ReadLimitError('The server did not answer in time.'));
+      stop();
+    }, READ_LIMIT_MS);
+  });
+  return Promise.race([read(inner.signal), limit]).finally(() => {
+    clearTimeout(timer);
+    outer.removeEventListener('abort', stop);
+  });
+}
+
 /** How long to wait before asking a worker that did not answer once more. */
 export const RETRY_MS = 1000;
 
 async function readAppsWithRetry(workerId: string, signal: AbortSignal) {
+  const read = () => withLimit((s) => fetchWorkerAppsHttp(workerId, TRAINER_WORKSPACE, s), signal);
   try {
-    return await fetchWorkerAppsHttp(workerId, TRAINER_WORKSPACE, signal);
+    return await read();
   } catch (err) {
-    if (signal.aborted) throw err;
+    // One full wait is enough: asking a silent worker again would double it.
+    if (signal.aborted || err instanceof ReadLimitError) throw err;
     await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
-    return fetchWorkerAppsHttp(workerId, TRAINER_WORKSPACE, signal);
+    return read();
   }
 }
 
@@ -168,7 +193,7 @@ export function useTrainingWorkers(): TrainingWorkersState {
 
     (async () => {
       try {
-        const discovered = await discoverWorkersHttp(TRAINER_WORKSPACE, controller.signal);
+        const discovered = await withLimit((s) => discoverWorkersHttp(TRAINER_WORKSPACE, s), controller.signal);
         // One worker's apps failing must not hide the others, so the results
         // are settled rather than awaited together.
         const perWorker = await Promise.allSettled(

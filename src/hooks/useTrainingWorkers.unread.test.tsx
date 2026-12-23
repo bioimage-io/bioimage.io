@@ -1,10 +1,12 @@
-import { renderHook, waitFor } from '@testing-library/react';
-import { activeTrainingWorker, useTrainingWorkers } from './useTrainingWorkers';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { activeTrainingWorker, READ_LIMIT_MS, useTrainingWorkers } from './useTrainingWorkers';
 import {
   getEffectiveTrainingServiceId,
+  getPublishedTrainingWorkers,
   getPinnedTrainingServiceId,
   publishTrainingWorkers,
   resolvePinnedTrainingService,
+  setTrainingServiceOverride,
   setTrainingSitePreference,
 } from '../utils/trainingServicePin';
 
@@ -23,13 +25,16 @@ const BASE_KEY = 'bioimage_pinned_training_service_base';
 // trainer here", or an Error. The last answer repeats.
 let mockAnswers: Record<string, (string | null | Error)[]> = {};
 let mockReads: Record<string, number> = {};
+let mockListHangs = false;
+const mockNever = () => new Promise<never>(() => {});
 jest.mock('../components/bioengine/workerDiscovery', () => ({
-  discoverWorkersHttp: async () => Object.keys(mockAnswers).map((id) => ({ id, name: id, description: '' })),
+  discoverWorkersHttp: async () => mockListHangs ? mockNever() : Object.keys(mockAnswers).map((id) => ({ id, name: id, description: '' })),
   fetchWorkerAppsHttp: async (workerId: string) => {
     const n = mockReads[workerId] ?? 0;
     mockReads[workerId] = n + 1;
     const list = mockAnswers[workerId];
     const answer = list[Math.min(n, list.length - 1)];
+    if (answer === 'hangs') return mockNever();
     if (answer instanceof Error) throw answer;
     if (!answer) return [];
     return [{ shortId: 'x', fullId: answer, appId: 'model-finetune', workspace: 'bioimage-io', workerId, status: 'RUNNING' }];
@@ -58,6 +63,7 @@ beforeEach(() => {
   publishTrainingWorkers({});
   mockAnswers = {};
   mockReads = {};
+  mockListHangs = false;
   jest.spyOn(console, 'warn').mockImplementation(() => {});
 });
 
@@ -172,5 +178,65 @@ describe('where a run goes while a worker is unread', () => {
     const now = await settle();
     expect(await goesTo(KTH)).toBe(DENBI);
     expect([null, DENBI]).toContain(activeTrainingWorker(now.workers, null, null)?.serviceId ?? null);
+  });
+});
+
+describe('a read that never answers', () => {
+  beforeEach(() => { jest.useFakeTimers(); });
+  afterEach(() => { jest.useRealTimers(); });
+
+  const flush = () => act(async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); });
+  const afterTheLimit = async () => {
+    const { result } = renderHook(() => useTrainingWorkers());
+    await flush();
+    act(() => { jest.advanceTimersByTime(READ_LIMIT_MS - 1); });
+    await flush();
+    expect(result.current.loading).toBe(true);
+    act(() => { jest.advanceTimersByTime(1); });
+    await flush();
+    return result.current;
+  };
+
+  it('ends as not known when one worker stays silent, without asking it twice', async () => {
+    mockAnswers = { [DENBI_WORKER]: ['hangs'], [KTH_WORKER]: [null] };
+    expect(await afterTheLimit()).toMatchObject({
+      loading: false, workers: [], error: '1 of 2 compute workers did not answer.',
+    });
+    expect(mockReads[DENBI_WORKER]).toBe(1);
+  });
+
+  it('still shows the sites that did answer', async () => {
+    mockAnswers = { [DENBI_WORKER]: ['hangs'], [KTH_WORKER]: [KTH] };
+    const state = await afterTheLimit();
+    expect(state.workers.map((w) => w.serviceId)).toEqual([KTH]);
+    expect(state).toMatchObject({ loading: false, error: null, incomplete: true });
+  });
+
+  it('ends as not known when the list of workers itself never comes', async () => {
+    mockListHangs = true;
+    expect(await afterTheLimit()).toMatchObject({
+      loading: false, workers: [], error: 'The server did not answer in time.',
+    });
+  });
+});
+
+describe('another app set by hand under Advanced', () => {
+  const SOUP = DENBI.replace(':model-finetune', ':model-finetune-soup');
+  const pinSoup = async () => {
+    setTrainingServiceOverride(SOUP);
+    await resolvePinnedTrainingService(server(SOUP));
+    publishTrainingWorkers({ kth: [KTH] }, [DENBI_WORKER]);
+  };
+
+  it('is not listed as a training site', async () => {
+    await pinSoup();
+    expect(getPublishedTrainingWorkers()).toEqual([KTH]);
+  });
+
+  it('gets no run once it is cleared and its site is chosen', async () => {
+    await pinSoup();
+    setTrainingServiceOverride(null);
+    setTrainingSitePreference('denbi');
+    expect(await goesTo(KTH)).not.toBe(SOUP);
   });
 });
