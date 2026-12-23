@@ -2,6 +2,20 @@
 @tailwind components;
 @tailwind utilities;
 
+/*
+ * The site header stays at the top of the window and covers what scrolls under it. The browser does
+ * not know that, so going back to a field near the top left the field, and the caret in it, behind
+ * the header. This makes it keep that much clear while somebody is in a field.
+ *
+ * Only then: sections that a button jumps to carry a margin of their own for the header, and an
+ * unconditional `scroll-padding-top` would add to it and move where they land. A `scroll-margin-top`
+ * on the fields themselves does not help, because for text the browser scrolls to the caret and
+ * ignores the margin of the field around it.
+ */
+html:has(input:focus, textarea:focus, select:focus, [contenteditable='true']:focus) {
+  scroll-padding-top: 80px;
+}
+
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',

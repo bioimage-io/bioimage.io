@@ -21,9 +21,14 @@ export function fillHeight(top: number, windowHeight: number, min = MIN_FILL_HEI
  *
  * `above` is an element whose height can change without this component rendering, such as a
  * toolbar with its own state. The page body is watched too, for things outside this component's
- * tree that push it down, such as a site-wide banner.
+ * tree that push it down, such as a site-wide banner. `below` is something that has to stay on
+ * screen under the element. Without room for it the page scrolls, and a caret on the first line can
+ * then end up under the site header.
  */
-export function useFillToWindowBottom<T extends HTMLElement>(above?: RefObject<HTMLElement>) {
+export function useFillToWindowBottom<T extends HTMLElement>(
+  above?: RefObject<HTMLElement>,
+  below?: RefObject<HTMLElement>,
+) {
   const ref = useRef<T>(null);
   const [height, setHeight] = useState<number | undefined>(undefined);
 
@@ -31,8 +36,9 @@ export function useFillToWindowBottom<T extends HTMLElement>(above?: RefObject<H
     const el = ref.current;
     if (!el) return;
     // Measured from the top of the PAGE, so a page that happens to be scrolled does not grow it.
-    setHeight(fillHeight(el.getBoundingClientRect().top + window.scrollY, window.innerHeight));
-  }, []);
+    const reserved = below?.current?.offsetHeight ?? 0;
+    setHeight(fillHeight(el.getBoundingClientRect().top + window.scrollY, window.innerHeight - reserved));
+  }, [below]);
 
   // After every render, because what sits above can appear or disappear with one. Setting the
   // same number again does not render, so this settles rather than loops.
@@ -42,6 +48,7 @@ export function useFillToWindowBottom<T extends HTMLElement>(above?: RefObject<H
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
     observer?.observe(document.body);
     if (above?.current) observer?.observe(above.current);
+    if (below?.current) observer?.observe(below.current);
     return () => {
       window.removeEventListener('resize', measure);
       observer?.disconnect();

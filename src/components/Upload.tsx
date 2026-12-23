@@ -521,8 +521,9 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
 
   // The code editors fill what is left under the toolbar, so their last line stays in the window.
   const statusBarRef = React.useRef<HTMLDivElement>(null);
+  const draftBarRef = React.useRef<HTMLDivElement>(null);
   const { ref: contentAreaRef, height: contentAreaHeight } =
-    useFillToWindowBottom<HTMLDivElement>(statusBarRef);
+    useFillToWindowBottom<HTMLDivElement>(statusBarRef, draftBarRef);
 
   // Create refs for the file and folder inputs
   const fileInputRef = React.useRef<HTMLInputElement>(null);
@@ -1614,7 +1615,7 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
         )}
 
         {/* Main content area */}
-        <div className="w-full flex flex-col overflow-hidden min-h-screen">
+        <div className="w-full flex flex-col overflow-hidden min-h-[calc(100vh-64px)]">
           {/* Status bar */}
           {files.length > 0 && (
             <div ref={statusBarRef} className="border-b border-gray-200 bg-white sticky top-0 z-50">
@@ -1717,7 +1718,7 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
           )}
 
           {/* Content area - update height calculation */}
-          <div ref={contentAreaRef} className="flex-1 overflow-auto min-h-[calc(100vh-145px)]">
+          <div ref={contentAreaRef} className="flex-1 overflow-auto">
             {showingTos ? (
               <div className="relative">
                 {/* Notification Banner */}
@@ -1965,22 +1966,11 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
               </div>
             )}
           </div>
-        </div>
-      </div>
 
-      {/* Add overlay for mobile when sidebar is open */}
-      {isSidebarOpen && (
-        <div 
-          className="lg:hidden fixed inset-0 bg-black bg-opacity-50 z-30"
-          onClick={() => setIsSidebarOpen(false)}
-        />
-      )}
-
-      {/* Add this after the status bar and before the content area */}
-      {files.length > 0 && (
-        <div className="border-t border-gray-200 bg-white p-4 space-y-2">
-          {generatedId && (
-            <>
+          {/* The draft's name and id, once there is one. Inside the column, so the page stays as high as
+              the window and does not scroll the editor's first line under the site header. */}
+          {files.length > 0 && generatedId && (
+            <div ref={draftBarRef} className="border-t border-gray-200 bg-white p-4 space-y-2">
               <div className="flex items-center justify-between">
                 <h3 className="font-medium text-gray-900">
                   {findRdfFile(files)?.content &&
@@ -2005,10 +1995,19 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
                   {generatedId}
                 </span>
               </div>
-            </>
+            </div>
           )}
         </div>
+      </div>
+
+      {/* Add overlay for mobile when sidebar is open */}
+      {isSidebarOpen && (
+        <div 
+          className="lg:hidden fixed inset-0 bg-black bg-opacity-50 z-30"
+          onClick={() => setIsSidebarOpen(false)}
+        />
       )}
+
       {renderShaDialog()}
     </div>
   );

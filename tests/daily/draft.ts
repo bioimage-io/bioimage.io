@@ -152,6 +152,13 @@ export async function readDraft(): Promise<any> {
   return call('read', { artifact_id: DRAFT_ID, version: 'stage' });
 }
 
+/** Put a small file into the draft. */
+export async function putDraftFile(name: string, text: string): Promise<void> {
+  const presigned = await call('put_file', { artifact_id: DRAFT_ID, file_path: name });
+  const put = await fetch(typeof presigned === 'string' ? presigned : presigned.url, { method: 'PUT', body: text });
+  if (!put.ok) throw new Error(`uploading ${name} answered ${put.status}`);
+}
+
 /** The files the artifact store holds for the draft, with their sizes. */
 export async function stagedFiles(): Promise<Array<{ name: string; size: number }>> {
   return call('list_files', { artifact_id: DRAFT_ID, version: 'stage' });
