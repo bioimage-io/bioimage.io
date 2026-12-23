@@ -756,12 +756,18 @@ added the refusal, which released as 0.16.171. Constructing
 
 | Flag | Description |
 |---|---|
-| `--min-workers N` | Floor on Ray-worker nodes. `0` keeps the cluster idle until a deploy_app request comes in. |
+| `--min-workers N` | Floor on Ray-worker nodes. `0` keeps the cluster idle until a deploy_app request comes in. While the worker has this many nodes or fewer it releases none, not even one that the site is about to cancel for low power. |
 | `--max-workers N` | Ceiling on Ray-worker nodes. Prevents runaway scaling. |
 | `--scale-up-cooldown-seconds SECONDS` | Cooldown between scale-up actions. |
 | `--scale-down-check-interval-seconds SECONDS` | Interval between scale-down checks. |
-| `--scale-down-threshold-seconds SECONDS` | Idle time before a worker node is scaled down. |
+| `--scale-down-threshold-seconds SECONDS` | Idle time before a worker node is scaled down. In `--mode slurm` a node whose GPU does nothing counts as idle even with a replica on it, see [hpc_apps.md § 3](hpc_apps.md). |
 | `--enable-gpu-churn-brake` | Opt-in, `--mode slurm` only, **off by default and expected to stay off**. Stops re-provisioning a GPU worker for a replica that was given a GPU and never used it. The evidence that a GPU went unused is a single instantaneous power sample per monitoring turn, so a call that starts and finishes between two samples is never seen — for an interactive app that is the normal case, and with this on such an app waits at least twice `--scale-down-threshold-seconds` for its next GPU instead of about one turn. Turn it on only where every deployment is long-running. |
+| `--max-pending-workers N` | `--mode slurm` only, from 0.16.185. Default `4`. How many worker jobs may wait in the queue at once. The worker submits one job per GPU request that no node can take, so several GPUs are queued for at the same time instead of one after another. With several `--slurm-accounts` this is the limit **for each account**. Keep it within what each account may have pending. `1` gives the behaviour before 0.16.185: one job at a time. |
+| `--slurm-accounts ACCOUNT[,ACCOUNT...]` | `--mode slurm` only, from 0.16.185. Unset by default. Accounts for worker jobs, in order of preference. A job goes to the first one, unless one of this worker's own jobs has waited there longer than `--account-overflow-after-seconds`; then it goes to the next. Do not also set `--account` or `-A` in `--further-slurm-args`: the worker refuses the combination. |
+| `--account-overflow-after-seconds SECONDS` | Only with `--slurm-accounts`, from 0.16.185. Default `1800`. A job that has waited this long stays queued, and its request is also submitted under the next account. |
+| `--gpu-min-power-watts WATTS` | `--mode slurm` only, from 0.16.183. Off by default. For sites that cancel GPU jobs drawing little power (NSC Berzelius documents 100 W, averaged, after the first hour). Set it to the site's floor and the worker releases such a job before the site cancels it, as long as it has more nodes than `--min-workers`. It changes when a replica loses its GPU, see [hpc_apps.md § 3](hpc_apps.md): one that draws little power keeps it until shortly before the site's limit, however busy it looks, because the site counts power and nothing else. A GPU that reports no power, such as a MIG instance, is never released for being idle. |
+| `--gpu-power-ema-seconds SECONDS` | Only with `--gpu-min-power-watts`, from 0.16.183. Default `300`. Time constant of the power average. If the site does not publish its own, a shorter value releases earlier, which is the safe direction. |
+| `--gpu-power-grace-seconds SECONDS` | Only with `--gpu-min-power-watts`, from 0.16.183. Default `3600`. How long after its start the site leaves a job alone. |
 
 ### Launcher-only flags (SLURM `start_hpc_worker.sh`)
 

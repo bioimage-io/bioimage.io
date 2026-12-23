@@ -326,7 +326,7 @@ Join the value with `=`: `--further-slurm-args=--reservation=<name>`, or quote s
 No allocation fits. Lower `--default-num-gpus` or `--default-time-limit`, check `sinfo`, pass the project with `--further-slurm-args`.
 
 ### Ray worker jobs cancelled about an hour in for low power use
-The site cancels jobs holding an idle GPU. Submit into an exempt reservation: `--further-slurm-args=--reservation=<name>`.
+The site cancels jobs that draw little power. From worker 0.16.183, set `--gpu-min-power-watts` to the site's floor, and the worker releases such a job itself before the site cancels it (only while it has more nodes than `--min-workers`). Or submit into an exempt reservation, if the site has one: `--further-slurm-args=--reservation=<name>`.
 
 ### SLURM launcher fails in `apptainer pull` / hangs in `apptainer build`
 Kernel `yama.ptrace_scope=2`. Add `--sandbox` to the launcher.

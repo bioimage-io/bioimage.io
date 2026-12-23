@@ -568,7 +568,7 @@ For VRAM sizing procedure, release-between-calls patterns and per-strategy examp
 
 If the worker you are targeting runs `--mode slurm`, four things change for your app, and two pieces of advice above become wrong. **Load [references/hpc_apps.md](hpc_apps.md) before you write the app**, not after it fails.
 
-The short version: every Ray worker node is an `sbatch` job with a wall clock (default `4:00:00`), so **any unit of work that can outlive it must checkpoint and resume**; a deploy may wait in the site's SLURM queue, so "still `DEPLOYING`" is not a diagnosis; a live replica holds its node (and its allocation charge) until that wall clock, so do not park idle replicas on a shared cluster; and cross-replica coordination must go through the shared workspace directory, whose shared-ness an app currently cannot detect at runtime.
+The short version: every Ray worker node is an `sbatch` job with a wall clock (default `4:00:00`), so **any unit of work that can outlive it must checkpoint and resume**; a deploy may wait in the site's SLURM queue, so "still `DEPLOYING`" is not a diagnosis; a node whose GPU does nothing for about five minutes is given back even with a live replica on it, so an idle app disappears into the queue and a long CPU phase can be cut off; and cross-replica coordination must go through the shared workspace directory, whose shared-ness an app currently cannot detect at runtime.
 
 ### Composition apps and frontends
 

@@ -23,7 +23,7 @@ From `SlurmWorkers.__init__` (`slurm_workers.py:42-62`). Each is overridable on 
 | CPUs per node | 8 | `--default-num-cpus` | `num_cpus > 8` can never be scheduled |
 | memory | 16 GB/CPU | `--default-mem-in-gb-per-cpu` | 128 GB per default node |
 | min / max nodes | 0 / 4 | `--min-workers` / `--max-workers` | **zero** is a legal steady state |
-| idle before reap | 300 s | `--scale-down-threshold-seconds` | see "what idle means" below |
+| idle before release | 300 s | `--scale-down-threshold-seconds` | an unused GPU counts as idle, see § 3 |
 
 ---
 
@@ -61,16 +61,32 @@ That middle step is unbounded and entirely outside BioEngine. On a busy partitio
 >
 > Then read `bioengine cluster status` for whether a new node is arriving. Scale your deadline to the partition's queue time, and if you cannot see `squeue`, ask the worker's operator what it typically is rather than guessing 3 minutes.
 
-Two further scale-up limits worth knowing: submissions are rate-limited to one per `--scale-up-cooldown-seconds` (default 60), and the pool is capped at `--max-workers` (default 4). An app whose autoscaling asks for more replicas than the node cap can supply will sit partly pending indefinitely, which again is not a failure state anything reports as one.
+Three further scale-up limits worth knowing. The worker submits at most once per `--scale-up-cooldown-seconds` (default 60). From 0.16.185 it submits up to `--max-pending-workers` jobs at once (default 4), one per replica that needs a node; older workers submit one and wait until it has started before the next, so several replicas wait in the queue one after another. And the pool is capped at `--max-workers` (default 4). An app whose autoscaling asks for more replicas than the node cap can supply will sit partly pending indefinitely, which again is not a failure state anything reports as one.
 
-## 3. "Idle" means nothing is scheduled — so a live replica pins its node, and a `num_cpus=0` one does not
+## 3. A node whose GPU does nothing is given back, with your replica on it
 
-Scale-down reaps a node only when it is **completely** idle: `used_gpus == 0 and used_cpus == 0` (`_check_is_idle`, `slurm_workers.py:835-854`), where `used_*` is Ray's scheduler view, total minus available (`proxy_actor.py:615-622`). A Ray Serve replica holds its `num_cpus` reservation for its whole lifetime, busy or not.
+The worker gives a node back in two cases, each after `--scale-down-threshold-seconds` (default 300):
 
-Two consequences, and they point in opposite directions:
+- **Nothing is reserved on the node.** No replica holds a CPU or a GPU there. A replica with `num_cpus=0` and no GPU reserves nothing.
+- **The node has a GPU, and the GPU does nothing (from worker 0.16.52).** Your replica does not protect the node; it ends with it. The worker reads the GPU about once a minute: no utilization and less than 90 W counts as idle. This check waits while other work is pending.
 
-- **A deployed app is not scaled out from under you.** Any replica with `num_cpus >= 1` keeps `used_cpu > 0`, so its node never qualifies as idle and the 300-second timer never starts. What ends the replica is the wall clock in rule 1, not the autoscaler. Do not write defensive code against mid-call reaping; write it against the wall clock.
-- **It also means your idle app holds an HPC allocation hostage.** One replica parked at `min_replicas: 1` keeps a GPU node — and its SLURM account charge — alive until the job's time limit, serving nothing. On a shared cluster that is the kind of thing that gets your account a phone call. Scale to zero when the app is genuinely request-driven, and stop test deployments rather than leaving them up (`bioengine apps stop <app-id> -y`, see [cli_reference.md § `bioengine apps stop`](cli_reference.md#bioengine-apps-stop)).
+**What counts is the node's GPU, not what your app reserved.** By default every node is submitted with one GPU (`--default-num-gpus 1`), also for an app that asks only for CPUs. So a CPU-only app loses its node the same way. Only on a worker started with `--default-num-gpus 0` does a CPU app get a node without a GPU, and it then keeps that node until the wall clock in rule 1.
+
+What that means for you:
+
+- **⚠ Work in progress can be cut off.** The worker looks at the GPU, not at calls. A call or a training run that leaves the GPU unused for about five minutes, while it downloads data, prepares it on the CPU or runs a long evaluation there, can lose its node in the middle. Save checkpoints as in rule 1, and keep long CPU work out of a GPU job.
+- **An app that nobody uses loses its node after about five minutes.** Its replica then waits in the queue for a new one, and may lose that one the same way. Do not read it as a crash. For an app that is called now and then, use `min_replicas: 0`, and expect the first call after a pause to wait in the queue. To keep nodes longer, ask the operator to raise the threshold.
+- **Short calls can be missed.** A call that starts and ends between two readings leaves the GPU looking idle.
+- **Stop test deployments.** Each time the replica gets a new node, that node is charged: `bioengine apps stop <app-id> -y`, see [cli_reference.md § `bioengine apps stop`](cli_reference.md#bioengine-apps-stop).
+
+**If the operator set `--gpu-min-power-watts` (from 0.16.183)**, the second case works differently, because the site cancels jobs that draw little power:
+
+- A node with a replica that **reserves a GPU** is kept until about four minutes before the site's limit, one hour after the job started by default.
+- From then on it is released as soon as its average power falls below the floor. That holds for the rest of the job: after hours of full load, a pause of some minutes is enough.
+- Being busy does not help if the work draws little power, for example many tiny calls or a slow data loader.
+- A node where no replica reserves a GPU is released after the normal threshold.
+
+**With `--min-workers` above 0**, the worker releases nothing while it has that many nodes or fewer, not even to beat a site's power limit. The site can then still cancel those jobs.
 
 ## 4. The workspace is a shared filesystem, and cross-replica coordination depends on it
 
@@ -118,4 +134,4 @@ Three things an app author should take from that:
 4. Is cross-replica state in the workspace directory, not `/tmp` and not process memory?
 5. If GPU: does `gpu_memory_mb` reflect a real measurement, and have you checked whether `-1` can actually schedule?
 6. Does your deploy loop's timeout account for SLURM queue time, or will it report a false diagnosis?
-7. Will an idle replica hold a node — and is that acceptable to whoever pays for the allocation?
+7. Does the work ever leave the GPU unused for some minutes (download, CPU preparation, long evaluation)? Then the node can be given back in the middle of it (§ 3).
