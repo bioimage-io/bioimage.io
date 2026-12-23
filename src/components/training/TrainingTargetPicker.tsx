@@ -39,6 +39,8 @@ export interface TrainingTargetPickerProps {
   workers: TrainingWorker[];
   workersLoading: boolean;
   workersError: string | null;
+  /** Some worker could not be read, so a site may be missing from `workers`. */
+  workersIncomplete?: boolean;
   /** Called after the site changes, so the caller can re-read capabilities. */
   onTargetChange?: () => void;
   className?: string;
@@ -52,6 +54,7 @@ const TrainingTargetPicker: React.FC<TrainingTargetPickerProps> = ({
   workers,
   workersLoading,
   workersError,
+  workersIncomplete = false,
   onTargetChange,
   className,
 }) => {
@@ -185,6 +188,11 @@ const TrainingTargetPicker: React.FC<TrainingTargetPickerProps> = ({
                 );
               })}
             </div>
+            {workersIncomplete && (
+              <p className="mt-1 text-[0.65rem] text-amber-700" data-testid="sites-incomplete">
+                Not every site could be checked, so one may be missing here. Reload the page to check again.
+              </p>
+            )}
             {!activeWorker && workers.length > 1 && (
               <p className="mt-1 text-[0.65rem] text-gray-400">
                 Pick one, or the run goes to whichever site is free.

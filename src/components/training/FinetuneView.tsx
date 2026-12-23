@@ -484,6 +484,7 @@ const FinetuneView: React.FC<FinetuneViewProps> = ({
           workers={workerState.workers}
           workersLoading={workerState.loading}
           workersError={workerState.error}
+          workersIncomplete={workerState.incomplete}
         />
 
         <div className="mb-1.5 flex items-center gap-1.5">

@@ -10,7 +10,7 @@ import {
   TRAINING_SITES,
   TrainingSitePolicy,
 } from '../components/training/trainingAllowList';
-import { publishTrainingWorkers } from '../utils/trainingServicePin';
+import { getPublishedTrainingWorkers, publishTrainingWorkers, runsOnOneOf } from '../utils/trainingServicePin';
 
 /**
  * The workers that are ACTUALLY serving the trainer right now, narrowed to the
@@ -123,8 +123,27 @@ export function replicasBySite(workers: TrainingWorker[]): Record<string, string
 export interface TrainingWorkersState {
   workers: TrainingWorker[];
   loading: boolean;
-  /** Set when discovery failed. The picker then says so rather than "none". */
+  /**
+   * Set when it is not known which sites accept runs: discovery failed, or no
+   * site was found while some worker could not be read. The picker then says
+   * so rather than "none".
+   */
   error: string | null;
+  /** Sites were found, but some worker could not be read, so one may be missing. */
+  incomplete: boolean;
+}
+
+/** How long to wait before asking a worker that did not answer once more. */
+export const RETRY_MS = 1000;
+
+async function readAppsWithRetry(workerId: string, signal: AbortSignal) {
+  try {
+    return await fetchWorkerAppsHttp(workerId, TRAINER_WORKSPACE, signal);
+  } catch (err) {
+    if (signal.aborted) throw err;
+    await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
+    return fetchWorkerAppsHttp(workerId, TRAINER_WORKSPACE, signal);
+  }
 }
 
 /**
@@ -140,6 +159,7 @@ export function useTrainingWorkers(): TrainingWorkersState {
     workers: [],
     loading: true,
     error: null,
+    incomplete: false,
   });
 
   useEffect(() => {
@@ -152,11 +172,13 @@ export function useTrainingWorkers(): TrainingWorkersState {
         // One worker's apps failing must not hide the others, so the results
         // are settled rather than awaited together.
         const perWorker = await Promise.allSettled(
-          discovered.map((w) =>
-            fetchWorkerAppsHttp(w.id, TRAINER_WORKSPACE, controller.signal),
-          ),
+          discovered.map((w) => readAppsWithRetry(w.id, controller.signal)),
         );
         if (!active) return;
+
+        // A worker that did not answer is UNKNOWN, not without a trainer.
+        const unread = discovered.filter((_, i) => perWorker[i].status === 'rejected').map((w) => w.id);
+        if (unread.length) console.warn('[useTrainingWorkers] could not read the apps of', unread);
 
         const workers: TrainingWorker[] = [];
         for (const result of perWorker) {
@@ -174,14 +196,6 @@ export function useTrainingWorkers(): TrainingWorkersState {
             workers.push({ serviceId: app.fullId, site, status: app.status });
           }
         }
-        // Stable order, by the allow-list's own order, so the picker does not
-        // reshuffle between two page views. Discovery order is Hypha's and is
-        // not promised to be anything.
-        workers.sort(
-          (a, b) =>
-            TRAINING_SITES.findIndex((s) => s.id === a.site.id) -
-            TRAINING_SITES.findIndex((s) => s.id === b.site.id),
-        );
         // HAND THE RESOLUTION THE LIVE MAP. This is what turns the site
         // preference into a fully qualified id at call time, so a run reaches
         // the site the chips show and a stored preference cannot name a pod
@@ -192,8 +206,42 @@ export function useTrainingWorkers(): TrainingWorkersState {
         // replica of a site a run uses is the resolution's choice, made once
         // per tab, and it needs the whole set to choose from. See
         // `replicasBySite` for what the per-site version of this cost.
-        publishTrainingWorkers(replicasBySite(workers));
-        setState({ workers, loading: false, error: null });
+        if (workers.length === 0 && unread.length > 0) {
+          // Not published, for the reason given below for a failed discovery.
+          setState({
+            workers: [],
+            loading: false,
+            error: `${unread.length} of ${discovered.length} compute workers did not answer.`,
+            incomplete: false,
+          });
+          return;
+        }
+        publishTrainingWorkers(replicasBySite(workers), unread);
+        // SHOWN FROM THE SAME MAP A RUN IS SENT BY, which can hold more than was
+        // read now: what is known of a worker that did not answer. A list of
+        // its own here named one site while the run went to another.
+        const shown = getPublishedTrainingWorkers().flatMap((serviceId): TrainingWorker[] => {
+          const read = workers.find((w) => w.serviceId === serviceId);
+          const site = siteOfServiceId(serviceId);
+          return read ? [read] : site ? [{ serviceId, site, status: 'UNKNOWN' }] : [];
+        });
+        // Stable order, by the allow-list's own order, so the picker does not
+        // reshuffle between two page views. Discovery order is Hypha's and is
+        // not promised to be anything.
+        shown.sort(
+          (a, b) =>
+            TRAINING_SITES.findIndex((s) => s.id === a.site.id) -
+            TRAINING_SITES.findIndex((s) => s.id === b.site.id),
+        );
+        setState({
+          workers: shown,
+          loading: false,
+          error: null,
+          // A training site's worker that did not answer and is not shown.
+          incomplete: unread.some(
+            (id) => siteOfServiceId(id)?.trains && !shown.some((w) => runsOnOneOf(w.serviceId, [id])),
+          ),
+        });
       } catch (err) {
         if (!active || controller.signal.aborted) return;
         console.error('[useTrainingWorkers] discovery failed', err);
@@ -207,6 +255,7 @@ export function useTrainingWorkers(): TrainingWorkersState {
           error:
             (err as Error)?.message ||
             'Could not read the list of workers that accept training runs.',
+          incomplete: false,
         });
       }
     })();

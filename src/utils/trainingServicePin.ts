@@ -36,6 +36,7 @@
  * reset next to it, so it cannot silently outlive its usefulness.
  */
 import { MICRO_SAM_SERVICE_ID } from './microSamService';
+import { siteOfServiceId } from '../components/training/trainingAllowList';
 
 /** The service every fine-tuning call targets unless overridden. */
 export const DEFAULT_TRAINING_SERVICE_ID = MICRO_SAM_SERVICE_ID;
@@ -175,7 +176,11 @@ let WORKER_BY_SITE: Record<string, string[]> = {};
  * Nothing downstream reads position, so keeping the order given costs nothing
  * and lets the reported sequence be reproduced as reported.
  */
-export function publishTrainingWorkers(bySite: Record<string, string[]>): void {
+export function publishTrainingWorkers(
+  bySite: Record<string, string[]>,
+  /** Workers whose app list could not be read, by worker id. What they serve is unknown, not gone. */
+  unreadWorkers: readonly string[] = [],
+): void {
   const next: Record<string, string[]> = {};
   Object.keys(bySite).forEach((site) => {
     const replicas: string[] = [];
@@ -185,7 +190,36 @@ export function publishTrainingWorkers(bySite: Record<string, string[]>): void {
     });
     if (replicas.length) next[site] = replicas;
   });
+  // What was known about a worker that did not answer this time stays known:
+  // the replicas published before, and the one a run is pinned to, which after
+  // a reload is all there is. It goes into THE MAP, under its own site, and not
+  // past the checks on it: the site choice and the allow-list then apply to it
+  // like to any other replica, and the page, which shows this map, cannot name
+  // one site while the run goes to another.
+  const pinned = getPinnedTrainingServiceId();
+  [...allPublishedReplicas(), ...(pinned ? [pinned] : [])].forEach((id) => {
+    const site = siteOfServiceId(id);
+    if (!site || !site.trains || !runsOnOneOf(id, unreadWorkers)) return;
+    if ((next[site.id] || []).indexOf(id) === -1) next[site.id] = [...(next[site.id] || []), id];
+  });
   WORKER_BY_SITE = next;
+}
+
+/** Every replica a run may go to right now, which is what the page must show. */
+export function getPublishedTrainingWorkers(): string[] {
+  return allPublishedReplicas();
+}
+
+/** `workspace/client:service` to `workspace/client`. */
+const clientOf = (id: string): string => id.split(':')[0];
+
+/**
+ * Whether a service runs on one of these workers. A worker's apps connect as
+ * `<worker client>-<suffix>`, so its own client id is the start of theirs.
+ */
+export function runsOnOneOf(serviceId: string, workers: readonly string[]): boolean {
+  const client = clientOf(serviceId);
+  return workers.some((w) => client === clientOf(w) || client.startsWith(`${clientOf(w)}-`));
 }
 
 /** The replicas serving one site right now, or an empty list. */

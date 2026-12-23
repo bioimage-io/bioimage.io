@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, configure, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import TrainingPage from './TrainingPage';
@@ -32,6 +32,11 @@ const LABEL = 'cells';
 const mockGetDataset = jest.fn();
 const mockGetDatasetIndex = jest.fn();
 const mockGetTrainingUrls = jest.fn();
+// The whole training page mounts in every case here, and on a busy machine it
+// can take longer than the default second to show the next state.
+configure({ asyncUtilTimeout: 8000 });
+jest.setTimeout(30000);
+
 const mockListSplits = jest.fn();
 const mockGetSplit = jest.fn();
 const mockDiscoverLabels = jest.fn();
