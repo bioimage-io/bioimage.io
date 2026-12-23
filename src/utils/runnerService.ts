@@ -15,6 +15,8 @@
 // fresh handle and load-balances across whichever workers currently host the
 // app.
 
+import { resolveResultMember } from './npyResult';
+
 const POLL_INTERVAL_MS = 2000;
 // 180 polls * 2s = 6 minutes, matching the existing model-runner poll budget
 // in src/utils/modelRun.js.
@@ -62,6 +64,15 @@ function delay(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+async function resolveMembers(result: Record<string, any>, signal?: AbortSignal): Promise<Record<string, any>> {
+  const download = (url: string) => fetch(url, { signal });
+  const members = await Promise.all(
+    Object.entries(result).map(async ([id, value]) =>
+      [id, typeof value === 'string' && /^https?:\/\//.test(value) ? await resolveResultMember(value, download as typeof fetch) : value] as const),
+  );
+  return Object.fromEntries(members);
+}
+
 /**
  * Poll `get_infer_status(request_id)` until the job's `result` is populated,
  * then return it. Throws if the job fails (`result.error`) or the poll
@@ -76,6 +87,8 @@ function delay(ms: number, signal?: AbortSignal): Promise<void> {
  * @param label Service name used in error messages, for a caller-recognisable
  *   failure rather than a generic one.
  * @returns The job's `result` dict, keyed by the model's output member ids.
+ *   A member too large for one message comes as a download link, and is
+ *   returned here as the array it holds.
  */
 export async function pollRunnerInfer(
   service: any,
@@ -91,7 +104,14 @@ export async function pollRunnerInfer(
       if ('error' in status.result) {
         throw new Error(status.result.error);
       }
-      return status.result;
+      try {
+        const members = await resolveMembers(status.result, signal);
+        if (!signal?.aborted) return members;
+      } catch (err) {
+        if (!signal?.aborted) throw err;
+      }
+      // Cancelled during the download: a late result must not be used.
+      throw abortError(label);
     }
     await delay(POLL_INTERVAL_MS, signal);
   }

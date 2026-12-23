@@ -277,8 +277,13 @@ export function decodeLabelMask(maskResult: any): {
     maskData = new Float32Array(buffer);
   } else if (dtype === 'uint32') {
     maskData = new Uint32Array(buffer);
+  } else if (dtype === 'uint8') {
+    maskData = Uint16Array.from(new Uint8Array(buffer));
+  } else if (dtype === 'float64') {
+    maskData = Float32Array.from(new Float64Array(buffer));
   } else {
-    maskData = new Int32Array(buffer);
+    // Read as another type, the labels would be wrong without a word.
+    throw new Error(`The mask image has an unknown type (${dtype}).`);
   }
   return { maskData, w, h };
 }
@@ -906,8 +911,9 @@ export function useHyphaService(config: AnnotationServiceConfig | null): {
 
             const maskResult = singleOutput(result, 'labels');
             if (!maskResult || maskResult._rtype !== 'ndarray') {
+              // Not "no masks": that would hide an answer this page cannot read.
               console.warn('[useHyphaService] No labels ndarray in model-runner result:', result);
-              return [];
+              throw new Error('Cellpose did not return a mask image.');
             }
 
             const { maskData, w, h } = decodeLabelMask(maskResult);
@@ -941,8 +947,9 @@ export function useHyphaService(config: AnnotationServiceConfig | null): {
 
             const maskResult = singleOutput(result, 'labels');
             if (!maskResult || maskResult._rtype !== 'ndarray') {
+              // Not "no masks": that would hide an answer this page cannot read.
               console.warn('[useHyphaService] No labels ndarray in CellposeDINO result:', result);
-              return [];
+              throw new Error('CellposeDINO did not return a mask image.');
             }
 
             const { maskData, w, h } = decodeLabelMask(maskResult);
@@ -989,7 +996,7 @@ export function useHyphaService(config: AnnotationServiceConfig | null): {
             const maskResult = result[0]?.output;
             if (!maskResult || maskResult._rtype !== 'ndarray') {
               console.warn('[useHyphaService] micro-sam output is not an ndarray:', maskResult);
-              return [];
+              throw new Error('μSAM did not return a mask image.');
             }
 
             const { maskData, w, h } = decodeLabelMask(maskResult);
@@ -1158,7 +1165,7 @@ export function useHyphaService(config: AnnotationServiceConfig | null): {
             const maskResult = result[0]?.output;
             if (!maskResult || maskResult._rtype !== 'ndarray') {
               console.warn('[useHyphaService] micro-sam output is not an ndarray:', maskResult);
-              return [];
+              throw new Error('μSAM did not return a mask image.');
             }
             const { maskData, w, h } = decodeLabelMask(maskResult);
             return maskDataToPolygons(maskData, w, h, width, height, p.min_mask_area ?? 0);
