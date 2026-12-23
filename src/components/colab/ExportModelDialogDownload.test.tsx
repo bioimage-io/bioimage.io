@@ -35,7 +35,7 @@ const renderDialog = () =>
       onClose={() => {}}
       server={{}}
       artifactManager={artifactManager}
-      user={{ id: 'github|1', email: 'someone@example.org' }}
+      user={{ id: 'github|1', email: 'someone@example.org', name: 'Ada Lovelace' }}
       datasetArtifactId="bioimage-io/annotation-abc"
       annotationLabel="cells"
       session={{ session_id: 's1', model_type: 'cpsam' }}

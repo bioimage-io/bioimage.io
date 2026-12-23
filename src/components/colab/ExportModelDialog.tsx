@@ -85,6 +85,18 @@ const CELLPOSE_NAMES: Record<string, string> = {
  * An unrecognised type degrades to the bare architecture family rather than
  * echoing the raw id back at the user.
  */
+/**
+ * The account's display name, or nothing. Never the e-mail address: this field
+ * is published with the model, and an address filled in for the user is one
+ * they did not choose to make public.
+ */
+export const authorNameFrom = (user: { name?: unknown } | null | undefined): string => {
+  const name = typeof user?.name === 'string' ? user.name.trim() : '';
+  return name.includes('@') ? '' : name;
+};
+
+const isMicroSam = (modelType?: string): boolean => (modelType || '').trim().toLowerCase().startsWith('vit_');
+
 const defaultModelName = (modelType?: string): string => {
   const mt = (modelType || '').trim().toLowerCase();
   if (!mt) return 'Fine-tuned model';
@@ -109,7 +121,10 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
   const [name, setName] = useState(() => defaultModelName(session.model_type));
   const [description, setDescription] = useState('');
   const [license, setLicense] = useState('CC-BY-4.0');
-  const [authors, setAuthors] = useState<AuthorRow[]>([{ name: user?.email || '', affiliation: '' }]);
+  const [authors, setAuthors] = useState<AuthorRow[]>([{ name: authorNameFrom(user), affiliation: '' }]);
+  // A published model is public and credits someone, so Publish needs a name.
+  // Downloading a package for oneself does not.
+  const hasAuthor = authors.some((a) => a.name.trim().length > 0);
 
   const [phase, setPhase] = useState<Phase>('form');
   const [statusMessage, setStatusMessage] = useState('');
@@ -372,13 +387,17 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
         <div className="p-5 overflow-y-auto space-y-4">
           {phase === 'form' && (
             <>
-              <div className="p-3 bg-purple-50 border border-purple-200 rounded-lg text-xs text-purple-800 space-y-1">
+              {/* True of micro-SAM packages only: a Cellpose package has neither
+                  the AIS maps nor the watershed step. */}
+              {isMicroSam(session.model_type) && (
+              <div className="p-3 bg-purple-50 border border-purple-200 rounded-lg text-xs text-purple-800 space-y-1" data-testid="ais-note">
                 <p>
                   The exported model outputs the three AIS (automatic instance segmentation) maps and runs
                   prompt-free in the Model Zoo.
                 </p>
                 <p>Instance labels come from micro-sam's watershed postprocessing on those maps.</p>
               </div>
+              )}
 
               <div>
                 {/* BOUND to its control. Both labels here were plain text
@@ -449,14 +468,14 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
                         setAuthors((prev) => prev.map((a, i) => (i === index ? { ...a, affiliation: value } : a)));
                       }}
                       placeholder="Affiliation (optional)"
-                      className="md:col-span-6 px-3 py-1.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-purple-500"
+                      className="md:col-span-5 px-3 py-1.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-purple-500"
                     />
                     <button
                       type="button"
                       onClick={() =>
                         setAuthors((prev) => (prev.length === 1 ? [{ name: '', affiliation: '' }] : prev.filter((_, i) => i !== index)))
                       }
-                      className="md:col-span-1 px-2 py-1.5 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 transition-colors"
+                      className="md:col-span-2 px-2 py-1.5 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 transition-colors"
                       aria-label={`Remove author ${index + 1}`}
                     >
                       Remove
@@ -634,6 +653,20 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
         </div>
 
         <div className="p-5 border-t border-gray-200 flex items-center justify-end gap-2">
+          {(phase === 'form' || phase === 'built') && !hasAuthor && (
+            <p className="mr-auto text-xs text-gray-500" data-testid="author-needed">
+              {phase === 'form' ? 'Name an author to publish.' : 'To publish, go back and name an author.'}
+            </p>
+          )}
+          {phase === 'built' && !hasAuthor && (
+            <button
+              type="button"
+              onClick={() => setPhase('form')}
+              className="px-4 py-2 text-sm font-medium text-gray-600 hover:text-gray-800 transition-colors"
+            >
+              Back
+            </button>
+          )}
           {phase === 'form' && (
             <>
               <button
@@ -654,7 +687,7 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
               <button
                 type="button"
                 onClick={() => void runExport(true)}
-                disabled={name.trim().length === 0}
+                disabled={name.trim().length === 0 || !hasAuthor}
                 className="px-4 py-2 bg-purple-600 text-white rounded-lg text-sm font-medium hover:bg-purple-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors active:scale-[0.97]"
               >
                 Publish
@@ -673,7 +706,8 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
               <button
                 type="button"
                 onClick={() => void publishFromBuilt()}
-                className="px-4 py-2 bg-purple-600 text-white rounded-lg text-sm font-medium hover:bg-purple-700 transition-colors active:scale-[0.97]"
+                disabled={!hasAuthor}
+                className="px-4 py-2 bg-purple-600 text-white rounded-lg text-sm font-medium hover:bg-purple-700 transition-colors active:scale-[0.97] disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 Publish
               </button>
