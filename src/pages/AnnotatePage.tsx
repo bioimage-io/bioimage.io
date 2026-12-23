@@ -20,7 +20,9 @@ import { toArtifactId, toAlias, discoverLabelsWithStatus } from '../components/c
 import { offersNextTrain, recallFlowCounts, rememberAnnotationSaved } from '../components/colab/datasetFlow';
 import { openImageSource, ImageSourceHandle } from '../components/colab/imageSource';
 import { imageSourceRefFor } from '../components/colab/brokerApi';
+import { hyphaErrorText } from '../components/colab/hyphaErrorText';
 import { materialiseImage } from '../components/colab/materialise';
+import { CopyGate, NotInDatasetError, storeEmbedding, untilAborted } from '../components/colab/storedEmbedding';
 import { useCellposeMaskGen } from '../components/annotate/hooks/useCellposeMaskGen';
 import { useRestoreSavedAnnotation } from '../components/annotate/hooks/useRestoreSavedAnnotation';
 import { useMicroSamDecoder } from '../components/annotate/hooks/useMicroSamDecoder';
@@ -356,6 +358,11 @@ const AnnotatePage: React.FC<AnnotatePageProps> = ({ backTo }) => {
   // every time the user pages back to the image, or a dataset of oversized
   // stores would grind the page down re-reading them.
   const materialiseTriedRef = useRef<Set<string>>(new Set());
+  // Holds μSAM back until a linked image has its copy in the dataset.
+  const copyGate = useRef(new CopyGate()).current;
+  // Full-resolution size per stem. The store holds the size on screen, which
+  // lags behind the stem while another image opens.
+  const imageSizes = useRef(new Map<string, { width: number; height: number }>()).current;
   // Per-image memoization of the compute+upload step (the expensive part) so
   // eager-load, AIS, and the box loader all dedupe to a single encode. Presigned
   // GET urls expire, so only the "is it stored" promise is cached here; a fresh
@@ -393,17 +400,16 @@ const AnnotatePage: React.FC<AnnotatePageProps> = ({ backTo }) => {
       const cacheKey = `${imageStem}:${modelType}`;
       let stored = cache.get(cacheKey);
       if (!stored) {
-        stored = (async () => {
-          const urls = await service.getEmbeddingUrls(imageStem, modelType);
-          if (urls.exists) return;
-          if (currentImageStemRef.current !== imageStem) {
-            throw new Error('Active image changed before the embedding could be computed');
-          }
-          const { imageWidth: w, imageHeight: h } = useAnnotationStore.getState();
-          await service.computeMicroSamEmbeddingToArtifact(
-            urls.image_read_url, w, h, urls.embedding_put_url, modelType,
-          );
-        })().catch((e) => {
+        const size = imageSizes.get(imageStem);
+        if (!size) throw new Error('The image is still loading');
+        stored = storeEmbedding({
+          service,
+          gate: copyGate,
+          stem: imageStem,
+          modelType,
+          activeStem: () => currentImageStemRef.current,
+          size,
+        }).catch((e) => {
           // Drop the entry so a later box/AIS request retries the encode+upload.
           cache.delete(cacheKey);
           throw e;
@@ -415,7 +421,7 @@ const AnnotatePage: React.FC<AnnotatePageProps> = ({ backTo }) => {
       if (!urls.exists) throw new Error('μSAM embedding is unavailable after upload');
       return urls.read_url;
     },
-    [service],
+    [service, copyGate, imageSizes],
   );
 
   // Clear the stored μSAM embedding for `modelType` on the current image
@@ -1189,6 +1195,9 @@ print('CLAHE packages ready')
           8000,
         );
       }
+      // Before the image is usable, so no press can get in ahead of the wait.
+      if (source.readLevelNative) copyGate.expect(stem);
+      imageSizes.set(stem, { width: source.width, height: source.height });
       setLoadedSource({ stem, handle: source });
       setHasLoadedOnce(true);
       // main passed `img.naturalHeight`; the equivalent on a source handle is
@@ -1273,6 +1282,7 @@ print('CLAHE packages ready')
     if (!handle.readLevelNative) return;
     if (materialiseTriedRef.current.has(stem)) return;
     materialiseTriedRef.current.add(stem);
+    copyGate.begin(stem);
 
     let cancelled = false;
     const bannerId = addBanner('Adding this image to the dataset...', 'loading', 0);
@@ -1285,6 +1295,7 @@ print('CLAHE packages ready')
           executeCode,
           publicUrl: process.env.PUBLIC_URL || '',
         });
+        copyGate.settle(stem, outcome.status === 'skipped' ? outcome.reason : null);
         if (cancelled) return;
         if (outcome.status === 'done') {
           addBanner('This image is now part of the dataset.', 'success', 4000);
@@ -1295,6 +1306,7 @@ print('CLAHE packages ready')
         // the user needs to hear.
       } catch (err: any) {
         console.error('[AnnotatePage] materialise failed:', err);
+        copyGate.settle(stem, hyphaErrorText(err, 'Reload the page to try again.'));
         if (cancelled) return;
         addBanner(
           'Could not add this image to the dataset, so it cannot be used for '
@@ -1316,7 +1328,13 @@ print('CLAHE packages ready')
       cancelled = true;
       removeBanner(bannerId);
     };
-  }, [loadedSource, service, kernelReady, executeCode, addBanner, removeBanner]);
+  }, [loadedSource, service, kernelReady, executeCode, addBanner, removeBanner, copyGate]);
+
+  // Without a kernel there is never a copy, so do not leave a press waiting.
+  const kernelFailed = kernel.kernelStatus === 'error';
+  useEffect(() => {
+    copyGate.setKernelFailed(kernelFailed);
+  }, [kernelFailed, copyGate]);
 
   // Release the last decode handle (and any object URL it owns) on unmount.
   useEffect(() => () => {
@@ -1692,7 +1710,9 @@ print('CLAHE packages ready')
     setIsRunningCellpose(true);
     const bannerId = addBanner(
       cfg.backend === 'microsam'
-        ? 'Running μSAM segmentation...'
+        ? copyGate.isPending(currentImageStem ?? '')
+          ? 'Adding this image to the dataset first, then running μSAM...'
+          : 'Running μSAM segmentation...'
         : cfg.backend === 'dino'
         ? 'Running CellposeDINO segmentation...'
         : 'Running Cellpose segmentation...',
@@ -1717,31 +1737,36 @@ print('CLAHE packages ready')
             // Bypass the stored (raw) embedding entirely: infer directly on
             // the enhanced pixels so the shared raw embedding is never
             // overwritten with enhanced data.
-            masks = await service.runMicroSam(
+            masks = await untilAborted(service.runMicroSam(
               claheEnhancedUrl as string, imageWidth, imageHeight,
               { min_mask_area: cfg.min_mask_area },
               isDefaultModel ? undefined : cfg.microSamModelType,
-            );
+            ), signal);
           } else if (isDefaultModel) {
             // Reuse the precomputed embedding: AIS runs fully server-side from
             // the stored `.npz` link (the browser never pulls the ~4 MB
             // features). Always anchored to the raw imageUrl, never enhanced
             // pixels, since this embedding is memoized for the whole session.
-            const npzUrl = await ensureStoredEmbedding(
+            const npzUrl = await untilAborted(ensureStoredEmbedding(
               currentImageStem ?? imageUrl,
               cfg.microSamModelType,
-            );
-            masks = await service.runMicroSamFromEmbedding(npzUrl, imageWidth, imageHeight, {
+            ), signal);
+            masks = await untilAborted(service.runMicroSamFromEmbedding(npzUrl, imageWidth, imageHeight, {
               min_mask_area: cfg.min_mask_area,
-            });
+            }), signal);
           } else {
             // Non-default generalist: fresh encode against the raw image,
             // no stored-embedding reuse.
-            masks = await service.runMicroSam(
+            masks = await untilAborted(service.runMicroSam(
               imageUrl, imageWidth, imageHeight,
               { min_mask_area: cfg.min_mask_area },
               cfg.microSamModelType,
-            );
+            ), signal);
+          }
+          // Another image is open: these masks belong nowhere.
+          if (currentImageStemRef.current !== currentImageStem) {
+            removeBanner(bannerId);
+            return;
           }
           let n = 0;
           if (masks && masks.length > 0) {
@@ -1766,9 +1791,11 @@ print('CLAHE packages ready')
           closeCellposeConfig();
         } catch (msErr: any) {
           removeBanner(bannerId);
+          if (signal.aborted) return;
           const msg = msErr?.message || 'Unknown error';
           console.error('[AnnotatePage] micro-sam failed:', msg);
-          addBanner('μSAM segmentation failed', 'error', 8000, msg);
+          if (msErr instanceof NotInDatasetError) addBanner(msg, 'error', 12000);
+          else addBanner('μSAM segmentation failed', 'error', 8000, msg);
         }
         return;
       }
@@ -1892,7 +1919,7 @@ print('CLAHE packages ready')
   }, [
     service, imageUrl, originalImageUrl, imageWidth, imageHeight,
     cellposeConfig, isCLAHEActive, claheEnhancedUrl, kernelReady, currentImageStem,
-    ensureStoredEmbedding, runCellposeFlowsPipeline, applyPolygonsAsPreview,
+    ensureStoredEmbedding, runCellposeFlowsPipeline, applyPolygonsAsPreview, copyGate,
     getVectorSource, pushUndo, addBanner, removeBanner, deriveCellposeSource,
     closeCellposeConfig,
   ]);
