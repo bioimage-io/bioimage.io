@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useCellposeConfig } from './CellposeConfigDialog';
 
@@ -45,7 +45,9 @@ const clickBeside = () => {
   fireEvent.mouseDown(beside);
   fireEvent.click(beside);
 };
-/** Closing runs a fade first, so "closed" is waited for and "open" is given the same time. */
+/** Closing runs a fade first, which takes longer on a busy machine. */
+const closes = () => waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), { timeout: 4000 });
+/** For a dialog that must stay open: looks again after the time a fade takes. */
 const closed = () => new Promise<boolean>((resolve) => {
   setTimeout(() => resolve(screen.queryByRole('dialog') === null), 600);
 });
@@ -66,7 +68,7 @@ describe.each([['Escape', pressEscape], ['a click beside it', clickBeside]])('%s
   it('closes the dialog when nothing runs', async () => {
     await open({ running: false });
     tryToClose();
-    expect(await closed()).toBe(true);
+    await closes();
   });
 });
 
@@ -75,14 +77,14 @@ it.each([false, true])('offers Cancel during a run, which stops it and closes (e
   expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
   await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   expect(cancelRun).toHaveBeenCalledTimes(1);
-  expect(await closed()).toBe(true);
+  await closes();
 });
 
 it('offers Done for a result once nothing runs, and stops no run with it', async () => {
   await open({ running: false, resultReady: true });
   await userEvent.click(screen.getByRole('button', { name: 'Done' }));
   expect(cancelRun).not.toHaveBeenCalled();
-  expect(await closed()).toBe(true);
+  await closes();
 });
 
 it.each([true, false])('takes Measure in image, which closes the dialog, only when nothing runs (running: %s)', async (running) => {
@@ -116,7 +118,7 @@ describe('settings that only a new run can apply', () => {
     expect(screen.getByText(NOTE)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(onShowPreview).toHaveBeenCalledTimes(1);
-    expect(await closed()).toBe(true);
+    await closes();
   });
 
   it('says so too when the server made the masks and nothing can be refined here', async () => {
@@ -147,7 +149,7 @@ it('does not close a dialog opened after Done was still working on the last one'
   await open({ running: false, resultReady: true, onShowPreview: () => new Promise<void>((resolve) => { finish = resolve; }) });
   await userEvent.click(screen.getByRole('button', { name: 'Done' }));
   pressEscape();
-  expect(await closed()).toBe(true);
+  await closes();
   await userEvent.click(screen.getByText('open'));
   await act(async () => { finish(); });
   expect(await closed()).toBe(false);

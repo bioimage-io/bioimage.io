@@ -183,7 +183,10 @@ function olFeatureToTurf(feature: Feature<Geometry>): turf.Feature<turf.Polygon>
 }
 
 function turfFeatureToOl(turfFeature: turf.Feature<turf.Polygon>, properties: Record<string, any>): Feature<OlPolygon> {
-  const geojson = { ...turfFeature, properties: { ...properties } };
+  // Every edit but moving a corner point builds its masks here. An edited AI mask is the user's from then
+  // on, so the next run must not replace it (see aiMasks.ts).
+  const { _cellpose_preview: _replaceable, ...own } = properties;
+  const geojson = { ...turfFeature, properties: own };
   return geojsonFormat.readFeature(geojson) as Feature<OlPolygon>;
 }
 
@@ -1019,6 +1022,8 @@ export function useDrawInteraction(
         // on a selected mask's vertex still modify it instead of starting a
         // box.
         const modify = new Modify({ features: selectedFeatures });
+        // Changed by hand, so no longer an AI mask the next run may replace.
+        modify.on('modifyend', (e) => e.features.forEach((f) => f.unset('_cellpose_preview')));
         map.addInteraction(modify);
         refs.modify = modify;
 

@@ -12,6 +12,7 @@ import CLAHEDialog, { useCLAHE } from '../components/annotate/CLAHEDialog';
 import { useSharedKernelIfAvailable } from '../components/colab/KernelContext';
 import MaskFilterDialog from '../components/annotate/MaskFilterDialog';
 import HelpTutorial from '../components/annotate/HelpTutorial';
+import { LastRun, lastRun, makeUndoStep, replaceAiMasks } from '../components/annotate/aiMasks';
 import { flowKey, flowsFor, KeptFlows, needsNewRun, ShownRun, shownRun } from '../components/annotate/cellposeFlows';
 import SamBoxModelDialog from '../components/annotate/SamBoxModelDialog';
 import { useHyphaService, AnnotationServiceConfig, AllAnnotatedResult, NoImagesResult, maskDataToPolygons } from '../components/annotate/hooks/useHyphaService';
@@ -536,9 +537,7 @@ const AnnotatePage: React.FC<AnnotatePageProps> = ({ backTo }) => {
   // Annotation lives only in the OpenLayers vector source until Save, so this
   // is the only thing standing between a stray tab close and lost work.
   const hasUnsavedRef = useRef(false);
-  // OL features added by the latest Cellpose run. Replaced wholesale on each
-  // "Show preview" / Done recompute so the preview stays in sync.
-  const previewFeaturesRef = useRef<Feature[]>([]);
+  const lastRunRef = useRef<LastRun | null>(null);
 
   const [kernelPackagesInstalled, setKernelPackagesInstalled] = useState(false);
 
@@ -1477,45 +1476,14 @@ print('CLAHE packages ready')
     loadImageByStem(stem);
   }, [loadImageByStem, confirmLeaveWithUnsavedWork]);
 
-  // Cellpose feature-replacement helper: removes everything we added on the
-  // previous run/preview and stamps in the new polygons. Non-Cellpose
-  // features (user-drawn polygons, Cellpose masks the user *accepted* and
-  // re-labelled, GeoJSON imports) are untouched because they're tracked by
-  // identity in `previewFeaturesRef`.
+  // Puts a run's masks on the canvas in place of the last run's (see aiMasks.ts)
+  // and remembers the result, so that later changes by the user are noticed.
   const applyPolygonsAsPreview = useCallback(
     (vs: VectorSource | null, polygons: { label: number; coordinates: number[][][] }[]): number => {
       if (!vs) return 0;
-      for (const f of previewFeaturesRef.current) {
-        try { vs.removeFeature(f); } catch { /* feature may already be gone */ }
-      }
-      previewFeaturesRef.current = [];
-
-      // Exclude the AI preview against already-existing annotations so no
-      // pixel is claimed by both a saved mask and a preview mask.
-      const existingPolys = snapshotMaskPolygons(vs.getFeatures().filter((f) => inLabel(f, useAnnotationStore.getState().activeLabel?.id)));
-
-      const added: Feature[] = [];
-      for (const m of polygons) {
-        const rawPolygon = new OlPolygon(m.coordinates);
-        const pieces = excludeAgainstMaskPolygons(rawPolygon, existingPolys);
-        for (const polygon of pieces) {
-          const feature = new Feature({ geometry: polygon });
-          // Stamped with the label being annotated, like a drawn mask, so
-          // Save files it under that label (masks are saved per label).
-          const activeNow = useAnnotationStore.getState().activeLabel;
-          feature.setProperties({
-            label: activeNow?.id,
-            edge_color: activeNow?.color ?? '#0084ff',
-            face_color: activeNow?.color ?? '#0084ff',
-            edge_width: 2,
-            _cellpose_preview: true,
-          });
-          vs.addFeature(feature);
-          added.push(feature);
-        }
-      }
-      previewFeaturesRef.current = added;
-      return added.length;
+      const added = replaceAiMasks(vs, polygons, useAnnotationStore.getState().activeLabel);
+      lastRunRef.current = lastRun(vs);
+      return added;
     },
     [],
   );
@@ -1707,15 +1675,7 @@ print('CLAHE packages ready')
       }
 
       const vs = getVectorSource?.();
-      if (vs && !livePreviewReady) {
-        // Only the first server-fetched run snapshots undo. Subsequent live
-        // recomputes replace the preview features in place; user can still
-        // get back to pre-Cellpose state via Ctrl+Z.
-        const GeoJSON = (await import('ol/format/GeoJSON')).default;
-        const fmt = new GeoJSON();
-        const baseline = vs.getFeatures().filter((f) => !f.get('_cellpose_preview'));
-        pushUndo({ geojson: fmt.writeFeatures(baseline) });
-      }
+      if (vs) makeUndoStep(vs, lastRunRef.current, livePreviewReady);
       const n = applyPolygonsAsPreview(vs ?? null, polygons);
       flowsCacheRef.current = flows;
       shownRunRef.current = shownRun(flows.cacheKey, cfg, false);
@@ -1724,7 +1684,7 @@ print('CLAHE packages ready')
     [
       service, imageWidth, imageHeight, currentImageStem, deriveCellposeSource,
       addBanner, removeBanner, maskGen, getVectorSource,
-      pushUndo, applyPolygonsAsPreview, livePreviewReady,
+      applyPolygonsAsPreview, livePreviewReady,
     ],
   );
 
@@ -2009,7 +1969,6 @@ print('CLAHE packages ready')
   // image, the cached network outputs no longer apply.
   React.useEffect(() => {
     invalidateFlowsCache();
-    previewFeaturesRef.current = [];
   }, [imageUrl, invalidateFlowsCache]);
 
   // CLAHE toggling changes what the server sees, so the cached flows go
@@ -2017,6 +1976,16 @@ print('CLAHE packages ready')
   React.useEffect(() => {
     invalidateFlowsCache();
   }, [isCLAHEActive, invalidateFlowsCache]);
+
+  // A result belongs to the label it was made for. Refining it under another
+  // label would copy the masks there. The flow field stays, so a run for the
+  // new label with the same settings needs no server.
+  const activeLabelId = activeLabel?.id;
+  React.useEffect(() => {
+    shownRunRef.current = null;
+    setLivePreviewReady(false);
+    setHasCellposeResult(false);
+  }, [activeLabelId]);
 
   const handleSave = useCallback(async () => {
     const vs = getVectorSource?.();

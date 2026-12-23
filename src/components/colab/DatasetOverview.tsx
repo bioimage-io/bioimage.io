@@ -67,6 +67,7 @@ import { heldOutStems, onlyHeldOutLeft, planAutoDistribute } from '../../utils/h
 import LabelOverlayPreview from './LabelOverlayPreview';
 import { LABEL_COLOUR_UNCOLOURED, inStoredOrder, labelColoursFor } from './labelColours';
 import { isListedBackend, isModelOffered } from '../training/trainingAllowList';
+import { useStartFrom } from './useStartFrom';
 import FinetuneView, { CheckpointSource, ResumableSession } from '../training/FinetuneView';
 // ONE NAME FOR THIS ACTION, and it is not this component's to invent. A
 // click-through found three ("Train a model", "Fine-tune a model", "Finetune"),
@@ -459,10 +460,6 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   const [isSavingSplit, setIsSavingSplit] = useState(false);
   const [splitSaveError, setSplitSaveError] = useState<string | null>(null);
   const [ftModelType, setFtModelType] = useState<string>('vit_t_lm');
-  // Which of the three starting points the run uses. See FinetuneView's
-  // "Start from" control and the CheckpointSource doc comment there.
-  const [ftCheckpointSource, setFtCheckpointSource] = useState<CheckpointSource>('base');
-  const [ftResumeSessionId, setFtResumeSessionId] = useState<string | null>(null);
   const [ftExportedCheckpointId, setFtExportedCheckpointId] = useState<string | null>(null);
   const [finishedSessions, setFinishedSessions] = useState<ResumableSession[]>([]);
   const [resumableSessionsLoading, setResumableSessionsLoading] = useState(false);
@@ -674,41 +671,20 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
     };
   }, [server, artifactId, canManage, finetuneViewOpen, selectedLabel, activeSplitName]);
 
-  // A split that has already been trained defaults to continuing from its own
-  // run, which is what "train some more on this split" means. Still only a
-  // default: the picker can switch back to the base model. Skipped when that
-  // run is not on the pinned replica, since resume_session_id would not find
-  // it there.
-  const splitRun = activeSplit?.checkpoint?.session_id ?? null;
-  const splitRunOffered = !!splitRun && resumableSessions.some((s) => s.session_id === splitRun);
-  useEffect(() => {
-    if (splitRunOffered) {
-      setFtResumeSessionId(splitRun);
-      setFtCheckpointSource('session');
-      return;
-    }
-    setFtResumeSessionId(null);
-    setFtCheckpointSource((prev) => (prev === 'session' ? 'base' : prev));
-  }, [activeSplit, splitRun, splitRunOffered]);
-
-  // A run picked by hand can leave the list, when the service turns out not to
-  // train its model. The picker would then show another run than the one it
-  // holds, so the choice goes back to the base model.
-  const pickedRunGone =
-    ftResumeSessionId !== null && !resumableSessions.some((s) => s.session_id === ftResumeSessionId);
-  useEffect(() => {
-    if (!pickedRunGone) return;
-    setFtResumeSessionId(null);
-    setFtCheckpointSource((prev) => (prev === 'session' ? 'base' : prev));
-  }, [pickedRunGone]);
-
-  // Switching source picks that source's newest entry, so the select and the
-  // Continue button are never left pointing at nothing.
+  const {
+    source: ftCheckpointSource,
+    runId: ftResumeSessionId,
+    pickSource,
+    pickRun,
+    followSplit,
+  } = useStartFrom({
+    splitRun: activeSplit?.checkpoint?.session_id ?? null,
+    split: activeSplit,
+    runs: resumableSessions,
+    scope: `${finetuneViewOpen}|${selectedLabel}`,
+  });
   const handleCheckpointSourceChange = (next: CheckpointSource) => {
-    setFtCheckpointSource(next);
-    if (next === 'session' && !ftResumeSessionId) {
-      setFtResumeSessionId(resumableSessions[0]?.session_id ?? null);
-    }
+    pickSource(next);
     if (next === 'exported' && !ftExportedCheckpointId) {
       setFtExportedCheckpointId(exportedCheckpoints[0]?.artifactId ?? null);
     }
@@ -3015,7 +2991,10 @@ print("Service registered successfully", end='')
                 splitKnown={splitKnown}
                 splitPending={splitPending}
                 heldOutOnly={heldOutOnly}
-                onSelectSplit={setActiveSplitName}
+                onSelectSplit={(name) => {
+                  if (name !== activeSplitName) followSplit();
+                  setActiveSplitName(name);
+                }}
                 newSplitName={newSplitName}
                 onNewSplitNameChange={(name) => {
                   newSplitNamedRef.current = name.trim().length > 0;
@@ -3038,7 +3017,7 @@ print("Service registered successfully", end='')
                 resumableSessions={resumableSessions}
                 resumableSessionsLoading={resumableSessionsLoading}
                 resumeSessionId={ftResumeSessionId}
-                onResumeSessionIdChange={setFtResumeSessionId}
+                onResumeSessionIdChange={pickRun}
                 exportedCheckpoints={exportedCheckpoints}
                 exportedCheckpointsLoading={exportedCheckpointsLoading}
                 exportedCheckpointId={ftExportedCheckpointId}
