@@ -1,6 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import ExportModelDialog from '../colab/ExportModelDialog';
+import HeldOutScore from './HeldOutScore';
 import TrainingRuns from './TrainingRuns';
 import { resolveExportSplit, ResolvedExportSplit, TrainingSessionStatus } from './Finetune';
 import { listSplits, setSplitCheckpoint, SplitSummary } from '../colab/brokerApi';
@@ -197,6 +198,17 @@ const TrainingRunsPanel: React.FC<TrainingRunsPanelProps> = ({
               <span className="text-[11px] text-gray-400 self-center">
                 Exporting is for whoever started the run.
               </span>
+              <div className="basis-full">
+                <HeldOutScore
+                  key={run.sessionId}
+                  server={server}
+                  artifactManager={artifactManager}
+                  artifactId={artifactId}
+                  annotationLabel={annotationLabel}
+                  sessionId={run.sessionId}
+                  modelType={run.modelType as string}
+                />
+              </div>
             </>
           )}
         </>
@@ -204,7 +216,7 @@ const TrainingRunsPanel: React.FC<TrainingRunsPanelProps> = ({
     },
     [
       navigate, artifactId, artifactAlias, openExport, resolvingSessionId,
-      confirmStopId, stoppingSessionId, handleStop,
+      confirmStopId, stoppingSessionId, handleStop, server, artifactManager,
     ],
   );
 

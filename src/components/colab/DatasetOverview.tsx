@@ -62,6 +62,7 @@ import { isSmallImageDims, readImageDimensions, SMALL_IMAGE_WARNING_TEXT } from 
 import HintTooltip from '../HintTooltip';
 import LabelManager from './LabelManager';
 import { showToast } from '../../store/toastStore';
+import { heldOutStems, planAutoDistribute } from '../../utils/heldOut';
 import LabelOverlayPreview from './LabelOverlayPreview';
 import { LABEL_COLOUR_UNCOLOURED, inStoredOrder, labelColoursFor } from './labelColours';
 import FinetuneView, { CheckpointSource, ResumableSession } from '../training/FinetuneView';
@@ -1738,18 +1739,22 @@ print("Service registered successfully", end='')
 
   // Shuffle only the unused pool (unlocked, currently-displayed stems) into
   // train/test at `trainPercent`; locked split members are never touched.
+  // Two annotated images stay unused, so a trained model can be scored on
+  // images it never saw (see utils/heldOut).
   const autoDistribute = useCallback(() => {
     const lockedTrain = new Set(activeSplit?.train ?? []);
     const lockedTest = new Set(activeSplit?.test ?? []);
-    const pool = displayedImageRows.filter((r) => !lockedTrain.has(r.stem) && !lockedTest.has(r.stem));
-    const shuffled = [...pool].sort(() => Math.random() - 0.5);
-    const trainCount = Math.round((shuffled.length * trainPercent) / 100);
-    const next: Record<string, 'train' | 'test' | 'unused'> = {};
-    shuffled.forEach((row, i) => {
-      next[row.stem] = i < trainCount ? 'train' : 'test';
-    });
-    setAssignment(next);
-  }, [activeSplit, displayedImageRows, trainPercent]);
+    const pool = displayedImageRows
+      .filter((r) => !lockedTrain.has(r.stem) && !lockedTest.has(r.stem))
+      .map((r) => r.stem);
+    const poolSet = new Set(pool);
+    const alreadyHeldOut = heldOutStems(Array.from(annotatedStems), activeSplit).filter((s) => !poolSet.has(s)).length;
+    setAssignment(
+      planAutoDistribute(pool, annotatedStems, alreadyHeldOut, trainPercent, (xs) =>
+        [...xs].sort(() => Math.random() - 0.5),
+      ),
+    );
+  }, [activeSplit, displayedImageRows, trainPercent, annotatedStems]);
 
   const handleSaveSplit = async () => {
     setIsSavingSplit(true);

@@ -246,7 +246,7 @@ export function maskDataToPolygons(
 /** Decode a hypha-rpc label-mask ndarray (``{_rtype:'ndarray', _rvalue, _rshape:[H,W], _rdtype}``)
  *  into a typed array plus its width/height. Shared by the Cellpose and μSAM
  *  infer paths, whose ``result[0].output`` have the identical wire shape. */
-function decodeLabelMask(maskResult: any): {
+export function decodeLabelMask(maskResult: any): {
   maskData: Int32Array | Uint16Array | Uint32Array | Float32Array;
   w: number;
   h: number;
@@ -385,7 +385,7 @@ async function openForPixels(imageUrl: string) {
   }
 }
 
-async function getImagePixelsCHW(
+export async function getImagePixelsCHW(
   imageUrl: string,
   width: number,
   height: number,
