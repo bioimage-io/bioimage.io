@@ -1,6 +1,6 @@
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
-import BeforeAfterSlider, { maskOverlayRGBA } from './BeforeAfterSlider';
+import BeforeAfterSlider, { maskOverlayRGBA, splitAt } from './BeforeAfterSlider';
 
 describe('maskOverlayRGBA', () => {
   it('leaves background transparent, outlines an instance, and tints its inside', () => {
@@ -48,4 +48,35 @@ describe('BeforeAfterSlider', () => {
     expect(screen.getByTestId('picture-missing')).toHaveTextContent('The image could not be shown, only the outlines.');
     expect(screen.getByTestId('before-layer')).toBeInTheDocument();
   });
+
+  it('moves the divider by dragging on the image, and only while the button is held', () => {
+    render(<BeforeAfterSlider preview={preview} picture={picture} />);
+    const image = screen.getByTestId('before-after-image');
+    image.getBoundingClientRect = () => ({ left: 100, width: 200 }) as DOMRect;
+    const slider = screen.getByRole('slider');
+    const at = (type: string, clientX: number) => fireEvent(image, new MouseEvent(type, { bubbles: true, button: 0, clientX }));
+    at('pointermove', 280);
+    expect(slider).toHaveValue('50');
+    at('pointerdown', 150);
+    expect(slider).toHaveValue('25');
+    at('pointermove', 260);
+    expect(slider).toHaveValue('80');
+    at('pointerup', 260);
+    at('pointermove', 120);
+    expect(slider).toHaveValue('80');
+  });
+
+  it('shows each outline colour beside its model', () => {
+    render(<BeforeAfterSlider preview={preview} picture={picture} />);
+    expect(screen.getByTestId('base-colour')).toHaveStyle({ backgroundColor: 'rgb(230, 159, 0)' });
+    expect(screen.getByTestId('base-colour').parentElement).toHaveTextContent('Base model');
+    expect(screen.getByTestId('tuned-colour')).toHaveStyle({ backgroundColor: 'rgb(86, 180, 233)' });
+    expect(screen.getByTestId('tuned-colour').parentElement).toHaveTextContent('Fine-tuned');
+  });
+});
+
+it('keeps the divider on the image', () => {
+  expect(splitAt(0, { left: 100, width: 200 })).toBe(0);
+  expect(splitAt(999, { left: 100, width: 200 })).toBe(100);
+  expect(splitAt(5, { left: 0, width: 0 })).toBe(50);
 });

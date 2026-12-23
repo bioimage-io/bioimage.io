@@ -652,10 +652,12 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
           )}
         </div>
 
-        <div className="p-5 border-t border-gray-200 flex items-center justify-end gap-2">
+        <div className="p-5 border-t border-gray-200 flex flex-wrap items-center justify-end gap-2">
           {(phase === 'form' || phase === 'built') && !hasAuthor && (
-            <p className="mr-auto text-xs text-gray-500" data-testid="author-needed">
-              {phase === 'form' ? 'Name an author to publish.' : 'To publish, go back and name an author.'}
+            <p className="basis-full text-xs text-gray-500" data-testid="author-needed">
+              {phase === 'form'
+                ? 'Name an author to publish.'
+                : 'To publish, go back and name an author. The package is then built again, with the name in it.'}
             </p>
           )}
           {phase === 'built' && !hasAuthor && (

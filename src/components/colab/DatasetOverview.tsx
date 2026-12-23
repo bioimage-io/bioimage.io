@@ -61,9 +61,9 @@ import { useTrainingCapabilities } from '../../hooks/useTrainingCapabilities';
 import { isSmallImageDims, readImageDimensions, SMALL_IMAGE_WARNING_TEXT } from '../../utils/imageSize';
 import HintTooltip from '../HintTooltip';
 import LabelManager from './LabelManager';
-import { splitAfterListing, splitContentsKnown } from '../../utils/splitSelection';
+import { splitAfterListing, splitContentsKnown, splitPendingText } from '../../utils/splitSelection';
 import { showToast } from '../../store/toastStore';
-import { heldOutStems, planAutoDistribute } from '../../utils/heldOut';
+import { heldOutStems, onlyHeldOutLeft, planAutoDistribute } from '../../utils/heldOut';
 import LabelOverlayPreview from './LabelOverlayPreview';
 import { LABEL_COLOUR_UNCOLOURED, inStoredOrder, labelColoursFor } from './labelColours';
 import FinetuneView, { CheckpointSource, ResumableSession } from '../training/FinetuneView';
@@ -1754,21 +1754,23 @@ print("Service registered successfully", end='')
   // train/test at `trainPercent`; locked split members are never touched.
   // Two annotated images stay unused, so a trained model can be scored on
   // images it never saw (see utils/heldOut).
+  const { pool: distributePool, alreadyHeldOut } = useMemo(() => {
+    const locked = new Set([...(activeSplit?.train ?? []), ...(activeSplit?.test ?? [])]);
+    const pool = displayedImageRows.filter((r) => !locked.has(r.stem)).map((r) => r.stem);
+    const poolSet = new Set(pool);
+    const outside = heldOutStems(Array.from(annotatedStems), activeSplit).filter((s) => !poolSet.has(s));
+    return { pool, alreadyHeldOut: outside.length };
+  }, [activeSplit, displayedImageRows, annotatedStems]);
+  const heldOutOnly = splitKnown ? onlyHeldOutLeft(distributePool, annotatedStems, alreadyHeldOut) : 0;
   const autoDistribute = useCallback(() => {
     if (!splitKnown) return;
-    const lockedTrain = new Set(activeSplit?.train ?? []);
-    const lockedTest = new Set(activeSplit?.test ?? []);
-    const pool = displayedImageRows
-      .filter((r) => !lockedTrain.has(r.stem) && !lockedTest.has(r.stem))
-      .map((r) => r.stem);
-    const poolSet = new Set(pool);
-    const alreadyHeldOut = heldOutStems(Array.from(annotatedStems), activeSplit).filter((s) => !poolSet.has(s)).length;
     setAssignment(
-      planAutoDistribute(pool, annotatedStems, alreadyHeldOut, trainPercent, (xs) =>
+      planAutoDistribute(distributePool, annotatedStems, alreadyHeldOut, trainPercent, (xs) =>
         [...xs].sort(() => Math.random() - 0.5),
       ),
     );
-  }, [activeSplit, displayedImageRows, trainPercent, annotatedStems, splitKnown]);
+  }, [distributePool, alreadyHeldOut, trainPercent, annotatedStems, splitKnown]);
+  const splitPending = splitPendingText(splitKnown, activeSplitLoading);
 
   const handleSaveSplit = async () => {
     setIsSavingSplit(true);
@@ -2657,8 +2659,9 @@ print("Service registered successfully", end='')
                 </p>
               ) : (
                 <div>
-                  {(
-                    [
+                  {(splitPending
+                    ? ([['unused', splitPending, displayedImageRows, 'bg-gray-50 text-gray-500']] as const)
+                    : [
                       ['train', SPLIT_LABELS.train, splitSections.train, 'bg-blue-50 text-blue-700'],
                       // VALIDATION, not "Test". This header said TEST while
                       // the chips beside it said validation, for the same
@@ -2669,7 +2672,7 @@ print("Service registered successfully", end='')
                   ).map(([key, title, rows, headerClass]) => (
                     <div key={key} className="border-b border-gray-100">
                       <div className={`px-4 py-1.5 text-xs font-semibold uppercase tracking-wide ${headerClass}`}>
-                        {title} ({rows.length})
+                        {splitPending ? title : `${title} (${rows.length})`}
                       </div>
                       {rows.length === 0 ? (
                         <p className="text-xs text-gray-400 text-center py-3 px-4">No images</p>
@@ -2929,6 +2932,8 @@ print("Service registered successfully", end='')
                 activeSplit={activeSplit}
                 activeSplitLoading={activeSplitLoading}
                 splitKnown={splitKnown}
+                splitPending={splitPending}
+                heldOutOnly={heldOutOnly}
                 onSelectSplit={setActiveSplitName}
                 newSplitName={newSplitName}
                 onNewSplitNameChange={(name) => {

@@ -47,6 +47,10 @@ export interface FinetuneViewProps {
   activeSplitLoading: boolean;
   /** False until the selected saved split's own contents have been read. */
   splitKnown: boolean;
+  /** Shown in place of the counts while the split's contents are not known. */
+  splitPending: string | null;
+  /** Images left that Auto-distribute keeps held out, when those are the only ones; else 0. */
+  heldOutOnly: number;
   onSelectSplit: (name: string | null) => void;
   newSplitName: string;
   onNewSplitNameChange: (value: string) => void;
@@ -163,6 +167,8 @@ const FinetuneView: React.FC<FinetuneViewProps> = ({
   activeSplit,
   activeSplitLoading,
   splitKnown,
+  splitPending,
+  heldOutOnly,
   onSelectSplit,
   newSplitName,
   onNewSplitNameChange,
@@ -401,12 +407,18 @@ const FinetuneView: React.FC<FinetuneViewProps> = ({
           />
           <button
             onClick={onAutoDistribute}
-            disabled={stagedUnusedCount === 0 || !splitKnown}
+            disabled={stagedUnusedCount === 0 || !splitKnown || heldOutOnly > 0}
+            aria-describedby={heldOutOnly > 0 ? 'auto-distribute-held-out' : undefined}
             className="px-3 py-1.5 bg-white border border-gray-200 rounded-lg hover:border-purple-300 hover:bg-purple-50 text-xs font-medium text-gray-700 transition-colors disabled:opacity-50 shrink-0"
           >
             Auto-distribute
           </button>
         </div>
+        {heldOutOnly > 0 && (
+          <p id="auto-distribute-held-out" data-testid="held-out-only" className="mt-1.5 text-xs text-gray-500">
+            {heldOutOnly === 1 ? 'The image left is' : `The ${heldOutOnly} images left are`} kept out of training, to score the model on.
+          </p>
+        )}
       </div>
 
       {/* ONE SOURCE OF TRUTH FOR THE SPLIT. These counts and the image list's
@@ -415,6 +427,10 @@ const FinetuneView: React.FC<FinetuneViewProps> = ({
           `test`, which is the annotation service's vocabulary; what the reader
           sees is what the trainer does with them. */}
       <div className="mb-3 shrink-0 flex items-center gap-3 text-xs text-gray-500">
+        {splitPending ? (
+          <span data-testid="split-pending" role="status">{splitPending}</span>
+        ) : (
+        <>
         <span data-testid="split-count-train" className={`px-2 py-0.5 rounded-full ${badgeClass('train')}`}>
           {trainCount} {SPLIT_LABELS.train.toLowerCase()}
         </span>
@@ -424,6 +440,8 @@ const FinetuneView: React.FC<FinetuneViewProps> = ({
         <span data-testid="split-count-unused" className={`px-2 py-0.5 rounded-full ${badgeClass('unused')}`}>
           {stagedUnusedCount} {SPLIT_LABELS.unused.toLowerCase()}
         </span>
+        </>
+        )}
         {/* The sentence that replaced the "Validation fraction" field. */}
         <InfoButton label="the validation images" align="right">
           {VALIDATION_FALLBACK_INFO}

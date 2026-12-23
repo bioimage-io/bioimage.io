@@ -242,10 +242,16 @@ describe('a saved split whose contents are still loading', () => {
     expect(await auto()).toBeDisabled();
     expect(screen.getByRole('button', { name: /^a is unused/i })).toBeDisabled();
     expect(screen.getByRole('button', { name: /extend split/i })).toBeDisabled();
+    // Said, by the counts and by the image list, instead of "0 train, 1 unused".
+    expect(screen.getAllByText('Loading split...')).toHaveLength(2);
+    expect(screen.queryByTestId('split-count-unused')).toBeNull();
+    expect(screen.queryByText('Unused (1)')).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: /^a is unused/i }));
     expect(screen.queryByRole('button', { name: /^a is train/i })).toBeNull();
     await act(async () => { arrive({ ...TRAINED, train: ['b'], test: [] }); });
     expect(await auto()).toBeEnabled();
+    expect(screen.queryByText('Loading split...')).toBeNull();
+    expect(screen.getByTestId('split-count-train')).toHaveTextContent('1 train');
     await userEvent.click(screen.getByRole('button', { name: /^a is unused/i }));
     expect(await screen.findByRole('button', { name: /^a is train/i })).toBeInTheDocument();
   });
@@ -256,6 +262,7 @@ describe('a saved split whose contents are still loading', () => {
     walkTo(`?label=${LABEL}`);
     await screen.findByText(/connection lost/);
     expect(await auto()).toBeDisabled();
+    expect(screen.getAllByText('Split not loaded')).toHaveLength(2);
   });
 });
 
@@ -302,4 +309,23 @@ describe('changing to another label', () => {
     expect(await screen.findByRole('button', { name: /^a is unused/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^a is train/i })).toBeNull();
   });
+});
+
+/** Auto-distribute keeps two images back, so with only those left it did nothing, without a word. */
+it('says why Auto-distribute has nothing to do when only the held-out images are left', async () => {
+  const stems = ['a', 'b', 'c', 'd'];
+  mockListImages.mockResolvedValue(stems.map((stem) => ({ stem, format: 'tif' })));
+  mockAnnotatedStems.mockResolvedValue(new Set(stems));
+  mockListSplits.mockResolvedValue([{ name: 'default', label: LABEL, checkpoint: null }]);
+  mockGetSplit.mockResolvedValue({ name: 'default', label: LABEL, checkpoint: null, train: ['a'], test: ['b'], annotation_counts: { a: 1, b: 1 } });
+  walkTo(`?label=${LABEL}`);
+  expect(await screen.findByTestId('held-out-only')).toHaveTextContent(
+    'The 2 images left are kept out of training, to score the model on.',
+  );
+  const button = screen.getByRole('button', { name: /auto-distribute/i });
+  expect(button).toBeDisabled();
+  expect(button).toHaveAccessibleDescription(/kept out of training/);
+  // By hand it is still the user's choice.
+  await userEvent.click(screen.getByRole('button', { name: /^c is unused/i }));
+  expect(await screen.findByRole('button', { name: /^c is train/i })).toBeInTheDocument();
 });

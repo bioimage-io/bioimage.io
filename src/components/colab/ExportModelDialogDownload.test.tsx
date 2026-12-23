@@ -27,7 +27,7 @@ const READY = {
 let svc: any;
 let artifactManager: any;
 
-const renderDialog = () =>
+const renderDialog = (user: any = { id: 'github|1', email: 'someone@example.org', name: 'Ada Lovelace' }) =>
   render(
     <MemoryRouter>
     <ExportModelDialog
@@ -35,7 +35,7 @@ const renderDialog = () =>
       onClose={() => {}}
       server={{}}
       artifactManager={artifactManager}
-      user={{ id: 'github|1', email: 'someone@example.org', name: 'Ada Lovelace' }}
+      user={user}
       datasetArtifactId="bioimage-io/annotation-abc"
       annotationLabel="cells"
       session={{ session_id: 's1', model_type: 'cpsam' }}
@@ -119,5 +119,14 @@ describe('the export dialog, download without publishing', () => {
     await waitFor(() => expect(svc.push_export).toHaveBeenCalledTimes(1), { timeout: 5000 });
     expect(artifactManager.create).toHaveBeenCalledTimes(1);
   });
-});
 
+  it('says a package built without an author is built again to publish, and leads back to name one', async () => {
+    renderDialog({ id: 'github|1', email: 'someone@example.org' });
+    await userEvent.click(screen.getByRole('button', { name: /^download package$/i }));
+    await screen.findByTestId('export-download-link', {}, { timeout: 5000 });
+    expect(screen.getByRole('button', { name: /^publish$/i })).toBeDisabled();
+    expect(screen.getByTestId('author-needed')).toHaveTextContent('The package is then built again');
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByPlaceholderText('Author name')).toBeInTheDocument();
+  });
+});

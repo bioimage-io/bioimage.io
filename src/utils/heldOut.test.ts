@@ -1,4 +1,4 @@
-import { annotateMoreToEvaluate, heldOutStems, planAutoDistribute } from './heldOut';
+import { annotateMoreToEvaluate, heldOutStems, onlyHeldOutLeft, planAutoDistribute } from './heldOut';
 
 const keepOrder = <T,>(xs: readonly T[]) => [...xs];
 
@@ -45,5 +45,19 @@ describe('planAutoDistribute', () => {
   it('counts images already outside the split towards the two', () => {
     const plan = planAutoDistribute(['a', 'b', 'c'], ann('a', 'b', 'c', 'z'), 1, 100, keepOrder);
     expect(Object.values(plan).filter((v) => v === 'unused')).toHaveLength(1);
+  });
+});
+
+describe('onlyHeldOutLeft', () => {
+  const annotated = new Set(['a', 'b', 'c', 'd', 'e', 'f']);
+  it('counts the images left when all of them are being held out', () => {
+    expect(onlyHeldOutLeft(['e', 'f'], annotated, 0)).toBe(2);
+    expect(onlyHeldOutLeft(['f'], annotated, 1)).toBe(1);
+  });
+  it('is 0 while there is something to assign, or nothing left at all', () => {
+    expect(onlyHeldOutLeft(['d', 'e', 'f'], annotated, 0)).toBe(0);
+    expect(onlyHeldOutLeft([], annotated, 0)).toBe(0);
+    // Below four annotated images nothing is held out.
+    expect(onlyHeldOutLeft(['a', 'b'], new Set(['a', 'b']), 0)).toBe(0);
   });
 });

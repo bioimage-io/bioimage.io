@@ -49,3 +49,18 @@ export function planAutoDistribute(
   rest.forEach((s, i) => { out[s] = i < trainCount ? 'train' : 'test'; });
   return out;
 }
+
+/**
+ * How many images Auto-distribute would leave where they are because they are
+ * all being held out, or 0 when it has something to assign. Its button does
+ * nothing then, which looks broken unless the page says why.
+ */
+export function onlyHeldOutLeft(
+  pool: readonly string[],
+  annotated: ReadonlySet<string>,
+  alreadyHeldOut: number,
+): number {
+  if (pool.length === 0) return 0;
+  const plan = planAutoDistribute(pool, annotated, alreadyHeldOut, 100, (xs) => [...xs]);
+  return Object.values(plan).every((v) => v === 'unused') ? pool.length : 0;
+}

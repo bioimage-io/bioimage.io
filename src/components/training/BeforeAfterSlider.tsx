@@ -48,14 +48,49 @@ const Layer: React.FC<{ rgba: Uint8ClampedArray; width: number; height: number; 
   return <canvas ref={ref} width={width} height={height} className="absolute inset-0 w-full h-full" data-testid={testId} />;
 };
 
+/** Where the divider goes for a pointer at `clientX`, in percent of the image's width. */
+export function splitAt(clientX: number, box: { left: number; width: number }): number {
+  if (box.width <= 0) return 50;
+  return Math.round(Math.min(100, Math.max(0, ((clientX - box.left) / box.width) * 100)));
+}
+
+/** The outline colour beside the name it belongs to. A dot, since these colours are too light to read as text. */
+const Swatch: React.FC<{ rgb: [number, number, number]; testId: string }> = ({ rgb, testId }) => (
+  <span
+    aria-hidden="true"
+    data-testid={testId}
+    className="inline-block h-2 w-2 rounded-full mr-1 align-middle"
+    style={{ backgroundColor: `rgb(${rgb.join(', ')})` }}
+  />
+);
+
 const BeforeAfterSlider: React.FC<{ preview: HeldOutPreview; picture: HeldOutPicture | null }> = ({ preview, picture }) => {
   const [split, setSplit] = useState(50);
+  const dragging = useRef(false);
   const { width, height, base, tuned } = preview;
   const before = useMemo(() => maskOverlayRGBA(base, width, height, BASE_RGB), [base, width, height]);
   const after = useMemo(() => maskOverlayRGBA(tuned, width, height, TUNED_RGB), [tuned, width, height]);
   return (
     <figure className="mt-2 max-w-sm" data-testid="before-after">
-      <div className="relative w-full overflow-hidden rounded-md bg-gray-900" style={{ aspectRatio: `${width} / ${height}` }}>
+      {/* The image itself moves the divider too: most people reach for the line
+          in the picture before the bar below it. The bar stays the keyboard's
+          way in. */}
+      <div
+        className="relative w-full overflow-hidden rounded-md bg-gray-900 cursor-ew-resize select-none"
+        style={{ aspectRatio: `${width} / ${height}`, touchAction: 'pan-y' }}
+        data-testid="before-after-image"
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          dragging.current = true;
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+          setSplit(splitAt(e.clientX, e.currentTarget.getBoundingClientRect()));
+        }}
+        onPointerMove={(e) => {
+          if (dragging.current) setSplit(splitAt(e.clientX, e.currentTarget.getBoundingClientRect()));
+        }}
+        onPointerUp={() => { dragging.current = false; }}
+        onPointerCancel={() => { dragging.current = false; }}
+      >
         {picture && <Layer rgba={picture.rgba} width={picture.width} height={picture.height} testId="picture-layer" />}
         <div className="absolute inset-0" style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }} data-testid="before-clip">
           <Layer rgba={before} width={width} height={height} testId="before-layer" />
@@ -80,9 +115,9 @@ const BeforeAfterSlider: React.FC<{ preview: HeldOutPreview; picture: HeldOutPic
         className="w-full mt-1"
       />
       <figcaption className="flex justify-between text-[11px] text-gray-500">
-        <span>Base model</span>
+        <span><Swatch rgb={BASE_RGB} testId="base-colour" />Base model</span>
         <span>{preview.stem}</span>
-        <span>Fine-tuned</span>
+        <span><Swatch rgb={TUNED_RGB} testId="tuned-colour" />Fine-tuned</span>
       </figcaption>
     </figure>
   );

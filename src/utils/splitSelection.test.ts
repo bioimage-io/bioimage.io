@@ -1,4 +1,4 @@
-import { splitAfterListing, splitContentsKnown } from './splitSelection';
+import { splitAfterListing, splitContentsKnown, splitPendingText } from './splitSelection';
 
 const found = [{ name: 'trained' }, { name: 'other' }];
 
@@ -33,4 +33,10 @@ describe('splitContentsKnown', () => {
     expect(splitContentsKnown('b', 'cells', { name: 'a', label: 'cells' })).toBe(false);
     expect(splitContentsKnown('b', 'cells', { name: 'b', label: 'cells' })).toBe(true);
   });
+});
+
+it('tells a split still loading from one that did not load', () => {
+  expect(splitPendingText(true, false)).toBeNull();
+  expect(splitPendingText(false, true)).toBe('Loading split...');
+  expect(splitPendingText(false, false)).toBe('Split not loaded');
 });

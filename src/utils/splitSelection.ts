@@ -44,3 +44,13 @@ export function splitContentsKnown(
 ): boolean {
   return selected === null || (loaded?.name === selected && loaded.label === label);
 }
+
+/**
+ * What to say in place of the counts while the selected split's contents are
+ * not known, or null when they are. "0 train, 6 unused" at that moment is a
+ * statement about a split nobody has read yet.
+ */
+export function splitPendingText(known: boolean, loading: boolean): string | null {
+  if (known) return null;
+  return loading ? 'Loading split...' : 'Split not loaded';
+}
