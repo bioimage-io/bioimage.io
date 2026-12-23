@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import DatasetOverview from './DatasetOverview';
@@ -22,11 +22,22 @@ import { useToastStore } from '../../store/toastStore';
  * before each test, leaving the function returning undefined.
  */
 
+// Module-level so one case can hold a mount in flight. Each is reset to
+// return undefined before every test (resetMocks), which is what the
+// factory-made functions did before.
+const mockExecuteCode = jest.fn();
+const mockMountDirectory = jest.fn();
+const mockRequestKernel = jest.fn();
+// False makes the kernel not ready yet: no executeCode or mountDirectory, so a
+// picked folder waits for it (the first part of a mount).
+let mockKernelReady = true;
+let mockKernelStatus = 'idle';
 jest.mock('./KernelContext', () => ({
   useSharedKernel: () => ({
-    executeCode: jest.fn(),
-    mountDirectory: jest.fn(),
-    requestKernel: jest.fn(),
+    executeCode: mockKernelReady ? mockExecuteCode : undefined,
+    mountDirectory: mockKernelReady ? mockMountDirectory : undefined,
+    requestKernel: mockRequestKernel,
+    kernelStatus: mockKernelStatus,
   }),
 }));
 
@@ -69,6 +80,14 @@ const mockUploadLocalImages = jest.fn();
 jest.mock('./uploadLocalImages', () => ({
   ...jest.requireActual('./uploadLocalImages'),
   uploadLocalImages: (...a: unknown[]) => mockUploadLocalImages(...a),
+}));
+
+// The link dialog has its own tests. Here it only says that it linked.
+jest.mock('./ImportRemoteSourceModal', () => ({
+  __esModule: true,
+  default: ({ onImported, onClose }: any) => (
+    <button type="button" onClick={() => { onImported({ stem: 'region-1' }); onClose(); }}>link it</button>
+  ),
 }));
 
 jest.mock('../../hooks/useTrainingCapabilities', () => ({
@@ -126,13 +145,12 @@ const world = ({ images, labels, collaborators, annotated }: World) => {
   mockGetSplit.mockResolvedValue(null);
 };
 
-const mountIt = () =>
-  render(
-    <MemoryRouter>
-      <DatasetOverview artifactId={ARTIFACT} server={{}} user={OWNER} artifactManager={{}} />
-    </MemoryRouter>,
-  );
-
+const tree = () => (
+  <MemoryRouter>
+    <DatasetOverview artifactId={ARTIFACT} server={{}} user={OWNER} artifactManager={{}} />
+  </MemoryRouter>
+);
+const mountIt = () => render(tree());
 
 /** Reports the current path, so a navigation can be asserted. */
 const LocationProbe = () => {
@@ -672,4 +690,175 @@ it('says it is saving while an annotation is being marked as an example', async 
   answer({ examples: [{ user_folder: 'user-x', stem: 'a', timestamp: '20261223-120000' }] });
   await waitFor(() => expect(button).toHaveTextContent('Example'));
   expect(button).toHaveAttribute('aria-pressed', 'true');
+});
+
+describe('while images are being added', () => {
+  it('never tells an owner mid-mount that the dataset has no images', async () => {
+    // The mount lists the folder only at its very end, so for the whole mount
+    // the image count reads 0. A click-test of the live page measured the
+    // strip saying "This dataset has no images yet." for about nine seconds
+    // after the owner had picked a folder full of images.
+    world({ images: [], labels: ['cells'], collaborators: 1, annotated: [] });
+    const realPicker = (window as any).showDirectoryPicker;
+    (window as any).showDirectoryPicker = jest.fn().mockResolvedValue({ name: 'folder' });
+    localStorage.setItem('token', 'test-token');
+    // The kernel's first step never finishes, which holds the mount in flight.
+    mockExecuteCode.mockReturnValue(new Promise(() => {}));
+    try {
+      mountIt();
+      const before = await screen.findByTestId('dataset-next-step');
+      // The control: with nothing in flight an empty dataset still says so.
+      expect(before).toHaveTextContent('This dataset has no images yet.');
+
+      await userEvent.click(screen.getByTestId('dataset-next-step-add-images'));
+
+      await waitFor(() => expect(mockExecuteCode).toHaveBeenCalled());
+      const during = screen.getByTestId('dataset-next-step');
+      expect(during).not.toHaveTextContent('no images');
+      expect(during).toHaveTextContent('Your images are being added.');
+      expect(screen.getByTestId('dataset-next-step-adding-images')).toBeDisabled();
+      expect(screen.queryByTestId('dataset-next-step-add-images')).toBeNull();
+      // The WHOLE page, not just the strip: the images panel beside it said
+      // "No images yet. Mount a folder to get started." for the whole mount.
+      expect(document.body).not.toHaveTextContent(/no images/i);
+      expect(screen.getByTestId('images-being-added')).toBeInTheDocument();
+      // And in words the owner has: the page is reading their folder. No
+      // internal name for what it waits on.
+      expect(screen.getByRole('button', { name: 'Reading folder...' })).toBeDisabled();
+      expect(document.body).not.toHaveTextContent(/kernel/i);
+      expect(document.body).not.toHaveTextContent(/Mount a folder to get started/);
+    } finally {
+      (window as any).showDirectoryPicker = realPicker;
+      localStorage.removeItem('token');
+    }
+  });
+
+  it('does not say the dataset is empty between a picked upload finishing and its images appearing', async () => {
+    // The route without showDirectoryPicker (Firefox, Safari): the files go
+    // straight to storage, then the page lists the dataset again. A page that
+    // stops counting the batch as in flight before that listing returns says
+    // "no images" for one round trip, right before they appear.
+    world({ images: [], labels: ['cells'], collaborators: 1, annotated: [] });
+    mockUploadLocalImages.mockResolvedValue([{ filename: 'a.png', status: 'uploaded' }]);
+    mountIt();
+    const before = await screen.findByTestId('dataset-next-step');
+    expect(before).toHaveTextContent('This dataset has no images yet.');
+
+    // Every listing from here on is held until the test releases it.
+    let release: (v: unknown) => void = () => {};
+    const held = new Promise((r) => {
+      release = r;
+    });
+    mockListImages.mockReturnValue(held);
+
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const file = new File(['x'], 'a.png', { type: 'image/png' });
+    fireEvent.change(input, { target: { files: [file] } });
+
+    await waitFor(() => expect(mockUploadLocalImages).toHaveBeenCalled());
+    await waitFor(() => expect(mockListImages.mock.calls.length).toBeGreaterThan(1));
+    // Upload done, listing in flight: nothing may claim the dataset is empty.
+    expect(document.body).not.toHaveTextContent(/no images/i);
+    expect(screen.getByTestId('dataset-next-step')).toHaveTextContent('Your images are being added.');
+
+    await act(async () => {
+      release([{ stem: 'a', format: 'png' }]);
+      await held;
+    });
+    await waitFor(() => expect(screen.queryByTestId('dataset-next-step-adding-images')).toBeNull());
+    expect(document.body).not.toHaveTextContent(/no images/i);
+  });
+
+  it('says the folder is being read, and nothing about a kernel, while the kernel is still starting', async () => {
+    // The FIRST part of a mount: the owner picked a folder before the page's
+    // Python side was ready, so the folder waits for it. On the live page this
+    // window said "This dataset has no images yet.", "No images yet. Mount a
+    // folder to get started." and "Waiting for kernel...".
+    world({ images: [], labels: ['cells'], collaborators: 1, annotated: [] });
+    const realPicker = (window as any).showDirectoryPicker;
+    (window as any).showDirectoryPicker = jest.fn().mockResolvedValue({ name: 'folder' });
+    mockKernelReady = false;
+    try {
+      mountIt();
+      const before = await screen.findByTestId('dataset-next-step');
+      expect(before).toHaveTextContent('This dataset has no images yet.');
+
+      await userEvent.click(screen.getByTestId('dataset-next-step-add-images'));
+      // Parked waiting for the kernel, which this case never provides.
+      await waitFor(() => expect(mockRequestKernel).toHaveBeenCalled());
+      expect(mockExecuteCode).not.toHaveBeenCalled();
+
+      expect(screen.getByRole('button', { name: 'Reading folder...' })).toBeDisabled();
+      expect(screen.getByTestId('dataset-next-step')).toHaveTextContent('Your images are being added.');
+      expect(screen.getByTestId('images-being-added')).toBeInTheDocument();
+      expect(document.body).not.toHaveTextContent(/no images/i);
+      expect(document.body).not.toHaveTextContent(/Mount a folder to get started/);
+      expect(document.body).not.toHaveTextContent(/kernel/i);
+    } finally {
+      mockKernelReady = true;
+      (window as any).showDirectoryPicker = realPicker;
+    }
+  });
+
+  it.each(['while the folder waits', 'before the folder is picked'])(
+    'gives up on the folder, and says so, when Python fails to start %s',
+    async (when) => {
+      world({ images: [], labels: ['cells'], collaborators: 1, annotated: [] });
+      const realPicker = (window as any).showDirectoryPicker;
+      (window as any).showDirectoryPicker = jest.fn().mockResolvedValue({ name: 'folder' });
+      const sentence = 'Could not read the folder, because Python did not start. Reload the page to try again.';
+      const early = when.startsWith('before');
+      mockKernelReady = false;
+      mockKernelStatus = early ? 'error' : 'starting';
+      try {
+        const { rerender } = mountIt();
+        await userEvent.click(await screen.findByTestId('dataset-next-step-add-images'));
+        if (!early) {
+          expect(await screen.findByTestId('images-being-added')).toBeInTheDocument();
+          mockKernelStatus = 'error';
+          rerender(tree());
+        }
+        expect(await screen.findByText(sentence)).toBeInTheDocument();
+        expect(screen.queryByTestId('images-being-added')).toBeNull();
+        expect(screen.getByTestId('dataset-next-step')).toHaveTextContent('This dataset has no images yet.');
+        expect(screen.getByTestId('dataset-next-step-add-images')).toBeEnabled();
+      } finally {
+        mockKernelReady = true;
+        mockKernelStatus = 'idle';
+        (window as any).showDirectoryPicker = realPicker;
+      }
+    },
+  );
+
+  it('does not say the dataset is empty while a newly linked image is being listed', async () => {
+    // Seen in a recording of the live page: for some seconds after linking a
+    // region, "This dataset has no images yet." and "Mount a folder".
+    world({ images: [], labels: ['cells'], collaborators: 1, annotated: [] });
+    mountIt();
+    expect(await screen.findByTestId('dataset-next-step')).toHaveTextContent('This dataset has no images yet.');
+    let release: (v: unknown) => void = () => {};
+    const held = new Promise((r) => { release = r; });
+    mockListImages.mockReturnValue(held);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Link OME-Zarr' }));
+    await userEvent.click(screen.getByRole('button', { name: 'link it' }));
+
+    expect(screen.getByTestId('images-being-added')).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/no images/i);
+    expect(document.body).not.toHaveTextContent(/not been uploaded/i);
+
+    await act(async () => { release([{ stem: 'region-1', format: 'zarr', state: 'remote' }]); await held; });
+    await waitFor(() => expect(screen.queryByTestId('images-being-added')).toBeNull());
+    expect(screen.queryByTestId('dataset-next-step-adding-images')).toBeNull();
+  });
+
+  it('stops saying so when that listing fails', async () => {
+    world({ images: [], labels: ['cells'], collaborators: 1, annotated: [] });
+    mountIt();
+    await screen.findByTestId('dataset-next-step-add-images');
+    mockListImages.mockRejectedValue(new Error('down'));
+    await userEvent.click(screen.getByRole('button', { name: 'Link OME-Zarr' }));
+    await userEvent.click(screen.getByRole('button', { name: 'link it' }));
+    await waitFor(() => expect(screen.queryByTestId('images-being-added')).toBeNull());
+  });
 });

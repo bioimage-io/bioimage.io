@@ -213,7 +213,7 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   finetuneLabel,
 }) => {
   const navigate = useNavigate();
-  const { executeCode, mountDirectory, requestKernel } = useSharedKernel();
+  const { executeCode, mountDirectory, requestKernel, kernelStatus: sharedKernelStatus } = useSharedKernel();
 
   const [dataset, setDataset] = useState<DatasetWithRole | null>(null);
   const [datasetMeta, setDatasetMeta] = useState<{ name: string; description: string } | null>(null);
@@ -286,6 +286,19 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   // automatically once executeCode/mountDirectory become available.
   const pendingMountHandleRef = useRef<any>(null);
   const [waitingForKernel, setWaitingForKernel] = useState(false);
+  const openArtifactRef = useRef(artifactId);
+  openArtifactRef.current = artifactId;
+  /** True only while a file-picker batch is actually uploading. */
+  const [pickedUploading, setPickedUploading] = useState(false);
+  /** A remote image was linked, and the list that will show it is not read yet. */
+  const [linkedUnlisted, setLinkedUnlisted] = useState<string | null>(null);
+  /**
+   * Images are on their way: a folder is mounting, is queued for the kernel,
+   * a picked batch is uploading, or a linked image is about to be listed.
+   * While this holds, nothing on the page may say the dataset is empty,
+   * because it is about to stop being empty.
+   */
+  const addingImages = mounting || waitingForKernel || pickedUploading || linkedUnlisted !== null;
 
   const [labels, setLabels] = useState<DatasetLabelRef[] | null>(null);
   // Whether `labels` came from a file listing that was really read. A refused
@@ -535,6 +548,7 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
         const imgs = await listImages(artifactManager, artifactId);
         if (!active) return;
         setImages(imgs);
+        setLinkedUnlisted(null);
         setSelectedStem((prev) => (prev && imgs.some((i) => i.stem === prev) ? prev : imgs[0]?.stem ?? null));
 
         const label = selectedLabelRef.current;
@@ -556,7 +570,10 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
       } catch (err) {
         if (active) setError((err as Error).message || 'Failed to load images.');
       } finally {
-        if (active) setImagesLoading(false);
+        if (active) {
+          setImagesLoading(false);
+          setLinkedUnlisted(null);
+        }
       }
     })();
     return () => {
@@ -854,8 +871,10 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
         // Absent until that label's totals have arrived, which is a different
         // state from "this label has nothing annotated".
         annotatedCount: selectedLabel ? annotatedCountOf(labelTotals[selectedLabel]) : null,
+        // Without this the strip told an owner mid-mount that the dataset was empty.
+        addingImages,
       }),
-    [role, images, localImages, labels, dataset, selectedLabel, labelTotals],
+    [role, images, localImages, labels, dataset, selectedLabel, labelTotals, addingImages],
   );
 
   // The step bar. This page is Data until the dataset has images, then Labels.
@@ -1359,6 +1378,15 @@ print("Service registered successfully", end='')
     mountLocalFolder(handle);
   }, [waitingForKernel, executeCode, mountDirectory, mountLocalFolder]);
 
+  // Python did not start, so the folder will never be read. This also covers a
+  // folder picked after that: the wait begins and ends here.
+  useEffect(() => {
+    if (!waitingForKernel || sharedKernelStatus !== 'error') return;
+    pendingMountHandleRef.current = null;
+    setWaitingForKernel(false);
+    setError('Could not read the folder, because Python did not start. Reload the page to try again.');
+  }, [waitingForKernel, sharedKernelStatus]);
+
   /** The hidden `<input type="file">` the mount button opens where mounting cannot work. */
   const filePickerRef = useRef<HTMLInputElement | null>(null);
   /**
@@ -1377,8 +1405,9 @@ print("Service registered successfully", end='')
    * two different things and must not be one variable.
    */
   const [pickedUpload, setPickedUpload] = useState<string | null>(null);
-  /** True only while a picker batch is actually in flight. */
-  const [pickedUploading, setPickedUploading] = useState(false);
+  // `pickedUploading`, true only while a picker batch is actually in flight,
+  // is declared beside `waitingForKernel` near the top: the next-step strip
+  // reads it during render, long before this point.
 
   /**
    * Upload the files the user picked, through the broker's presigned PUT.
@@ -1417,8 +1446,23 @@ print("Service registered successfully", end='')
       if (bad.length > 0) {
         setError(bad.map((o) => `${o.filename}: ${(o as any).reason}`).join('\n'));
       }
-      // The images list is keyed off `refreshTick`, so bumping it is how a
-      // newly uploaded image appears without a reload.
+      // Read the new list BEFORE the batch counts as finished. Otherwise
+      // `pickedUploading` drops while `images` is still the old empty list,
+      // and the page says the dataset has no images for the length of one
+      // listing round trip, just before they appear. A failed read here is
+      // not an upload failure: the refresh below lists again.
+      try {
+        const imgs = await listImages(artifactManager, artifactId);
+        // Another dataset may be open by now.
+        if (openArtifactRef.current === artifactId) {
+          setImages(imgs);
+          setSelectedStem((prev) => (prev && imgs.some((i) => i.stem === prev) ? prev : imgs[0]?.stem ?? null));
+        }
+      } catch {
+        // The refresh below retries.
+      }
+      // The images list is keyed off `refreshTick`, so bumping it also
+      // refreshes the per-label annotation state for the new images.
       setRefreshTick((t) => t + 1);
     } catch (err) {
       setPickedUpload(null);
@@ -2409,7 +2453,7 @@ print("Service registered successfully", end='')
             // Only the add-images branch opens a picker, so only it can start a
             // second mount over one already in flight. The row button that does
             // the same thing has carried this guard all along.
-            disabled={nextStep.id === 'add-images' && (mounting || waitingForKernel || pickedUploading)}
+            disabled={nextStep.id === 'adding-images'}
             className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-semibold shadow-sm transition-[transform,background-color] duration-150 active:scale-[0.97] disabled:opacity-50 disabled:cursor-not-allowed"
             data-testid={`dataset-next-step-${nextStep.id}`}
           >
@@ -2428,10 +2472,11 @@ print("Service registered successfully", end='')
               disabled={mounting || waitingForKernel || pickedUploading}
               className="px-3.5 py-2 bg-white border border-gray-200 rounded-lg hover:border-purple-300 hover:bg-purple-50 text-sm font-medium text-gray-700 transition-colors disabled:opacity-60"
             >
-              {waitingForKernel
-                ? 'Waiting for kernel...'
-                : mounting
-                ? 'Mounting...'
+              {/* One sentence for both steps of reading a folder. Which of the
+                  page's internals it is waiting on ("kernel") means nothing to
+                  the person who picked the folder. */}
+              {waitingForKernel || mounting
+                ? 'Reading folder...'
                 : folderMounted
                 ? 'Unmount folder'
                 : canMountLocalFolder()
@@ -2688,6 +2733,10 @@ print("Service registered successfully", end='')
                   ))}
                 </div>
               )
+            ) : imageRows.length === 0 && addingImages ? (
+              <p className="text-sm text-gray-400 text-center py-8 px-4" data-testid="images-being-added">
+                Your images are being added. They will appear here when they are ready.
+              </p>
             ) : imageRows.length === 0 ? (
               <p className="text-sm text-gray-400 text-center py-8 px-4">No images yet. Mount a folder to get started.</p>
             ) : (
@@ -2746,7 +2795,7 @@ print("Service registered successfully", end='')
                       Uploading...
                     </>
                   ) : (
-                    'This image has not been uploaded yet.'
+                    linkedUnlisted === selectedStem ? 'Loading image...' : 'This image has not been uploaded yet.'
                   )}
                 </div>
               )
@@ -3067,6 +3116,7 @@ print("Service registered successfully", end='')
             // means the preview opens the source right away, which is also
             // the first real proof that the link works.
             setSelectedStem(result.stem);
+            setLinkedUnlisted(result.stem);
             handleRefresh();
           }}
         />

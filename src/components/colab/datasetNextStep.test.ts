@@ -183,3 +183,34 @@ describe('visibleImageCount', () => {
     expect(visibleImageCount(null, [{ stem: 'a' }])).toBeNull();
   });
 });
+
+describe('while images are being added', () => {
+  it('says images are coming rather than that there are none', () => {
+    expect(nextStepFor(at({ imageCount: 0, addingImages: true }))).toBe('adding-images');
+  });
+
+  it('says so even before the cloud list has arrived', () => {
+    expect(nextStepFor(at({ imageCount: null, addingImages: true }))).toBe('adding-images');
+  });
+
+  it('still says there are no images once nothing is in flight', () => {
+    expect(nextStepFor(at({ imageCount: 0, addingImages: false }))).toBe('add-images');
+    expect(nextStepFor(at({ imageCount: 0 }))).toBe('add-images');
+  });
+
+  it('changes nothing for a dataset that already has images', () => {
+    expect(nextStepFor(at({ addingImages: true }))).toBe('train');
+    expect(nextStepFor(at({ labelCount: 0, addingImages: true }))).toBe('define-task');
+  });
+
+  it('offers no step to someone who cannot add images', () => {
+    expect(nextStepFor(at({ role: 'annotator', imageCount: 0, addingImages: true }))).toBe('unknown');
+  });
+
+  it('has words that do not claim the dataset is empty', () => {
+    const step = describeNextStep(at({ imageCount: 0, addingImages: true }));
+    expect(step?.reason).not.toMatch(/no images/i);
+    expect(step?.label).toBe('Adding images...');
+  });
+});
+

@@ -14,6 +14,8 @@ import { BrokerRole } from './brokerApi';
 
 export type NextStepId =
   | 'add-images'
+  /** Images are on their way (a folder mounting, picked files uploading, or a linked image not listed yet). */
+  | 'adding-images'
   | 'define-task'
   | 'invite'
   | 'annotate'
@@ -62,6 +64,14 @@ export interface DatasetSnapshot {
   collaboratorCount: number | null;
   /** Images carrying at least one annotation, for the selected label. */
   annotatedCount: number | null;
+  /**
+   * Images are being added right now: a folder is mounting (or waiting for
+   * the kernel that mounts it), picked files are uploading, or a linked image
+   * is not listed yet. Until that
+   * finishes the image count is 0 because the images have not been listed
+   * yet, not because the dataset has none.
+   */
+  addingImages?: boolean;
 }
 
 /**
@@ -76,7 +86,7 @@ export interface DatasetSnapshot {
  * clause and its two cases is the whole change.
  */
 export const nextStepFor = (snapshot: DatasetSnapshot): NextStepId => {
-  const { role, imageCount, labelCount, collaboratorCount, annotatedCount } = snapshot;
+  const { role, imageCount, labelCount, collaboratorCount, annotatedCount, addingImages } = snapshot;
 
   // An annotator or a visitor is not offered a configuration step. Their page
   // is the annotator's, and its primary action is to annotate.
@@ -86,6 +96,12 @@ export const nextStepFor = (snapshot: DatasetSnapshot): NextStepId => {
   // count it depends on has arrived. A later count being absent does not
   // block an earlier step: if there are no images, "add images" is true
   // whatever the training-run count turns out to be.
+  // A mount in flight lists its folder only at the very end, so for the
+  // whole mount the count reads 0 and "this dataset has no images yet" would
+  // be said to an owner who has just picked a folder full of them. Once the
+  // dataset has images, adding more changes nothing about the next step.
+  if (addingImages && (imageCount === null || imageCount === 0)) return 'adding-images';
+
   if (imageCount === null) return 'unknown';
   if (imageCount === 0) return 'add-images';
 
@@ -138,6 +154,12 @@ const COPY: Record<Exclude<NextStepId, 'unknown'>, Omit<NextStep, 'id'>> = {
   'add-images': {
     label: 'Add images',
     reason: 'This dataset has no images yet.',
+  },
+  // Its button is never pressable. It stays in place, rather than vanishing,
+  // so the strip does not jump when the images arrive.
+  'adding-images': {
+    label: 'Adding images...',
+    reason: 'Your images are being added. They will appear here when they are ready.',
   },
   'define-task': {
     label: 'Define the task',
