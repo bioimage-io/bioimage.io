@@ -39,6 +39,7 @@ jest.setTimeout(30000);
 
 const mockListSplits = jest.fn();
 const mockGetSplit = jest.fn();
+const mockCreateSplit = jest.fn();
 const mockDiscoverLabels = jest.fn();
 const mockListImages = jest.fn();
 const mockLabelTotals = jest.fn();
@@ -51,6 +52,7 @@ jest.mock('../colab/brokerApi', () => ({
   getTrainingUrls: (...a: unknown[]) => mockGetTrainingUrls(...a),
   listSplits: (...a: unknown[]) => mockListSplits(...a),
   getSplit: (...a: unknown[]) => mockGetSplit(...a),
+  createSplit: (...a: unknown[]) => mockCreateSplit(...a),
 }));
 
 jest.mock('../colab/datasetApi', () => ({
@@ -335,4 +337,79 @@ it('says why Auto-distribute has nothing to do when only the held-out images are
   expect(await screen.findByRole('button', { name: /^c is train/i })).toBeInTheDocument();
   // And then "the 2 images left are kept out" is no longer true.
   expect(screen.queryByTestId('held-out-only')).toBeNull();
+});
+
+describe('what the split builder says when a split cannot be saved or read', () => {
+  const RULE = 'Use only lower-case letters (a to z), numbers, dots, dashes and underscores.';
+  // As Hypha delivers a refusal of the annotation service.
+  const refusal = (last: string) => new Error(
+    `Traceback (most recent call last):\n  File "/srv/broker.py", line 1340, in create_split\n    raise ValueError(name)\nValueError: ${last}`,
+  );
+  const typeName = async (value: string) => {
+    const name = await screen.findByPlaceholderText('Split name');
+    await userEvent.clear(name);
+    if (value) await userEvent.type(name, value);
+  };
+  // One annotated image is kept out of training, so give it enough of them.
+  const ready = async () => {
+    const stems = ['a', 'b', 'c', 'd', 'e'];
+    mockListImages.mockResolvedValue(stems.map((stem) => ({ stem, format: 'tif' })));
+    mockLabelTotals.mockResolvedValue({ annotatedStems: new Set(stems), totalAnnotations: 5, perStemCounts: { a: 1, b: 1, c: 1, d: 1, e: 1 } });
+    mockAnnotatedStems.mockResolvedValue(new Set(stems));
+    walkTo(`?label=${LABEL}`);
+    const auto = await screen.findByRole('button', { name: /auto-distribute/i });
+    await waitFor(() => expect(auto).toBeEnabled());
+    await userEvent.click(auto);
+    await waitFor(() => expect(create()).toBeEnabled());
+  };
+  const create = () => screen.getByRole('button', { name: 'Create split' });
+
+  it.each(['first run', 'First', 'zellen_ä'])('names the rule for "%s" and sends nothing', async (bad) => {
+    await ready();
+    await typeName(bad);
+    expect(screen.getByText(RULE)).toBeInTheDocument();
+    expect(create()).toBeDisabled();
+    expect(mockCreateSplit).not.toHaveBeenCalled();
+  });
+
+  it('asks for a name when there is none', async () => {
+    await ready();
+    await typeName('');
+    expect(screen.getByText('Enter a name for the split.')).toBeInTheDocument();
+    expect(create()).toBeDisabled();
+  });
+
+  it('takes an allowed name, without the space typed after it', async () => {
+    mockCreateSplit.mockImplementation(async (_s, _a, label, name, train, test) => ({ name, label, train, test, annotation_counts: {}, history: [], checkpoint: null }));
+    mockGetSplit.mockImplementation(async (_s, _a, label, name) => ({ name, label, train: [], test: [], annotation_counts: {}, history: [], checkpoint: null }));
+    await ready();
+    await typeName('first-run ');
+    expect(screen.queryByText(RULE)).toBeNull();
+    await userEvent.click(create());
+    await waitFor(() => expect(mockCreateSplit).toHaveBeenCalledTimes(1));
+    expect(mockCreateSplit.mock.calls[0][3]).toBe('first-run');
+  });
+
+  it('shows one sentence when saving fails', async () => {
+    mockCreateSplit.mockRejectedValue(refusal("A split named 'default' already exists."));
+    await ready();
+    await userEvent.click(create());
+    expect(await screen.findByText("A split named 'default' already exists.")).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/Traceback/);
+  });
+
+  it('shows one sentence when the splits cannot be listed', async () => {
+    mockListSplits.mockRejectedValue(refusal('The list is not readable.'));
+    walkTo(`?label=${LABEL}`);
+    expect(await screen.findByText('The list is not readable.')).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/Traceback/);
+  });
+
+  it('shows one sentence when one split cannot be read', async () => {
+    mockListSplits.mockResolvedValue([{ name: 'saved', label: LABEL, checkpoint: null }]);
+    mockGetSplit.mockRejectedValue(refusal('The split is not readable.'));
+    walkTo(`?label=${LABEL}`);
+    expect(await screen.findByText('The split is not readable.')).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/Traceback/);
+  });
 });

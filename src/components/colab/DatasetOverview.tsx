@@ -94,6 +94,7 @@ import {
   uploadLocalImages,
 } from './uploadLocalImages';
 import { useFileDrop } from './fileDrop';
+import { hyphaErrorText } from './hyphaErrorText';
 import ShareModal from './ShareModal';
 import DeleteArtifactModal from './DeleteArtifactModal';
 import LoginButton, { hasSavedToken } from '../LoginButton';
@@ -613,7 +614,7 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
         setExistingSplits(found);
         setActiveSplitName((prev) => splitAfterListing(prev, found, assignmentRef.current, newSplitNamedRef.current));
       } catch (err) {
-        if (active) setSplitSaveError((err as Error).message || 'Failed to load splits.');
+        if (active) setSplitSaveError(hyphaErrorText(err, 'Failed to load splits.'));
       } finally {
         if (active) setSplitsLoading(false);
       }
@@ -638,7 +639,7 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
         const doc = await getSplit(server, artifactId, selectedLabel, activeSplitName);
         if (active) setActiveSplit(doc);
       } catch (err) {
-        if (active) setSplitSaveError((err as Error).message || 'Failed to load split.');
+        if (active) setSplitSaveError(hyphaErrorText(err, 'Failed to load split.'));
       } finally {
         if (active) setActiveSplitLoading(false);
       }
@@ -1783,9 +1784,10 @@ print("Service registered successfully", end='')
       const test = Object.entries(assignment).filter(([, v]) => v === 'test').map(([stem]) => stem);
       let result: SplitDoc;
       if (activeSplitName === null) {
-        result = await createSplit(server, artifactId, selectedLabel, newSplitName, train, test, trainPercent / 100);
+        const name = newSplitName.trim();
+        result = await createSplit(server, artifactId, selectedLabel, name, train, test, trainPercent / 100);
         setExistingSplits((prev) => [...prev, splitDocToSummary(result)]);
-        setActiveSplitName(newSplitName);
+        setActiveSplitName(name);
         newSplitNamedRef.current = false;
       } else {
         result = await updateSplit(server, artifactId, selectedLabel, activeSplitName, train, test);
@@ -1797,7 +1799,7 @@ print("Service registered successfully", end='')
       setActiveSplit(result);
       setAssignment({});
     } catch (err) {
-      setSplitSaveError((err as Error).message || 'Failed to save the split.');
+      setSplitSaveError(hyphaErrorText(err, 'Failed to save the split.'));
     } finally {
       setIsSavingSplit(false);
     }

@@ -1,6 +1,7 @@
 import React from 'react';
 import { SplitDoc, SplitSummary } from '../colab/brokerApi';
 import { splitValueFor } from './splitAssignment';
+import { splitNameProblem } from './splitName';
 import {
   RUNS_PAGE,
   SPLIT_LABELS,
@@ -217,8 +218,10 @@ const FinetuneView: React.FC<FinetuneViewProps> = ({
   const testCount = lockedTestCount + stagedTestCount;
 
   const hasStagedChanges = stagedTrainCount > 0 || stagedTestCount > 0;
+  const nameProblem = isNewSplit ? splitNameProblem(newSplitName) : null;
   const saveDisabled =
     isSaving ||
+    nameProblem !== null ||
     !splitKnown ||
     (!isNewSplit && !hasStagedChanges) ||
     (isNewSplit && stagedTrainCount === 0);
@@ -386,8 +389,15 @@ const FinetuneView: React.FC<FinetuneViewProps> = ({
             value={newSplitName}
             onChange={(e) => onNewSplitNameChange(e.target.value)}
             placeholder="Split name"
+            aria-invalid={nameProblem !== null}
+            aria-describedby={nameProblem ? 'split-name-problem' : undefined}
             className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500"
           />
+        )}
+        {nameProblem && (
+          <p id="split-name-problem" role="status" className="text-xs text-red-600">
+            {nameProblem}
+          </p>
         )}
       </div>
 
