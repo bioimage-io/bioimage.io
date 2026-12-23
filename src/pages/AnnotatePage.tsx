@@ -12,8 +12,9 @@ import CLAHEDialog, { useCLAHE } from '../components/annotate/CLAHEDialog';
 import { useSharedKernelIfAvailable } from '../components/colab/KernelContext';
 import MaskFilterDialog from '../components/annotate/MaskFilterDialog';
 import HelpTutorial from '../components/annotate/HelpTutorial';
+import { flowKey, flowsFor, KeptFlows, needsNewRun, ShownRun, shownRun } from '../components/annotate/cellposeFlows';
 import SamBoxModelDialog from '../components/annotate/SamBoxModelDialog';
-import { useHyphaService, AnnotationServiceConfig, AllAnnotatedResult, NoImagesResult, CellposeFlowsResult, maskDataToPolygons } from '../components/annotate/hooks/useHyphaService';
+import { useHyphaService, AnnotationServiceConfig, AllAnnotatedResult, NoImagesResult, maskDataToPolygons } from '../components/annotate/hooks/useHyphaService';
 import { DatasetIndex, BrokerRole, classifyBrokerError, getDataset, isPermissionRefusal, logBrokerFailure } from '../components/colab/brokerApi';
 import { imageLoadBanner } from '../components/colab/imageLoadBanner';
 import { toArtifactId, toAlias, discoverLabelsWithStatus } from '../components/colab/datasetApi';
@@ -195,6 +196,7 @@ const AnnotatePage: React.FC<AnnotatePageProps> = ({ backTo }) => {
   const { banners, addBanner, removeBanner } = useBanners();
   const runCellposeRef = React.useRef<(config: CellposeConfig) => void>(() => {});
   const showPreviewRef = React.useRef<(config: CellposeConfig) => Promise<void>>(async () => {});
+  const needsRerunRef = React.useRef<(config: CellposeConfig) => boolean>(() => false);
   // Forward-referenced (see the runCellposeRef/showPreviewRef comment above):
   // handleRecomputeEmbedding depends on `service`/`ensureStoredEmbedding`/
   // `resetSamDecoder`, all declared after useCellposeConfig's call site below.
@@ -256,6 +258,7 @@ const AnnotatePage: React.FC<AnnotatePageProps> = ({ backTo }) => {
     getExistingMaskCount: () =>
       (getVectorSource?.()?.getFeatures().filter((f) => !f.get('_cellpose_preview')).length) ?? 0,
     onShowPreview: (config) => showPreviewRef.current(config),
+    needsRerun: (config) => needsRerunRef.current(config),
     onCancelRun: () => cellposeAbortRef.current?.abort(),
     onRecomputeEmbedding: (modelType: string) => handleRecomputeEmbeddingRef.current(modelType),
     embeddedModelTypes,
@@ -499,7 +502,15 @@ const AnnotatePage: React.FC<AnnotatePageProps> = ({ backTo }) => {
   // (image, model, diameter, clahe) combination — any change there needs a
   // fresh GPU round-trip. The instant sliders read this cache and never hit
   // the network.
-  const flowsCacheRef = useRef<({ cacheKey: string } & CellposeFlowsResult) | null>(null);
+  const flowsCacheRef = useRef<KeptFlows | null>(null);
+  // The settings behind the Cellpose masks on screen, also when no flows are kept.
+  const shownRunRef = useRef<ShownRun | null>(null);
+  // The masks on screen now come from elsewhere, so there is nothing to refine.
+  const forgetFlows = useCallback(() => {
+    flowsCacheRef.current = null;
+    shownRunRef.current = null;
+    setLivePreviewReady(false);
+  }, []);
   // Monotonic counter guarding runCellposeFlowsPipeline against overlapping
   // invocations: the initial Run and a debounced instant-slider recompute
   // (or two rapid slider drags) can both be in flight at once, with no
@@ -1606,6 +1617,7 @@ print('CLAHE packages ready')
       console.log('[AnnotatePage] Flows cache invalidated');
     }
     flowsCacheRef.current = null;
+    shownRunRef.current = null;
     setLivePreviewReady(false);
     setHasCellposeResult(false);
   }, []);
@@ -1630,7 +1642,7 @@ print('CLAHE packages ready')
   // flows when only the instant-group sliders moved. Both paths converge in
   // the same polygon-replacement logic below.
   const runCellposeFlowsPipeline = useCallback(
-    async (cfg: CellposeConfig, signal?: AbortSignal) => {
+    async (cfg: CellposeConfig, { signal, keptOnly = false }: { signal?: AbortSignal; keptOnly?: boolean } = {}) => {
       if (!service || !imageWidth || !imageHeight) return;
 
       const stemAtStart = currentImageStemRef.current;
@@ -1639,37 +1651,27 @@ print('CLAHE packages ready')
       const { url: sourceUrl, useEnhanced } = deriveCellposeSource(cfg);
       if (!sourceUrl) return;
 
-      // Keyed on image identity, not the raw URL: a rotated presigned URL
-      // for the same pixels must not miss the cache. `diameter` drives the
-      // client-side rescale before the network call, so it also invalidates
-      // the cache. `two_pass` changes which forward pass's flow field the
-      // server returns, so it invalidates the cache too.
-      const cacheKey = JSON.stringify({
+      // No banner of its own: the caller's "Running Cellpose segmentation..."
+      // banner already covers the server round-trip.
+      const flows = await flowsFor({
+        kept: flowsCacheRef.current,
+        key: flowKey(cfg, currentImageStem, useEnhanced),
         stem: currentImageStem,
-        enh: useEnhanced,
-        d: cfg.diameter ?? null,
-        tp: !!cfg.two_pass,
-      });
-
-      let cached = flowsCacheRef.current;
-      if (!cached || cached.cacheKey !== cacheKey) {
-        // No banner of its own: the caller's "Running Cellpose segmentation..."
-        // banner already covers the server round-trip.
-        const flows = await service.runCellposeFlows(sourceUrl, imageWidth, imageHeight, {
+        keptOnly,
+        fetchFlows: () => service.runCellposeFlows(sourceUrl, imageWidth, imageHeight, {
           diameter: cfg.diameter,
           two_pass: cfg.two_pass,
-        }, signal);
-        cached = { cacheKey, ...flows };
-        flowsCacheRef.current = cached;
-      }
+        }, signal),
+      });
+      if (!flows) return;
       if (signal?.aborted) return;
 
       // Local mask gen via Pyodide.
       const mask = await maskGen.compute(
-        cached.dP,
-        cached.cellprob,
-        cached.scaledH,
-        cached.scaledW,
+        flows.dP,
+        flows.cellprob,
+        flows.scaledH,
+        flows.scaledW,
         {
           niter: cfg.niter && cfg.niter > 0 ? cfg.niter : 200,
           cellprob_threshold: cfg.cellprob_threshold,
@@ -1686,10 +1688,10 @@ print('CLAHE packages ready')
 
       const polygons = maskDataToPolygons(
         mask.data,
-        cached.scaledW,
-        cached.scaledH,
-        cached.displayW,
-        cached.displayH,
+        flows.scaledW,
+        flows.scaledH,
+        flows.displayW,
+        flows.displayH,
         cfg.min_mask_area ?? 0,
       );
 
@@ -1715,6 +1717,8 @@ print('CLAHE packages ready')
         pushUndo({ geojson: fmt.writeFeatures(baseline) });
       }
       const n = applyPolygonsAsPreview(vs ?? null, polygons);
+      flowsCacheRef.current = flows;
+      shownRunRef.current = shownRun(flows.cacheKey, cfg, false);
       return n;
     },
     [
@@ -1813,6 +1817,7 @@ print('CLAHE packages ready')
               const fmt = new GeoJSON();
               pushUndo({ geojson: fmt.writeFeatures(vs.getFeatures()) });
               n = applyPolygonsAsPreview(vs, masks);
+              forgetFlows();
             }
           }
           removeBanner(bannerId);
@@ -1855,6 +1860,7 @@ print('CLAHE packages ready')
               const fmt = new GeoJSON();
               pushUndo({ geojson: fmt.writeFeatures(vs.getFeatures()) });
               n = applyPolygonsAsPreview(vs, masks);
+              forgetFlows();
             }
           }
           removeBanner(bannerId);
@@ -1888,7 +1894,7 @@ print('CLAHE packages ready')
       let usedLocalPath = false;
       if (kernelReady) {
         try {
-          n = await runCellposeFlowsPipeline(cfg, signal);
+          n = await runCellposeFlowsPipeline(cfg, { signal });
           usedLocalPath = true;
         } catch (flowsErr: any) {
           if (flowsErr?.name === 'AbortError') throw flowsErr;
@@ -1915,6 +1921,8 @@ print('CLAHE packages ready')
             const fmt = new GeoJSON();
             pushUndo({ geojson: fmt.writeFeatures(vs.getFeatures()) });
             n = applyPolygonsAsPreview(vs, masks);
+            forgetFlows();
+            shownRunRef.current = shownRun(flowKey(cfg, currentImageStem, useEnhanced), cfg, true);
           }
         } else {
           n = 0;
@@ -1958,16 +1966,16 @@ print('CLAHE packages ready')
     cellposeConfig, isCLAHEActive, claheEnhancedUrl, kernelReady, currentImageStem,
     ensureStoredEmbedding, runCellposeFlowsPipeline, applyPolygonsAsPreview, copyGate,
     getVectorSource, pushUndo, addBanner, removeBanner, deriveCellposeSource,
-    closeCellposeConfig,
+    closeCellposeConfig, forgetFlows,
   ]);
 
-  // Re-run mask gen against the cached flows. Called explicitly by the
-  // dialog's "Show preview" hold button and "Done" button only — no longer
-  // fired on every slider change, so no debounce is needed here.
+  // Re-run mask gen against the cached flows. Called by the dialog's
+  // "Show preview" hold button and "Done" button only, not on every slider
+  // change. It never asks the server: settings that need it wait for a run.
   const handleShowPreview = useCallback(async (cfg: CellposeConfig) => {
     if (!flowsCacheRef.current) return;
     try {
-      const n = await runCellposeFlowsPipeline(cfg);
+      const n = await runCellposeFlowsPipeline(cfg, { keptOnly: true });
       if (n !== undefined) {
         console.log('[AnnotatePage] Preview: %d masks', n);
       }
@@ -1987,6 +1995,11 @@ print('CLAHE packages ready')
   React.useEffect(() => {
     showPreviewRef.current = handleShowPreview;
   }, [handleShowPreview]);
+  needsRerunRef.current = (cfg) => needsNewRun(
+    shownRunRef.current,
+    flowKey(cfg, currentImageStem, deriveCellposeSource(cfg).useEnhanced),
+    cfg,
+  );
 
   // Invalidate the flows cache whenever the source image changes — different
   // image, the cached network outputs no longer apply.

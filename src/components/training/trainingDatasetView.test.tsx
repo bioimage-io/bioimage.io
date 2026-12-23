@@ -3,6 +3,7 @@ import { act, configure, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import TrainingPage from './TrainingPage';
+import { setTrainingServiceOverride } from '../../utils/trainingServicePin';
 
 /**
  * The user's actual click, end to end: the training route renders the real
@@ -506,16 +507,52 @@ describe('which trainers the page offers', () => {
     await waitFor(() => expect(next).toBeEnabled());
   });
 
-  it.each([['vit_b_lm-interactive', true], ['cpsam', false]])('refuses it in the page address too: %s', async (type, refused) => {
-    mockCapabilities.value = { models: both, parameters: [] };
-    walkTo(`?label=${LABEL}&split=saved&model=${type}`);
-    const start = await screen.findByRole('button', { name: /start training/i });
-    if (refused) {
-      expect(await screen.findByText(/This page cannot start runs with this trainer/)).toBeInTheDocument();
+  it('continues no run of a model the service no longer trains', async () => {
+    mockCapabilities.value = { models: [both[1]], parameters: [] };
+    mockSessions.value = { a: run('2026-01-01-000000-aaaaaaaa', 'vit_b_lm', 'microsam') };
+    walkTo(`?label=${LABEL}`);
+    await screen.findByRole('button', { name: 'Cellpose-SAM' });
+    await waitFor(() => expect(screen.queryByText(/Looking for checkpoints/)).toBeNull());
+    expect(screen.getByRole('button', { name: 'Previous run' })).toBeDisabled();
+  });
+
+  describe('with a model in the page address, and everything else ready', () => {
+    const REFUSAL = 'This page cannot start runs with this model. Go back to the dataset and pick another base model.';
+    const openWith = async (type: string) => {
+      // The split holds a training image, and a service set by hand is a target.
+      mockGetDatasetIndex.mockResolvedValue({ images: [], labels: [{ name: LABEL }] });
+      mockGetTrainingUrls.mockResolvedValue({ train: [{ stem: 'a' }], test: [] });
+      setTrainingServiceOverride('x/y:model-finetune');
+      walkTo(`?label=${LABEL}&split=saved&model=${type}`);
+      const start = await screen.findByRole('button', { name: /start training/i });
+      await screen.findByText(/1 training image/);
+      return start;
+    };
+    afterEach(() => setTrainingServiceOverride(null));
+
+    it('starts a model of the service', async () => {
+      mockCapabilities.value = { models: both, parameters: [] };
+      expect(await openWith('cpsam')).toBeEnabled();
+      expect(screen.queryByText(REFUSAL)).toBeNull();
+    });
+
+    it.each([
+      ['of a trainer the page does not offer', both],
+      ['the service does not allow', [both[1], { ...interactive, allowlisted: false }]],
+      ['the service does not know', [both[1]]],
+      ['when the service lists none', []],
+    ])('refuses one %s', async (_why, models) => {
+      mockCapabilities.value = { models, parameters: [] };
+      expect(await openWith('vit_b_lm-interactive')).toBeDisabled();
+      expect(screen.getByText(REFUSAL)).toBeInTheDocument();
+      expect(document.body).not.toHaveTextContent(/interactive/);
+    });
+
+    it('waits for the list of the service, and does not call that a refusal', async () => {
+      const start = await openWith('cpsam');
       expect(start).toBeDisabled();
-    } else {
-      expect(screen.queryByText(/This page cannot start runs with this trainer/)).toBeNull();
-    }
-    expect(document.body).not.toHaveTextContent(/interactive/);
+      expect(start).toHaveAttribute('title', 'Asking the training service which models it can train.');
+      expect(screen.queryByText(REFUSAL)).toBeNull();
+    });
   });
 });

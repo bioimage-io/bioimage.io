@@ -169,6 +169,9 @@ interface CellposeConfigDialogProps {
    *  dialog's "Show preview" hold button and "Done" button — those are the
    *  only two triggers for a recompute; slider drags no longer fire this. */
   onShowPreview?: (config: CellposeConfig) => Promise<void>;
+  /** Whether these settings differ from the shown result in a way that only a
+   *  new run on the server can apply. Done and Show Preview leave them out. */
+  needsRerun?: (config: CellposeConfig) => boolean;
   /** Whether the μSAM backend is reachable. Gates the μSAM option in the
    *  backend selector. */
   microSamAvailable?: boolean;
@@ -258,6 +261,7 @@ const CellposeConfigDialog: React.FC<CellposeConfigDialogProps> = ({
   resultReady,
   completedRunId,
   onShowPreview,
+  needsRerun,
   microSamAvailable,
   cellposeAvailable,
   onDialogOpen,
@@ -430,8 +434,10 @@ const CellposeConfigDialog: React.FC<CellposeConfigDialogProps> = ({
 
   // Reset hold/spinner state whenever the dialog closes, in case a pointer
   // capture release was missed (e.g. the dialog closed mid-hold).
+  const openingRef = useRef(0);
   useEffect(() => {
     if (!open) {
+      openingRef.current += 1;
       previewHeldRef.current = false;
       setPreviewHeld(false);
       setPostprocessing(false);
@@ -471,9 +477,12 @@ const CellposeConfigDialog: React.FC<CellposeConfigDialogProps> = ({
   // result is there. Nothing else closes the dialog then: the page behind it
   // stays covered until the run ends, with no way left to stop it.
   const showDone = !!isResultReady && !isRunning;
+  const notApplied = showDone && !isMicroSam && !isDino && !!needsRerun?.(config);
 
   const handleDone = useCallback(async () => {
     if (showDone) {
+      const opening = openingRef.current;
+      handleApply();
       if (!isMicroSam && !isDino && livePreviewReady && onShowPreview && !postprocessing) {
         setPostprocessing(true);
         try {
@@ -484,7 +493,8 @@ const CellposeConfigDialog: React.FC<CellposeConfigDialogProps> = ({
           setPostprocessing(false);
         }
       }
-      handleApply();
+      // Closed in the meantime, and maybe open again for something else.
+      if (openingRef.current !== opening) return;
       onClose();
     } else {
       onCancelRun?.();
@@ -968,6 +978,11 @@ const CellposeConfigDialog: React.FC<CellposeConfigDialogProps> = ({
         </Grid>
         )}
       </DialogContent>
+      {!showOverwriteWarning && notApplied && (
+        <Typography role="status" variant="body2" color="warning.dark" sx={{ px: 3, pt: 1.5 }}>
+          Some settings are not applied yet. Re-run to use them.
+        </Typography>
+      )}
       {!showOverwriteWarning && (
         <DialogActions>
           {showReset && (
@@ -1006,6 +1021,9 @@ export function useCellposeConfig(opts?: {
    *  matching prop doc on ``CellposeConfigDialogProps``. */
   completedRunId?: number;
   onShowPreview?: (config: CellposeConfig) => Promise<void>;
+  /** Whether these settings differ from the shown result in a way that only a
+   *  new run on the server can apply. Done and Show Preview leave them out. */
+  needsRerun?: (config: CellposeConfig) => boolean;
   microSamAvailable?: boolean;
   /** Whether the Cellpose-SAM backend (model-runner) is reachable. */
   cellposeAvailable?: boolean;
@@ -1083,6 +1101,7 @@ export function useCellposeConfig(opts?: {
       resultReady={opts?.resultReady}
       completedRunId={opts?.completedRunId}
       onShowPreview={opts?.onShowPreview}
+      needsRerun={opts?.needsRerun}
       microSamAvailable={opts?.microSamAvailable}
       cellposeAvailable={opts?.cellposeAvailable}
       onDialogOpen={opts?.onDialogOpen}

@@ -29,7 +29,7 @@ import DatasetOverview from '../colab/DatasetOverview';
 import { getAnnotatedStems, pLimit } from '../colab/datasetApi';
 import { useDatasetName } from './useDatasetName';
 import { useTrainingCapabilities } from '../../hooks/useTrainingCapabilities';
-import { isListedBackend, modelTypeText } from './trainingAllowList';
+import { isModelOffered, modelTypeText } from './trainingAllowList';
 import {
   backendOfModel,
   buildTrainingModelOptions,
@@ -361,9 +361,12 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
   const pendingBackend = pendingModelType
     ? backendOfModel(buildTrainingModelOptions(trainingCapabilities), pendingModelType)
     : undefined;
-  // The address can name any model. One of a trainer this page does not offer
-  // is not started from here either.
-  const trainerOffered = isListedBackend(pendingBackend);
+  // The address can name any model, also an old or a typed one. It is judged by
+  // the service's own list, so nothing starts before that list is here.
+  const trainerOffered =
+    !!trainingCapabilities &&
+    isModelOffered(buildTrainingModelOptions(trainingCapabilities), pendingModelType);
+  const trainerRefused = !!trainingCapabilities && !trainerOffered;
 
   // `haveTrainingTarget` is derived just above, from the live worker list.
   // It is in this gate rather than only in the picker's wording because a
@@ -772,9 +775,9 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
             .
           </p>
 
-          {!trainerOffered && (
+          {trainerRefused && (
             <div className="mb-3 px-3.5 py-2.5 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-800">
-              This page cannot start runs with this trainer. Go back to the dataset and pick another base model.
+              This page cannot start runs with this model. Go back to the dataset and pick another base model.
             </div>
           )}
 
@@ -965,10 +968,12 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
               onClick={() => handleStartTraining()}
               disabled={starting || !canStart}
               title={
-                !trainerOffered
-                  ? 'This page cannot start runs with this trainer.'
+                trainerRefused
+                  ? 'This page cannot start runs with this model.'
                   : trainerUnreachable
                   ? 'The training service did not answer.'
+                  : !trainerOffered
+                  ? 'Asking the training service which models it can train.'
                   : readiness.state === 'checking'
                     ? 'Checking what this split holds.'
                     : readiness.state === 'unusable'

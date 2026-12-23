@@ -66,7 +66,7 @@ import { showToast } from '../../store/toastStore';
 import { heldOutStems, onlyHeldOutLeft, planAutoDistribute } from '../../utils/heldOut';
 import LabelOverlayPreview from './LabelOverlayPreview';
 import { LABEL_COLOUR_UNCOLOURED, inStoredOrder, labelColoursFor } from './labelColours';
-import { isListedBackend, trainerForBackend, trainersFor } from '../training/trainingAllowList';
+import { isListedBackend, isModelOffered } from '../training/trainingAllowList';
 import FinetuneView, { CheckpointSource, ResumableSession } from '../training/FinetuneView';
 // ONE NAME FOR THIS ACTION, and it is not this component's to invent. A
 // click-through found three ("Train a model", "Fine-tune a model", "Finetune"),
@@ -82,7 +82,7 @@ import {
   NO_LOCAL_FOLDER_SUPPORT,
 } from '../../utils/localFolderSupport';
 import { ExportedCheckpoint, listExportedCheckpoints } from '../../utils/finetuneCheckpoints';
-import { backendOfModel, buildTrainingModelOptions, supportsInitCheckpoint } from '../../utils/trainingModels';
+import { buildTrainingModelOptions, supportsInitCheckpoint } from '../../utils/trainingModels';
 import AnnotationStatsView from './AnnotationStatsView';
 import CopyId from './CopyId';
 import KernelStatusPill from './KernelStatusPill';
@@ -464,7 +464,7 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   const [ftCheckpointSource, setFtCheckpointSource] = useState<CheckpointSource>('base');
   const [ftResumeSessionId, setFtResumeSessionId] = useState<string | null>(null);
   const [ftExportedCheckpointId, setFtExportedCheckpointId] = useState<string | null>(null);
-  const [resumableSessions, setResumableSessions] = useState<ResumableSession[]>([]);
+  const [finishedSessions, setFinishedSessions] = useState<ResumableSession[]>([]);
   const [resumableSessionsLoading, setResumableSessionsLoading] = useState(false);
   const [exportedCheckpoints, setExportedCheckpoints] = useState<ExportedCheckpoint[]>([]);
   const [exportedCheckpointsLoading, setExportedCheckpointsLoading] = useState(false);
@@ -474,6 +474,13 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   // why this must come from the same pinned replica that runs the training.
   const { capabilities: trainingCapabilities, loading: trainingCapabilitiesLoading } =
     useTrainingCapabilities(finetuneViewOpen ? server : null);
+  // Only runs of a model this service still trains. Any other would be refused
+  // at the start, and shown here under another trainer's name.
+  const resumableSessions = useMemo(() => {
+    if (!trainingCapabilities) return finishedSessions;
+    const models = buildTrainingModelOptions(trainingCapabilities);
+    return finishedSessions.filter((s) => !s.model_type || isModelOffered(models, s.model_type));
+  }, [finishedSessions, trainingCapabilities]);
   // A cloud image that's a member of some split, blocking delete (§23.4
   // supersedes §20 item 4's "remove from split and delete": splits are
   // add-only now, so there's no clean removal path, only a block).
@@ -672,16 +679,17 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   // default: the picker can switch back to the base model. Skipped when that
   // run is not on the pinned replica, since resume_session_id would not find
   // it there.
+  const splitRun = activeSplit?.checkpoint?.session_id ?? null;
+  const splitRunOffered = !!splitRun && resumableSessions.some((s) => s.session_id === splitRun);
   useEffect(() => {
-    const recorded = activeSplit?.checkpoint?.session_id ?? null;
-    if (recorded && resumableSessions.some((s) => s.session_id === recorded)) {
-      setFtResumeSessionId(recorded);
+    if (splitRunOffered) {
+      setFtResumeSessionId(splitRun);
       setFtCheckpointSource('session');
       return;
     }
     setFtResumeSessionId(null);
     setFtCheckpointSource((prev) => (prev === 'session' ? 'base' : prev));
-  }, [activeSplit, resumableSessions]);
+  }, [activeSplit, splitRun, splitRunOffered]);
 
   // Switching source picks that source's newest entry, so the select and the
   // Continue button are never left pointing at nothing.
@@ -702,7 +710,7 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   // "Base model" stays available and is the common case.
   useEffect(() => {
     if (!canManage || !finetuneViewOpen || !server) {
-      setResumableSessions([]);
+      setFinishedSessions([]);
       return;
     }
     let active = true;
@@ -715,11 +723,11 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
         const mine = Object.values(all || {})
           .filter((s: any) => s?.checkpoint_available && s?.status === 'COMPLETED' && isListedBackend(s?.backend))
           .sort((a: any, b: any) => (b?.end_time ?? 0) - (a?.end_time ?? 0)) as ResumableSession[];
-        setResumableSessions(mine);
+        setFinishedSessions(mine);
       } catch (err) {
         if (active) {
           console.warn('[DatasetOverview] Could not list resumable checkpoints:', err);
-          setResumableSessions([]);
+          setFinishedSessions([]);
         }
       } finally {
         if (active) setResumableSessionsLoading(false);
@@ -752,8 +760,7 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
         const found = await listExportedCheckpoints(artifactManager, user);
         // Only those whose trainer this page offers and this service has.
         const models = buildTrainingModelOptions(trainingCapabilities);
-        const trainers = trainersFor(models.map((m) => m.backend));
-        if (active) setExportedCheckpoints(found.filter((c) => trainerForBackend(trainers, backendOfModel(models, c.modelType))));
+        if (active) setExportedCheckpoints(found.filter((c) => isModelOffered(models, c.modelType)));
       } catch (err) {
         if (active) {
           console.warn('[DatasetOverview] Could not list exported checkpoints:', err);

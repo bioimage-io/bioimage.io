@@ -132,6 +132,18 @@ export function trainerNameOf(backend: string | null | undefined): string | null
   }
 }
 
+/**
+ * Whether a run of this model can start from this page: the service reports it,
+ * and its trainer is one the page offers. `options` is the service's own list.
+ */
+export function isModelOffered(
+  options: { modelType: string; backend: string }[],
+  modelType: string | null | undefined,
+): boolean {
+  const backend = options.find((o) => o.modelType === modelType)?.backend;
+  return !!backend && isListedBackend(backend);
+}
+
 /** The trainer an individual model's backend belongs to, or null. */
 export function trainerForBackend(
   trainers: TrainerOption[],

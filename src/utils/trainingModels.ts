@@ -121,7 +121,7 @@ const toOption = (m: {
 export function buildTrainingModelOptions(
   caps: TrainingCapabilities | null,
 ): TrainingModelOption[] {
-  const source: TrainingModelOption[] = caps?.models?.length
+  const source: TrainingModelOption[] = caps?.models
     ? // A model this service refuses to train is no choice, whatever its GPU fits.
       caps.models.filter((m) => m.allowlisted !== false).map(toOption)
     : FALLBACK_ORDER.map((t) => toOption({ model_type: t }));

@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useCellposeConfig } from './CellposeConfigDialog';
 
@@ -12,12 +12,13 @@ import { useCellposeConfig } from './CellposeConfigDialog';
 const cancelRun = jest.fn();
 const measure = jest.fn();
 
-const Page: React.FC<{ running: boolean; resultReady?: boolean; onShowPreview?: () => Promise<void> }> = ({ running, resultReady = false, onShowPreview }) => {
+const Page: React.FC<{ running: boolean; resultReady?: boolean; onShowPreview?: () => Promise<void>; needsRerun?: () => boolean; livePreviewReady?: boolean }> = ({ running, resultReady = false, onShowPreview, needsRerun, livePreviewReady = resultReady }) => {
   const { openDialog, setConfig, dialogElement } = useCellposeConfig({
     isRunning: running,
     resultReady,
-    livePreviewReady: resultReady,
+    livePreviewReady,
     onShowPreview,
+    needsRerun,
     keepOpenAfterApply: true,
     onRun: () => {},
     onCancelRun: cancelRun,
@@ -54,17 +55,17 @@ beforeEach(() => {
   cancelRun.mockClear();
 });
 
-describe.each([['Escape', pressEscape], ['a click beside it', clickBeside]])('%s', (_name, act) => {
+describe.each([['Escape', pressEscape], ['a click beside it', clickBeside]])('%s', (_name, tryToClose) => {
   it('does nothing while a run goes', async () => {
     await open({ running: true });
-    act();
+    tryToClose();
     expect(await closed()).toBe(false);
     expect(cancelRun).not.toHaveBeenCalled();
   });
 
   it('closes the dialog when nothing runs', async () => {
     await open({ running: false });
-    act();
+    tryToClose();
     expect(await closed()).toBe(true);
   });
 });
@@ -104,4 +105,50 @@ it('starts no new run while Done still works on the last result, which would clo
 it('holds no preview during a run, which would drop the result of the run', async () => {
   await open({ running: true, resultReady: true, onShowPreview: async () => {} });
   expect(screen.getByRole('button', { name: /Show preview/i })).toBeDisabled();
+});
+
+describe('settings that only a new run can apply', () => {
+  const NOTE = 'Some settings are not applied yet. Re-run to use them.';
+
+  it('says so, and leaves Done usable', async () => {
+    const onShowPreview = jest.fn(async () => {});
+    await open({ running: false, resultReady: true, onShowPreview, needsRerun: () => true });
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(onShowPreview).toHaveBeenCalledTimes(1);
+    expect(await closed()).toBe(true);
+  });
+
+  it('says so too when the server made the masks and nothing can be refined here', async () => {
+    await open({ running: false, resultReady: true, livePreviewReady: false, needsRerun: () => true });
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+  });
+
+  it('keeps the setting for the next run when Done is pressed', async () => {
+    await open({ running: false, resultReady: true, onShowPreview: () => new Promise(() => {}), needsRerun: () => true });
+    await userEvent.click(screen.getByRole('button', { name: /Compute Flow Field/ }));
+    await userEvent.type(screen.getByPlaceholderText('No rescaling (original scale)'), '31');
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(JSON.stringify(Object.values({ ...window.localStorage }))).toMatch(/diameter[^0-9]*31/);
+  });
+
+  it.each([
+    ['nothing differs', { running: false, resultReady: true, needsRerun: () => false }],
+    ['a run is going', { running: true, resultReady: true, needsRerun: () => true }],
+    ['there is no result yet', { running: false, resultReady: false, needsRerun: () => true }],
+  ])('says nothing when %s', async (_when, props) => {
+    await open(props);
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+});
+
+it('does not close a dialog opened after Done was still working on the last one', async () => {
+  let finish: () => void = () => {};
+  await open({ running: false, resultReady: true, onShowPreview: () => new Promise<void>((resolve) => { finish = resolve; }) });
+  await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+  pressEscape();
+  expect(await closed()).toBe(true);
+  await userEvent.click(screen.getByText('open'));
+  await act(async () => { finish(); });
+  expect(await closed()).toBe(false);
 });
