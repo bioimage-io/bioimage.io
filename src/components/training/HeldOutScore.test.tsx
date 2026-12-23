@@ -9,13 +9,18 @@ import HeldOutScore from './HeldOutScore';
  */
 
 const mockAnnotated = { value: [] as string[] };
+const mockUnreadable = { value: false };
 const mockSplit = { value: { train: [] as string[], test: [] as string[] } };
 // What listSplits answers: by default one split whose checkpoint points at the
 // run (the exact path resolveExportSplit takes first).
 const mockSplits = { value: [{ name: 's1', label: 'cells', checkpoint: { session_id: 'run-1', model_type: 'cpsam' } }] as any[] };
 jest.mock('../colab/datasetApi', () => ({
   ...jest.requireActual('../colab/datasetApi'),
-  getAnnotatedStems: async () => new Set(mockAnnotated.value),
+  getAnnotatedStems: async (_am: unknown, _id: unknown, _label: unknown, strict?: boolean) => {
+    // As the real one: unreadable files are an error only when asked strictly.
+    if (mockUnreadable.value && strict) throw new Error('Could not read the annotations of this dataset.');
+    return new Set(mockUnreadable.value ? [] : mockAnnotated.value);
+  },
 }));
 jest.mock('../colab/brokerApi', () => ({
   ...jest.requireActual('../colab/brokerApi'),
@@ -49,6 +54,7 @@ const mount = (modelType = 'cpsam') =>
 
 beforeEach(() => {
   scored.length = 0;
+  mockUnreadable.value = false;
   mockSplits.value = [{ name: 's1', label: 'cells', checkpoint: { session_id: 'run-1', model_type: 'cpsam' } }];
 });
 
@@ -80,9 +86,25 @@ it('says so when the split used every annotated image', async () => {
   expect(scored).toEqual([]);
 });
 
-it('offers no score for a micro-SAM run', () => {
+it('shows a micro-SAM run before and after on one held-out image, with no score', async () => {
+  mockAnnotated.value = ['a', 'b', 'c', 'd', 'e', 'f'];
+  mockSplit.value = { train: ['a', 'b', 'c'], test: ['d'] };
   mount('vit_b_lm');
   expect(screen.queryByRole('button', { name: 'Score on held-out images' })).toBeNull();
+  await userEvent.click(screen.getByRole('button', { name: 'Show before and after' }));
+  expect(await screen.findByTestId('before-after')).toBeInTheDocument();
+  expect(screen.queryByTestId('held-out-result')).toBeNull();
+  // One image, both models: two inferences, not four.
+  expect(scored.sort()).toEqual(['e:base', 'e:run-1']);
+});
+
+it('shows the before and after view beside a Cellpose score', async () => {
+  mockAnnotated.value = ['a', 'b', 'c', 'd', 'e', 'f'];
+  mockSplit.value = { train: ['a', 'b', 'c'], test: ['d'] };
+  mount();
+  await userEvent.click(screen.getByRole('button', { name: 'Score on held-out images' }));
+  await screen.findByTestId('held-out-result');
+  expect(screen.getByTestId('before-after')).toHaveTextContent('e');
 });
 
 // Review round 11: with two splits and neither pointing at the run, nothing
@@ -100,3 +122,11 @@ it("scores nothing when the run's split cannot be found", async () => {
   expect(scored).toEqual([]);
 });
 
+it('says the annotations could not be read, instead of asking for more of them', async () => {
+  mockUnreadable.value = true;
+  mount();
+  await userEvent.click(screen.getByRole('button', { name: 'Score on held-out images' }));
+  expect(await screen.findByTestId('held-out-error')).toHaveTextContent('Could not read the annotations of this dataset.');
+  expect(screen.queryByTestId('held-out-annotate-more')).toBeNull();
+  expect(scored).toEqual([]);
+});

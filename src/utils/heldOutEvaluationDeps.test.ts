@@ -1,4 +1,4 @@
-import { makeEvaluationDeps } from './heldOutEvaluationDeps';
+import { makeEvaluationDeps, pictureFromCHW } from './heldOutEvaluationDeps';
 
 /**
  * Review round 11: a run's checkpoint lives on the worker that trained it, so
@@ -19,7 +19,7 @@ jest.mock('./trainingServicePin', () => ({
 jest.mock('./microSamService', () => ({ resolveMicroSamService: async () => mockDefault }));
 jest.mock('../components/colab/brokerApi', () => ({
   ...jest.requireActual('../components/colab/brokerApi'),
-  getImageUrl: async () => ({ stem: 'a', read_url: 'https://example.invalid/a.png' }),
+  getImageUrl: async () => ({ stem: 'a', read_url: 'https://example.invalid/a.ome.tif' }),
 }));
 jest.mock('../components/colab/datasetApi', () => ({
   ...jest.requireActual('../components/colab/datasetApi'),
@@ -55,4 +55,16 @@ it('runs both models on the pinned training service, the run with its session id
   expect(pinnedCalls[1]).toMatchObject({ session_id: 'run-1', model_type: 'cpsam' });
   expect(mockDefault.infer).not.toHaveBeenCalled();
   expect(mockPinned.infer).not.toHaveBeenCalled();
+  // The picture is the pixels the model was given, whatever the file format.
+  expect(await deps.picture!('a')).toMatchObject({ width: 2, height: 1 });
+  expect(await deps.picture!('never-segmented')).toBeNull();
+});
+
+it('turns channel-first bytes into an opaque picture, stretched to full contrast', () => {
+  // Two pixels, dim in every channel: red 10,20  green 10,20  blue 10,20.
+  const p = pictureFromCHW([10, 20, 10, 20, 10, 20], 2, 1);
+  expect(p.rgba).toHaveLength(8);
+  expect([p.rgba[3], p.rgba[7]]).toEqual([255, 255]);
+  expect(p.rgba[4]).toBeGreaterThan(p.rgba[0]);
+  expect(p.rgba[4]).toBeGreaterThan(200);
 });

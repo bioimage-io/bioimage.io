@@ -3,7 +3,22 @@ import { getImageUrl } from '../components/colab/brokerApi';
 import { listAnnotationPairs, withStageRetry } from '../components/colab/datasetApi';
 import { resolvePinnedTrainingService } from './trainingServicePin';
 import { decodeAnnotationPng } from './annotationMaskDecode';
-import type { EvaluationDeps, LabelImageLike } from './heldOutEvaluation';
+import { stretchContrast } from '../components/colab/datasetSources';
+import type { EvaluationDeps, HeldOutPicture, LabelImageLike } from './heldOutEvaluation';
+
+/** Channel-first RGB bytes, as sent to the model, as an RGBA picture stretched to full contrast. */
+export function pictureFromCHW(chw: ArrayLike<number>, width: number, height: number): HeldOutPicture {
+  const n = width * height;
+  const rgba = new Uint8ClampedArray(n * 4);
+  for (let i = 0; i < n; i += 1) {
+    rgba[i * 4] = chw[i];
+    rgba[i * 4 + 1] = chw[n + i];
+    rgba[i * 4 + 2] = chw[2 * n + i];
+    rgba[i * 4 + 3] = 255;
+  }
+  stretchContrast(rgba);
+  return { width, height, rgba };
+}
 
 /**
  * The network half of an evaluation: the saved annotation of an image, and a
@@ -22,6 +37,9 @@ export function makeEvaluationDeps(opts: {
 }): EvaluationDeps {
   const { server, artifactManager, artifactId, label, modelType } = opts;
   const truths = new Map<string, LabelImageLike>();
+  // The pixels the model was given, kept to draw: already decoded, whatever
+  // format the image is stored in, and no second download.
+  const pictures = new Map<string, HeldOutPicture>();
   let svc: any = null;
 
   const truth = async (stem: string): Promise<LabelImageLike> => {
@@ -47,6 +65,7 @@ export function makeEvaluationDeps(opts: {
       throw new Error(`${stem} is a linked OME-Zarr source, which is not scored here.`);
     }
     const { chw, scaledW, scaledH } = await getImagePixelsCHW(image.read_url, t.width, t.height);
+    if (!pictures.has(stem)) pictures.set(stem, pictureFromCHW(chw, scaledW, scaledH));
     if (!svc) svc = await resolvePinnedTrainingService(server);
     const result = await svc.infer({
       input_arrays: [{ _rtype: 'ndarray', _rvalue: chw, _rshape: [3, scaledH, scaledW], _rdtype: 'uint8' }],
@@ -60,5 +79,7 @@ export function makeEvaluationDeps(opts: {
     return { width: w, height: h, labels: maskData };
   };
 
-  return { truth, segment };
+  const picture = async (stem: string) => pictures.get(stem) ?? null;
+
+  return { truth, segment, picture };
 }

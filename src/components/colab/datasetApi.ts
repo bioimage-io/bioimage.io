@@ -454,9 +454,16 @@ async function walkLatestPairsByUser(
   artifactManager: any,
   artifactId: string,
   label: string,
+  /** Throw when a folder cannot be listed, instead of counting it as empty. */
+  strict = false,
 ): Promise<Map<string, Map<string, { timestamp: string; pngPath: string; geojsonPath: string }>>> {
   const folder = labelFolder(label);
-  const userDirs = (await listFilesSafe(artifactManager, artifactId, folder)).filter(isDirectoryEntry);
+  const list = async (dirPath: string) => {
+    const { files, listed } = await listFilesChecked(artifactManager, artifactId, dirPath);
+    if (strict && !listed) throw new Error('Could not read the annotations of this dataset.');
+    return files;
+  };
+  const userDirs = (await list(folder)).filter(isDirectoryEntry);
 
   const result = new Map<string, Map<string, { timestamp: string; pngPath: string; geojsonPath: string }>>();
 
@@ -467,7 +474,7 @@ async function walkLatestPairsByUser(
         const userFolder = entryName(dirEntry);
         if (!userFolder.startsWith('user-')) return;
         const dirPath = `${folder}/${userFolder}`;
-        const files = await listFilesSafe(artifactManager, artifactId, dirPath);
+        const files = await list(dirPath);
 
         const byStemTs = new Map<string, Map<string, { png?: string; geojson?: string }>>();
         for (const file of files) {
@@ -505,8 +512,10 @@ export async function getAnnotatedStems(
   artifactManager: any,
   artifactId: string,
   label: string,
+  /** Throw when the files cannot be read, rather than answer "none annotated". */
+  strict = false,
 ): Promise<Set<string>> {
-  const byUser = await walkLatestPairsByUser(artifactManager, artifactId, label);
+  const byUser = await walkLatestPairsByUser(artifactManager, artifactId, label, strict);
   const stems = new Set<string>();
   for (const stemMap of byUser.values()) {
     for (const stem of stemMap.keys()) stems.add(stem);
