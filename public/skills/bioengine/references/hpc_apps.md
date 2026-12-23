@@ -35,7 +35,7 @@ Every submitted job carries `#SBATCH --time={time_limit}` (`slurm_workers.py:278
 
 This is the single biggest behavioural difference from a Kubernetes or single-machine worker, where a replica lives until something stops it.
 
-> A long-running call also has to survive the *RPC* for that long, which it generally will not. Long jobs belong behind a start/poll/stop API — `start_training` → `get_status` → `stop_training` — not behind one blocking method. [apps/cellpose-finetuning.md](../apps/cellpose-finetuning.md) is a worked example of that shape.
+> A long-running call also has to survive the *RPC* for that long, which it generally will not. Long jobs belong behind a start/poll/stop API — `start_training` → `get_training_status` → `stop_training` — not behind one blocking method. [model-finetune.md § Train, watch, serve](../apps/model-finetune.md#train-watch-serve) is a worked example of that shape.
 
 ## 2. A deploy is a queue submission, so "still DEPLOYING" is not a diagnosis
 

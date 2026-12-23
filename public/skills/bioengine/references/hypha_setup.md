@@ -123,7 +123,7 @@ app_token = await server.generate_token({
 })
 ```
 
-Use this when you need to hand an app process an authenticated client for the workspace (e.g. when supplying `--hypha-token` to `bioengine apps run` for an app that registers its own Hypha services back, like `model-runner` or `cellpose-finetuning`).
+Use this when you need to hand an app process an authenticated client for the workspace (e.g. when supplying `--hypha-token` to `bioengine apps run` for an app that registers its own Hypha services back, like `model-runner` or `model-finetune`).
 
 **Permission ladder** (use the least-privileged level that works):
 

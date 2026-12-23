@@ -63,7 +63,7 @@ sid = run["session_id"]
 st = await ft.get_training_status(session_id=sid)
 ```
 
-- `status` is one of `PREPARING`, `QUEUED` (another run holds the one training slot), `TRAINING`, `COMPLETED`, `FAILED`, `STOPPED`. Poll every 30 to 60 s.
+- `status` is one of `PREPARING`, `QUEUED` (another run holds the one training slot), `TRAINING`, `COMPLETED`, `FAILED`, `STOPPED`. Poll every 30 to 60 s, with a deadline: a run that was `QUEUED` when the app restarted stays `QUEUED` for ever, so stop it and start again. A bounded loop to copy: [model-finetune.md § Train, watch, serve](../apps/model-finetune.md#train-watch-serve).
 - micro-SAM knobs: `n_objects_per_batch` (the main GPU-memory knob, default 8) and `patch_size` (default 512). The cellpose knobs are `diam_mean` and, for `cpdino` and `cpdino-vitb` only, `train_tile_size` (`cpsam` accepts 256 and nothing else).
 - A COMPLETED micro-SAM run may show `n_epochs_completed < n_epochs`. That is early stopping, not truncation.
 - `val_reused_train: true` in the status means no validation set could be split off, so the in-app metrics were measured on training data.

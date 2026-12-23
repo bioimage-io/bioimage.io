@@ -37,7 +37,7 @@ The methods most callers need:
 | Build + ship a BioImage.IO package | `export_model`, `get_export_status`, `push_export` |
 | Upload your own files to the app | `get_upload_url` |
 
-The rest — `aggregate`, `contribute`, `evaluate_community`, `get_pool_state`, `get_transport_stats` — belong to the federated model-pool workflow and are not needed for a plain fine-tune. `aggregate` is a gated soup, not per-round averaging: for community training see [community-training.md](../references/community-training.md).
+The rest — `aggregate`, `contribute`, `evaluate_community`, `get_pool_state`, `get_transport_stats` — belong to the federated model-pool workflow and are not needed for a plain fine-tune. `list_active_training_runs` and `migrate_run_records` are for administrators: every unfinished run on the worker, and a backfill of old run records. `aggregate` is a gated soup, not per-round averaging: for community training see [community-training.md](../references/community-training.md).
 
 ## `preflight_training_dataset` — validate and stage before committing to a run
 
@@ -83,6 +83,45 @@ https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/634/S-BIAD634/Files/dataset/groundt
 
 It is a good first target precisely because it is untidy: the Ganglioneuroblastoma series has ten images at indices 0–4 and 6–10, so **index 5 does not exist** — asking for 0–9 puts a real 404 inside a real batch and shows you the reported-not-raised behaviour. The images also mix RGB and grayscale at several sizes, which exercises the shape handling. `file_list_raw_images.json` and `file_list_annotations.json` in that Files directory list every path with its paired source image.
 
+## Train, watch, serve
+
+The short form, for a caller who knows the app. The whole task, with held-out images and the comparison with zero-shot, is [fine-tune.md](../references/fine-tune.md).
+
+```python
+import asyncio, time
+
+svc = await server.get_service("bioimage-io/model-finetune")
+
+# Pick a model this deployment can actually train: each entry says `trainable`
+# and, when it is not, why (usually GPU memory). The default model_type,
+# vit_l_lm, needs ~24 GB and is not trainable on a smaller card.
+caps = await svc.get_training_capabilities()
+trainable = [m["model_type"] for m in caps["models"]
+             if m["trainable"] and not m["model_type"].endswith("-interactive")]  # those cannot segment
+
+run = await svc.start_training(
+    train_images=report["train_images"],   # from preflight above, or URLs / get_upload_url paths
+    train_labels=report["train_labels"],   # dense instance masks, paired 1:1
+    model_type="cpsam",                    # must be in `trainable`
+    n_epochs=5,
+)
+sid = run["session_id"]                    # start_training returns at once
+
+deadline = time.monotonic() + 6 * 3600     # always bound the wait, see below
+while (st := await svc.get_training_status(session_id=sid))["status"] in ("PREPARING", "QUEUED", "TRAINING"):
+    if time.monotonic() > deadline:
+        raise TimeoutError(f"run {sid} still {st['status']} after the deadline")
+    await asyncio.sleep(30)
+assert st["status"] == "COMPLETED", st     # FAILED / STOPPED carry a message; UNKNOWN means no such session
+
+# image: your own 2-D array
+masks = await svc.infer(input_arrays=[image], session_id=sid)   # [{"output": int32 HxW label mask}], one per input
+```
+
+**Never poll without a deadline.** `QUEUED` means another run holds the training slot. A run that is `PREPARING` or `TRAINING` and goes quiet is swept to `STOPPED`, but `QUEUED` is exempt from that sweep, so a run that was queued when its replica restarted stays `QUEUED` for ever. If it has not moved past `QUEUED` in far longer than the run ahead of it should take, call `stop_training(session_id=sid)` and start again. Only the user who started a run, or an administrator, may stop it, so use the same user's token.
+
+`train_images` also takes an OME-Zarr region reference (`{"kind": "ngff", "store_root": ..., "region": ...}`), which reads only that region's chunks. To keep the result, use `export_model`, then `get_export_status`, then `push_export`.
+
 ## Deploying it
 
 `EntryApp` is CPU-only — 1 CPU, 4 GiB, exactly one replica — and routes to separate GPU runtime deployments. Each GPU runtime asks for `gpu_memory_mb=-1`, which reserves a **whole** GPU on whatever node it lands on.
@@ -105,6 +144,8 @@ Three deployment-time controls:
 - **`MODEL_FINETUNE_TRAINING=disabled`** (through `application_env_vars={"*": {"MODEL_FINETUNE_TRAINING": "disabled"}}`) makes a serve-only deployment: inference keeps its GPU and `start_training` is refused with the reason.
 - **`disable_gpu=True`** forces every GPU reservation to zero, so the app runs CPU-only. Use it for anything that does not train — `preflight_training_dataset` is pure CPU work — and you will not take a GPU from a worker that is sharing it with production services.
 - **`MODEL_FINETUNE_BACKENDS`**, a comma list over `microsam` and `cellpose`, chooses which runtimes get composed. Unset or empty means **both**; an unrecognised value raises and names the valid ones. A disabled backend's class is left as `None`, so the composition graph drops it entirely — it reserves no GPU and never builds its pip environment. `MODEL_FINETUNE_MAX_CONCURRENT_TRAINING` (default 1) serialises training so autoscaled replicas stay free for inference; raise it only when there is a distinct GPU per concurrent run.
+
+**The training switch in detail (from 0.30.70).** Besides the environment variable, one deployment can be made serve-only with `application_kwargs={"EntryApp": {"training_enabled": False}}`. Off always wins: `training_enabled=True` cannot re-enable training on a worker whose environment disables it, and the default `None` defers to the environment. `start_training` then raises `TrainingDisabled`, and `get_training_capabilities` says so up front in `training_enabled` and `training_disabled_reason`. A deployment older than 0.30.70 has neither key and always allows training. `MODEL_FINETUNE_TRAINER_ALLOWLIST` limits which trainers may run; the `trainers` list in `get_training_capabilities` reports each one's `allowlisted`.
 
 ## Scaling to zero is safe for exports and for run outcomes
 

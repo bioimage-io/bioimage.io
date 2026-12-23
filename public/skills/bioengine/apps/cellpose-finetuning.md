@@ -2,6 +2,8 @@
 
 **Service ID**: `bioimage-io/cellpose-finetuning` · **Server**: `https://hypha.aicell.io`
 
+> **Legacy, no longer maintained.** No service is deployed under this id. For fine-tuning use [model-finetune](model-finetune.md), which trains Cellpose-SAM (`cpsam`), Cellpose-DINO and micro-SAM and serves the result. This page is kept for historical context only.
+
 Fine-tune Cellpose-SAM on your own annotated microscopy images — no local GPU, no code, entirely browser- and API-accessible via BioEngine.
 
 ## What this skill does
