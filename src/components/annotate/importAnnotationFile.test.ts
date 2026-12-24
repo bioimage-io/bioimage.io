@@ -145,3 +145,13 @@ it('stops listening to the masks through its copy once an import is over', async
   expect(source.getFeatures()).toContain(mask);
   expect(listeners()).toEqual(before);
 });
+
+it('loads shapes with ids that are on the image already, instead of only cutting the masks below them', async () => {
+  const square = (id: unknown, x: number) => ({ type: 'Feature', id, properties: {}, geometry: { type: 'Polygon', coordinates: [[[x, 0], [x + 4, 0], [x + 4, 4], [x, 4], [x, 0]]] } });
+  const twice = file('a.geojson', JSON.stringify({ type: 'FeatureCollection', features: [square('cell-1', 0), square('cell-1', 10), square(7, 20)] }));
+  const areas = (source: VectorSource) => source.getFeatures().map((f) => (f.getGeometry() as Polygon).getArea());
+  const { source } = await load(twice);
+  expect(areas(source)).toEqual([16, 16, 16]);
+  await load(twice, source);
+  expect(areas(source)).toEqual([16, 16, 16]);
+});

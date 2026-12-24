@@ -59,6 +59,10 @@ export function importGeoJSON(
   }
 
   for (const feature of features) {
+    // An id says which shape it was in its file. A canvas takes each id only
+    // once and drops the next one without a word, after it has cut the masks
+    // below it. So loading a file twice would leave nothing.
+    feature.setId(undefined);
     const geom = feature.getGeometry();
     if (geom) {
       geom.scale(1, -1, [0, 0]);
