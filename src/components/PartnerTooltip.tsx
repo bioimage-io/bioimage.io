@@ -1,11 +1,13 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { Anchor, PlacedBox, placeBox } from '../utils/placeBox';
 
 interface PartnerTooltipProps {
   name: string;
   tooltip: string;
   link?: string;
-  position: { top: number; left: number };
+  /** The logo this belongs to. */
+  anchor: Anchor;
   show: boolean;
   onMouseEnter: () => void;
   onMouseLeave: () => void;
@@ -15,20 +17,51 @@ const PartnerTooltip: React.FC<PartnerTooltipProps> = ({
   name, 
   tooltip, 
   link, 
-  position, 
+  anchor, 
   show,
   onMouseEnter,
   onMouseLeave 
 }) => {
+  const box = useRef<HTMLDivElement>(null);
+  const [placed, setPlaced] = useState<PlacedBox | null>(null);
+  // From one logo to the next it slides. When it appears it is simply there.
+  const [slides, setSlides] = useState(false);
+
+  // Its height depends on the text, so it is measured before it is shown.
+  useLayoutEffect(() => {
+    if (!show || !box.current) {
+      setPlaced(null);
+      return;
+    }
+    const { width, height } = box.current.getBoundingClientRect();
+    setPlaced(placeBox(anchor, { width, height }, {
+      width: document.documentElement.clientWidth,
+      height: window.innerHeight,
+    }));
+  }, [show, anchor, tooltip]);
+
+  // Only once it stands at its first place, so it does not come from the corner of the window.
+  // Reading its position makes the browser take note of that place before the slide is switched on.
+  useEffect(() => {
+    box.current?.getBoundingClientRect();
+    setSlides(placed !== null);
+  }, [placed]);
+
   if (!show) return null;
+
+  const motion = slides ? 'transition-[top,left] duration-300' : '';
+  const arrowEdge = placed?.below ? 'bottom-full border-b-white/90' : 'top-full border-t-white/90';
+  const arrowFill = placed?.below ? 'bottom-full mb-[-2px] border-b-blue-200/50' : 'top-full mt-[-2px] border-t-blue-200/50';
 
   return createPortal(
     <div 
-      className="fixed bg-white/90 backdrop-blur-lg text-gray-800 text-xs rounded-2xl py-4 px-5 w-[280px] shadow-xl border border-blue-200/50 z-[100] transition-all duration-300"
+      ref={box}
+      data-testid="partner-tooltip"
+      className={`fixed bg-white/90 backdrop-blur-lg text-gray-800 text-xs rounded-2xl py-4 px-5 w-[280px] shadow-xl border border-blue-200/50 z-[100] ${motion}`}
       style={{ 
-        top: `${position.top}px`,
-        left: `${position.left}px`,
-        transform: 'translate(-50%, -100%)'
+        top: `${placed?.top ?? 0}px`,
+        left: `${placed?.left ?? 0}px`,
+        visibility: placed ? 'visible' : 'hidden',
       }}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
@@ -53,8 +86,8 @@ const PartnerTooltip: React.FC<PartnerTooltipProps> = ({
         </>
       )}
       {/* Tooltip arrow */}
-      <div className="absolute top-full left-1/2 transform -translate-x-1/2 border-8 border-transparent border-t-white/90"/>
-      <div className="absolute top-full left-1/2 transform -translate-x-1/2 mt-[-2px] border-8 border-transparent border-t-blue-200/50"/>
+      <div style={{ left: placed?.arrow }} className={`absolute transform -translate-x-1/2 border-8 border-transparent ${motion} ${arrowEdge}`}/>
+      <div style={{ left: placed?.arrow }} className={`absolute transform -translate-x-1/2 border-8 border-transparent ${motion} ${arrowFill}`}/>
     </div>,
     document.body
   );

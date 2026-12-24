@@ -1,6 +1,7 @@
 import { test, expect, Page } from '@playwright/test';
 import fs from 'fs';
 import path from 'path';
+import { COLLECTION_CONFIG_URL, COLLECTION_PARTNERS_PATH } from '../src/config/collection';
 import { BASE_URL } from './baseUrl';
 
 /**
@@ -27,6 +28,33 @@ const SHOT_DIR = path.join(__dirname, 'screenshots');
 /** The id the collection publishes for the partner this row is about. */
 const NEW_PARTNER_ID = 'morphographx';
 const NEW_PARTNER_NAME = 'MorphoGraphX';
+
+/** The partners as the collection publishes them. The page has to show these, however many. */
+async function publishedPartners(): Promise<Array<{ id: string; name: string; tags?: string[] }>> {
+  const response = await fetch(COLLECTION_CONFIG_URL);
+  const config = await response.json();
+  return COLLECTION_PARTNERS_PATH.reduce((part: any, key) => part[key], config);
+}
+
+/** The partners in the Hypha record, the second source. It is brought up to date by itself. */
+async function recordedPartnerNames(): Promise<string[]> {
+  const response = await fetch('https://hypha.aicell.io/bioimage-io/artifacts/bioimage.io');
+  const { manifest } = await response.json();
+  return manifest.config.partners.map((partner: { name: string }) => partner.name).sort();
+}
+
+/** How many models of the grid carry one of the partner's tags, asked of the store. */
+async function modelsOf(partnerId: string): Promise<number> {
+  const partner = (await publishedPartners()).find((entry) => entry.id === partnerId);
+  const tags = (partner?.tags ?? [partnerId]).map((tag) => tag.toLowerCase());
+  const filters = encodeURIComponent(JSON.stringify({ type: 'published-model' }));
+  const response = await fetch(
+    `https://hypha.aicell.io/bioimage-io/artifacts/test-reports/children?pagination=true&limit=2000&filters=${filters}`,
+  );
+  const { items } = await response.json();
+  return items.filter((item: any) =>
+    (item.manifest?.tags ?? []).some((tag: unknown) => tags.includes(String(tag).toLowerCase()))).length;
+}
 
 /**
  * Collect every console line, so a case can assert WHICH source answered instead of inferring
@@ -69,7 +97,7 @@ async function holdTheRowStill(page: Page) {
 
 /**
  * Bring the new partner into the capture. The row is a horizontal scroller, so at 390 it shows
- * four of the fourteen and the newest one is off the right edge: a screenshot taken where the
+ * four of them and the newest one is off the right edge: a screenshot taken where the
  * row happens to be sitting would not show the thing this change is about.
  */
 async function bringNewPartnerIntoView(page: Page) {
@@ -123,7 +151,8 @@ test('the front page shows the partners the collection publishes, including the 
   const names = await partnerNames(page);
   console.log(`partners at 1440: ${names.length} -> ${names.join(', ')}`);
   expect(names).toContain(NEW_PARTNER_NAME);
-  expect(names.length).toBe(14);
+  const published = (await publishedPartners()).map((partner) => partner.name);
+  expect([...names].sort()).toEqual([...published].sort());
 
   const source = logs.find((line) => line.includes('[partnerService]'));
   console.log(`source line: ${source}`);
@@ -136,7 +165,7 @@ test('the front page shows the partners the collection publishes, including the 
   await page.setViewportSize({ width: 390, height: 844 });
   const narrow = await partnerNames(page);
   console.log(`partners at 390: ${narrow.length}`);
-  expect(narrow.length).toBe(14);
+  expect([...narrow].sort()).toEqual([...published].sort());
   expect(narrow).toContain(NEW_PARTNER_NAME);
   await bringNewPartnerIntoView(page);
   await page.screenshot({ path: path.join(SHOT_DIR, 'partners-390.png'), fullPage: false });
@@ -173,12 +202,15 @@ test('the new partner has a page of its own, filtered to its resources', async (
   console.log(`cards: ${cardText.length}  ids: ${ids.join(', ')}`);
   console.log(`card titles: ${cardText.map((entry) => entry.split('\n')[0]).join(' | ')}`);
 
-  // Two resources carry the partner's tags today, and the row says so. A count that drifts is
-  // worth a failure here: it means either the filter or the collection changed.
-  expect(ids.length).toBe(2);
-  expect(cardText.length).toBe(2);
+  // As many as the store holds for the partner's tags. More are published over time.
+  const published = await modelsOf(NEW_PARTNER_ID);
+  expect(published, 'models of the partner in the store').toBeGreaterThan(0);
+  // The grid shows them twelve at a time.
+  const onThePage = Math.min(published, 12);
+  expect(ids.length).toBe(onThePage);
+  expect(cardText.length).toBe(onThePage);
   // Each card really is one of the partner's, by the tag the filter selects on.
-  expect(tagged.length).toBe(2);
+  expect(tagged.length).toBe(onThePage);
   expect(shown).toContain('MorphoGraphX');
   await page.screenshot({
     path: path.join(SHOT_DIR, 'partners-morphographx-page.png'),
@@ -199,8 +231,7 @@ test('with the collection config unreachable, the Hypha record carries the row',
 
   const names = await partnerNames(page);
   console.log(`partners with Pages blocked: ${names.length} -> ${names.join(', ')}`);
-  expect(names.length).toBe(13);
-  expect(names).not.toContain(NEW_PARTNER_NAME);
+  expect([...names].sort()).toEqual(await recordedPartnerNames());
 
   const fellBack = logs.filter((line) => line.includes('[partnerService]'));
   console.log(`source lines: ${fellBack.join(' | ')}`);
@@ -239,8 +270,7 @@ test('with the collection config hanging rather than failing, the row still arri
 
   const names = await partnerNames(page);
   console.log(`partners with Pages hanging: ${names.length} -> ${names.join(', ')}`);
-  expect(names.length).toBe(13);
-  expect(names).not.toContain(NEW_PARTNER_NAME);
+  expect([...names].sort()).toEqual(await recordedPartnerNames());
 
   const fellBack = logs.filter((line) => line.includes('[partnerService]'));
   console.log(`source lines: ${fellBack.join(' | ')}`);

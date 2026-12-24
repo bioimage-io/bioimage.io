@@ -3,6 +3,7 @@ import PartnerTooltip from './PartnerTooltip';
 import { partnerService, Partner } from '../services/partnerService';
 import { useHyphaStore } from '../store/hyphaStore';
 import { shufflePartnerOrder } from '../utils/partnerOrder';
+import { Anchor } from '../utils/placeBox';
 
 interface PartnerScrollProps {
   onPartnerClick?: (partnerId: string) => void;
@@ -25,11 +26,11 @@ const PartnerScroll: React.FC<PartnerScrollProps> = ({ onPartnerClick }) => {
   const [tooltipState, setTooltipState] = useState<{
     show: boolean;
     partner: Partner | null;
-    position: { top: number; left: number };
+    anchor: Anchor;
   }>({
     show: false,
     partner: null,
-    position: { top: 0, left: 0 }
+    anchor: { top: 0, bottom: 0, center: 0 }
   });
   const tooltipTimeoutRef = useRef<NodeJS.Timeout>();
   const showTooltipTimeoutRef = useRef<NodeJS.Timeout>();
@@ -160,19 +161,16 @@ const PartnerScroll: React.FC<PartnerScrollProps> = ({ onPartnerClick }) => {
       clearTimeout(showTooltipTimeoutRef.current);
     }
 
-    // Capture the position immediately
+    // Where the logo is in the window now. The row stands still while the pointer is on it.
     const rect = e.currentTarget.getBoundingClientRect();
-    const position = {
-      top: rect.top + window.scrollY - 10,
-      left: rect.left + (rect.width / 2)
-    };
+    const anchor = { top: rect.top, bottom: rect.bottom, center: rect.left + rect.width / 2 };
 
     // Set a timeout to show the tooltip after 800ms
     showTooltipTimeoutRef.current = setTimeout(() => {
       setTooltipState({
         show: true,
         partner,
-        position
+        anchor
       });
     }, 800);
   };
@@ -362,7 +360,7 @@ const PartnerScroll: React.FC<PartnerScrollProps> = ({ onPartnerClick }) => {
           name={tooltipState.partner.name}
           tooltip={tooltipState.partner.tooltip || ''}
           link={tooltipState.partner.link}
-          position={tooltipState.position}
+          anchor={tooltipState.anchor}
           show={tooltipState.show}
           onMouseEnter={() => {
             if (tooltipTimeoutRef.current) {
