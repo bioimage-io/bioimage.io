@@ -98,7 +98,12 @@ const LabelBar: React.FC<LabelBarProps> = ({
         const hidden = !active && hiddenLabels.includes(label.id);
         return (
           <Box key={label.id} sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}>
-            <LabelColourButton label={label} onChange={(colour) => onColourChange(label.id, colour)} />
+            <LabelColourButton
+              label={label}
+              chosen={label.defaultColor !== undefined}
+              note="Only you see this colour, in this browser."
+              onChange={(colour) => onColourChange(label.id, colour)}
+            />
             <Box
               component="button"
               type="button"
@@ -219,8 +224,9 @@ const LabelBar: React.FC<LabelBarProps> = ({
                 <Box
                   key={ex.key}
                   data-testid="label-guide-example"
-                  title={ex.stem}
-                  sx={{ position: 'relative', aspectRatio: '1 / 1', borderRadius: 1, overflow: 'hidden', bgcolor: 'rgba(15,23,42,0.06)' }}
+                  title={ex.loading ? 'Loading this example' : ex.stem}
+                  className={ex.loading ? 'animate-pulse motion-reduce:animate-none' : undefined}
+                  sx={{ position: 'relative', aspectRatio: '1 / 1', borderRadius: 1, overflow: 'hidden', bgcolor: ex.loading ? 'rgba(15,23,42,0.14)' : 'rgba(15,23,42,0.06)' }}
                 >
                   {ex.imageUrl && (
                     <Box

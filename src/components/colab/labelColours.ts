@@ -88,6 +88,8 @@ export interface ColouredLabelRef {
   name: string;
   /** The stored palette index, 0 to 7. Ignored when missing, out of range, or held by an earlier label. */
   colour_index?: unknown;
+  /** The colour the dataset's owner chose for everybody, '#rrggbb'. It goes before the palette. */
+  colour?: unknown;
 }
 
 function storedIndex(value: unknown): number | null {
@@ -133,7 +135,11 @@ export function labelColourIndexes(labels: readonly ColouredLabelRef[]): Record<
 export function labelColoursFor(labels: readonly ColouredLabelRef[]): Record<string, string> {
   const indexes = labelColourIndexes(labels);
   const out: Record<string, string> = {};
-  for (const name of Object.keys(indexes)) out[name] = LABEL_COLOUR_PALETTE[indexes[name]];
+  for (const name of Object.keys(indexes)) {
+    // The first of a name counts, as for its index.
+    const chosen = labels.find((l) => l?.name === name)?.colour;
+    out[name] = (typeof chosen === 'string' && normaliseHex(chosen)) || LABEL_COLOUR_PALETTE[indexes[name]];
+  }
   return out;
 }
 
@@ -150,19 +156,20 @@ export function labelColoursFor(labels: readonly ColouredLabelRef[]): Record<str
  * before discovery) leaves it out, and keeps the record's places.
  */
 export function inStoredOrder<T extends { name: string; description?: string }>(
-  order: readonly { name: string; description?: string; colour_index?: unknown }[],
+  order: readonly { name: string; description?: string; colour_index?: unknown; colour?: unknown }[],
   found: readonly T[],
   filesComplete = false,
-): Array<(T | { name: string; description: string }) & { colour_index?: unknown }> {
+): Array<(T | { name: string; description: string }) & { colour_index?: unknown; colour?: unknown }> {
   const byName = new Map(found.map((l) => [l.name, l]));
   const listed = new Set(order.map((l) => l.name));
   const kept = filesComplete ? order.filter((o) => byName.has(o.name)) : order;
   return [
-    // The record's colour_index is kept on every listed label: it is what
-    // fixes the label's colour, and the files do not carry it.
+    // The record's colour and colour_index are kept on every listed label:
+    // they fix the label's colour, and the files do not carry them.
     ...kept.map((o) => ({
       ...(byName.get(o.name) ?? { name: o.name, description: o.description ?? '' }),
       colour_index: o.colour_index,
+      ...(o.colour === undefined ? {} : { colour: o.colour }),
     })),
     ...found.filter((l) => !listed.has(l.name)).sort((a, b) => byCodePoint(a.name, b.name)),
   ];

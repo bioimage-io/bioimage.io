@@ -21,7 +21,9 @@ import { imageLoadBanner } from '../components/colab/imageLoadBanner';
 import { toArtifactId, toAlias, discoverLabelsWithStatus } from '../components/colab/datasetApi';
 import { offersNextTrain, recallFlowCounts, rememberAnnotationSaved } from '../components/colab/datasetFlow';
 import { openImageSource, ImageSourceHandle } from '../components/colab/imageSource';
-import { imageSourceRefFor } from '../components/colab/brokerApi';
+import { describeExampleError, imageSourceRefFor } from '../components/colab/brokerApi';
+import { markMySave } from '../components/colab/labelExamples';
+import { showToast } from '../store/toastStore';
 import { hyphaErrorText } from '../components/colab/hyphaErrorText';
 import { materialiseImage } from '../components/colab/materialise';
 import { CopyGate, NotInDatasetError, storeEmbedding, untilAborted } from '../components/colab/storedEmbedding';
@@ -148,6 +150,8 @@ const AnnotatePage: React.FC<AnnotatePageProps> = ({ backTo }) => {
     const searchParams = new URLSearchParams(location.search);
     return searchParams.get('image') || undefined;
   }, [location.search]);
+  /** The dataset's owner came to draw an example of the label (see LabelExamples). */
+  const drawsExample = useMemo(() => new URLSearchParams(location.search).get('example') === '1', [location.search]);
 
   const sessionUrl = useMemo(() => {
     if (!sessionId) return null;
@@ -1016,6 +1020,13 @@ print('CLAHE packages ready')
     };
     // The viewer makes a new source for every image, before this runs.
   }, [getVectorSource, imageUrl]);
+
+  // Says what the drawing is for, for as long as it is being made.
+  useEffect(() => {
+    if (!drawsExample || !currentImageStem || !serviceConfig?.label) return undefined;
+    const id = addBanner(`Draw an example of ${serviceConfig.label}, then save. Annotators will see it.`, 'info', 0);
+    return () => removeBanner(id);
+  }, [drawsExample, currentImageStem, serviceConfig?.label, addBanner, removeBanner]);
 
   const helpTexts = usePanelExpansion((st) => st.helpTexts);
   const toggleHelpTexts = usePanelExpansion((st) => st.toggleHelpTexts);
@@ -2032,6 +2043,9 @@ print('CLAHE packages ready')
     setHasCellposeResult(false);
   }, [activeLabelId]);
 
+  const unmarkedRef = useRef<{ stem: string; timestamp: string } | null>(null);
+  const onPageRef = useRef(true);
+  useEffect(() => { onPageRef.current = true; return () => { onPageRef.current = false; }; }, []);
   const handleSave = useCallback(async (agreed: string[] = []) => {
     const vs = getVectorSource?.();
     if (!vs) return;
@@ -2044,7 +2058,14 @@ print('CLAHE packages ready')
       restored: readRef.current,
       markedEmpty: markedEmptyRef.current,
     });
-    if (plan.size === 0) {
+    // Drawn and stored, but not an example yet, because that failed.
+    const unmarked = unmarkedRef.current?.stem === currentImageStem ? unmarkedRef.current : null;
+    const askForDrawing = () => addBanner(`Draw the example of ${serviceConfig?.label} first, then save.`, 'info', 5000);
+    if (drawsExample && plan.size === 0 && !unmarked) {
+      askForDrawing();
+      return;
+    }
+    if (plan.size === 0 && !drawsExample) {
       console.log('[AnnotatePage] Nothing changed, skipping save');
       addBanner(
         vs.getFeatures().length === 0 ? 'No annotations to save, skipping' : 'No changes to save, skipping',
@@ -2068,7 +2089,8 @@ print('CLAHE packages ready')
       for (const [label, features] of Array.from(plan)) {
         const saveUrls = await service.getSaveUrls(currentImageStem, label);
         console.log('[AnnotatePage] Got save URLs for', label, 'timestamp:', saveUrls.timestamp);
-        const labelSource = sourceOf(features);
+        const record = labels.find((l) => l.id === label);
+        const labelSource = sourceOf(features, record && datasetColour(record));
 
         const geojson = exportGeoJSON(labelSource, imageWidth > 0 ? imageHeight : undefined);
         const geojsonBlob = new Blob([JSON.stringify(geojson, null, 2)], { type: 'application/json' });
@@ -2084,11 +2106,15 @@ print('CLAHE packages ready')
         console.log('[AnnotatePage] Saved', features.length, 'masks for', label);
         // In case a later label fails: this one is stored as it is now.
         readRef.current.set(label, labelSnapshot(features));
+        if (drawsExample && label === serviceConfig?.label) {
+          // Stored without masks, the drawing was taken back.
+          unmarkedRef.current = features.length > 0 ? { stem: currentImageStem, timestamp: saveUrls.timestamp } : null;
+        }
       }
 
       removeBanner(saveBannerId);
       const savedNames = Array.from(plan.keys()).map((id) => labels.find((l) => l.id === id)?.name ?? id).join(', ');
-      addBanner(`Annotation saved (${savedNames})`, 'success', 5000);
+      if (savedNames) addBanner(`Annotation saved (${savedNames})`, 'success', 5000);
       setSavedHere(true);
       // So the training pages' step bar shows Annotate done after this save.
       if (sessionId) rememberAnnotationSaved(toAlias(sessionId));
@@ -2099,6 +2125,21 @@ print('CLAHE packages ready')
       savedMasksSaved();
       hasUnsavedRef.current = false;
       useAnnotationStore.setState({ undoStack: [], canUndo: false });
+      if (drawsExample && serviceConfig) {
+        const example = unmarkedRef.current;
+        if (example?.stem !== currentImageStem) { askForDrawing(); return; }
+        try {
+          await markMySave(server, artifactManager, toArtifactId(serviceConfig.artifactId), serviceConfig.label, currentImageStem, example.timestamp);
+          unmarkedRef.current = null;
+          // Somebody who has left the page meanwhile is not brought back.
+          if (!onPageRef.current) return;
+          showToast(`Added as an example of ${serviceConfig.label}`);
+          navigate(`/colab/${toAlias(serviceConfig.artifactId)}?label=${encodeURIComponent(serviceConfig.label)}`);
+        } catch (err) {
+          addBanner(`The annotation is saved, but it is not an example yet. ${describeExampleError(err)}`, 'warning', 0);
+        }
+        return;
+      }
       await advanceToNextImage();
     } catch (err: any) {
       const fullError = err.message || 'Unknown error';
@@ -2116,7 +2157,7 @@ print('CLAHE packages ready')
     } finally {
       setIsSaving(false);
     }
-  }, [service, currentImageStem, imageWidth, imageHeight, setError, getVectorSource, advanceToNextImage, addBanner, removeBanner, mayWrite, readRef, savedMasksSaved, activeLabel, labels, serviceConfig?.label, sessionId]);
+  }, [service, currentImageStem, imageWidth, imageHeight, setError, getVectorSource, advanceToNextImage, addBanner, removeBanner, mayWrite, readRef, savedMasksSaved, activeLabel, labels, serviceConfig, sessionId, drawsExample, server, artifactManager, navigate]);
   savedMasksPageRef.current = {
     reopen: () => { if (currentImageStem) loadImageByStem(currentImageStem); },
     save: handleSave,

@@ -127,3 +127,15 @@ describe('labelColours', () => {
   });
 
 });
+
+describe('a colour the owner chose', () => {
+  it('goes before the palette, and leaves the colours of the others alone', () => {
+    const labels = [{ name: 'a' }, { name: 'b', colour: '#ABCDEF' }, { name: 'c' }];
+    expect(labelColoursFor(labels)).toEqual({ ...labelColoursFor(labels.map(({ name }) => ({ name }))), b: '#abcdef' });
+  });
+
+  it('is kept with the stored order, and anything that is no colour is ignored', () => {
+    const ordered = inStoredOrder([{ name: 'a', colour: '#112233' }, { name: 'b', colour: 'red' }], [{ name: 'b' }, { name: 'a' }]);
+    expect(labelColoursFor(ordered)).toEqual({ a: '#112233', b: LABEL_COLOUR_PALETTE[1] });
+  });
+});

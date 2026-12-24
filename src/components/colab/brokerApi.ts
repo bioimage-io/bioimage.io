@@ -39,6 +39,8 @@ export interface DatasetLabel {
    * today; labelColours derives it from the stored label order until then.
    */
   colour_index?: number;
+  /** What the owner chose for everybody (broker 0.15.0+), '#rrggbb'. */
+  colour?: string;
 }
 
 export interface AccessRequest {
@@ -782,6 +784,16 @@ export async function updateLabelDescription(
   return callBroker(server, (broker) =>
     broker.update_label_description({ artifact_id: artifactId, name, description, _rkwargs: true }),
   );
+}
+
+/** Set the colour everybody sees for a label by default, or with null take it back (manager or owner, broker 0.15.0+). */
+export async function setLabelColour(
+  server: any,
+  artifactId: string,
+  name: string,
+  colour: string | null,
+): Promise<DatasetMetadata> {
+  return callBroker(server, (broker) => broker.set_label_colour({ artifact_id: artifactId, name, colour, _rkwargs: true }));
 }
 
 /**

@@ -1,9 +1,11 @@
 import React, { useEffect, useId, useState, useRef } from 'react';
 import { DatasetLabelRef, LabelTotals } from './datasetApi';
 import { labelProgress } from './labelProgress';
-import { createLabel, LabelExample, updateLabelDescription } from './brokerApi';
+import { createLabel, DatasetLabel, LabelExample, updateLabelDescription } from './brokerApi';
 import { exampleStems } from './labelExamples';
-import { MAX_LABELS_PER_DATASET, MAX_SHOWN_LABELS, OVER_CAP_NOTE, needsOutline, overCapCountNote } from './labelColours';
+import DatasetLabelColour from './DatasetLabelColour';
+import LabelExamples from './LabelExamples';
+import { LABEL_COLOUR_UNCOLOURED, MAX_LABELS_PER_DATASET, MAX_SHOWN_LABELS, OVER_CAP_NOTE, needsOutline, overCapCountNote } from './labelColours';
 import { showToast } from '../../store/toastStore';
 
 /** Annotators read a label's description every time they pick it, so it is one short line. */
@@ -44,6 +46,16 @@ export interface LabelManagerProps {
   examples?: Record<string, LabelExample[]>;
   /** Called after a description was changed here. */
   onDescriptionChanged?: () => void;
+  artifactManager?: any;
+  /** Images that are uploaded, to draw an example on. */
+  imageStems?: readonly string[];
+  /** With this, examples can be added and removed at each label. */
+  onExamplesChanged?: (label: string, examples: LabelExample[]) => void;
+  onDrawExample?: (label: string, stem: string) => void;
+  /** Labels whose colour the owner chose. */
+  chosenColours?: readonly string[];
+  /** With this, the colour of each label can be chosen for everybody. */
+  onLabelRecords?: (labels: DatasetLabel[]) => void;
 }
 
 const NO_COLOUR = '#d1d5db';
@@ -67,6 +79,12 @@ const LabelManager: React.FC<LabelManagerProps> = ({
   openNewLabelForm = 0,
   examples = {},
   onDescriptionChanged,
+  artifactManager,
+  imageStems = [],
+  onExamplesChanged,
+  onDrawExample,
+  chosenColours = [],
+  onLabelRecords,
 }) => {
   // Editing one label's description (manager or owner): the label being
   // edited, the draft, and the state of the save.
@@ -298,15 +316,26 @@ const LabelManager: React.FC<LabelManagerProps> = ({
                     The label's colour, fixed for the dataset (see labelColours).
                     Grey until the dataset's label order has loaded.
                   */}
-                  <span
-                    aria-hidden="true"
-                    data-testid={`label-colour-${label.name}`}
-                    data-colour={colour ?? ''}
-                    className={`w-3.5 h-3.5 rounded-full shrink-0 ring-1 ${
-                      colour && needsOutline(colour) ? 'ring-gray-500' : 'ring-black/10'
-                    }`}
-                    style={{ backgroundColor: colour ?? NO_COLOUR }}
-                  />
+                  {onLabelRecords && colour && (colour !== LABEL_COLOUR_UNCOLOURED || chosenColours.includes(label.name)) ? (
+                    <DatasetLabelColour
+                      server={server}
+                      artifactId={artifactId}
+                      name={label.name}
+                      colour={colour}
+                      chosen={chosenColours.includes(label.name)}
+                      onSaved={onLabelRecords}
+                    />
+                  ) : (
+                    <span
+                      aria-hidden="true"
+                      data-testid={`label-colour-${label.name}`}
+                      data-colour={colour ?? ''}
+                      className={`w-3.5 h-3.5 rounded-full shrink-0 ring-1 ${
+                        colour && needsOutline(colour) ? 'ring-gray-500' : 'ring-black/10'
+                      }`}
+                      style={{ backgroundColor: colour ?? NO_COLOUR }}
+                    />
+                  )}
                   <span className="text-sm font-medium text-gray-800 truncate">{label.name}</span>
                 </div>
                 {selectedLabel === label.name && (
@@ -390,6 +419,19 @@ const LabelManager: React.FC<LabelManagerProps> = ({
                   >
                     {description || 'No description'}
                   </p>
+                )}
+                {onExamplesChanged && editing !== label.name && (
+                  <LabelExamples
+                    server={server}
+                    artifactManager={artifactManager}
+                    artifactId={artifactId}
+                    label={label.name}
+                    colour={colour ?? NO_COLOUR}
+                    examples={labelExamples}
+                    imageStems={imageStems}
+                    onChanged={(next) => onExamplesChanged(label.name, next)}
+                    onDraw={(stem) => onDrawExample?.(label.name, stem)}
+                  />
                 )}
                 {progress.sentence && (
                   // One sentence with its denominator and its unit, replacing

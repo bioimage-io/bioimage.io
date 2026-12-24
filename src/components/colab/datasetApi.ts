@@ -46,6 +46,8 @@ export function buildAnnotateQuery(
   label: string,
   imageStem?: string,
   usmSession?: { sessionId: string; modelType: string },
+  /** What is drawn becomes an example of the label when it is saved. */
+  asExample = false,
 ): string {
   const params = new URLSearchParams({ session_id: toAlias(artifactId), label });
   if (imageStem) params.set('image', imageStem);
@@ -53,6 +55,7 @@ export function buildAnnotateQuery(
     params.set('usm_session', usmSession.sessionId);
     params.set('usm_model', usmSession.modelType);
   }
+  if (asExample) params.set('example', '1');
   return params.toString();
 }
 
@@ -505,6 +508,14 @@ async function walkLatestPairsByUser(
   );
 
   return result;
+}
+
+/** The latest saved annotation of every (user, image) for *label*, newest first. */
+export async function listLatestPairs(artifactManager: any, artifactId: string, label: string): Promise<AnnotationPair[]> {
+  const byUser = await walkLatestPairsByUser(artifactManager, artifactId, label, true);
+  const pairs: AnnotationPair[] = [];
+  byUser.forEach((stemMap, userFolder) => stemMap.forEach((entry, stem) => pairs.push({ userFolder, stem, ...entry })));
+  return pairs.sort((a, b) => (a.timestamp < b.timestamp ? 1 : a.timestamp > b.timestamp ? -1 : 0));
 }
 
 /** Stems with at least one complete annotation pair, by any user, for *label*. */

@@ -3042,6 +3042,12 @@ print("Service registered successfully", end='')
                 totalImages={totalImages}
                 examples={labelExamples}
                 onDescriptionChanged={reloadLabels}
+                artifactManager={artifactManager}
+                imageStems={cloudImageRows.map((r) => r.stem)}
+                chosenColours={(dataset?.labels ?? []).filter((l) => l.colour).map((l) => l.name)}
+                onLabelRecords={(records) => setDataset((prev) => (prev ? { ...prev, labels: records } : prev))}
+                onExamplesChanged={(label, next) => setLabelExamples((prev) => ({ ...prev, [label]: next }))}
+                onDrawExample={(label, stem) => navigate(`/colab/annotate?${buildAnnotateQuery(artifactId, label, stem, undefined, true)}`)}
                 selectedLabel={selectedLabel}
                 shownLabels={shownLabels}
                 onToggleShown={toggleShownLabel}

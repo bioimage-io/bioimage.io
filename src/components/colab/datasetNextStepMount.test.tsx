@@ -522,6 +522,29 @@ describe('label colours on the dataset page', () => {
     expect(screen.getByTestId('label-colour-background')).toHaveAttribute('data-colour', '#56b4e9');
   });
 
+  it('shows the colour the owner chose, and leads from a label to drawing an example of it', async () => {
+    world({ images: ['a'], labels: ['cells'], collaborators: 0, annotated: [] });
+    mockGetDataset.mockResolvedValue({
+      artifact_id: ARTIFACT, owner: OWNER, managers: [], annotators: [], public: false,
+      labels: [{ name: 'cells', description: '', colour: '#123456' }], role: 'owner', access_requests: [],
+    });
+    render(
+      <MemoryRouter>
+        <LocationProbe />
+        <DatasetOverview artifactId={ARTIFACT} server={{}} user={OWNER} artifactManager={{}} />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(screen.getByTestId('label-colour-cells')).toHaveAttribute('data-colour', '#123456'));
+    await userEvent.click(screen.getByRole('button', { name: 'Colour of cells' }));
+    expect(screen.getByRole('button', { name: 'Reset to default' })).toHaveAttribute('aria-disabled', 'false');
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await userEvent.click(screen.getByTestId('label-add-example-cells'));
+    await userEvent.click(await screen.findByRole('tab', { name: 'Draw a new one' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Draw on this image' }));
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toMatch(/^\/colab\/annotate\?session_id=annotation-abc&label=cells&image=a&example=1$/));
+  });
+
   // A label's place in the list is its number key on the annotate page, so
   // the list follows the broker's stored order too, not the files' (which
   // read alphabetically) and not annotation progress.

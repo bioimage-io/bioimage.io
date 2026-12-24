@@ -112,9 +112,10 @@ describe('the label bar on the annotate page', () => {
   });
 
   it('offers no reset for a label in its default colour', async () => {
-    mount();
+    const p = mount();
     await userEvent.click(screen.getByRole('button', { name: 'Colour of er' }));
-    expect(screen.getByRole('button', { name: 'Reset to default' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Reset to default' }));
+    expect(p.onColourChange).not.toHaveBeenCalled();
   });
 
   it('closed, still switches labels, and says which one is drawn', async () => {

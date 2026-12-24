@@ -93,9 +93,17 @@ export function masksToClear(features: Feature<Geometry>[], activeLabel: string)
   return features.filter((f) => featureLabel(f, activeLabel) === activeLabel);
 }
 
-/** A throwaway source holding just these features, for the exporters. */
-export function sourceOf(features: Feature<Geometry>[]): VectorSource {
+/**
+ * A throwaway source holding just these features, for the exporters. All of
+ * them in the label's colour: a mask that was put back before the colours of
+ * the dataset were known still holds a placeholder.
+ */
+export function sourceOf(features: Feature<Geometry>[], colour?: string): VectorSource {
   const vs = new VectorSource();
-  vs.addFeatures(features.map((f) => f.clone()));
+  vs.addFeatures(features.map((f) => {
+    const copy = f.clone();
+    if (colour) copy.setProperties({ edge_color: colour, face_color: colour });
+    return copy;
+  }));
   return vs;
 }

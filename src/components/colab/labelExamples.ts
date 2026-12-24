@@ -1,4 +1,5 @@
-import type { LabelExample } from './brokerApi';
+import { LabelExample, markLabelExample } from './brokerApi';
+import { listAnnotationPairs } from './datasetApi';
 
 /**
  * Examples are saved annotations the dataset owner marked as showing what a
@@ -26,4 +27,24 @@ export function isExample(
 /** The images the examples of one label are on. */
 export function exampleStems(examples: readonly LabelExample[] | undefined): Set<string> {
   return new Set((examples ?? []).map((e) => e.stem));
+}
+
+/**
+ * Make the annotation the caller has just saved an example of its label. The
+ * save tells its time but not the folder it went to, so the pair is looked up.
+ */
+export async function markMySave(
+  server: any,
+  artifactManager: any,
+  artifactId: string,
+  label: string,
+  stem: string,
+  timestamp: string,
+): Promise<LabelExample[]> {
+  const pairs = await listAnnotationPairs(artifactManager, artifactId, label, stem);
+  const mine = pairs.filter((p) => p.timestamp === timestamp);
+  // Two people can save within one second. Better none than somebody else's.
+  if (mine.length !== 1) throw new Error('save_not_found');
+  const res = await markLabelExample(server, artifactId, { label, userFolder: mine[0].userFolder, stem, timestamp });
+  return res.examples ?? [];
 }

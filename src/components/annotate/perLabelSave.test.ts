@@ -1,6 +1,6 @@
 import Feature from 'ol/Feature';
 import { Polygon } from 'ol/geom';
-import { groupByLabel, labelSnapshot, masksToClear, planPerLabelSave } from './perLabelSave';
+import { groupByLabel, labelSnapshot, masksToClear, planPerLabelSave, sourceOf } from './perLabelSave';
 
 const sq = (x: number, label?: string) => {
   const f = new Feature({ geometry: new Polygon([[[x, 0], [x + 5, 0], [x + 5, 5], [x, 5], [x, 0]]]) });
@@ -72,4 +72,12 @@ describe('per-label save plan', () => {
   it('Clear All counts an unlabelled mask as the active label', () => {
     expect(masksToClear([sq(0), sq(10, 'mito')], 'er')).toHaveLength(1);
   });
+});
+
+it('saves every mask in the colour of its label, whatever it had on the canvas', () => {
+  const grey = new Feature({ geometry: new Polygon([[[0, 0], [1, 0], [1, 1], [0, 0]]]), label: 'a', edge_color: '#9ca3af', face_color: '#9ca3af' });
+  const [copy] = sourceOf([grey], '#e69f00').getFeatures();
+  expect([copy.get('edge_color'), copy.get('face_color'), copy.get('label')]).toEqual(['#e69f00', '#e69f00', 'a']);
+  expect(grey.get('edge_color')).toBe('#9ca3af');
+  expect(sourceOf([grey]).getFeatures()[0].get('edge_color')).toBe('#9ca3af');
 });
