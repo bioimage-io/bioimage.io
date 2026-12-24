@@ -15,23 +15,27 @@ export type ToastType = 'success' | 'info';
 interface ToastState {
   message: string;
   type: ToastType;
+  /** How long it stays, in milliseconds. */
+  duration: number;
   /** Bumped per message, so the same text twice still restarts the timer. */
   id: number;
   open: boolean;
-  show: (message: string, type?: ToastType) => void;
+  show: (message: string, type?: ToastType, duration?: number) => void;
   close: () => void;
 }
 
 export const useToastStore = create<ToastState>((set) => ({
   message: '',
   type: 'success',
+  duration: TOAST_MS,
   id: 0,
   open: false,
-  show: (message, type = 'success') => set((s) => ({ message, type, id: s.id + 1, open: true })),
+  show: (message, type = 'success', duration = TOAST_MS) =>
+    set((s) => ({ message, type, duration, id: s.id + 1, open: true })),
   close: () => set({ open: false }),
 }));
 
-/** Show a success message for three seconds. Callable from anywhere. */
-export function showToast(message: string, type: ToastType = 'success'): void {
-  useToastStore.getState().show(message, type);
+/** Show a success message, for three seconds unless it takes longer to read. Callable from anywhere. */
+export function showToast(message: string, type: ToastType = 'success', duration: number = TOAST_MS): void {
+  useToastStore.getState().show(message, type, duration);
 }

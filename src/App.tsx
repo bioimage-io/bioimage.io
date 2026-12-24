@@ -8,7 +8,7 @@ import { useHyphaStore } from './store/hyphaStore';
 import ArtifactGrid from './components/ArtifactGrid';
 import ArtifactDetails from './components/ArtifactDetails';
 import Snackbar from './components/Snackbar';
-import { TOAST_MS, useToastStore } from './store/toastStore';
+import { useToastStore } from './store/toastStore';
 import About from './components/About';
 import Footer from './components/Footer';
 import Upload from './components/Upload';
@@ -110,7 +110,7 @@ const AppContent: React.FC = () => {
         message={toast.message}
         messageId={toast.id}
         type={toast.type}
-        duration={TOAST_MS}
+        duration={toast.duration}
         onClose={toast.close}
       />
       <main className="w-full overflow-x-hidden">

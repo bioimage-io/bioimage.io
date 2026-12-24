@@ -22,6 +22,7 @@ import { createUploadLog, describeError, scrubbedError } from '../utils/uploadLo
 import { keepTrying } from '../utils/serverPatience';
 import { holdSession } from '../utils/sessionHold';
 import { showToast } from '../store/toastStore';
+import { testAfterPublishing } from '../utils/publishedModelTest';
 import { UploadHttpError } from '../utils/uploadRetry';
 import { previewContent, storedFileProblem, waitingMessage, wholePercent } from '../utils/editPageUpload';
 import { calculateSHA256, calculateFileSHA256 } from '../utils/sha256';
@@ -1530,6 +1531,8 @@ const Edit: React.FC = () => {
         manifest: newManifest,
         _rkwargs: true
       });
+      // On the server, so nothing here waits for it.
+      void testAfterPublishing(server, { id: artifact.id ?? artifactId, manifest: newManifest });
 
       setUploadStatus({
         message: 'Changes committed successfully',

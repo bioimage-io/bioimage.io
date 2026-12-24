@@ -20,6 +20,7 @@ import { getDeletionRequest } from '../utils/deletionRequest';
 import RequestDeletionDialog from './RequestDeletionDialog';
 import DeclineDeletionDialog from './DeclineDeletionDialog';
 import { logFailure } from '../utils/failureLog';
+import { testAfterPublishing } from '../utils/publishedModelTest';
 
 // Define view mode type for the dropdown. 'deletion' is admin-only.
 type ViewMode = 'published' | 'staging' | 'pending' | 'deletion';
@@ -628,6 +629,11 @@ const ReviewArtifacts: React.FC = () => {
       } catch (reportErr) {
         console.warn(`Could not flip test-report type for ${shortId} (no report yet?):`, reportErr);
       }
+
+      // The flip above promotes a report of the version tested during review, and helps only a
+      // model that has one. So the published version is tested too. Nothing here waits for it: the
+      // run is on the server, and nobody has to keep this page open.
+      void testAfterPublishing(server, { id: artifact.id, manifest: currentArtifact.manifest });
 
       // Refresh the list
       await loadArtifacts();
