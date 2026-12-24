@@ -566,3 +566,53 @@ for (const [name, status] of [['17. a save that worked', 200], ['18. a save that
     }
   });
 }
+
+for (const kind of ['19. a reply', '20. an edit'] as const) {
+  test(`${kind} whose save fails is still there after a look at another model`, async ({ page }) => {
+    const mine = { ...EXISTING_COMMENT, content: 'AS POSTED', userId: REVIEWER.id };
+    const { held, first } = await openHeldThread(page, true, 500);
+    await answer(page, 0, first, [mine]);
+    const field = kind === '19. a reply'
+      ? page.getByPlaceholder('Write a reply...')
+      : page.locator('textarea:not([placeholder])');
+    await page.getByText('AS POSTED').hover();
+    await page.getByRole('button', { name: kind === '19. a reply' ? 'Reply' : 'Edit', exact: true }).first().click();
+    await field.fill('Written with care');
+    await page.getByRole('button', { name: kind === '19. a reply' ? 'Reply' : 'Save', exact: true }).last().click();
+    await expect.poll(() => held.uploads.length).toBe(1);
+
+    await go(page, OTHER_ID);
+    const second = await readsAfter(page, first);
+    await answer(page, first, second, 'absent');
+    held.releaseUploads();
+    await page.waitForTimeout(700);
+    await expect(page.getByTestId('comments-save-error')).toBeHidden();
+
+    await go(page, TOY_ID);
+    const third = await readsAfter(page, second);
+    await answer(page, second, third, [mine]);
+    await expect(page.getByTestId('comments-save-error')).toContainText('The text is still in the box.');
+    await expect(field).toHaveValue('Written with care');
+  });
+}
+
+test('21. what is typed on while an edit is being saved stays in the editor', async ({ page }) => {
+  const mine = { ...EXISTING_COMMENT, content: 'AS POSTED', userId: REVIEWER.id };
+  const { held, first } = await openHeldThread(page, true);
+  await answer(page, 0, first, [mine]);
+  const field = page.locator('textarea:not([placeholder])');
+  await page.getByText('AS POSTED').hover();
+  await page.getByRole('button', { name: 'Edit', exact: true }).first().click();
+  await field.fill('SAVED');
+  await page.getByRole('button', { name: 'Save', exact: true }).last().click();
+  await expect.poll(() => held.uploads.length).toBe(1);
+  await field.fill('SAVED AND MORE');
+  held.releaseUploads();
+  await page.waitForTimeout(700);
+  await expect(field).toHaveValue('SAVED AND MORE');
+
+  // Saved with nothing typed since, the editor closes.
+  await page.getByRole('button', { name: 'Save', exact: true }).last().click();
+  await expect(field).toBeHidden({ timeout: 10000 });
+  expect(held.uploads[1]).toEqual(['SAVED AND MORE']);
+});

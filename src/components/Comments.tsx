@@ -87,6 +87,9 @@ const UserIcon: React.FC<{ author: AuthorDisplay }> = ({ author }) => (
   </div>
 );
 
+const replyKey = (commentId: string) => `reply ${commentId}`;
+const editKey = (commentId: string) => `edit ${commentId}`;
+
 const CommentItem: React.FC<{
   comment: Comment;
   onReply: (commentId: string) => void;
@@ -96,14 +99,22 @@ const CommentItem: React.FC<{
   // and the editor closed even when nothing had been uploaded.
   onAddComment: (content: string, parentId?: string) => Promise<boolean>;
   onEditComment: (commentId: string, content: string) => Promise<boolean>;
+  /** The texts being written in this thread, by `replyKey` and `editKey`. */
+  texts: Record<string, string>;
+  onText: (key: string, text: string | null) => void;
+  /** Drops a text that is saved, unless somebody has typed on since. */
+  onTextSaved: (key: string, saved: string) => void;
   level?: number;
   isLastReply?: boolean;
   comments: Comment[];
-}> = ({ comment, onReply, replyTo, onCancelReply, onAddComment, onEditComment, level = 0, isLastReply = false, comments }) => {
-  const [newReply, setNewReply] = useState('');
+}> = ({ comment, onReply, replyTo, onCancelReply, onAddComment, onEditComment, texts, onText, onTextSaved, level = 0, isLastReply = false, comments }) => {
+  const newReply = texts[replyKey(comment.id)] ?? '';
+  const setNewReply = (text: string) => onText(replyKey(comment.id), text);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isEditing, setIsEditing] = useState(false);
-  const [editedContent, setEditedContent] = useState(comment.content);
+  // The editor is open for as long as there is a text in it, also an empty one.
+  const editedContent = texts[editKey(comment.id)];
+  const isEditing = editedContent !== undefined;
+  const setEditedContent = (text: string | null) => onText(editKey(comment.id), text);
   const { user } = useHyphaStore();
 
   const isCommentAuthor = user?.id === comment.userId;
@@ -132,13 +143,13 @@ const CommentItem: React.FC<{
   const author = authorDisplay(comment);
 
   const handleSubmitEdit = async () => {
-    if (!editedContent.trim()) return;
+    if (!editedContent?.trim()) return;
     setIsSubmitting(true);
     const saved = await onEditComment(comment.id, editedContent);
     setIsSubmitting(false);
     // The editor closes ONLY on success, so a failed edit keeps the new text where it can be
     // retried instead of collapsing back to the old text with an error beside it.
-    if (saved) setIsEditing(false);
+    if (saved) onTextSaved(editKey(comment.id), editedContent);
   };
 
   const handleSubmitReply = async () => {
@@ -147,7 +158,7 @@ const CommentItem: React.FC<{
     const saved = await onAddComment(newReply, comment.parentId || comment.id);
     // Cleared ONLY on success, for the reason the error message gives: the text is still in the
     // box. Releasing the button either way is what makes a retry possible.
-    if (saved) setNewReply('');
+    if (saved) onTextSaved(replyKey(comment.id), newReply);
     setIsSubmitting(false);
   };
 
@@ -181,7 +192,7 @@ const CommentItem: React.FC<{
             <div className="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
               {canEdit && (
                 <button
-                  onClick={() => setIsEditing(!isEditing)}
+                  onClick={() => setEditedContent(isEditing ? null : comment.content)}
                   className="text-gray-500 text-xs hover:text-gray-700 flex items-center gap-1"
                 >
                   <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -213,10 +224,7 @@ const CommentItem: React.FC<{
               />
               <div className="flex justify-end gap-2 mt-2">
                 <button
-                  onClick={() => {
-                    setIsEditing(false);
-                    setEditedContent(comment.content);
-                  }}
+                  onClick={() => setEditedContent(null)}
                   className="px-3 py-1 text-xs text-gray-600 hover:text-gray-700"
                 >
                   Cancel
@@ -253,6 +261,9 @@ const CommentItem: React.FC<{
                   onCancelReply={onCancelReply}
                   onAddComment={onAddComment}
                   onEditComment={onEditComment}
+                  texts={texts}
+                  onText={onText}
+                  onTextSaved={onTextSaved}
                   level={1}
                   isLastReply={index === comment.replies?.length - 1}
                   comments={comments}
@@ -371,13 +382,15 @@ export function isMissingFileError(error: unknown): boolean {
 /** What somebody has under way about one model. */
 interface Underway {
   draft: string;
+  /** Replies and edits, see `replyKey` and `editKey`. */
+  texts: Record<string, string>;
   replyTo: string | null;
   isSubmitting: boolean;
   /** A failed save, which used to be logged only, so a comment vanished silently. */
   saveError: string | null;
 }
 
-const NOTHING_UNDERWAY: Underway = { draft: '', replyTo: null, isSubmitting: false, saveError: null };
+const NOTHING_UNDERWAY: Underway = { draft: '', texts: {}, replyTo: null, isSubmitting: false, saveError: null };
 
 const Comments: React.FC<CommentsProps> = ({
   artifactId,
@@ -389,13 +402,21 @@ const Comments: React.FC<CommentsProps> = ({
   // Kept for each model, because this component stays when the page moves on to another one. A save
   // that comes back late then ends what was under way for its own model, and no text is lost.
   const [underway, setUnderway] = useState<Record<string, Underway>>({});
-  const { draft, replyTo, isSubmitting, saveError } = underway[artifactId] ?? NOTHING_UNDERWAY;
+  const { draft, texts, replyTo, isSubmitting, saveError } = underway[artifactId] ?? NOTHING_UNDERWAY;
   const update = (change: Partial<Underway> | ((now: Underway) => Partial<Underway>)) =>
     setUnderway((all) => {
       const now = all[artifactId] ?? NOTHING_UNDERWAY;
       return { ...all, [artifactId]: { ...now, ...(typeof change === 'function' ? change(now) : change) } };
     });
   const setReplyTo = (id: string | null) => update({ replyTo: id });
+  const setText = (key: string, text: string | null) => update((now) => {
+    const { [key]: _before, ...others } = now.texts;
+    return { texts: text === null ? others : { ...others, [key]: text } };
+  });
+  const dropSavedText = (key: string, saved: string) => update((now) => {
+    const { [key]: text, ...others } = now.texts;
+    return text === saved ? { texts: others } : {};
+  });
   const { artifactManager, user } = useHyphaStore();
   const [isLoading, setIsLoading] = useState(true);
   // Controlled when the page passes the pair in, so the panel beside the model can open this
@@ -416,9 +437,8 @@ const Comments: React.FC<CommentsProps> = ({
   // It exists so that the loading state is shown only when there is nothing to show. The load
   // effect re-runs whenever `artifactManager` changes IDENTITY, and a reconnect replaces that
   // object, so showing the loading state on every load unmounted a thread that was already on
-  // screen. Each comment holds its own reply and edit drafts in local state, so unmounting
-  // threw away half-written text: exactly the text the save-failure message promises is still
-  // in the box, on the dropped-connection path most likely to need it.
+  // screen. Whoever was writing lost the box from under the cursor, on the dropped-connection
+  // path where the save-failure message promises that the text is still in it.
   const loadedFor = useRef<string | null>(null);
 
   // Loads overlap: a reconnect starts one while another is still out, and so does moving to another
@@ -722,6 +742,9 @@ const Comments: React.FC<CommentsProps> = ({
                   onCancelReply={() => setReplyTo(null)}
                   onAddComment={addComment}
                   onEditComment={editComment}
+                  texts={texts}
+                  onText={setText}
+                  onTextSaved={dropSavedText}
                   comments={comments}
                 />
               ))}
