@@ -289,15 +289,23 @@ export default function LoginButton({ className = '', variant = 'button' }: Logi
       }
     };
     const autoLogin = async () => {
+      // This is for a saved login when the page loads. Once there has been a
+      // connection, a break is the store's to repair: an attempt from here
+      // would fail in the middle of it and delete the login.
+      if (isConnected || useHyphaStore.getState().connectionStatus === 'reconnecting') {
+        autoLoginAttemptedRef.current = true;
+        settle();
+        return;
+      }
       if (autoLoginAttemptedRef.current) {
         return;
       }
       const token = getSavedToken();
       // Nothing to try, or a connection that got there first: no attempt will
       // follow, so nobody should wait for one.
-      if (!token || isConnected) settle();
+      if (!token) settle();
       // Only attempt auto-login if we have a token and are not already connected or connecting
-      if (token && !isConnected && !isConnecting) {
+      if (token && !isConnecting) {
         autoLoginAttemptedRef.current = true;
         setIsLoggingIn(true); // Show visual feedback
         try {

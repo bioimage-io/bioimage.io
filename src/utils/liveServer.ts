@@ -6,7 +6,10 @@
  * So a question is put again as soon as there is another connection, and an
  * error that only says "not reachable" does not end anything.
  *
- * For questions only: a call that changes something must not be made twice.
+ * For questions: a call that changes something must not be made twice. The one
+ * exception is an upload from a mounted folder. Asking for it again is safe,
+ * because the folder's service looks up the image right before it sends it, and
+ * answers with the stored one instead of replacing it.
  */
 
 /** A failure that a new connection, or a moment, can plausibly fix. Anything else is an answer. */

@@ -1,7 +1,7 @@
-import React, { useEffect } from 'react';
+import React from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import TrainingRunsPanel from '../components/training/TrainingRunsPanel';
-import { holdSession } from '../utils/sessionHold';
+import KeepSession from '../components/KeepSession';
 import TrainingBreadcrumb from '../components/training/TrainingBreadcrumb';
 import InfoButton from '../components/training/InfoButton';
 import { useDatasetName } from '../components/training/useDatasetName';
@@ -26,15 +26,7 @@ const TrainingRunsPage: React.FC = () => {
   // replaced could not run, and an unreachable branch that renders an error
   // message is worse than none, because it reads as a case somebody handled.
   const alias = (useParams<{ alias?: string }>() as { alias: string }).alias;
-  const { server, user, artifactManager, isConnecting, isLoggedIn, connectionStatus } = useHyphaStore();
-
-  // A package takes minutes to build, and this page cannot find an export
-  // again. So a broken connection must not sign the user out here, which would
-  // take the list and the dialog away: while the session is held, the site
-  // keeps trying, and the old connection stays in place until there is a new
-  // one. A logout still ends it.
-  useEffect(() => (isLoggedIn ? holdSession() : undefined), [isLoggedIn]);
-  const reconnecting = !!server && connectionStatus === 'reconnecting';
+  const { server, user, artifactManager, isConnecting } = useHyphaStore();
 
   // Set only by the configuration page's successful start, and only for that
   // one navigation. Read defensively: router state is whatever the previous
@@ -52,16 +44,9 @@ const TrainingRunsPage: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-gray-50 via-purple-50/30 to-blue-50/30">
-      {reconnecting && (
-        <div
-          role="status"
-          data-testid="reconnecting"
-          // Above an open dialog too, and in view however far the page is scrolled.
-          className="fixed left-1/2 top-20 z-[60] -translate-x-1/2 rounded-full border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800 shadow-md"
-        >
-          Reconnecting...
-        </div>
-      )}
+      {/* A package takes minutes to build, and this page cannot find an export
+          again, so a broken connection must not take the page away. */}
+      <KeepSession />
       <div className="max-w-[1100px] mx-auto px-6 py-8">
         <TrainingBreadcrumb alias={alias} datasetName={datasetName} here={RUNS_PAGE} step="evaluate" server={server} />
 

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useLocation, Routes, Route } from 'react-router-dom';
 import { useHyphaStore } from '../../store/hyphaStore';
 import WaitingImagesShare from './WaitingImagesShare';
+import KeepSession from '../KeepSession';
 import { KernelProvider, useSharedKernel } from './KernelContext';
 import ColabGuide from './ColabGuide';
 import DatasetList from './DatasetList';
@@ -199,6 +200,8 @@ const ColabPage: React.FC = () => {
   // navigating to a sub-page and back preserves the running kernel.
   return (
     <KernelProvider>
+      {/* Unsaved drawings and a mounted folder live on these pages. */}
+      <KeepSession />
       <WaitingImagesShare />
       {isAnnotateRoute ? (
         <AnnotatePage backTo="/colab" />

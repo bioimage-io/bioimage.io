@@ -1294,7 +1294,7 @@ print("Service registered successfully", end='')
 
         const localList: LocalImage[] = await dataService.list_local_images();
         const name = dirHandle.name || 'Folder';
-        holdFolder({ artifactId, name, service: dataService, images: localList });
+        holdFolder({ artifactId, name, serviceId: fullServiceId, service: dataService, images: localList });
         setFolder({ artifactId, name, mounted: true, images: localList });
       } catch (err) {
         setError((err as Error).message || 'Failed to mount local folder.');

@@ -1,4 +1,6 @@
 import { create } from 'zustand';
+import { askUntilAnswered } from '../utils/liveServer';
+import { useHyphaStore } from './hyphaStore';
 import type { LocalImage } from '../components/colab/folderMemory';
 
 /**
@@ -14,6 +16,8 @@ export interface MountedFolder {
   name: string;
   /** The service in the kernel: `list_local_images`, `upload_image`. */
   service: any;
+  /** Its id, to find it again over a new connection. */
+  serviceId?: string;
   images: LocalImage[];
 }
 
@@ -37,6 +41,21 @@ const EMPTY: State = { folder: null, waiting: null, shared: false };
 export const useMountedFolder = create<State>(() => EMPTY);
 
 export const holdFolder = (folder: MountedFolder) => useMountedFolder.setState({ ...EMPTY, folder });
+/** Finds the service of the held folder again over a new connection. The kernel that reads it goes on running. */
+export async function renewFolderService(server: any): Promise<void> {
+  const { folder } = useMountedFolder.getState();
+  const id = folder?.serviceId;
+  if (!id) return;
+  const still = () => useMountedFolder.getState().folder === folder;
+  const service = await askUntilAnswered((from) => from.getService(id), {
+    server: () => server,
+    isDown: () => useHyphaStore.getState().connectionStatus === 'reconnecting',
+    // Another connection has come, or the folder was let go: not this one's to do.
+    aborted: () => !still() || useHyphaStore.getState().server !== server,
+  });
+  if (still()) useMountedFolder.setState({ folder: { ...folder, service } });
+}
+
 export const releaseFolder = () => useMountedFolder.setState(EMPTY);
 export const setShared = (shared: boolean) => useMountedFolder.setState({ shared });
 
@@ -93,9 +112,20 @@ export function uploadFromFolder(artifactId: string, item: LocalImage): Promise<
   const already = running.get(key);
   if (already) return already;
   const upload = (async () => {
-    const folder = folderOf(artifactId);
-    if (!folder) throw new Error('The folder is not mounted.');
-    const result = await folder.service.upload_image(`${item.stem}.${item.format}`);
+    if (!folderOf(artifactId)) throw new Error('The folder is not mounted.');
+    // Asked again when the connection was replaced under it. That is safe: the
+    // folder's service never replaces an image that is there, it answers its name.
+    const result = await askUntilAnswered<any>(
+      async (service) => {
+        if (!service) throw new Error('The folder is not mounted.');
+        return service.upload_image(`${item.stem}.${item.format}`);
+      },
+      {
+        server: () => folderOf(artifactId)?.service,
+        isDown: () => useHyphaStore.getState().connectionStatus === 'reconnecting',
+        aborted: () => false,
+      },
+    );
     // It answers instead of raising when it could not read or send the file.
     if (!result?.uploaded) throw new Error(result?.error || 'the file could not be read or sent');
     // The stored name comes from the service: the upload transcodes to
