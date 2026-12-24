@@ -158,9 +158,8 @@ test.describe('importing a multi-plane source through the dialog', () => {
 
     await page.goto(`/#/colab/${ALIAS}`);
 
-    const linkButton = page.getByRole('button', { name: /link ome-zarr/i });
-    await expect(linkButton).toBeVisible({ timeout: 90_000 });
-    await linkButton.click();
+    await page.getByRole('button', { name: 'Add images' }).first().click({ timeout: 90_000 });
+    await page.getByRole('menuitem', { name: /link a remote ome-zarr/i }).click();
 
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
@@ -179,7 +178,7 @@ test.describe('importing a multi-plane source through the dialog', () => {
     // another would satisfy a containment check while showing a blend.
     await expect.poll(() => zIndicesRead(chunks), { timeout: 120_000 }).toEqual([EXPECTED_Z]);
 
-    await dialog.getByLabel(/name in this dataset/i).fill(STEM);
+    await dialog.getByLabel(/^name/i).fill(STEM);
     await dialog.getByRole('button', { name: /^link image$/i }).click();
     await expect(dialog).toBeHidden({ timeout: 120_000 });
 

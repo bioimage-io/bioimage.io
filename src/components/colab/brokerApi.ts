@@ -1264,6 +1264,25 @@ export async function listSplits(server: any, artifactId: string, label?: string
   return callBroker(server, (broker) => broker.list_splits({ artifact_id: artifactId, label, _rkwargs: true }));
 }
 
+/**
+ * Says which images of a mounted folder wait on this provider's computer
+ * (broker 0.15.0), and answers which of them somebody has asked for. `stems`
+ * replaces the list, null means it is unchanged, and an empty one ends it.
+ * Null is answered by a broker that has no such call.
+ */
+export async function syncPendingImages(
+  server: any,
+  artifactId: string,
+  providerId: string,
+  stems: string[] | null,
+): Promise<{ requested: string[]; resend: boolean } | null> {
+  return callBroker(server, async (broker) =>
+    typeof broker.sync_pending_images === 'function'
+      ? broker.sync_pending_images({ artifact_id: artifactId, provider_id: providerId, stems, _rkwargs: true })
+      : null,
+  );
+}
+
 /** Delete a named split (broker v0.7.0). Only allowed while `checkpoint` is null. */
 export async function deleteSplit(server: any, artifactId: string, label: string, name: string): Promise<{ deleted: boolean }> {
   return callBroker(server, (broker) => broker.delete_split({ artifact_id: artifactId, label, name, _rkwargs: true }));

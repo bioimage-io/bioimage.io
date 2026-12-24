@@ -101,6 +101,32 @@ describe('ImportRemoteSourceModal, probed', () => {
     setup();
     await probeTheUrl();
     await waitFor(() => expect(screen.getByText(/z slice 4 of 9/)).toBeInTheDocument());
-    expect(screen.getByText(/recorded with the import so training reads the same slice/i)).toBeInTheDocument();
+  });
+});
+
+describe('the size of the dialog', () => {
+  // jsdom has no layout, so this holds the two rules the size comes from. The
+  // measured distances to the edges are in the browser check.
+  it('is wide, never higher than the page, and only its middle scrolls', () => {
+    render(<ImportRemoteSourceModal server={{}} artifactId="x/y" onClose={() => {}} onImported={() => {}} />);
+    const box = screen.getByRole('dialog').querySelector('.max-w-5xl') ?? screen.getByRole('dialog');
+    expect(box).toHaveClass('max-w-5xl', 'max-h-full', 'flex', 'flex-col');
+    const scrolling = box.querySelectorAll('.overflow-y-auto');
+    expect(scrolling).toHaveLength(1);
+    expect(scrolling[0]).toHaveClass('min-h-0', 'flex-1');
+    expect(scrolling[0]).not.toContainElement(screen.getByRole('heading', { name: /Link a remote OME-Zarr/ }));
+    expect(scrolling[0]).not.toContainElement(screen.getByRole('button', { name: 'Check source' }));
+  });
+
+  it('Escape closes an open explanation first, and the dialog only after that', async () => {
+    const onClose = jest.fn();
+    render(<ImportRemoteSourceModal server={{}} artifactId="x/y" onClose={onClose} onImported={() => {}} />);
+    await userEvent.click(screen.getAllByRole('button', { name: /^About / })[0]);
+    expect(screen.getByRole('note')).toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('note')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    await userEvent.keyboard('{Escape}');
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

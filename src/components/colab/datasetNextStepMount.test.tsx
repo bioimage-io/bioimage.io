@@ -2,6 +2,7 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
+import { folderOf, releaseFolder, setShared, uploadFromFolder } from '../../store/mountedFolder';
 import DatasetOverview from './DatasetOverview';
 import { recallFlowCounts } from './datasetFlow';
 import { useToastStore } from '../../store/toastStore';
@@ -110,6 +111,7 @@ const OWNER = { id: 'github|1', email: 'owner@example.org' };
 const ARTIFACT = 'bioimage-io/annotation-abc';
 
 interface World {
+  isPublic?: boolean;
   images: string[];
   labels: string[];
   collaborators: number;
@@ -117,13 +119,13 @@ interface World {
 }
 
 /** A dataset in a given state, as the page's own calls would report it. */
-const world = ({ images, labels, collaborators, annotated }: World) => {
+const world = ({ images, labels, collaborators, annotated, isPublic = false }: World) => {
   mockGetDataset.mockResolvedValue({
     artifact_id: ARTIFACT,
     owner: OWNER,
     managers: Array.from({ length: collaborators }, (_, i) => ({ id: `github|m${i}` })),
     annotators: [],
-    public: false,
+    public: isPublic,
     labels: labels.map((name) => ({ name, description: '' })),
     role: 'owner',
     access_requests: [],
@@ -426,6 +428,7 @@ describe('pressing the step does what the step says', () => {
       expect(clicks).toHaveLength(0);
 
       await userEvent.click(screen.getByTestId('dataset-next-step-add-images'));
+      await userEvent.click(screen.getByRole('menuitem', { name: /Upload files/ }));
       await waitFor(() => expect(clicks).toContain('file'));
     } finally {
       HTMLInputElement.prototype.click = realClick;
@@ -711,6 +714,7 @@ describe('while images are being added', () => {
       expect(before).toHaveTextContent('This dataset has no images yet.');
 
       await userEvent.click(screen.getByTestId('dataset-next-step-add-images'));
+      await userEvent.click(screen.getByRole('menuitem', { name: /Mount a folder/ }));
 
       await waitFor(() => expect(mockExecuteCode).toHaveBeenCalled());
       const during = screen.getByTestId('dataset-next-step');
@@ -726,7 +730,6 @@ describe('while images are being added', () => {
       // internal name for what it waits on.
       expect(screen.getByRole('button', { name: 'Reading folder...' })).toBeDisabled();
       expect(document.body).not.toHaveTextContent(/kernel/i);
-      expect(document.body).not.toHaveTextContent(/Mount a folder to get started/);
     } finally {
       (window as any).showDirectoryPicker = realPicker;
       localStorage.removeItem('token');
@@ -784,6 +787,7 @@ describe('while images are being added', () => {
       expect(before).toHaveTextContent('This dataset has no images yet.');
 
       await userEvent.click(screen.getByTestId('dataset-next-step-add-images'));
+      await userEvent.click(screen.getByRole('menuitem', { name: /Mount a folder/ }));
       // Parked waiting for the kernel, which this case never provides.
       await waitFor(() => expect(mockRequestKernel).toHaveBeenCalled());
       expect(mockExecuteCode).not.toHaveBeenCalled();
@@ -792,7 +796,6 @@ describe('while images are being added', () => {
       expect(screen.getByTestId('dataset-next-step')).toHaveTextContent('Your images are being added.');
       expect(screen.getByTestId('images-being-added')).toBeInTheDocument();
       expect(document.body).not.toHaveTextContent(/no images/i);
-      expect(document.body).not.toHaveTextContent(/Mount a folder to get started/);
       expect(document.body).not.toHaveTextContent(/kernel/i);
     } finally {
       mockKernelReady = true;
@@ -813,6 +816,7 @@ describe('while images are being added', () => {
       try {
         const { rerender } = mountIt();
         await userEvent.click(await screen.findByTestId('dataset-next-step-add-images'));
+        await userEvent.click(screen.getByRole('menuitem', { name: /Mount a folder/ }));
         if (!early) {
           expect(await screen.findByTestId('images-being-added')).toBeInTheDocument();
           mockKernelStatus = 'error';
@@ -840,7 +844,8 @@ describe('while images are being added', () => {
     const held = new Promise((r) => { release = r; });
     mockListImages.mockReturnValue(held);
 
-    await userEvent.click(screen.getByRole('button', { name: 'Link OME-Zarr' }));
+    await userEvent.click(screen.getByTestId('dataset-next-step-add-images'));
+    await userEvent.click(screen.getByRole('menuitem', { name: /Link a remote OME-Zarr/ }));
     await userEvent.click(screen.getByRole('button', { name: 'link it' }));
 
     expect(screen.getByTestId('images-being-added')).toBeInTheDocument();
@@ -857,8 +862,278 @@ describe('while images are being added', () => {
     mountIt();
     await screen.findByTestId('dataset-next-step-add-images');
     mockListImages.mockRejectedValue(new Error('down'));
-    await userEvent.click(screen.getByRole('button', { name: 'Link OME-Zarr' }));
+    await userEvent.click(screen.getByTestId('dataset-next-step-add-images'));
+    await userEvent.click(screen.getByRole('menuitem', { name: /Link a remote OME-Zarr/ }));
     await userEvent.click(screen.getByRole('button', { name: 'link it' }));
     await waitFor(() => expect(screen.queryByTestId('images-being-added')).toBeNull());
+  });
+});
+
+describe('a mounted folder as a source of images', () => {
+  const upload = jest.fn();
+  const realPicker = (window as any).showDirectoryPicker;
+  let inFolder: { stem: string; format: string }[];
+
+  beforeEach(() => {
+    inFolder = [{ stem: 'img-1', format: 'png' }, { stem: 'img-2', format: 'png' }, { stem: 'img-3', format: 'png' }];
+    localStorage.clear();
+    localStorage.setItem('token', 'test-token');
+    (window as any).showDirectoryPicker = jest.fn().mockResolvedValue({ name: 'plate-G1', values: async function* values() {} });
+    (global as any).fetch = jest.fn().mockResolvedValue({ text: async () => 'code' });
+    mockExecuteCode.mockResolvedValue(undefined);
+    mockMountDirectory.mockResolvedValue(true);
+    upload.mockImplementation(async (name: string) => ({ name: name.replace('.png', '.tif'), uploaded: true }));
+    world({ images: [], labels: ['cells'], collaborators: 1, annotated: [] });
+  });
+  afterEach(() => {
+    act(() => releaseFolder());
+    (window as any).showDirectoryPicker = realPicker;
+    localStorage.clear();
+  });
+
+  const server = {
+    config: { publicBaseUrl: 'https://hypha', workspace: 'ws' },
+    getService: async () => ({ create_dataset: async () => ({}), list_local_images: async () => inFolder, upload_image: upload }),
+  };
+  const open = () =>
+    render(
+      <MemoryRouter>
+        <DatasetOverview artifactId={ARTIFACT} server={server} user={OWNER} artifactManager={{}} />
+      </MemoryRouter>,
+    );
+  const mountFolder = async () => {
+    await userEvent.click(await screen.findByRole('button', { name: 'Add images' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: /Mount a folder/ }));
+    return screen.findByTestId('source-folder');
+  };
+  const row = (stem: string) => screen.getAllByTitle(stem)[0].closest('[role="button"]') as HTMLElement;
+
+  it('lists the folder, uploads nothing by itself, and only the image that is opened', async () => {
+    open();
+    const source = await mountFolder();
+    expect(source).toHaveTextContent('plate-G1');
+    expect(source).toHaveTextContent('3 not uploaded yet');
+    expect(upload).not.toHaveBeenCalled();
+
+    await userEvent.click(row('img-2'));
+    await waitFor(() => expect(source).toHaveTextContent('2 not uploaded yet'));
+    expect(upload.mock.calls).toEqual([['img-2.png']]);
+    expect(screen.getByTestId('image-sources')).toHaveTextContent('1 image uploaded');
+    expect(await screen.findByTestId('annotate-image')).toBeInTheDocument();
+  });
+
+  it('unmounting keeps the uploaded image and drops the rest from the list', async () => {
+    open();
+    await mountFolder();
+    await userEvent.click(row('img-1'));
+    await waitFor(() => expect(screen.getByTestId('image-sources')).toHaveTextContent('1 image uploaded'));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Unmount' }));
+    expect(screen.queryByTestId('source-folder')).toBeNull();
+    expect(screen.getAllByTitle('img-1')).not.toHaveLength(0);
+    expect(screen.queryByTitle('img-2')).toBeNull();
+    expect(mockDeleteImageEverywhere).not.toHaveBeenCalled();
+    // And they do not come back on the next visit.
+    expect(localStorage.getItem(`colab-folder:${ARTIFACT}`)).toBeNull();
+  });
+
+  it('after a reload, an image that was not uploaded says to mount the folder again, and nothing is tried', async () => {
+    const first = open();
+    await mountFolder();
+    first.unmount();
+    // The folder goes with the tab.
+    releaseFolder();
+
+    open();
+    const source = await screen.findByTestId('source-folder');
+    expect(source).toHaveTextContent('Not mounted, 3 not uploaded');
+    await userEvent.click(row('img-3'));
+    expect(screen.getByText('Mount the folder again to open this image.')).toBeInTheDocument();
+    expect(upload).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Mount the folder' }));
+    await waitFor(() => expect(screen.getByTestId('source-folder')).toHaveTextContent('3 not uploaded yet'));
+    await userEvent.click(row('img-3'));
+    await waitFor(() => expect(upload).toHaveBeenCalledWith('img-3.png'));
+  });
+
+  it('is still mounted when the provider comes back from the annotate page', async () => {
+    const first = open();
+    await mountFolder();
+    first.unmount();
+
+    open();
+    expect(await screen.findByTestId('source-folder')).toHaveTextContent('3 not uploaded yet');
+    await userEvent.click(row('img-3'));
+    await waitFor(() => expect(upload).toHaveBeenCalledWith('img-3.png'));
+  });
+
+  it('lists an image as uploaded when an annotator elsewhere opened it', async () => {
+    open();
+    const source = await mountFolder();
+    await act(async () => { await uploadFromFolder(ARTIFACT, inFolder[1]); });
+    expect(source).toHaveTextContent('2 not uploaded yet');
+    expect(screen.getByTestId('image-sources')).toHaveTextContent('1 image uploaded');
+  });
+
+  it('says that an upload failed, and the image keeps waiting', async () => {
+    upload.mockResolvedValue({ name: 'img-2.tif', uploaded: false, error: 'cannot identify image file' });
+    open();
+    const source = await mountFolder();
+    await userEvent.click(row('img-2'));
+    expect(await screen.findByText('Could not upload "img-2": cannot identify image file')).toBeInTheDocument();
+    expect(source).toHaveTextContent('3 not uploaded yet');
+    expect(screen.queryByTestId('annotate-image')).toBeNull();
+  });
+
+  it.each([[true], [false]])('on a public dataset (%s) it says that everyone who is logged in sees the names', async (isPublic) => {
+    world({ images: [], labels: ['cells'], collaborators: 1, annotated: [], isPublic });
+    open();
+    const source = await mountFolder();
+    act(() => setShared(true));
+    expect(source).toHaveTextContent('Annotators see these file names.');
+    const line = 'This dataset is public, so everyone who is logged in sees them.';
+    if (isPublic) expect(source).toHaveTextContent(line);
+    else expect(source).not.toHaveTextContent(line);
+  });
+
+  it('says that annotators see the names, only while the service has them', async () => {
+    const line = 'Annotators see these file names. An image is uploaded when somebody opens it.';
+    open();
+    const source = await mountFolder();
+    expect(source).not.toHaveTextContent(line);
+    act(() => setShared(true));
+    expect(source).toHaveTextContent(line);
+  });
+
+  it('does not list an image twice that somebody uploaded meanwhile', async () => {
+    world({ images: ['img-1'], labels: ['cells'], collaborators: 1, annotated: [] });
+    open();
+    expect(await mountFolder()).toHaveTextContent('2 not uploaded yet');
+    expect(screen.getByTestId('images-panel').querySelectorAll('[title="img-1"]')).toHaveLength(1);
+  });
+
+  describe('a second folder, mounted on another dataset', () => {
+    const OTHER = 'bioimage-io/annotation-other';
+    const mountOnOther = (getService: () => Promise<unknown>) => {
+      // The kernel reads a folder at the path it was mounted at last.
+      const at: Record<string, string> = {};
+      mockMountDirectory.mockImplementation(async (path: string, handle: { name: string }) => { at[path] = handle.name; return true; });
+      mockExecuteCode.mockImplementation(async (code: string) => {
+        const freed = /FS\.unmount\("([^"]+)"\)/.exec(code)?.[1];
+        if (freed) delete at[freed];
+      });
+      const read: string[] = [];
+      const first = {
+        create_dataset: async () => ({}),
+        list_local_images: async () => inFolder,
+        upload_image: async (name: string) => {
+          read.push(`${at[mockMountDirectory.mock.calls[0][0]]}/${name}`);
+          return { name: name.replace('.png', '.tif'), uploaded: true };
+        },
+      };
+      let calls = 0;
+      const two = { ...server, getService: () => { calls += 1; return calls === 1 ? Promise.resolve(first) : getService(); } };
+      const page = (id: string) => (
+        <MemoryRouter key={id}>
+          <DatasetOverview artifactId={id} server={two} user={OWNER} artifactManager={{}} />
+        </MemoryRouter>
+      );
+      return { read, page };
+    };
+
+    it.each([
+      ['while it is being mounted', () => new Promise(() => {})],
+      ['after its mount failed', () => Promise.reject(new Error('connection lost'))],
+    ])('is never read for the first dataset, %s', async (_when, getService) => {
+      const { read, page } = mountOnOther(getService as () => Promise<unknown>);
+      const { rerender } = render(page(ARTIFACT));
+      await mountFolder();
+      rerender(page(OTHER));
+      (window as any).showDirectoryPicker = jest.fn().mockResolvedValue({ name: 'plate-B', values: async function* values() {} });
+      await userEvent.click(await screen.findByRole('button', { name: 'Add images' }));
+      await userEvent.click(screen.getByRole('menuitem', { name: /Mount a folder/ }));
+      await waitFor(() => expect(mockMountDirectory).toHaveBeenCalledTimes(2));
+      await act(async () => { await uploadFromFolder(ARTIFACT, inFolder[0]).catch(() => {}); });
+      expect(read).toEqual([]);
+    });
+
+    it('does not change what an upload already on its way reads', async () => {
+      const { read, page } = mountOnOther(() => new Promise(() => {}));
+      const { rerender } = render(page(ARTIFACT));
+      await mountFolder();
+      const { service } = folderOf(ARTIFACT)!;
+      rerender(page(OTHER));
+      (window as any).showDirectoryPicker = jest.fn().mockResolvedValue({ name: 'plate-B', values: async function* values() {} });
+      await userEvent.click(await screen.findByRole('button', { name: 'Add images' }));
+      await userEvent.click(screen.getByRole('menuitem', { name: /Mount a folder/ }));
+      await waitFor(() => expect(mockMountDirectory).toHaveBeenCalledTimes(2));
+      // The call reaches the kernel only now.
+      await service.upload_image('img-1.png');
+      expect(read).toHaveLength(1);
+      expect(read[0]).not.toContain('plate-B');
+    });
+  });
+
+  // The kernel reads every folder it holds again when it takes a new one, and a
+  // folder that was deleted or renamed meanwhile makes that fail.
+  it.each([[true], [false]])('lets go of the folder before in the kernel, before it takes the next one (that one worked: %s)', async (worked) => {
+    const steps: string[] = [];
+    mockExecuteCode.mockImplementation(async (code: string) => {
+      const freed = /FS\.unmount\("([^"]+)"\)/.exec(code)?.[1];
+      if (freed) steps.push(`free ${freed}`);
+    });
+    mockMountDirectory.mockImplementation(async (path: string) => { steps.push(`mount ${path}`); return worked || mockMountDirectory.mock.calls.length > 1; });
+    const click = async () => {
+      await userEvent.click(await screen.findByRole('button', { name: 'Add images' }));
+      await userEvent.click(screen.getByRole('menuitem', { name: /Mount a folder/ }));
+    };
+    open();
+    await screen.findByRole('button', { name: 'Add images' });
+    steps.length = 0;
+    await click();
+    if (worked) await userEvent.click(await screen.findByRole('button', { name: 'Unmount' }));
+    else await screen.findByText('Failed to mount the local folder.');
+    const first = steps.find((s) => s.startsWith('mount'))!.slice(6);
+    steps.length = 0;
+    await click();
+    await waitFor(() => expect(steps).toHaveLength(2));
+    expect(steps[0]).toBe(`free ${first}`);
+    expect(steps[1]).toMatch(/^mount /);
+    expect(steps[1]).not.toBe(`mount ${first}`);
+  });
+
+  it('another dataset never shows this folder', async () => {
+    const { rerender } = open();
+    await mountFolder();
+    rerender(
+      <MemoryRouter>
+        <DatasetOverview artifactId="bioimage-io/annotation-other" server={server} user={OWNER} artifactManager={{}} />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(screen.queryByTestId('source-folder')).toBeNull());
+    expect(localStorage.getItem('colab-folder:bioimage-io/annotation-other')).toBeNull();
+    expect(JSON.parse(localStorage.getItem(`colab-folder:${ARTIFACT}`)!).images).toHaveLength(3);
+  });
+});
+
+describe('the Add images menu', () => {
+  it('is the only place to add images, with three choices, and works with the keyboard', async () => {
+    mountIt();
+    const button = await screen.findByRole('button', { name: 'Add images' });
+    for (const old of ['Mount local folder', 'Link OME-Zarr', 'Upload all', 'Add a folder']) {
+      expect(screen.queryByRole('button', { name: old })).toBeNull();
+    }
+    button.focus();
+    await userEvent.keyboard('{Enter}');
+    const items = screen.getAllByRole('menuitem');
+    // jsdom cannot mount a folder, like Firefox and Safari.
+    expect(items.map((i) => i.firstChild?.textContent)).toEqual(['Upload a folder', 'Upload files', 'Link a remote OME-Zarr']);
+    expect(items[0]).toHaveFocus();
+    await userEvent.keyboard('{ArrowDown}');
+    expect(items[1]).toHaveFocus();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(button).toHaveFocus();
   });
 });

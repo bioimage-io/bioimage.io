@@ -24,6 +24,7 @@ import { hyphaErrorText } from './hyphaErrorText';
 import { checkLinkInBrowser, isTranslated, toStoreUrl } from './ngffLinkCheck';
 import type { LinkCheck } from './ngffLinkCheck';
 import type { ImageSourceHandle } from './imageSource';
+import InfoButton from '../training/InfoButton';
 
 interface ImportRemoteSourceModalProps {
   server: any;
@@ -69,10 +70,10 @@ function formatBytes(bytes: number): string {
  */
 export function channelDisplayNote(count: number): string | null {
   if (count === 2) {
-    return 'This source has two channels. The annotator draws the first one in grey and does not show the second.';
+    return 'Two channels: only the first is shown, in grey.';
   }
   if (count > 3) {
-    return `This source has ${count} channels. The annotator draws the first three as red, green and blue and does not show the other ${count - 3}.`;
+    return `${count} channels: the first three are shown as red, green and blue, not the other ${count - 3}.`;
   }
   return null;
 }
@@ -424,7 +425,7 @@ const ImportRemoteSourceModal: React.FC<ImportRemoteSourceModalProps> = ({
       clauses.length === 1
         ? clauses[0]
         : `${clauses.slice(0, -1).join(', ')} and ${clauses[clauses.length - 1]}`;
-    return `This source has more than one slice. It will be annotated on ${list}, and that choice is recorded with the import so training reads the same slice.`;
+    return `Annotated on ${list}.`;
   }, [planeChoice.planes, probe]);
 
   /**
@@ -456,274 +457,235 @@ const ImportRemoteSourceModal: React.FC<ImportRemoteSourceModalProps> = ({
     </label>
   );
 
+  const inputClass =
+    'w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 disabled:bg-gray-50';
+  const previewRatio = probe && probe.width > 0 && probe.height > 0 ? probe.width / probe.height : 1;
+
   return (
-    <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 animate-fadeIn">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-8 bg-black/60 backdrop-blur-sm animate-fadeIn">
       <form
         onSubmit={handleSubmit}
         role="dialog"
         aria-modal="true"
-        aria-label="Import a remote OME-Zarr source"
-        className="bg-white/95 backdrop-blur-md rounded-2xl shadow-lg max-w-lg w-full mx-4 border border-white/20 animate-scaleIn max-h-[92vh] flex flex-col"
+        aria-label="Link a remote OME-Zarr image"
+        className="flex flex-col w-full max-w-5xl max-h-full bg-white rounded-2xl shadow-lg animate-scaleIn"
       >
-        <div className="p-6 border-b border-gray-200/50 flex items-center">
-          <div className="w-10 h-10 bg-indigo-100 rounded-xl flex items-center justify-center mr-3">
-            <svg className="w-5 h-5 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M13.19 8.688a4.5 4.5 0 011.242 7.244l-4.5 4.5a4.5 4.5 0 01-6.364-6.364l1.757-1.757m13.35-.622l1.757-1.757a4.5 4.5 0 00-6.364-6.364l-4.5 4.5a4.5 4.5 0 001.242 7.244"
-              />
-            </svg>
-          </div>
-          <div>
-            <h3 className="text-lg font-semibold text-gray-800">Link a remote OME-Zarr image</h3>
-            <p className="text-xs text-gray-500">The pixels stay where they are. Nothing is copied into this dataset.</p>
-          </div>
+        <div className="flex items-center gap-2 px-6 py-4 border-b border-gray-200">
+          <h3 className="text-lg font-semibold text-gray-800">Link a remote OME-Zarr image</h3>
+          <InfoButton label="linked images">
+            The image stays at its address. Annotating it for the first time copies the region into this dataset, which
+            training needs.
+          </InfoButton>
         </div>
 
-        <div className="p-6 space-y-4 overflow-y-auto">
-          {!probe && (
-            <>
-              <div>
-                <label htmlFor="ngff-store-root" className="block text-sm font-medium text-gray-700 mb-1.5">
-                  Store URL
-                </label>
-                <input
-                  id="ngff-store-root"
-                  ref={urlRef}
-                  type="url"
-                  value={storeRoot}
-                  onChange={(e) => setStoreRoot(e.target.value)}
-                  disabled={busy}
-                  placeholder="https://… or s3://bucket/sample.zarr"
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg font-mono text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 disabled:bg-gray-50"
+        {/* Only this part scrolls, so the title and the buttons are always in view. */}
+        <div className="grid flex-1 min-h-0 gap-6 px-6 py-5 overflow-y-auto md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+          <div className="min-w-0">
+            {previewUrl && probe ? (
+              <div
+                ref={previewRef}
+                onPointerDown={handlePointerDown}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUp}
+                // As large as fits, by width or by height: a portrait image
+                // must not push the fields out of the window.
+                style={{ width: `min(100%, calc((100vh - 18rem) * ${previewRatio}))` }}
+                className="relative mx-auto min-w-[8rem] select-none touch-none cursor-crosshair rounded-xl overflow-hidden border border-gray-200 bg-gray-900"
+              >
+                <img
+                  src={previewUrl}
+                  alt="Preview of the remote source"
+                  draggable={false}
+                  className="w-full block pointer-events-none"
                 />
-                <LinkCheckLine
-                  input={storeRoot}
-                  storeUrl={storeUrl}
-                  check={linkCheck}
-                  onUse={(next) => setStoreRoot(next)}
-                />
-              </div>
-
-              <details className="group">
-                <summary className="text-sm text-gray-500 cursor-pointer select-none hover:text-gray-700 transition-colors">
-                  More options
-                </summary>
-                <div className="mt-3">
-                  <label htmlFor="ngff-multiscale" className="block text-sm font-medium text-gray-700 mb-1.5">
-                    Multiscale name
-                  </label>
-                  <input
-                    id="ngff-multiscale"
-                    type="text"
-                    value={multiscale}
-                    onChange={(e) => setMultiscale(e.target.value)}
-                    disabled={busy}
-                    placeholder="Only needed when the store holds several"
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 disabled:bg-gray-50"
+                {draft && (
+                  <div
+                    className="absolute border-2 border-indigo-400 bg-indigo-400/20 pointer-events-none"
+                    style={{
+                      left: Math.min(draft.x0, draft.x1),
+                      top: Math.min(draft.y0, draft.y1),
+                      width: Math.abs(draft.x1 - draft.x0),
+                      height: Math.abs(draft.y1 - draft.y0),
+                    }}
                   />
-                  <p className="text-xs text-gray-500 mt-3">
-                    A source that needs a token takes it in the path (https://host/t/TOKEN/zarr/id/), not in a query
-                    string. The broker keeps the token and never writes it into the dataset.
-                  </p>
-                </div>
-              </details>
-            </>
-          )}
+                )}
+                {!draft && region && (
+                  // The spread shadow dims everything outside the patch
+                  // and is clipped by the container, so the region stays
+                  // visible through a hole with no second copy of the
+                  // image and nothing measured during render.
+                  <div
+                    className="absolute border-2 border-indigo-400 pointer-events-none shadow-[0_0_0_9999px_rgba(17,24,39,0.55)]"
+                    style={regionOnPreview() ?? undefined}
+                  />
+                )}
+              </div>
+            ) : (
+              <div className="flex items-center justify-center h-full min-h-[14rem] p-6 rounded-xl border border-dashed border-gray-300 bg-gray-50 text-sm text-center text-gray-500">
+                {!probe ? 'Preview' : previewNote ? `No preview: ${previewNote}` : 'Loading the preview...'}
+              </div>
+            )}
+          </div>
 
-          {probe && (
-            <>
-              <div className="flex items-start gap-3 p-3 bg-gray-50 rounded-xl border border-gray-200">
-                <svg className="w-4 h-4 text-green-600 mt-0.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                </svg>
-                <div className="min-w-0">
-                  <p className="text-sm text-gray-800 font-medium tabular-nums">
-                    {probe.width} x {probe.height} pixels, {probe.levels}{' '}
-                    {probe.levels === 1 ? 'level' : 'levels'}, {describeDtype(probe.dtype)}
+          <div className="min-w-0 space-y-4">
+            {!probe && (
+              <>
+                <div>
+                  <span className="flex items-center gap-1.5 mb-1.5">
+                    <label htmlFor="ngff-store-root" className="text-sm font-medium text-gray-700">
+                      Store URL
+                    </label>
+                    <InfoButton label="store addresses" align="right">
+                      Also s3://bucket/sample.zarr. A token belongs in the path (https://host/t/TOKEN/zarr/id/), not after
+                      a question mark. It is never written into the dataset.
+                    </InfoButton>
+                  </span>
+                  <input
+                    id="ngff-store-root"
+                    ref={urlRef}
+                    type="url"
+                    value={storeRoot}
+                    onChange={(e) => setStoreRoot(e.target.value)}
+                    disabled={busy}
+                    placeholder="https://… or s3://bucket/sample.zarr"
+                    className={`${inputClass} font-mono !text-xs`}
+                  />
+                  <LinkCheckLine
+                    input={storeRoot}
+                    storeUrl={storeUrl}
+                    check={linkCheck}
+                    onUse={(next) => setStoreRoot(next)}
+                  />
+                </div>
+
+                <details>
+                  <summary className="text-sm text-gray-500 cursor-pointer select-none hover:text-gray-700 transition-colors">
+                    More options
+                  </summary>
+                  <div className="mt-3">
+                    <label htmlFor="ngff-multiscale" className="block text-sm font-medium text-gray-700 mb-1.5">
+                      Multiscale name
+                    </label>
+                    <input
+                      id="ngff-multiscale"
+                      type="text"
+                      value={multiscale}
+                      onChange={(e) => setMultiscale(e.target.value)}
+                      disabled={busy}
+                      placeholder="Only if the store holds several"
+                      className={inputClass}
+                    />
+                  </div>
+                </details>
+              </>
+            )}
+
+            {probe && (
+              <>
+                <div>
+                  <p className="text-sm font-medium text-gray-800 tabular-nums">
+                    {probe.width} x {probe.height} pixels, {describeDtype(probe.dtype)}
                   </p>
-                  <p className="text-xs text-gray-500 truncate">
-                    {channelNames.length > 0
-                      ? channelNames.join(', ')
-                      : 'No channel names in the store'}
+                  <p className="text-xs text-gray-500 truncate" title={channelNames.join(', ')}>
+                    {channelNames.length > 0 ? channelNames.join(', ') : 'No channel names in the store'}
                   </p>
                   {probe.axes && probe.level0_shape && probe.axes.length === probe.level0_shape.length && (
-                    <p className="text-xs text-gray-500 font-mono tabular-nums mt-0.5" data-testid="ngff-axes">
+                    <p className="text-xs text-gray-500 font-mono tabular-nums" data-testid="ngff-axes">
                       {probe.axes.map((axis, i) => `${axis} ${probe.level0_shape![i]}`).join('  ·  ')}
                     </p>
                   )}
                   {/* The untokened root, so a credential in the pasted URL is
                       not put back on screen. */}
-                  <p className="text-[11px] text-gray-400 font-mono truncate mt-1" title={probe.store_root}>
+                  <p className="text-[11px] text-gray-400 font-mono truncate" title={probe.store_root}>
                     {probe.store_root}
                   </p>
                 </div>
-              </div>
 
-              <div>
-                <div className="flex items-baseline justify-between mb-1.5">
-                  <span className="text-sm font-medium text-gray-700">Region to import</span>
-                  {region && (
-                    <button
-                      type="button"
-                      onClick={() => commitRegion(null)}
-                      disabled={busy}
-                      className="text-xs text-indigo-600 hover:text-indigo-800 disabled:opacity-50 transition-colors"
-                    >
-                      Use the whole image
-                    </button>
-                  )}
-                </div>
-
-                {previewUrl ? (
-                  <div
-                    ref={previewRef}
-                    onPointerDown={handlePointerDown}
-                    onPointerMove={handlePointerMove}
-                    onPointerUp={handlePointerUp}
-                    className="relative select-none touch-none cursor-crosshair rounded-xl overflow-hidden border border-gray-200 bg-gray-900"
-                  >
-                    <img
-                      src={previewUrl}
-                      alt="Preview of the remote source"
-                      draggable={false}
-                      className="w-full block pointer-events-none"
-                    />
-                    {draft && (
-                      <div
-                        className="absolute border-2 border-indigo-400 bg-indigo-400/20 pointer-events-none"
-                        style={{
-                          left: Math.min(draft.x0, draft.x1),
-                          top: Math.min(draft.y0, draft.y1),
-                          width: Math.abs(draft.x1 - draft.x0),
-                          height: Math.abs(draft.y1 - draft.y0),
-                        }}
-                      />
-                    )}
-                    {!draft && region && (
-                      // The spread shadow dims everything outside the patch
-                      // and is clipped by the container, so the region stays
-                      // visible through a hole with no second copy of the
-                      // image and nothing measured during render.
-                      <div
-                        className="absolute border-2 border-indigo-400 pointer-events-none shadow-[0_0_0_9999px_rgba(17,24,39,0.55)]"
-                        style={regionOnPreview() ?? undefined}
-                      />
+                <div>
+                  <div className="flex items-baseline justify-between mb-1.5">
+                    <span className="text-sm font-medium text-gray-700">Region</span>
+                    {region ? (
+                      <button
+                        type="button"
+                        onClick={() => commitRegion(null)}
+                        disabled={busy}
+                        className="text-xs text-indigo-600 hover:text-indigo-800 disabled:opacity-50 transition-colors"
+                      >
+                        Use the whole image
+                      </button>
+                    ) : (
+                      previewUrl && <span className="text-xs text-gray-500">Drag on the image to pick one</span>
                     )}
                   </div>
-                ) : (
-                  <div className="p-4 rounded-xl border border-dashed border-gray-300 bg-gray-50 text-xs text-gray-500">
-                    {previewNote
-                      ? `No preview: ${previewNote} Enter the region below instead.`
-                      : 'Loading a preview of the source...'}
+                  <div className="flex gap-2">
+                    {numberField('X', region ? region.x : 0, 0, probe.width - 1, (v) =>
+                      patchRegion({ x: v }),
+                    )}
+                    {numberField('Y', region ? region.y : 0, 0, probe.height - 1, (v) =>
+                      patchRegion({ y: v }),
+                    )}
+                    {numberField('Width', width, 1, probe.width, (v) => patchRegion({ width: v }))}
+                    {numberField('Height', height, 1, probe.height, (v) =>
+                      patchRegion({ height: v }),
+                    )}
                   </div>
-                )}
+                </div>
 
-                <p className="text-xs text-gray-500 mt-2">
-                  {previewUrl
-                    ? 'Drag a rectangle to import only that patch, or click once to go back to the whole image.'
-                    : 'Leave these at the full extent to import the whole image.'}
-                </p>
+                <div>
+                  <label htmlFor="ngff-name" className="block text-sm font-medium text-gray-700 mb-1.5">
+                    Name <span className="font-normal text-gray-400">(optional)</span>
+                  </label>
+                  <input
+                    id="ngff-name"
+                    type="text"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    disabled={busy}
+                    placeholder={probe.stem || 'Taken from the URL'}
+                    className={inputClass}
+                  />
+                </div>
 
-                <div className="flex gap-2 mt-2">
-                  {numberField('X', region ? region.x : 0, 0, probe.width - 1, (v) =>
-                    patchRegion({ x: v }),
+                <div className="space-y-1 text-xs text-gray-600">
+                  {channelNote && <p>{channelNote}</p>}
+                  {planeNote && <p data-testid="plane-note">{planeNote}</p>}
+                  {bytes > 0 && !tooLargeToCopy && <p>About {formatBytes(bytes)}, copied on the first annotation.</p>}
+                  {tooLargeToCopy && (
+                    <p className="text-amber-800">
+                      About {formatBytes(bytes)}: too large to train on. Pick a region below{' '}
+                      {formatBytes(probe.max_materialise_bytes)}.
+                    </p>
                   )}
-                  {numberField('Y', region ? region.y : 0, 0, probe.height - 1, (v) =>
-                    patchRegion({ y: v }),
-                  )}
-                  {numberField('Width', width, 1, probe.width, (v) => patchRegion({ width: v }))}
-                  {numberField('Height', height, 1, probe.height, (v) =>
-                    patchRegion({ height: v }),
-                  )}
-                </div>
-              </div>
-
-              {channelNote && (
-                <div className="p-3 rounded-lg border text-xs bg-amber-50 border-amber-200 text-amber-800">
-                  {channelNote}
-                </div>
-              )}
-
-              {planeNote && (
-                <div
-                  className="p-3 rounded-lg border text-xs bg-gray-50 border-gray-200 text-gray-600"
-                  data-testid="plane-note"
-                >
-                  {planeNote}
-                </div>
-              )}
-
-              {planeChoice.error && (
-                <div
-                  className="p-3 rounded-lg border text-xs bg-amber-50 border-amber-200 text-amber-800"
-                  data-testid="plane-error"
-                >
-                  {planeChoice.error}
-                </div>
-              )}
-
-              {bytes > 0 && (
-                <div
-                  className={`p-3 rounded-lg border text-xs ${
-                    tooLargeToCopy
-                      ? 'bg-amber-50 border-amber-200 text-amber-800'
-                      : 'bg-gray-50 border-gray-200 text-gray-600'
-                  }`}
-                >
-                  {tooLargeToCopy ? (
-                    <>
-                      This is about {formatBytes(bytes)} at full resolution, over the{' '}
-                      {formatBytes(probe.max_materialise_bytes)} the browser can copy in one piece. You can still link
-                      and annotate it, but training needs a copy, so pick a smaller region to train on it.
-                    </>
-                  ) : (
-                    <>
-                      About {formatBytes(bytes)} at full resolution, copied into this dataset on the first annotation.
-                    </>
+                  {planeChoice.error && (
+                    <p className="text-red-700" data-testid="plane-error">
+                      {planeChoice.error}
+                    </p>
                   )}
                 </div>
-              )}
+              </>
+            )}
 
-              <div>
-                <label htmlFor="ngff-name" className="block text-sm font-medium text-gray-700 mb-1.5">
-                  Name in this dataset <span className="font-normal text-gray-400">(optional)</span>
-                </label>
-                <input
-                  id="ngff-name"
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  disabled={busy}
-                  placeholder={probe.stem || 'Taken from the URL when left empty'}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 disabled:bg-gray-50"
-                />
-              </div>
-            </>
-          )}
-
-          {error && (
-            <div className="p-3 bg-red-50 border border-red-200 rounded-lg">
-              <p className="text-sm text-red-700 whitespace-pre-wrap break-words">{error}</p>
-            </div>
-          )}
+            {error && (
+              <p role="alert" className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700 whitespace-pre-wrap break-words">
+                {error}
+              </p>
+            )}
+          </div>
         </div>
 
-        <div className="p-6 pt-4 flex justify-end gap-3 border-t border-gray-200/50">
+        <div className="flex justify-end gap-3 px-6 py-4 border-t border-gray-200">
           <button
             type="button"
             onClick={probe ? handleBack : onClose}
             disabled={busy}
-            className="px-5 py-2.5 text-gray-600 bg-white border border-gray-200 rounded-xl hover:bg-gray-50 hover:border-gray-300 disabled:opacity-50 text-sm font-medium transition-colors active:scale-[0.98]"
+            className="px-5 py-2.5 text-gray-600 bg-white border border-gray-200 rounded-xl hover:bg-gray-50 hover:border-gray-300 disabled:opacity-50 text-sm font-medium transition-[background-color,border-color,transform] duration-150 active:scale-[0.98]"
           >
             {probe ? 'Back' : 'Cancel'}
           </button>
           <button
             type="submit"
             disabled={busy || !storeUrl || !!planeChoice.error}
-            className="px-5 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 disabled:bg-gray-300 disabled:cursor-not-allowed text-sm font-medium shadow-sm flex items-center gap-2 transition-colors active:scale-[0.98]"
+            className="px-5 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 disabled:bg-gray-300 disabled:cursor-not-allowed text-sm font-medium shadow-sm flex items-center gap-2 transition-[background-color,transform] duration-150 active:scale-[0.98]"
           >
             {busy && (
               <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
@@ -783,7 +745,7 @@ const LinkCheckLine: React.FC<{
         </p>
       )}
       {!check && !isTranslated(input) && (
-        <p className="text-xs text-gray-500">The folder that holds .zattrs or zarr.json. s3:// works.</p>
+        <p className="text-xs text-gray-500">The folder that holds .zattrs or zarr.json.</p>
       )}
     </div>
   );

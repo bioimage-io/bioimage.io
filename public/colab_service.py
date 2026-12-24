@@ -542,32 +542,74 @@ class ImageImportSession:
 
         self._artifact_ready = True
 
-    async def _upload_image(self, info: dict) -> bool:
+    async def _stored_name(self, stem: str) -> Optional[str]:
+        """The file name of *stem* in the dataset, or ``None`` when it is not there."""
+        entries = await self.artifact_manager.list_files(
+            self.artifact_id, dir_path="images", stage=True, limit=100000
+        )
+        for entry in entries or []:
+            name = entry.get("name", "")
+            path = Path(name)
+            if path.stem == stem and path.suffix.lower() in SUPPORTED_EXTENSIONS:
+                return name
+        return None
+
+    async def _upload_url(self, file_path: str) -> str:
+        """An address to upload *file_path* to.
+
+        A committed dataset takes no file until it is opened for changes
+        again, and the annotation service commits it after every upload, at
+        any time from here. So it is opened when it turns out to be closed.
+        """
+        for attempt in range(3):
+            try:
+                return await self.artifact_manager.put_file(
+                    self.artifact_id, file_path=file_path
+                )
+            except Exception as exc:
+                if attempt == 2 or "staging mode" not in str(exc):
+                    raise
+                await self.artifact_manager.edit(
+                    artifact_id=self.artifact_id, stage=True
+                )
+
+    async def _upload_image(self, info: dict) -> str:
         """Upload one local image to ``images/`` in the artifact.
 
         Transcodes the source file to a pyramidal OME-TIFF before uploading,
-        preserving dtype and channel count. Returns ``True`` on success,
-        ``False`` on failure.
+        preserving dtype and channel count. Returns the stored name, and
+        raises with the reason when the image did not get there.
         """
-        local_path: Optional[Path] = info["local_path"]
-        if local_path is None:
-            return True  # already remote, nothing to do
-        try:
-            arr = read_image_native(local_path)
-            body = encode_ome_tiff(arr)
-            upload_url = await self.artifact_manager.put_file(
-                self.artifact_id,
-                file_path=f"images/{info['name']}",
-            )
-            await _pyfetch(upload_url, method="PUT", body=body)
-            console.log(
-                f"Uploaded {info['name']} to images/ "
-                f"({arr.shape} {arr.dtype}, {len(body)} bytes)"
-            )
-            return True
-        except Exception as exc:
-            console.error(f"Failed to upload {info.get('name')}: {exc}")
-            return False
+        body = encode_ome_tiff(read_image_native(info["local_path"]))
+        # Looked up last, because reading and encoding take a while: another
+        # person's folder may hold a different picture of the same name, and
+        # theirs may have arrived meanwhile. The first one stays.
+        stored = await self._stored_name(info["stem"])
+        if stored:
+            return stored
+        upload_url = await self._upload_url(f"images/{info['name']}")
+        # A refused upload does not raise by itself.
+        response = await _pyfetch(upload_url, method="PUT", body=body)
+        status = getattr(response, "status", None)
+        if isinstance(status, int) and status >= 400:
+            raise RuntimeError(f"The storage refused the upload ({status}).")
+        console.log(f"Uploaded {info['name']} to images/ ({len(body)} bytes)")
+        return info["name"]
+
+    def _local_file(self, name: str) -> Optional[Path]:
+        """The file of the folder that the page calls *name*.
+
+        The page has the extension in lower case, see
+        :meth:`list_local_images`, and the file may not.
+        """
+        exact = self.images_path / name
+        if exact.is_file():
+            return exact
+        wanted = Path(name)
+        for path in list_image_files(self.images_path)[0]:
+            if path.stem == wanted.stem and path.suffix.lower() == wanted.suffix.lower():
+                return path
+        return None
 
     # ------------------------------------------------------------------
     # Public service API
@@ -597,18 +639,27 @@ class ImageImportSession:
         caller never has to reconstruct the extension. It used to be able to
         assume ``.png``; it cannot any more, and guessing is what would put a
         row in the UI that points at a file that does not exist.
+
+        ``uploaded`` is ``False`` when it did not get there, with the reason in
+        ``error``.
         """
         stem = Path(name).stem
-        if not self.images_path:
-            console.warn("upload_image: no local folder mounted")
-            return {"stem": stem, "uploaded": False}
-
         target = f"{stem}{OME_TIFF_EXTENSION}"
-        local_path = self.images_path / name
-        info = {"name": target, "local_path": local_path, "source": "local"}
-        await self._ensure_artifact_exists()
-        uploaded = await self._upload_image(info)
-        return {"stem": stem, "name": target, "uploaded": uploaded}
+        failed = {"stem": stem, "name": target, "uploaded": False}
+        if not self.images_path:
+            return {**failed, "error": "The folder is not mounted."}
+        try:
+            local_path = self._local_file(name)
+            if local_path is None:
+                return {**failed, "error": "The file is not in the folder any more."}
+            await self._ensure_artifact_exists()
+            stored = await self._upload_image(
+                {"stem": stem, "name": target, "local_path": local_path}
+            )
+        except Exception as exc:
+            console.error(f"Failed to upload {name}: {exc}")
+            return {**failed, "error": str(exc) or type(exc).__name__}
+        return {"stem": stem, "name": stored, "uploaded": True}
 
     async def upload_all_images(self, context=None) -> dict:
         """Upload every supported image from the local folder to ``images/``.

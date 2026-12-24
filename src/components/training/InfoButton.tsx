@@ -49,7 +49,11 @@ const InfoButton: React.FC<InfoButtonProps> = ({ children, label, align = 'left'
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape') {
+        setOpen(false);
+        // A dialog around it listens on the window, and would close as well.
+        e.stopPropagation();
+      }
     };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);

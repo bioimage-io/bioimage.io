@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useLocation, Routes, Route } from 'react-router-dom';
 import { useHyphaStore } from '../../store/hyphaStore';
+import WaitingImagesShare from './WaitingImagesShare';
 import { KernelProvider, useSharedKernel } from './KernelContext';
 import ColabGuide from './ColabGuide';
 import DatasetList from './DatasetList';
@@ -89,11 +90,12 @@ const ColabPageContent: React.FC = () => {
           {sessionId ? (
             server ? (
               <DatasetOverview
+                // Its image list, labels and folder belong to one dataset.
+                key={sessionId}
                 artifactId={toArtifactId(sessionId)}
                 server={server}
                 user={user}
                 artifactManager={artifactManager}
-                initialFolderHandle={(location.state as any)?.folderHandle}
                 kernelStatus={kernelStatus}
                 onOpenGuide={() => setShowGuideModal(true)}
               />
@@ -197,6 +199,7 @@ const ColabPage: React.FC = () => {
   // navigating to a sub-page and back preserves the running kernel.
   return (
     <KernelProvider>
+      <WaitingImagesShare />
       {isAnnotateRoute ? (
         <AnnotatePage backTo="/colab" />
       ) : isFinetuneRoute ? (

@@ -191,12 +191,14 @@ test.describe('a browser with no File System Access API', () => {
 
     await page.goto(`/#/colab/${ALIAS}`);
 
-    // The button SAYS what it will do. On this browser there is no folder to
-    // mount, so offering to mount one would be the page describing itself
-    // wrongly.
+    // On this browser there is no folder to mount, so the menu must not offer
+    // it.
     const addButton = page.getByRole('button', { name: 'Add images', exact: true });
     await expect(addButton).toBeVisible({ timeout: 90_000 });
-    await expect(page.getByRole('button', { name: /mount local folder/i })).toHaveCount(0);
+    await addButton.click();
+    await expect(page.getByRole('menuitem', { name: /upload files/i })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: /mount a folder/i })).toHaveCount(0);
+    await page.keyboard.press('Escape');
 
     const file = writePng(testInfo.outputPath('picked'));
     await page.setInputFiles('[data-testid="local-image-picker"]', file);
@@ -242,8 +244,9 @@ test.describe('a browser with no File System Access API', () => {
 
     await page.goto(`/#/colab/${ALIAS}`);
 
-    const folderButton = page.getByRole('button', { name: 'Add a folder', exact: true });
-    await expect(folderButton).toBeVisible({ timeout: 90_000 });
+    await page.getByRole('button', { name: 'Add images', exact: true }).first().click({ timeout: 90_000 });
+    await expect(page.getByRole('menuitem', { name: /upload a folder/i })).toBeVisible();
+    await page.keyboard.press('Escape');
 
     // The browser supports the attribute, which is the claim the first
     // version got wrong. Asserted on the real input rather than on a version
@@ -359,12 +362,12 @@ test.describe('a browser with no File System Access API', () => {
     await page.screenshot({ path: testInfo.outputPath('picker-annotated.png'), fullPage: true });
   });
 
-  test('CONTROL: Chromium still gets the MOUNT button, not the picker one', async ({
+  test('CONTROL: Chromium is offered the MOUNT, not the folder upload', async ({
     page,
     browserName,
   }) => {
     // The other half of the claim, and it runs where the first one cannot.
-    // Without this, "Add images" could have replaced the mount button
+    // Without this, the folder upload could have replaced the mount
     // everywhere and the Firefox case would still pass, having quietly taken
     // the folder route away from the browsers that have it.
     test.skip(
@@ -380,9 +383,8 @@ test.describe('a browser with no File System Access API', () => {
     }, { t: token!, expiry: new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString() });
 
     await page.goto(`/#/colab/${ALIAS}`);
-    await expect(page.getByRole('button', { name: /mount local folder/i })).toBeVisible({
-      timeout: 90_000,
-    });
-    await expect(page.getByRole('button', { name: 'Add images', exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Add images', exact: true }).first().click({ timeout: 90_000 });
+    await expect(page.getByRole('menuitem', { name: /mount a folder/i })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: /upload a folder/i })).toHaveCount(0);
   });
 });

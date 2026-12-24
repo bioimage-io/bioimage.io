@@ -68,6 +68,20 @@ import LabelOverlayPreview from './LabelOverlayPreview';
 import { LABEL_COLOUR_UNCOLOURED, inStoredOrder, labelColoursFor } from './labelColours';
 import { isListedBackend, isModelOffered } from '../training/trainingAllowList';
 import { useStartFrom } from './useStartFrom';
+import AddImagesMenu from './AddImagesMenu';
+import ImageSourcesList from './ImageSourcesList';
+import { forgetFolder, recallFolder, rememberFolder } from './folderMemory';
+import type { LocalImage } from './folderMemory';
+import {
+  folderOf,
+  holdFolder,
+  nextMountPath,
+  onUploaded,
+  releaseFolder,
+  setWaiting,
+  uploadFromFolder,
+  useMountedFolder,
+} from '../../store/mountedFolder';
 import FinetuneView, { CheckpointSource, ResumableSession } from '../training/FinetuneView';
 // ONE NAME FOR THIS ACTION, and it is not this component's to invent. A
 // click-through found three ("Train a model", "Fine-tune a model", "Finetune"),
@@ -106,11 +120,6 @@ export interface DatasetOverviewProps {
   server: any;
   user: any;
   artifactManager: any;
-  // A folder handle carried over from CreateDatasetModal via router state
-  // (colab-rework-plan.md §11 item 1-2): creation never mounts or uploads
-  // anything, so if the user picked a folder there, we mount it lazily here
-  // instead of asking them to pick it again.
-  initialFolderHandle?: any;
   // Rendered inline in the header row so the Guide button and kernel-status
   // pill sit level with the back button and dataset name instead of a
   // separate header row above (colab-rework-plan.md #14 item 7).
@@ -209,7 +218,6 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   server,
   user,
   artifactManager,
-  initialFolderHandle,
   kernelStatus,
   onOpenGuide,
   finetuneLabel,
@@ -270,16 +278,43 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   const [images, setImages] = useState<DatasetImage[] | null>(null);
   const [selectedStem, setSelectedStem] = useState<string | null>(null);
 
-  // Local-only images: mounted via the kernel but not yet uploaded to the
-  // artifact (colab-rework-plan.md §11 items 1-4). dataServiceRef holds the
-  // Python-side data-provider service registered by the mount, reused for
-  // every subsequent per-image or bulk upload call without re-mounting.
-  const dataServiceRef = useRef<any>(null);
-  const autoMountedRef = useRef(false);
-  const [localImages, setLocalImages] = useState<{ stem: string; format: string }[]>([]);
+  // Local-only images: in the mounted folder, not in the artifact yet. The
+  // service that reads the folder is in `store/mountedFolder`, because it
+  // outlives this page: see there.
+  // The folder and its images travel together with the dataset they belong to,
+  // so that opening another dataset can never show or store the wrong ones.
+  const [folder, setFolder] = useState<
+    { artifactId: string; name: string; mounted: boolean; images: LocalImage[] } | null
+  >(null);
+  const folderHere = folder?.artifactId === artifactId ? folder : null;
+  const folderMounted = !!folderHere?.mounted;
+  /** In the folder and not in the dataset yet. An uploaded image of the same name wins. */
+  const localImages = useMemo(() => {
+    const uploaded = new Set((images ?? []).map((i) => i.stem));
+    return (folderHere?.images ?? []).filter((i) => !uploaded.has(i.stem));
+  }, [folderHere, images]);
+  const folderShared = useMountedFolder((s) => s.shared);
+  useEffect(() => {
+    if (folderMounted && images !== null) setWaiting(artifactId, localImages);
+  }, [artifactId, folderMounted, images, localImages]);
+  // Also for one that an annotator elsewhere asked for.
+  useEffect(
+    () =>
+      onUploaded((image) => {
+        if (image.artifactId !== artifactId) return;
+        setImages((prev) =>
+          prev?.some((i) => i.stem === image.stem)
+            ? prev
+            : [
+                ...(prev ?? []),
+                { stem: image.stem, name: image.name, state: 'local' as const, path: `images/${image.name}` },
+              ],
+        );
+      }),
+    [artifactId],
+  );
   const [uploadingStems, setUploadingStems] = useState<Set<string>>(new Set());
   const [mounting, setMounting] = useState(false);
-  const [folderMounted, setFolderMounted] = useState(false);
   // Round-31: non-blocking count of picked local images under 256px on a
   // side, from a background dims scan of the mounted folder handle.
   const [smallImageCount, setSmallImageCount] = useState(0);
@@ -988,18 +1023,17 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
 
   // --- Local folder re-enumeration on Refresh (colab-rework-plan.md §15
   // item 4): mountLocalFolder only lists local files once at mount time, so
-  // the Refresh button re-scans the already-mounted folder too, matching the
-  // same cloud-stem filter used there, instead of only refetching remote
-  // state.
+  // the Refresh button re-scans the already-mounted folder too, instead of
+  // only refetching remote state.
   useEffect(() => {
-    if (!dataServiceRef.current) return;
+    const service = folderOf(artifactId)?.service;
+    if (!service) return;
     let active = true;
     (async () => {
       try {
-        const localList: Array<{ stem: string; format: string }> = await dataServiceRef.current.list_local_images();
+        const localList: LocalImage[] = await service.list_local_images();
         if (!active) return;
-        const cloudStems = new Set((images ?? []).map((i) => i.stem));
-        setLocalImages(localList.filter((l) => !cloudStems.has(l.stem)));
+        setFolder((prev) => (prev?.mounted && prev.artifactId === artifactId ? { ...prev, images: localList } : prev));
       } catch {
         // best-effort; a failed local re-scan shouldn't block the remote refresh
       }
@@ -1325,7 +1359,19 @@ print("Packages installed", end='')
         const serviceCode = await (await fetch(`${process.env.PUBLIC_URL}/colab_service.py`)).text();
         await runCode(serviceCode);
 
-        const mounted = await mountDirectory('/mnt', dirHandle);
+        // A folder of another dataset ends here, before the next one is read.
+        releaseFolder();
+        const { path, old } = nextMountPath();
+        if (old) {
+          await runCode(`
+import pyodide_js
+try:
+    pyodide_js.FS.unmount(${JSON.stringify(old)})
+except Exception:
+    pass
+`);
+        }
+        const mounted = await mountDirectory(path, dirHandle);
         if (!mounted) throw new Error('Failed to mount the local folder.');
 
         const alias = artifactId.split('/').slice(1).join('/');
@@ -1339,7 +1385,7 @@ service_info = await register_service(
     name=${JSON.stringify(alias)},
     description="",
     artifact_alias=${JSON.stringify(alias)},
-    images_path="/mnt",
+    images_path=${JSON.stringify(path)},
     client_id=${JSON.stringify(clientId)},
     service_id=${JSON.stringify(serviceId)},
     user_id=${JSON.stringify(user?.id || '')},
@@ -1352,18 +1398,17 @@ print("Service registered successfully", end='')
         const dataService = await server.getService(fullServiceId);
         await dataService.create_dataset();
 
-        const localList: Array<{ stem: string; format: string }> = await dataService.list_local_images();
-        const cloudStems = new Set((images ?? []).map((i) => i.stem));
-        dataServiceRef.current = dataService;
-        setLocalImages(localList.filter((l) => !cloudStems.has(l.stem)));
-        setFolderMounted(true);
+        const localList: LocalImage[] = await dataService.list_local_images();
+        const name = dirHandle.name || 'Folder';
+        holdFolder({ artifactId, name, service: dataService, images: localList });
+        setFolder({ artifactId, name, mounted: true, images: localList });
       } catch (err) {
         setError((err as Error).message || 'Failed to mount local folder.');
       } finally {
         setMounting(false);
       }
     },
-    [executeCode, mountDirectory, requestKernel, server, user, artifactId, images, scanFolderForSmallImages],
+    [executeCode, mountDirectory, requestKernel, server, user, artifactId, scanFolderForSmallImages],
   );
 
   // Completes a mount that was queued in mountLocalFolder because the kernel
@@ -1490,17 +1535,13 @@ print("Service registered successfully", end='')
     !!blockedDeleteInfo;
   const draggingFiles = useFileDrop(dropEnabled, (files) => void uploadFiles(files), dialogOpen);
 
-  const handleUploadClick = async () => {
+  const handleMountFolder = async () => {
     // Checked BEFORE the kernel is requested as well as before the picker is
     // called: on a browser without the API, starting a kernel for a mount that
-    // cannot happen leaves the page busy for nothing.
-    //
-    // No longer a dead end. A browser without the API gets the file picker
-    // below, which uploads through the broker's presigned PUT instead of
-    // through the data-provider service a mount registers. Nothing here
-    // starts a kernel, because that route needs none.
+    // cannot happen leaves the page busy for nothing. The menu offers the
+    // upload of a folder there instead.
     if (!canMountLocalFolder()) {
-      filePickerRef.current?.click();
+      folderPickerRef.current?.click();
       return;
     }
     requestKernel();
@@ -1515,52 +1556,45 @@ print("Service registered successfully", end='')
     await mountLocalFolder(dirHandle);
   };
 
-  // Releases this session's reference to the mounted folder (data-provider
-  // service handle, not-yet-uploaded local image list) so the UI flips back
-  // to "Mount local folder". The kernel keeps running, files already
-  // uploaded stay in the cloud dataset; a fresh mount just re-picks a folder.
+  // Lets go of the folder. Nothing on the computer changes, and images that
+  // were uploaded stay in the dataset.
   const handleUnmount = () => {
-    dataServiceRef.current = null;
-    setLocalImages([]);
+    if (folderOf(artifactId)) releaseFolder();
+    forgetFolder(artifactId);
+    setFolder(null);
     setUploadingStems(new Set());
     setUploadProgress(null);
-    setFolderMounted(false);
     setSmallImageCount(0);
   };
 
-  // Auto-mount the folder handed over from CreateDatasetModal, if any, so
-  // the user doesn't have to pick it a second time.
+  // A folder mounted before a reload: its images that were not uploaded stay
+  // listed, and opening one says to mount the folder again.
   useEffect(() => {
-    if (!initialFolderHandle || autoMountedRef.current || !canManage) return;
-    autoMountedRef.current = true;
-    requestKernel();
-    mountLocalFolder(initialFolderHandle);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialFolderHandle, canManage]);
+    if (!canManage) return;
+    setFolder((prev) => {
+      if (prev?.artifactId === artifactId) return prev;
+      // Still mounted, when coming back from the annotate page.
+      const held = folderOf(artifactId);
+      if (held) return { artifactId, name: held.name, mounted: true, images: held.images };
+      const known = recallFolder(artifactId);
+      return known ? { artifactId, mounted: false, ...known } : null;
+    });
+  }, [artifactId, canManage]);
+  useEffect(() => {
+    // `images` first: before it is read, nothing is known to be uploaded.
+    if (folderHere && images) rememberFolder(artifactId, { name: folderHere.name, images: localImages });
+  }, [artifactId, folderHere, images, localImages]);
 
   // colab-rework-plan.md §11 item 2: per-image lazy upload, triggered either
   // by the row's own upload-outstanding icon or by selecting the row (i.e.
   // "opening" it) to preview it.
   const uploadSingleImage = useCallback(async (item: { stem: string; format: string }) => {
-    if (!dataServiceRef.current) return false;
     setUploadingStems((prev) => new Set(prev).add(item.stem));
     try {
-      const result = await dataServiceRef.current.upload_image(`${item.stem}.${item.format}`);
-      setLocalImages((prev) => prev.filter((i) => i.stem !== item.stem));
-      // Take the stored name from the service rather than reconstructing it.
-      // The upload transcodes to OME-TIFF, so the uploaded extension is not
-      // the local one and is no longer always `.png` either; a guess here
-      // would put a row in the list pointing at a file that does not exist.
-      setImages((prev) => {
-        const name = result?.name || `${item.stem}.tif`;
-        return [
-          ...(prev ?? []),
-          { stem: item.stem, name, state: 'local' as const, path: `images/${name}` },
-        ];
-      });
+      await uploadFromFolder(artifactId, item);
       return true;
     } catch (err) {
-      setError(`Failed to upload "${item.stem}": ${(err as Error).message || 'unknown error'}`);
+      setError(`Could not upload "${item.stem}": ${hyphaErrorText(err, 'unknown error')}`);
       return false;
     } finally {
       setUploadingStems((prev) => {
@@ -1569,7 +1603,7 @@ print("Service registered successfully", end='')
         return next;
       });
     }
-  }, []);
+  }, [artifactId]);
 
   // Reconcile `images/manifest.json` after the set of image files changes
   // (broker v0.10.0). The broker unions the manifest with the `images/`
@@ -1597,7 +1631,7 @@ print("Service registered successfully", end='')
   );
 
   const handleUploadAll = async () => {
-    if (!dataServiceRef.current || localImages.length === 0) return;
+    if (!folderMounted || localImages.length === 0) return;
     const items = [...localImages];
     setUploadProgress({ current: 0, total: items.length });
     let uploaded = 0;
@@ -1611,7 +1645,7 @@ print("Service registered successfully", end='')
 
   const handleSelectImage = (row: ImageRow) => {
     setSelectedStem(row.stem);
-    if (!row.isCloud && !uploadingStems.has(row.stem)) {
+    if (!row.isCloud && folderMounted && !uploadingStems.has(row.stem)) {
       uploadImageAndSync({ stem: row.stem, format: row.format! });
     }
   };
@@ -1933,6 +1967,22 @@ print("Service registered successfully", end='')
     );
   };
 
+  const stepAddsImages = nextStep?.id === 'add-images' || nextStep?.id === 'adding-images';
+  /** One place to add images: the next step while there are none, the action bar after that. */
+  const addImagesMenu = (primary: boolean) => (
+    <AddImagesMenu
+      primary={primary}
+      testId={primary && nextStep ? `dataset-next-step-${nextStep.id}` : 'add-images'}
+      canMount={canMountLocalFolder()}
+      folderMounted={folderMounted}
+      busyLabel={mounting || waitingForKernel ? 'Reading folder...' : addingImages ? 'Adding images...' : null}
+      onMountFolder={() => void handleMountFolder()}
+      onUploadFiles={() => filePickerRef.current?.click()}
+      onUploadFolder={() => folderPickerRef.current?.click()}
+      onLinkRemote={() => setShowImportRemoteModal(true)}
+    />
+  );
+
   const renderImageRow = (row: ImageRow) => {
     // The state icons carry their meaning in a <title>, which an `aria-hidden`
     // SVG never delivers and a non-hidden one would splice into the row's
@@ -2005,6 +2055,11 @@ print("Service registered successfully", end='')
               )
             ) : uploadingStems.has(row.stem) ? (
               <Spinner className="w-4 h-4 text-purple-500 shrink-0" />
+            ) : !folderMounted ? (
+              <svg className="w-4 h-4 text-gray-300 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" role="img" aria-label="Not uploaded, folder not mounted">
+                <title>Not uploaded, folder not mounted</title>
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
+              </svg>
             ) : (
               <button
                 type="button"
@@ -2440,23 +2495,22 @@ print("Service registered successfully", end='')
           data-testid="dataset-next-step"
         >
           <span className="text-sm text-gray-600 mr-auto">{nextStep.reason}</span>
+          {stepAddsImages ? (
+            addImagesMenu(true)
+          ) : (
           <button
             onClick={() => {
-              if (nextStep.id === 'add-images') handleUploadClick();
-              else if (nextStep.id === 'define-task') setNewLabelRequests((n) => n + 1);
+              if (nextStep.id === 'define-task') setNewLabelRequests((n) => n + 1);
               else if (nextStep.id === 'invite') setShowShareModal(true);
               else if (nextStep.id === 'annotate') navigateToAnnotate(navigate, artifactId, selectedLabel);
               else if (nextStep.id === 'train') setShowFinetuneLabelDialog(true);
             }}
-            // Only the add-images branch opens a picker, so only it can start a
-            // second mount over one already in flight. The row button that does
-            // the same thing has carried this guard all along.
-            disabled={nextStep.id === 'adding-images'}
             className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-semibold shadow-sm transition-[transform,background-color] duration-150 active:scale-[0.97] disabled:opacity-50 disabled:cursor-not-allowed"
             data-testid={`dataset-next-step-${nextStep.id}`}
           >
             {nextStep.label}
           </button>
+          )}
         </div>
       )}
 
@@ -2465,28 +2519,11 @@ print("Service registered successfully", end='')
       <div className="flex flex-wrap items-center gap-2 mb-4">
         {!finetuneViewOpen && (
           <>
-            <button
-              onClick={folderMounted ? handleUnmount : handleUploadClick}
-              disabled={mounting || waitingForKernel || pickedUploading}
-              className="px-3.5 py-2 bg-white border border-gray-200 rounded-lg hover:border-purple-300 hover:bg-purple-50 text-sm font-medium text-gray-700 transition-colors disabled:opacity-60"
-            >
-              {/* One sentence for both steps of reading a folder. Which of the
-                  page's internals it is waiting on ("kernel") means nothing to
-                  the person who picked the folder. */}
-              {waitingForKernel || mounting
-                ? 'Reading folder...'
-                : folderMounted
-                ? 'Unmount folder'
-                : canMountLocalFolder()
-                ? 'Mount local folder'
-                : // No folder to mount in this browser, so the button says what
-                  // it will actually do. Naming the mount here and then opening
-                  // a file dialog would be the page describing itself wrongly.
-                  'Add images'}
-            </button>
-            {/* The non-Chromium route, in two inputs: files and a folder.
-                Hidden rather than absent, because the buttons above open
-                them.
+            {/* Not before the list is read: with no images the button is in
+                the strip above, and it must not move while someone uses it. */}
+            {images !== null && !stepAddsImages && addImagesMenu(false)}
+            {/* Uploading, in two inputs: files and a folder. Hidden rather
+                than absent, because the menu opens them.
 
                 `webkitdirectory` IS set on the second one, and my first
                 version said it could not be, on the grounds that it is as
@@ -2499,8 +2536,7 @@ print("Service registered successfully", end='')
 
                 It is NOT the same thing as mounting: this copies the files it
                 is given, where a mount keeps a live handle on the folder. So
-                it is offered beside the file pick rather than as a
-                replacement for the mount button. */}
+                the menu offers it only where a folder cannot be mounted. */}
             <input
               ref={filePickerRef}
               type="file"
@@ -2522,70 +2558,12 @@ print("Service registered successfully", end='')
               className="hidden"
               data-testid="local-folder-picker"
             />
-            {!canMountLocalFolder() && (
-              <button
-                onClick={() => folderPickerRef.current?.click()}
-                disabled={pickedUploading}
-                className="px-3.5 py-2 bg-white border border-gray-200 rounded-lg hover:border-purple-300 hover:bg-purple-50 text-sm font-medium text-gray-700 transition-colors disabled:opacity-60"
-              >
-                Add a folder
-              </button>
-            )}
             {pickedUpload && (
               <span className="text-xs text-gray-500" data-testid="picked-upload-status">
                 {pickedUpload}
               </span>
             )}
           </>
-        )}
-        {!finetuneViewOpen && localImages.length > 0 && (
-          <button
-            onClick={handleUploadAll}
-            disabled={!!uploadProgress}
-            className={`px-3.5 py-2 rounded-lg text-sm font-medium shadow-sm transition-all flex items-center gap-1.5 ${
-              uploadProgress
-                ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                : 'bg-gradient-to-r from-blue-50 to-indigo-50 text-blue-700 border border-blue-200 hover:from-blue-100 hover:to-indigo-100 hover:shadow-md active:scale-[0.98]'
-            }`}
-          >
-            {uploadProgress ? (
-              <>
-                <svg className="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                  <path
-                    className="opacity-75"
-                    fill="currentColor"
-                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                  />
-                </svg>
-                Uploading {uploadProgress.current}/{uploadProgress.total}...
-              </>
-            ) : (
-              <>
-                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
-                </svg>
-                Upload all
-              </>
-            )}
-          </button>
-        )}
-        {!finetuneViewOpen && (
-          <button
-            onClick={() => setShowImportRemoteModal(true)}
-            title="Link an image that stays where it is, without copying it here"
-            className="px-3.5 py-2 bg-white border border-gray-200 rounded-lg hover:border-indigo-300 hover:bg-indigo-50 text-sm font-medium text-gray-700 transition-colors flex items-center gap-1.5"
-          >
-            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M13.19 8.688a4.5 4.5 0 011.242 7.244l-4.5 4.5a4.5 4.5 0 01-6.364-6.364l1.757-1.757m13.35-.622l1.757-1.757a4.5 4.5 0 00-6.364-6.364l-4.5 4.5a4.5 4.5 0 001.242 7.244"
-              />
-            </svg>
-            Link OME-Zarr
-          </button>
         )}
         {selectedLabel && (
           <button
@@ -2657,7 +2635,7 @@ print("Service registered successfully", end='')
               <p className="text-xs text-gray-400">
                 {finetuneViewOpen
                   ? `${displayedImageRows.length} annotated`
-                  : `${imageRows.length} total${localImages.length > 0 ? ` · ${localImages.length} pending upload` : ''}`}
+                  : `${imageRows.length} total${localImages.length > 0 ? ` · ${localImages.length} not uploaded` : ''}`}
               </p>
             </div>
             <button
@@ -2685,6 +2663,19 @@ print("Service registered successfully", end='')
               </svg>
             </button>
           </div>
+          {!finetuneViewOpen && images !== null && (
+            <ImageSourcesList
+              folder={folderHere && { name: folderHere.name, waiting: localImages.length, mounted: folderHere.mounted, shared: folderShared }}
+              isPublic={!!dataset?.public}
+              uploaded={images.filter((i) => i.state !== 'remote').length}
+              linked={images.filter((i) => i.state === 'remote').length}
+              uploadProgress={uploadProgress}
+              busy={mounting || waitingForKernel}
+              onUnmount={handleUnmount}
+              onMountAgain={() => void handleMountFolder()}
+              onUploadAll={() => void handleUploadAll()}
+            />
+          )}
           {finetuneViewOpen && hiddenRemoteAnnotatedCount > 0 && (
             <p className="px-4 py-2 text-xs text-indigo-700 bg-indigo-50 border-b border-indigo-100">
               {hiddenRemoteAnnotatedCount} annotated image{hiddenRemoteAnnotatedCount === 1 ? ' is' : 's are'} not
@@ -2736,7 +2727,7 @@ print("Service registered successfully", end='')
                 Your images are being added. They will appear here when they are ready.
               </p>
             ) : imageRows.length === 0 ? (
-              <p className="text-sm text-gray-400 text-center py-8 px-4">No images yet. Mount a folder to get started.</p>
+              <p className="text-sm text-gray-400 text-center py-8 px-4">No images yet.</p>
             ) : (
               <div className="divide-y divide-gray-100">{imageRows.map((row) => renderImageRow(row))}</div>
             )}
@@ -2793,7 +2784,23 @@ print("Service registered successfully", end='')
                       Uploading...
                     </>
                   ) : (
-                    linkedUnlisted === selectedStem ? 'Loading image...' : 'This image has not been uploaded yet.'
+                    linkedUnlisted === selectedStem ? (
+                      'Loading image...'
+                    ) : folderMounted ? (
+                      'This image has not been uploaded yet.'
+                    ) : (
+                      <>
+                        <p className="mb-3 text-gray-600">Mount the folder again to open this image.</p>
+                        <button
+                          type="button"
+                          onClick={() => void handleMountFolder()}
+                          disabled={mounting || waitingForKernel}
+                          className="px-3.5 py-1.5 bg-purple-600 text-white rounded-lg hover:bg-purple-700 active:scale-[0.97] text-sm font-medium transition-[background-color,transform] duration-150 disabled:opacity-50"
+                        >
+                          {mounting || waitingForKernel ? 'Reading folder...' : 'Mount the folder'}
+                        </button>
+                      </>
+                    )
                   )}
                 </div>
               )

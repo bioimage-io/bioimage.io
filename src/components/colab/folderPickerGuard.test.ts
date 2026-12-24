@@ -2,12 +2,12 @@ import fs from 'fs';
 import path from 'path';
 
 /**
- * Neither folder picker may be called without checking for it first.
+ * The folder picker may not be called without checking for it first.
  *
- * Both call sites used to invoke `window.showDirectoryPicker()` unguarded, so
+ * It used to invoke `window.showDirectoryPicker()` unguarded, so
  * Firefox and Safari rendered their own TypeError as the error message. That
  * is the defect this row exists to end, and it is the one thing here that
- * cannot be caught by mounting anything: jest never mounts either component,
+ * cannot be caught by mounting anything: jest never opens the browser's folder window,
  * and the production build compiles an unguarded call happily. So it is
  * checked as source text.
  *
@@ -24,7 +24,7 @@ import path from 'path';
 const read = (file: string) => fs.readFileSync(path.join(__dirname, file), 'utf8');
 
 describe('no folder picker is called without checking for it first', () => {
-  const callers = ['CreateDatasetModal.tsx', 'DatasetOverview.tsx'];
+  const callers = ['DatasetOverview.tsx'];
 
   it.each(callers)('%s guards the call', (file) => {
     const source = read(file);

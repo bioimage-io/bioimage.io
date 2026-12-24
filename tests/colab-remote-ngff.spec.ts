@@ -134,12 +134,13 @@ test.describe('remote OME-Zarr source (design steps 4 and 6)', () => {
     await page.goto(`/#/colab/${ALIAS}`);
 
     // --- the dataset opens and is empty -----------------------------------
-    const linkButton = page.getByRole('button', { name: /link ome-zarr/i });
-    await expect(linkButton).toBeVisible({ timeout: 60_000 });
+    const addButton = page.getByRole('button', { name: 'Add images' }).first();
+    await expect(addButton).toBeVisible({ timeout: 60_000 });
 
     // --- link the remote store --------------------------------------------
-    await linkButton.click();
-    const dialog = page.getByRole('dialog', { name: /import a remote ome-zarr source/i });
+    await addButton.click();
+    await page.getByRole('menuitem', { name: /link a remote ome-zarr/i }).click();
+    const dialog = page.getByRole('dialog', { name: /link a remote ome-zarr image/i });
     await expect(dialog).toBeVisible();
 
     await dialog.getByLabel(/store url/i).fill(STORE_ROOT);
@@ -150,7 +151,7 @@ test.describe('remote OME-Zarr source (design steps 4 and 6)', () => {
     await expect(dialog.getByText(/271 x 275 pixels/)).toBeVisible({ timeout: 90_000 });
 
     // Step two. No region drawn, so the whole store is linked.
-    await dialog.getByLabel(/name in this dataset/i).fill(IMAGE_NAME);
+    await dialog.getByLabel(/^name/i).fill(IMAGE_NAME);
     await dialog.getByRole('button', { name: /^link image$/i }).click();
     await expect(dialog).toBeHidden({ timeout: 90_000 });
 
@@ -231,8 +232,9 @@ test.describe('remote OME-Zarr source (design steps 4 and 6)', () => {
     await injectToken(page, token!);
     await page.goto(`/#/colab/${ALIAS}`);
 
-    await page.getByRole('button', { name: /link ome-zarr/i }).click();
-    const dialog = page.getByRole('dialog', { name: /import a remote ome-zarr source/i });
+    await page.getByRole('button', { name: 'Add images' }).first().click({ timeout: 90_000 });
+    await page.getByRole('menuitem', { name: /link a remote ome-zarr/i }).click();
+    const dialog = page.getByRole('dialog', { name: /link a remote ome-zarr image/i });
     await dialog.getByLabel(/store url/i).fill(STORE_ROOT);
     await dialog.getByRole('button', { name: /check source/i }).click();
     await expect(dialog.getByText(/271 x 275 pixels/)).toBeVisible({ timeout: 90_000 });
@@ -275,9 +277,9 @@ test.describe('remote OME-Zarr source (design steps 4 and 6)', () => {
 
     // 128 x 96 x uint16 x 2 channels = 48 KB, well under the broker's gate,
     // so the estimate is the plain one rather than the over-budget warning.
-    await expect(dialog.getByText(/About 48 KB at full resolution/)).toBeVisible();
+    await expect(dialog.getByText(/About 48 KB/)).toBeVisible();
 
-    await dialog.getByLabel(/name in this dataset/i).fill(PATCH_NAME);
+    await dialog.getByLabel(/^name/i).fill(PATCH_NAME);
     await submit.click();
     await expect(dialog).toBeHidden({ timeout: 90_000 });
 

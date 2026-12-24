@@ -20,13 +20,13 @@ describe('channelDisplayNote', () => {
     // The failure this exists for: `rastersToRgba` maps fewer than three bands
     // to [b0, b0, b0], so a two-channel store looks like a plain grey image
     // with no sign that half of it is missing.
-    expect(channelDisplayNote(2)).toMatch(/two channels/);
-    expect(channelDisplayNote(2)).toMatch(/does not show the second/);
+    expect(channelDisplayNote(2)).toMatch(/^Two channels/);
+    expect(channelDisplayNote(2)).toMatch(/only the first is shown/);
   });
 
   it('counts how many channels a wide store loses', () => {
     expect(channelDisplayNote(7)).toMatch(/7 channels/);
-    expect(channelDisplayNote(7)).toMatch(/other 4/);
+    expect(channelDisplayNote(7)).toMatch(/not the other 4/);
   });
 
   it('says nothing when the store names no channels at all', () => {

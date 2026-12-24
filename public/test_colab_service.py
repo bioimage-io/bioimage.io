@@ -1,13 +1,13 @@
 """Tests for the OME-TIFF writer in ``colab_service.py``.
 
-Scope is deliberately the pure image functions. The service methods need a
-live Hypha connection and a Pyodide ``_pyfetch``, so they are not covered
-here; ``encode_ome_tiff`` is, because it is the part that can silently
-produce a file every downstream reader misinterprets.
+Mostly the pure image functions: ``encode_ome_tiff`` is the part that can
+silently produce a file every downstream reader misinterprets. Of the service
+methods only ``upload_image`` is covered, against a stand-in for the storage.
 
 Run: ``python3 -m pytest public/test_colab_service.py -q``
 """
 
+import asyncio
 import importlib.util
 import io
 import re
@@ -463,3 +463,109 @@ def test_the_channelled_pixels_are_still_bit_exact():
     assert back.shape == arr.shape
     assert back.dtype == arr.dtype
     assert np.array_equal(back, arr)
+
+
+# ---------------------------------------------------------------------------
+# Uploading one image of a mounted folder
+# ---------------------------------------------------------------------------
+
+
+class _Storage:
+    """The artifact manager and the storage behind its upload address."""
+
+    def __init__(self, stored=(), status=200):
+        self.stored, self.status, self.puts = list(stored), status, []
+        self.staged = True
+
+    async def read(self, **_):
+        return type("A", (), {"id": "x"})()
+
+    async def edit(self, artifact_id, stage):
+        self.staged = True
+
+    async def list_files(self, _artifact, dir_path=None, stage=None, limit=None):
+        assert (dir_path, stage) == ("images", True)
+        return [{"name": n, "type": "file"} for n in self.stored]
+
+    async def put_file(self, _artifact, file_path):
+        assert self.staged, "Artifact must be in staging mode."
+        return file_path
+
+    async def fetch(self, url, method="GET", body=None):
+        self.puts.append(url)
+        return type("R", (), {"status": self.status})()
+
+
+def _upload(tmp_path, monkeypatch, name, storage):
+    monkeypatch.setattr(cs, "_pyfetch", storage.fetch)
+    session = cs.ImageImportSession(
+        storage, "annotation-a", "n", "", tmp_path, "https://hypha"
+    )
+    return asyncio.run(session.upload_image(name))
+
+
+def _png(path):
+    cs.Image.fromarray(np.zeros((8, 8), np.uint8)).save(path, format="PNG")
+
+
+def test_upload_image_sends_the_file(tmp_path, monkeypatch):
+    _png(tmp_path / "a.png")
+    storage = _Storage()
+    assert _upload(tmp_path, monkeypatch, "a.png", storage)["uploaded"] is True
+    assert storage.puts == ["images/a.tif"]
+
+
+def test_upload_image_finds_a_file_with_an_upper_case_extension(tmp_path, monkeypatch):
+    # The folder is listed with the extension in lower case.
+    _png(tmp_path / "IMG_01.PNG")
+    storage = _Storage()
+    assert _upload(tmp_path, monkeypatch, "IMG_01.png", storage)["uploaded"] is True
+    assert storage.puts == ["images/IMG_01.tif"]
+
+
+def test_upload_image_says_why_a_file_cannot_be_read(tmp_path, monkeypatch):
+    (tmp_path / "broken.png").write_bytes(b"not an image")
+    result = _upload(tmp_path, monkeypatch, "broken.png", _Storage())
+    assert result["uploaded"] is False and result["error"]
+
+
+def test_upload_image_says_so_when_the_file_is_gone(tmp_path, monkeypatch):
+    result = _upload(tmp_path, monkeypatch, "gone.png", _Storage())
+    assert result["uploaded"] is False
+    assert result["error"] == "The file is not in the folder any more."
+
+
+def test_upload_image_reports_a_refused_upload(tmp_path, monkeypatch):
+    _png(tmp_path / "a.png")
+    result = _upload(tmp_path, monkeypatch, "a.png", _Storage(status=403))
+    assert result["uploaded"] is False and "403" in result["error"]
+
+
+def test_upload_image_never_replaces_one_that_arrived_meanwhile(tmp_path, monkeypatch):
+    # Another person's folder may hold a different picture of the same name.
+    _png(tmp_path / "a.png")
+    storage = _Storage(stored=["a.png", "ab.tif"])
+    result = _upload(tmp_path, monkeypatch, "a.png", storage)
+    assert result == {"stem": "a", "name": "a.png", "uploaded": True}
+    assert storage.puts == []
+
+
+def test_the_second_image_arrives_after_the_dataset_was_committed(tmp_path, monkeypatch):
+    # The annotation service commits the dataset after every upload, and a
+    # committed dataset takes no file until it is opened for changes again.
+    for name in ("a.png", "b.png"):
+        _png(tmp_path / name)
+    storage = _Storage()
+    monkeypatch.setattr(cs, "_pyfetch", storage.fetch)
+    session = cs.ImageImportSession(
+        storage, "annotation-a", "n", "", tmp_path, "https://hypha"
+    )
+
+    async def both():
+        first = await session.upload_image("a.png")
+        storage.staged = False
+        return first, await session.upload_image("b.png")
+
+    first, second = asyncio.run(both())
+    assert first["uploaded"] is True
+    assert second == {"stem": "b", "name": "b.tif", "uploaded": True}
