@@ -292,9 +292,10 @@ export const useHyphaStore = create<HyphaState>((set, get) => ({
     // current connection state instead so a burst of failing RPC calls
     // doesn't trigger a storm of reconnects.
     const cooldown = RECONNECT_COOLDOWN_MS - (Date.now() - lastReconnectAt);
-    // Work that holds the session is not left without an attempt: a second
-    // drop right after a reconnect would otherwise never be tried again.
-    if (cooldown > 0 && (get().isConnected || !isSessionHeld())) {
+    // A second drop right after an attempt is not left without one: nothing
+    // else would try again, and the page would say "reconnecting" for good. It
+    // waits for the rest of the pause. Without a login there is nothing to try.
+    if (cooldown > 0 && (get().isConnected || !(isSessionHeld() || getSavedToken()))) {
       return get().isConnected;
     }
 
@@ -303,7 +304,11 @@ export const useHyphaStore = create<HyphaState>((set, get) => ({
       // Show the reconnecting state as soon as an attempt actually starts.
       set({ connectionStatus: 'reconnecting' });
       try {
-        if (cooldown > 0) await waitForConnection(cooldown);
+        if (cooldown > 0) {
+          await waitForConnection(cooldown);
+          // Somebody has connected meanwhile, by a login for example.
+          if (get().isConnected) return true;
+        }
         for (let attempt = 1; attempt <= RECONNECT_MAX_ATTEMPTS || isSessionHeld(); attempt++) {
           if (signOuts !== began) return false;
           const savedToken = getSavedToken();

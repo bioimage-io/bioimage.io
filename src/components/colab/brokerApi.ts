@@ -411,6 +411,38 @@ export interface TrainingUrls {
   split: SplitDoc;
 }
 
+/** The call was not made again, because the person who started it is not the one who is logged in now. */
+class AnotherPersonError extends Error {
+  constructor() {
+    // The first call may have arrived before its connection broke, so this does
+    // not say that nothing was done.
+    super('This may not have been done, because somebody else logged in meanwhile. Check before you try again.');
+    this.name = 'AnotherPersonError';
+  }
+}
+
+let lastPerson: string | null = null;
+/**
+ * To be called when something starts. The answer is to be called before it is
+ * tried again: it throws when a different person is logged in by then, because
+ * the service does what it is asked as whoever is logged in.
+ *
+ * Somebody who has logged out is still the one who started it. A visitor who was
+ * never logged in is nobody in particular, and may go on with their first login.
+ */
+function onlyForThisPerson(): () => void {
+  const loggedIn = () => {
+    const { user } = useHyphaStore.getState();
+    return user?.email ? (user.id as string) : null;
+  };
+  lastPerson = loggedIn() ?? lastPerson;
+  const startedBy = lastPerson;
+  return () => {
+    const now = loggedIn();
+    if (startedBy !== null && now !== null && now !== startedBy) throw new AnotherPersonError();
+  };
+}
+
 /**
  * Retry *fn* up to `maxAttempts` times with a fixed backoff between
  * attempts. Unlike `datasetApi.ts`'s `withStageRetry` (which only retries
@@ -419,13 +451,14 @@ export interface TrainingUrls {
  * read-path RPCs (`get_dataset_index`, `get_embedding_urls`) do not, and
  * broker RPCs in general should tolerate a transient network/Ray hiccup
  * (colab-rework-plan.md F5). A refused permission is an answer, not a hiccup,
- * so it is passed on at once.
+ * so it is passed on at once. Not retried once another person has logged in.
  */
 export async function withRetry<T>(
   fn: () => Promise<T>,
   maxAttempts = 3,
   backoffMs = 1000,
 ): Promise<T> {
+  const assertSamePerson = onlyForThisPerson();
   let lastErr: unknown;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
@@ -434,6 +467,7 @@ export async function withRetry<T>(
       lastErr = err;
       if (attempt === maxAttempts || isPermissionRefusal(String((err as Error)?.message ?? err))) throw err;
       await new Promise((resolve) => setTimeout(resolve, backoffMs));
+      assertSamePerson();
     }
   }
   throw lastErr;
@@ -485,8 +519,12 @@ class BrokerReconnectFailedError extends Error {}
  * retry the call exactly once against the refreshed server. Only surfaces
  * the error to the caller if that retry also fails, or if the failure
  * wasn't connection-shaped to begin with (colab-rework-plan.md §14b item 1).
+ *
+ * Not repeated when another person has logged in by then: it would be done in
+ * their name.
  */
 async function callBroker<T>(server: any, fn: (broker: any, server: any) => Promise<T>): Promise<T> {
+  const assertSamePerson = onlyForThisPerson();
   try {
     const broker = await resolveBrokerService(server);
     return await fn(broker, server);
@@ -500,6 +538,7 @@ async function callBroker<T>(server: any, fn: (broker: any, server: any) => Prom
     }
     const freshServer = useHyphaStore.getState().server;
     const broker = await resolveBrokerService(freshServer);
+    assertSamePerson();
     return await fn(broker, freshServer);
   }
 }
