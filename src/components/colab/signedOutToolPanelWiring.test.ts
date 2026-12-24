@@ -36,7 +36,8 @@ import path from 'path';
  * that the panels render. What it CAN tell you is which flag the gate reads,
  * and that the flag means what its name says, which is the thing that went
  * wrong. The rendering half is covered live, in a real browser against a real
- * refusal, by the anonymous-session spec.
+ * refusal, by the anonymous-session spec, and since then on the mounted page in
+ * `AnnotatePage.logout.test.tsx`.
  */
 
 const PAGE = fs.readFileSync(
@@ -54,10 +55,13 @@ function indexCatch(source: string): string {
 }
 
 describe('the tool panels are gated on the dataset READ, not on any refusal', () => {
-  it('the gate reads indexRefused', () => {
+  it('the gate reads withheld: the index read was refused, or somebody logged out', () => {
     // The literal gate, immediately before the layout that holds every box. If someone
     // widens this back to `permissionDenied` the save-path regression returns.
-    expect(PAGE).toMatch(/\{!indexRefused && \(\s*<AnnotateLayout\s+tools=\{\(\s*<ToolBar/);
+    expect(PAGE).toMatch(/\{!withheld && \(\s*<AnnotateLayout\s+tools=\{\(\s*<ToolBar/);
+    // And what it is made of. A logout withholds everything but a public
+    // dataset, without waiting for the read to be refused.
+    expect(PAGE).toMatch(/const withheld = indexRefused \|\| \(loggedOut && !openToAll\);/);
   });
 
   it('and NOT permissionDenied', () => {
@@ -91,7 +95,7 @@ describe('the tool panels are gated on the dataset READ, not on any refusal', ()
 
   it('every panel still takes disabled from permissionDenied', () => {
     // The other half of the distinction, and the half a review had to measure
-    // because this file did not. Narrowing the GATE to `indexRefused` is only
+    // because this file did not. Narrowing the GATE to `withheld` is only
     // correct if the panels still DIM on the two permissionDenied states where
     // the visitor can read the dataset: a refused save and a refused image
     // load. Dropping the prop (which the first version of this change did)
@@ -119,7 +123,7 @@ describe('the tool panels are gated on the dataset READ, not on any refusal', ()
     // leaves a version that only dims and never withholds, which is what the
     // row this change belongs to was filed about.
     expect(PAGE).toMatch(
-      /\{!indexRefused && \(\s*<AnnotateLayout\s+tools=\{\(\s*<ToolBar\s+disabled=\{!!permissionDenied\}/,
+      /\{!withheld && \(\s*<AnnotateLayout\s+tools=\{\(\s*<ToolBar\s+disabled=\{!!permissionDenied\}/,
     );
   });
 

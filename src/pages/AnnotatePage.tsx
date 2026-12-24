@@ -167,6 +167,8 @@ const AnnotatePage: React.FC<AnnotatePageProps> = ({ backTo }) => {
   // (annotator, public, or logged-out visitors).
   const { server, user, artifactManager } = useHyphaStore();
   const [callerRole, setCallerRole] = useState<BrokerRole | null>(null);
+  /** The dataset is public, so everybody may see it. Null while that is not known. */
+  const [openToAll, setOpenToAll] = useState<boolean | null>(null);
 
   useEffect(() => {
     if (!sessionId || !user?.email || !server) {
@@ -176,7 +178,9 @@ const AnnotatePage: React.FC<AnnotatePageProps> = ({ backTo }) => {
     let cancelled = false;
     getDataset(server, toArtifactId(sessionId))
       .then((dataset) => {
-        if (!cancelled) setCallerRole(dataset.role);
+        if (cancelled) return;
+        setCallerRole(dataset.role);
+        setOpenToAll(dataset.public === true);
       })
       .catch(() => {
         if (!cancelled) setCallerRole(null);
@@ -714,6 +718,19 @@ print('CLAHE packages ready')
   // about `permissionDenied`, including the access card and its poll, is
   // unchanged.
   const [indexRefused, setIndexRefused] = useState(false);
+  /** The card came up because of a save, on a dataset that can be read. */
+  const [saveRefused, setSaveRefused] = useState(false);
+
+  // Somebody logged out on this page. It may take a while until a connection
+  // without the login is refused, and with the network down it never is, so
+  // this does not wait for that: only a dataset known to be public stays.
+  const [wasSignedIn, setWasSignedIn] = useState(false);
+  useEffect(() => {
+    if (user?.email) setWasSignedIn(true);
+  }, [user?.email]);
+  const loggedOut = wasSignedIn && !user?.email;
+  /** Nothing of the dataset may be seen. The drawing is hidden, not lost: it is there after a login. */
+  const withheld = indexRefused || (loggedOut && !openToAll);
 
   // Auto-open the tutorial on a first visit, but ONLY once ACCESS IS KNOWN.
   //
@@ -766,6 +783,7 @@ print('CLAHE packages ready')
     if (!service) return;
     let cancelled = false;
     setPermissionDenied(false);
+    setSaveRefused(false);
     setIndexRefused(false);
     setIndexFailed(false);
     setRequestAccessState('idle');
@@ -774,6 +792,8 @@ print('CLAHE packages ready')
       .then((index) => {
         if (!cancelled) {
           setDatasetIndex(index);
+          // Read without a login, so nobody needs one to see it.
+          if (index.role === 'public') setOpenToAll(true);
           lastIndexFetchAtRef.current = Date.now();
         }
       })
@@ -836,6 +856,7 @@ print('CLAHE packages ready')
   const handleRetryConnection = useCallback(() => {
     setError(null);
     setPermissionDenied(false);
+    setSaveRefused(false);
     setIndexRefused(false);
     retryService();
   }, [setError, retryService]);
@@ -853,6 +874,7 @@ print('CLAHE packages ready')
         setDatasetIndex(index);
         lastIndexFetchAtRef.current = Date.now();
         setPermissionDenied(false);
+        setSaveRefused(false);
         // The read just SUCCEEDED, so whatever refused it no longer does and
         // the panels come back as the card goes away.
         setIndexRefused(false);
@@ -2066,6 +2088,7 @@ print('CLAHE packages ready')
         // requires a Hypha login (colab-rework-plan.md F5, revised).
         addBanner('Log in to save annotations', 'warning', 8000);
         setPermissionDenied(true);
+        setSaveRefused(true);
       } else {
         addBanner('Failed to save annotation', 'error', 8000, fullError);
         setError(fullError);
@@ -2389,7 +2412,7 @@ print("CLAHE_RESULT:" + result_b64)
   const aiBoxReady = microSamAvailable && embeddingReady && decoderReady;
 
   // Determine the status message for the overlay
-  const showStatusOverlay = !permissionDenied && (
+  const showStatusOverlay = !permissionDenied && !withheld && (
     serviceLoading || serviceError || (!hasLoadedOnce && !error) || (error && !hasLoadedOnce)
   );
   let statusMessage = '';
@@ -2485,7 +2508,7 @@ print("CLAHE_RESULT:" + result_b64)
               className="h-7 group-hover:scale-105 transition-transform duration-300"
             />
           </Link>
-          {serviceConfig?.label && (
+          {serviceConfig?.label && !withheld && (
             <LabelChip
               labels={labels}
               loading={labelsLoading}
@@ -2565,7 +2588,7 @@ print("CLAHE_RESULT:" + result_b64)
       {/* Fullscreen annotation area — the viewer fills the entire route;
           the boxes float on top of it (see AnnotateLayout). */}
       <Box sx={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>
-      {/* `indexRefused`: this visitor cannot read the dataset at all, so there
+      {/* `withheld`: this visitor cannot read the dataset at all, so there
           is nothing for a tool to act on and the panels are WITHHELD. Dimming
           them would still put every tool and its help text behind the login
           prompt.
@@ -2574,7 +2597,7 @@ print("CLAHE_RESULT:" + result_b64)
           load, where the visitor CAN read the dataset. There the panels stay,
           disabled under the access card, so assistive tech is not told that
           they are live. */}
-      {!indexRefused && (
+      {!withheld && (
         <AnnotateLayout
           tools={(
             <ToolBar
@@ -2629,6 +2652,7 @@ print("CLAHE_RESULT:" + result_b64)
           actually visible instead of centering behind the header. */}
       <Box sx={{ position: 'absolute', top: 'var(--annotate-header-h)', left: 0, right: 0, bottom: 0 }}>
         {imageUrl && !allAnnotatedInfo && !noImagesInfo && (
+          <Box sx={{ position: 'absolute', inset: 0 }} style={{ visibility: withheld ? 'hidden' : 'visible' }}>
           <AnnotationViewer
             imageUrl={imageUrl}
             imageWidth={imageWidth}
@@ -2644,6 +2668,7 @@ print("CLAHE_RESULT:" + result_b64)
             onToast={handleMergeToast}
             onExpanderActionReady={handleExpanderActionReady}
           />
+          </Box>
         )}
 
         {/* Diameter measurement overlay */}
@@ -2691,7 +2716,7 @@ print("CLAHE_RESULT:" + result_b64)
           </Box>
         )}
 
-        {allAnnotatedInfo && (
+        {!withheld && allAnnotatedInfo && (
           <Box
             sx={{
               position: 'absolute',
@@ -2742,7 +2767,7 @@ print("CLAHE_RESULT:" + result_b64)
           </Box>
         )}
 
-        {noImagesInfo && (
+        {!withheld && noImagesInfo && (
           <Box
             sx={{
               position: 'absolute',
@@ -2793,7 +2818,7 @@ print("CLAHE_RESULT:" + result_b64)
           </Box>
         )}
 
-        {permissionDenied && (
+        {(permissionDenied || withheld) && (
           <Box
             sx={{
               position: 'absolute',
@@ -2801,7 +2826,8 @@ print("CLAHE_RESULT:" + result_b64)
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              bgcolor: 'rgba(0,0,0,0.03)',
+              // Over the image unless it may not be seen.
+              bgcolor: withheld ? '#1a1a2e' : 'rgba(0,0,0,0.03)',
               zIndex: 1100,
             }}
           >
@@ -2851,7 +2877,11 @@ print("CLAHE_RESULT:" + result_b64)
                     Log in to continue
                   </Typography>
                   <Typography variant="body1" color="text.secondary" sx={{ mb: 3 }}>
-                    This dataset is private. Log in with an account that has access to view and annotate it.
+                    {saveRefused && !withheld
+                      ? 'Saving needs a login. Your drawing stays here.'
+                      : indexRefused || openToAll === false
+                      ? 'This dataset is private. Log in with an account that has access to view and annotate it.'
+                      : 'Log in to go on with this dataset.'}
                   </Typography>
                   <Box sx={{ display: 'flex', justifyContent: 'center' }}>
                     <LoginButton />
@@ -2862,7 +2892,7 @@ print("CLAHE_RESULT:" + result_b64)
           </Box>
         )}
 
-        {(showStatusOverlay || isLoadingImage || isSaving || isRunningCellpose) && (
+        {!withheld && (showStatusOverlay || isLoadingImage || isSaving || isRunningCellpose) && (
           <Box
             sx={{
               position: 'absolute',
@@ -2909,7 +2939,8 @@ print("CLAHE_RESULT:" + result_b64)
           </Box>
         )}
 
-        <FloatingBanners banners={banners} />
+        {/* They can name an image. */}
+        {!withheld && <FloatingBanners banners={banners} />}
       </Box>
 
       <ConfirmDialog
@@ -2963,7 +2994,7 @@ print("CLAHE_RESULT:" + result_b64)
       <HelpTutorial open={helpOpen && !showStatusOverlay} onClose={() => setHelpOpen(false)} />
 
       <Dialog
-        open={refinePickerOpen}
+        open={refinePickerOpen && !withheld}
         onClose={() => setRefinePickerOpen(false)}
         maxWidth="sm"
         fullWidth

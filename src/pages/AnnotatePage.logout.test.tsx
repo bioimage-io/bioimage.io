@@ -36,11 +36,15 @@ jest.mock('../components/colab/datasetApi', () => ({
   discoverLabelsWithStatus: async () => ({ labels: [{ name: 'cells', description: '' }], listed: true }),
 }));
 jest.mock('../components/colab/imageSource', () => ({
-  openImageSource: async (ref: string) => ({
-    width: 100, height: 100, close: () => {}, displayUrl: async () => `blob:${ref}`,
-    getDrawable: async () => { throw new Error('no pixels'); }, levelForLongAxis: () => 0,
-  }),
+  openImageSource: async (ref: string) => {
+    if (mockImage.is === 'broken') throw new Error('This file is no image.');
+    return {
+      width: 100, height: 100, close: () => {}, displayUrl: async () => `blob:${ref}`,
+      getDrawable: async () => { throw new Error('no pixels'); }, levelForLongAxis: () => 0,
+    };
+  },
 }));
+const mockImage: { is: 'fine' | 'broken' } = { is: 'fine' };
 let canvas: VectorSource | null = null;
 const mockSetCanvas = (vs: VectorSource) => { canvas = vs; };
 jest.mock('../components/annotate/AnnotationViewer', () => ({
@@ -56,6 +60,10 @@ jest.mock('../components/annotate/AnnotationViewer', () => ({
 }));
 
 let isPublic = false;
+/** What the service tells the signed-in user about the dataset itself, if anything. */
+let mayAskAboutIt = true;
+let examples: any[] = [];
+let annotated = {};
 /** Who asked for addresses to save to, and got them. */
 const saved: string[] = [];
 /** A connection acts as the user whose token it was made with, else as nobody. */
@@ -65,9 +73,9 @@ const serverFor = ({ token }: { token?: string } = {}) => {
     throw new Error(`PermissionError: User 'anonymous' has role 'public' on 'x'; '${needs}' or higher is required`);
   };
   const calls: Record<string, () => Promise<unknown>> = {
-    get_dataset: async () => (token ? { role: 'owner', labels: [{ name: 'cells' }] } : refuse('annotator')),
+    get_dataset: async () => (token && mayAskAboutIt ? { role: 'owner', public: isPublic, labels: [{ name: 'cells' }] } : refuse('annotator')),
     get_dataset_index: async () => (token || isPublic
-      ? { images: [{ stem: 'a' }], embeddings: {}, labels: [{ name: 'cells' }], my_annotations: {}, role: token ? 'owner' : 'public' }
+      ? { images: [{ stem: 'a' }], embeddings: {}, labels: [{ name: 'cells' }], my_annotations: annotated, role: !token ? 'public' : mayAskAboutIt ? 'owner' : 'annotator' }
       : refuse('public')),
     get_image_url: async () => ({ stem: 'a', kind: 'file', read_url: 'a' }),
     get_my_annotation_url: async () => ({ exists: false }),
@@ -76,6 +84,7 @@ const serverFor = ({ token }: { token?: string } = {}) => {
       saved.push(token!);
       return { timestamp: '1', geojson_put_url: 'g', png_put_url: 'p' };
     },
+    get_label_example_urls: async () => examples,
     get_embedding_urls: async () => { throw new Error('none'); },
   };
   // As the real client: a service found once is asked over the connection it
@@ -97,12 +106,13 @@ const serverFor = ({ token }: { token?: string } = {}) => {
 };
 
 const saveButton = () => screen.queryByRole('button', { name: /Save Annotation/ });
+const open = (image = '&image=a') => render(
+  <MemoryRouter initialEntries={[`/colab/annotate?session_id=annotation-a&label=cells${image}`]}>
+    <AnnotatePage />
+  </MemoryRouter>,
+);
 const openAndDraw = async () => {
-  render(
-    <MemoryRouter initialEntries={['/colab/annotate?session_id=annotation-a&label=cells&image=a']}>
-      <AnnotatePage />
-    </MemoryRouter>,
-  );
+  open();
   await waitFor(() => expect(screen.getByTestId('viewer')).toHaveTextContent('blob:a'), { timeout: 5000 });
   // Opening an image ends with its saved masks on an empty canvas.
   await waitFor(() => expect(screen.queryByText('Loading image...')).toBeNull(), { timeout: 5000 });
@@ -129,6 +139,10 @@ beforeEach(async () => {
   resetBrokerServiceCache();
   canvas = null;
   saved.length = 0;
+  mayAskAboutIt = true;
+  examples = [];
+  annotated = {};
+  mockImage.is = 'fine';
   mockConnect.mockImplementation(async (config: any) => serverFor(config));
   global.fetch = (async () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '' })) as any;
   await act(async () => { await useHyphaStore.getState().connect({ server_url: 'https://x', token: 't' }); });
@@ -145,7 +159,129 @@ it('withholds a private dataset after a logout', async () => {
   await logOut();
   expect(await screen.findByText('Log in to continue', {}, { timeout: 5000 })).toBeInTheDocument();
   expect(saveButton()).toBeNull();
-  expect(screen.queryByRole('button', { name: /Draw Mask/ })).toBeNull();
+  expect(screen.queryByText('Draw Mask')).toBeNull();
+  expect(screen.getByTestId('viewer')).not.toBeVisible();
+  expect(screen.getByText(/This dataset is private/)).toBeInTheDocument();
+});
+
+/** The connection of the store and of the page is gone, and none can be made. */
+const network = {
+  off: () => mockConnect.mockRejectedValue(new Error('unreachable')),
+  on: () => mockConnect.mockImplementation(async (config: any) => serverFor(config)),
+};
+const wait = (ms: number) => act(async () => { await new Promise((r) => { setTimeout(r, ms); }); });
+const logIn = async (token: string) => {
+  localStorage.setItem('token', token);
+  localStorage.setItem('tokenExpiry', new Date(Date.now() + 3600e3).toISOString());
+  await act(async () => { await useHyphaStore.getState().connect({ server_url: 'https://x', token }); });
+};
+
+describe('a logout while the connection is broken', () => {
+  it('withholds a private dataset at once and asks for a login, not for patience', async () => {
+    isPublic = false;
+    await openAndDraw();
+    network.off();
+    await logOut();
+    expect(screen.getByText('Log in to continue')).toBeInTheDocument();
+    await wait(3000);
+    expect(screen.getByText('Log in to continue')).toBeInTheDocument();
+    expect(screen.queryByText(/Something went wrong|unavailable/)).toBeNull();
+    expect(screen.getByTestId('viewer')).not.toBeVisible();
+    expect(saveButton()).toBeNull();
+  });
+
+  it('shows no picture, no image name and no message of a private dataset either', async () => {
+    isPublic = false;
+    examples = [{ user_folder: 'user-u', stem: 'a', timestamp: '1', png_read_url: 'mask' }];
+    await openAndDraw();
+    await userEvent.click(screen.getByTestId('annotate-label-chip'));
+    expect(await screen.findByTestId('label-example')).toBeVisible();
+    network.off();
+    await logOut();
+    await wait(3000);
+    expect(screen.getByText('Log in to continue')).toBeInTheDocument();
+    expect(screen.queryByTestId('label-example')).toBeNull();
+    // Nor can it be opened again.
+    expect(screen.queryByTestId('annotate-label-chip')).toBeNull();
+    const seen = Array.from(document.querySelectorAll('img')).map((i) => i.getAttribute('src'));
+    expect(seen.filter((src) => /blob:|^a$|mask/.test(src ?? ''))).toEqual([]);
+  });
+
+  it('closes the list of images of a private dataset', async () => {
+    isPublic = false;
+    annotated = { cells: { a: { latest_ts: '1' } } };
+    open('');
+    await userEvent.click(await screen.findByRole('button', { name: /browse images/i }, { timeout: 5000 }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Browse images');
+    network.off();
+    await logOut();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), { timeout: 5000 });
+    expect(screen.getByText('Log in to continue')).toBeInTheDocument();
+    expect(screen.queryByText('All Images Annotated')).toBeNull();
+    expect(screen.queryByRole('button', { name: /browse images/i })).toBeNull();
+  });
+
+  it('takes a message about an image away', async () => {
+    isPublic = false;
+    mockImage.is = 'broken';
+    open();
+    const message = await screen.findByText(/this file is no image/i, {}, { timeout: 5000 });
+    network.off();
+    await logOut();
+    expect(screen.getByText('Log in to continue')).toBeInTheDocument();
+    expect(message).not.toBeInTheDocument();
+  });
+
+  it('shows the login card alone, when a save was still under way', async () => {
+    isPublic = false;
+    await openAndDraw();
+    global.fetch = (() => new Promise(() => {})) as any;
+    await userEvent.click(saveButton()!);
+    // One in the message, one over the image.
+    expect(await screen.findAllByRole('progressbar')).toHaveLength(2);
+    network.off();
+    await logOut();
+    expect(screen.getByText('Log in to continue')).toBeInTheDocument();
+    expect(screen.queryAllByRole('progressbar')).toHaveLength(0);
+    expect(screen.queryByText(/Something went wrong|unavailable/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /try again/i })).toBeNull();
+  });
+
+  it('does not call a dataset private when it could not find out', async () => {
+    isPublic = true;
+    mayAskAboutIt = false;
+    await openAndDraw();
+    network.off();
+    await logOut();
+    expect(screen.getByText('Log in to continue')).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/private/i);
+    expect(screen.getByTestId('viewer')).not.toBeVisible();
+  });
+
+  it('gives the drawing back after a login', async () => {
+    isPublic = false;
+    await openAndDraw();
+    network.off();
+    await logOut();
+    await wait(1000);
+    network.on();
+    await logIn('t2');
+    await waitFor(() => expect(screen.getByTestId('viewer')).toBeVisible(), { timeout: 5000 });
+    await waitFor(() => expect(saveButton()).toBeEnabled(), { timeout: 5000 });
+    expect(screen.queryByText('Log in to continue')).toBeNull();
+    expect(canvas!.getFeatures()).toHaveLength(1);
+  });
+
+  it('leaves a public dataset and its drawing in view', async () => {
+    isPublic = true;
+    await openAndDraw();
+    network.off();
+    await logOut();
+    await wait(3000);
+    expect(screen.queryByText('Log in to continue')).toBeNull();
+    expect(screen.getByTestId('viewer')).toBeVisible();
+    expect(canvas!.getFeatures()).toHaveLength(1);
+  });
 });
 
 it('keeps a public dataset and the drawing, but stores nothing for the user who logged out', async () => {
@@ -162,6 +298,26 @@ it('keeps a public dataset and the drawing, but stores nothing for the user who 
   await userEvent.click(saveButton()!);
   expect(await screen.findByText('Log in to continue', {}, { timeout: 5000 })).toBeInTheDocument();
   expect(saved).toEqual([]);
+  expect(screen.getByText(/Saving needs a login/)).toBeInTheDocument();
+  // A refused save does not take the tools away, it only dims them.
+  expect(screen.getByText('Draw Mask')).toBeInTheDocument();
+  expect(document.body).not.toHaveTextContent(/private/i);
+  expect(screen.getByTestId('viewer')).toBeVisible();
   // Still there for when they are back.
   expect(canvas!.getFeatures()).toHaveLength(1);
+});
+
+it('a visitor without a role on a public dataset is not told that it is private', async () => {
+  isPublic = true;
+  // Only annotators and above may ask about the dataset itself.
+  mayAskAboutIt = false;
+  await openAndDraw();
+  await logOut();
+  // The read without a login works, which is how the page learns that it is public.
+  await waitFor(() => expect(saveButton()).toBeEnabled(), { timeout: 6000 });
+  expect(screen.getByTestId('viewer')).toBeVisible();
+  await userEvent.click(saveButton()!);
+  expect(await screen.findByText(/Saving needs a login/, {}, { timeout: 5000 })).toBeInTheDocument();
+  expect(document.body).not.toHaveTextContent(/private/i);
+  expect(saved).toEqual([]);
 });
