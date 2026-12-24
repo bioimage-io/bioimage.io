@@ -2,20 +2,16 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import PartnerTooltip from './PartnerTooltip';
 import { partnerService, Partner } from '../services/partnerService';
 import { useHyphaStore } from '../store/hyphaStore';
+import { shufflePartnerOrder } from '../utils/partnerOrder';
 
 interface PartnerScrollProps {
   onPartnerClick?: (partnerId: string) => void;
 }
 
-// Fisher-Yates shuffle algorithm
-const shuffleArray = <T,>(array: T[]): T[] => {
-  const newArray = [...array];
-  for (let i = newArray.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [newArray[i], newArray[j]] = [newArray[j], newArray[i]];
-  }
-  return newArray;
-};
+// The reorder keeps ZeroCostDL4Mic and DL4MicEverywhere apart: their labels are long enough to
+// run into each other when they land side by side. See utils/partnerOrder.
+const shuffleArray = (array: Partner[]): Partner[] =>
+  shufflePartnerOrder(array, partner => partner.id);
 
 const PartnerScroll: React.FC<PartnerScrollProps> = ({ onPartnerClick }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -283,6 +279,10 @@ const PartnerScroll: React.FC<PartnerScrollProps> = ({ onPartnerClick }) => {
           
           <div
             ref={scrollRef}
+            // A handle for the browser test that counts the partners on the page. The list is
+            // reshuffled every few seconds and the tiles carry only utility classes, so without
+            // this a test has to guess at the DOM and would pass or fail for the wrong reason.
+            data-testid="partner-scroll"
             className="flex overflow-x-auto space-x-2 sm:space-x-3 py-3 sm:py-4 px-2 sm:px-4 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]"
             onScroll={(e) => {
               const target = e.target as HTMLDivElement;
