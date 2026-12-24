@@ -544,6 +544,18 @@ const ModelTester = forwardRef<ModelTesterHandle, ModelTesterProps>(({
                 if (!isLoading && displayResult) setShowReport(true);
                 setIsDialogOpen(true);
               }}
+              // AN ACCESSIBLE NAME AND VISIBLE TEXT. This was a tick or a cross and nothing
+              // else, so a screen reader announced an unlabelled button, and a sighted reader had
+              // a red mark sitting next to a red Withdraw button with nothing to tell them apart.
+              aria-label={
+                isLoading
+                  ? 'Model test running. Open the test report.'
+                  : displayResult
+                    ? `Model test ${displayResult.status === 'passed' ? 'passed' : 'failed'}`
+                      + `${isOutdated ? ', and the report is out of date' : ''}`
+                      + '. Open the test report.'
+                    : 'No test report yet'
+              }
               className={getPillClass()}
             >
               {isLoading ? (
@@ -564,6 +576,11 @@ const ModelTester = forwardRef<ModelTesterHandle, ModelTesterProps>(({
                         d={displayResult.status === 'passed' ? "M5 13l4 4L19 7" : "M6 18L18 6M6 6l12 12"} />
                     </svg>
                   )}
+                  <span className="ml-1 text-xs font-medium" data-testid="test-pill-text">
+                    {isOutdated
+                      ? 'Out of date'
+                      : displayResult.status === 'passed' ? 'Passed' : 'Failed'}
+                  </span>
                   <svg className="w-4 h-4 ml-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
                   </svg>

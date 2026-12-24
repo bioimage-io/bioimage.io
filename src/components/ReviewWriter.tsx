@@ -1,215 +1,44 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { Dialog, Transition } from '@headlessui/react';
 import { Fragment } from 'react';
 import { ClipboardDocumentCheckIcon } from '@heroicons/react/24/outline';
-
-interface ReviewSection {
-  title: string;
-  items: {
-    label: string;
-    key: string;
-    subItems?: { label: string; key: string; }[];
-  }[];
-}
+import { generateReviewComment } from '../utils/reviewComment';
+import { MarkControl, MarkLegend } from './ReviewMarkControl';
+import { ReviewChecklistState, useReviewChecklist } from '../hooks/useReviewChecklist';
 
 interface ReviewWriterProps {
   onSubmit: (comment: string) => void;
   isOpen: boolean;
   onClose: () => void;
+  /**
+   * The checklist the panel beside the model is marking. Passed in so the dialog opens on what
+   * the reviewer has already ticked rather than on an empty list: the two surfaces are one
+   * checklist, and a reviewer who marks six items in the panel and then opens this dialog to
+   * write the review must not have to mark them again.
+   *
+   * Optional, and the dialog keeps its own checklist when it is left out, so the dialog still
+   * works on its own wherever the panel is not rendered.
+   */
+  checklist?: ReviewChecklistState;
 }
 
-const ReviewWriter: React.FC<ReviewWriterProps> = ({ onSubmit, isOpen, onClose }) => {
-  const [selectedItems, setSelectedItems] = useState<Record<string, boolean>>({});
-  const [additionalComments, setAdditionalComments] = useState('');
+const ReviewWriter: React.FC<ReviewWriterProps> = ({ onSubmit, isOpen, onClose, checklist }) => {
+  // THREE STATES, NOT TWO. A plain checkbox made "unticked" mean a problem, a thing that does
+  // not apply, and a thing nobody has looked at, all at once, and the generator turned all three
+  // into demands on the uploader.
+  const ownChecklist = useReviewChecklist();
+  const active = checklist ?? ownChecklist;
+  const { sections, marks, setMark, counts, additionalComments, setAdditionalComments } = active;
 
-  const reviewSections: ReviewSection[] = [
-    {
-      title: "1. Basic Information Completeness",
-      items: [
-        { 
-          label: "Name is descriptive and follows convention",
-          key: "name_convention"
-        },
-        {
-          label: "Authors and maintainers properly listed",
-          key: "authors_complete"
-        },
-        {
-          label: "License is specified",
-          key: "license_specified"
-        },
-        {
-          label: "Citation information with DOI/URL included",
-          key: "citation_complete"
-        },
-        {
-          label: "Tags are relevant and help in discovery",
-          key: "tags_relevant"
-        }
-      ]
-    },
-    {
-      title: "2. Documentation Quality",
-      items: [
-        {
-          label: "Description clearly explains model details",
-          key: "description_clear",
-          subItems: [
-            { label: "Model's purpose and use case", key: "purpose_clear" },
-            { label: "Input data requirements", key: "input_requirements" },
-            { label: "Expected results and output format", key: "output_format" }
-          ]
-        },
-        {
-          label: "Documentation includes required elements",
-          key: "documentation_complete",
-          subItems: [
-            { label: "Step-by-step usage instructions", key: "usage_instructions" },
-            { label: "Input data specifications", key: "input_specs" },
-            { label: "Example workflow or notebook", key: "example_workflow" }
-          ]
-        }
-      ]
-    },
-    {
-      title: "3. Technical Requirements",
-      items: [
-        {
-          label: "Input/Output specifications complete",
-          key: "io_specs_complete",
-          subItems: [
-            { label: "Correct axes information", key: "axes_info" },
-            { label: "Data types and ranges", key: "data_types" },
-            { label: "Shape requirements", key: "shape_reqs" }
-          ]
-        },
-        {
-          label: "Sample data provided",
-          key: "sample_data",
-          subItems: [
-            { label: "Test inputs and outputs", key: "test_data" },
-            { label: "Sample images for verification", key: "sample_images" },
-            { label: "Cover images showing examples", key: "cover_images" }
-          ]
-        },
-        {
-          label: "Model weights and architecture properly specified",
-          key: "model_specs"
-        }
-      ]
-    },
-    {
-      title: "4. Visual Presentation",
-      items: [
-        {
-          label: "Cover images quality",
-          key: "cover_quality",
-          subItems: [
-            { label: "Clear input/output examples", key: "clear_examples" },
-            { label: "Good quality and representative", key: "image_quality" },
-            { label: "Include scale bars where applicable", key: "scale_bars" }
-          ]
-        },
-        {
-          label: "Icons and badges appropriate",
-          key: "icons_appropriate"
-        },
-        {
-          label: "Visual documentation helps understand model",
-          key: "visual_docs"
-        }
-      ]
-    },
-    {
-      title: "5. Ethical & Scientific Standards",
-      items: [
-        {
-          label: "Training data properly cited",
-          key: "training_data_cited"
-        },
-        {
-          label: "Model limitations clearly stated",
-          key: "limitations_stated"
-        },
-        {
-          label: "Performance metrics documented",
-          key: "metrics_documented"
-        },
-        {
-          label: "Potential biases disclosed",
-          key: "biases_disclosed"
-        },
-        {
-          label: "Compliant with data privacy guidelines",
-          key: "privacy_compliant"
-        }
-      ]
-    }
-  ];
-
-  const handleToggleItem = (key: string) => {
-    setSelectedItems(prev => ({
-      ...prev,
-      [key]: !prev[key]
-    }));
-  };
-
-  const generateReviewComment = () => {
-    let comment = "## Review Summary\n\n";
-    
-    // Add sections with their findings
-    reviewSections.forEach(section => {
-      const sectionItems = section.items.filter(item => 
-        selectedItems[item.key] || 
-        (item.subItems?.some(sub => selectedItems[sub.key]))
-      );
-
-      if (sectionItems.length > 0) {
-        comment += `### ${section.title}\n`;
-        
-        sectionItems.forEach(item => {
-          comment += `✓ ${item.label}\n`;
-          
-          if (item.subItems) {
-            item.subItems.forEach(sub => {
-              if (selectedItems[sub.key]) {
-                comment += `  - ${sub.label}\n`;
-              }
-            });
-          }
-        });
-        comment += '\n';
-      }
-    });
-
-    // Add missing items as improvement suggestions
-    const missingItems = reviewSections.flatMap(section => 
-      section.items.filter(item => !selectedItems[item.key])
-    );
-
-    if (missingItems.length > 0) {
-      comment += "### Suggested Improvements\n";
-      missingItems.forEach(item => {
-        comment += `* ${item.label}\n`;
-      });
-      comment += '\n';
-    }
-
-    // Add additional comments if any
-    if (additionalComments.trim()) {
-      comment += "### Additional Comments\n";
-      comment += additionalComments.trim() + '\n';
-    }
-
-    return comment;
-  };
+  const reviewComment = generateReviewComment(sections, marks, additionalComments);
 
   const handleSubmit = () => {
-    const reviewComment = generateReviewComment();
+    // An empty checklist with no words posts nothing: "## Review Summary" on its own reads as a
+    // review that found nothing, from a reviewer who did not look.
+    if (!reviewComment) return;
     onSubmit(reviewComment);
     onClose();
-    setSelectedItems({});
-    setAdditionalComments('');
+    active.reset();
   };
 
   return (
@@ -240,41 +69,46 @@ const ReviewWriter: React.FC<ReviewWriterProps> = ({ onSubmit, isOpen, onClose }
                   </Dialog.Title>
                   <div className="mt-2">
                     <p className="text-sm text-gray-500">
-                      Select the items that meet the requirements to generate a structured review comment.
+                      Mark each item you checked. Only the items you mark as a problem are asked
+                      of the uploader, and items you leave unmarked are not reported either way.
                     </p>
+                    <MarkLegend className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs text-gray-500" />
                   </div>
                 </div>
               </div>
 
               <div className="mt-4 max-h-[60vh] overflow-y-auto">
                 <div className="space-y-6">
-                  {reviewSections.map((section) => (
+                  {sections.map((section) => (
                     <div key={section.title} className="bg-gray-50 rounded-lg p-4">
                       <h4 className="text-sm font-medium text-gray-900 mb-3">{section.title}</h4>
                       <div className="space-y-3">
                         {section.items.map((item) => (
                           <div key={item.key}>
-                            <label className="flex items-start">
-                              <input
-                                type="checkbox"
-                                checked={selectedItems[item.key] || false}
-                                onChange={() => handleToggleItem(item.key)}
-                                className="mt-1 h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-600"
+                            <div className="flex items-start gap-2">
+                              <MarkControl
+                                itemKey={item.key}
+                                label={item.label}
+                                mark={marks[item.key]}
+                                onSet={setMark}
                               />
-                              <span className="ml-2 text-sm text-gray-700">{item.label}</span>
-                            </label>
-                            {item.subItems && selectedItems[item.key] && (
+                              <span className="text-sm text-gray-700 pt-1">{item.label}</span>
+                            </div>
+                            {/* Sub-items appear once their parent has been looked at, under any
+                                mark: a reviewer marking the parent a problem is exactly who
+                                needs to say WHICH part of it. */}
+                            {item.subItems && marks[item.key] !== undefined && (
                               <div className="ml-6 mt-2 space-y-2">
                                 {item.subItems.map((subItem) => (
-                                  <label key={subItem.key} className="flex items-start">
-                                    <input
-                                      type="checkbox"
-                                      checked={selectedItems[subItem.key] || false}
-                                      onChange={() => handleToggleItem(subItem.key)}
-                                      className="mt-1 h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-600"
+                                  <div key={subItem.key} className="flex items-start gap-2">
+                                    <MarkControl
+                                      itemKey={subItem.key}
+                                      label={subItem.label}
+                                      mark={marks[subItem.key]}
+                                      onSet={setMark}
                                     />
-                                    <span className="ml-2 text-sm text-gray-600">{subItem.label}</span>
-                                  </label>
+                                    <span className="text-sm text-gray-600 pt-1">{subItem.label}</span>
+                                  </div>
                                 ))}
                               </div>
                             )}
@@ -300,10 +134,29 @@ const ReviewWriter: React.FC<ReviewWriterProps> = ({ onSubmit, isOpen, onClose }
                 </div>
               </div>
 
+              {/* What the review will say, before it is posted. The reviewer is about to put
+                  their name to this, and the counts are the one thing they cannot see by
+                  scrolling: how much of the checklist they actually marked. */}
+              <p className="mt-4 text-xs text-gray-500" data-testid="review-summary-counts">
+                {counts.problems} problem{counts.problems === 1 ? '' : 's'}
+                {', '}{counts.ok} fine
+                {', '}{counts.na} not applicable
+                {counts.unmarked > 0 ? `, ${counts.unmarked} not reviewed` : ''}
+                {'. '}
+                {counts.problems === 0 && (counts.ok > 0 || counts.na > 0)
+                  ? 'This review asks for nothing.'
+                  : ''}
+              </p>
+
               <div className="mt-5 sm:mt-6 sm:grid sm:grid-flow-row-dense sm:grid-cols-2 sm:gap-3">
                 <button
                   type="button"
-                  className="inline-flex w-full justify-center rounded-md bg-blue-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-blue-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 sm:col-start-2"
+                  disabled={!reviewComment}
+                  title={!reviewComment ? 'Mark at least one item, or write a comment.' : undefined}
+                  className={`inline-flex w-full justify-center rounded-md px-3 py-2 text-sm font-semibold shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 sm:col-start-2
+                    ${reviewComment
+                      ? 'bg-blue-600 text-white hover:bg-blue-500'
+                      : 'bg-gray-100 text-gray-400 cursor-not-allowed'}`}
                   onClick={handleSubmit}
                 >
                   Generate Review
@@ -324,4 +177,4 @@ const ReviewWriter: React.FC<ReviewWriterProps> = ({ onSubmit, isOpen, onClose }
   );
 };
 
-export default ReviewWriter; 
+export default ReviewWriter;

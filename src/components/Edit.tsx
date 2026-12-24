@@ -12,6 +12,7 @@ import AdvancedOptions from './AdvancedOptions';
 import HintTooltip from './HintTooltip';
 import { useModelRunnerConnection } from '../hooks/useModelRunnerConnection';
 import ReviewPublishArtifact from './ReviewPublishArtifact';
+import { useReviewChecklist } from '../hooks/useReviewChecklist';
 import yaml from 'js-yaml';
 import RDFEditor from './RDFEditor';
 import { uploadFile } from '../utils/uploadInParts';
@@ -163,6 +164,14 @@ const Edit: React.FC = () => {
     return (tabParam as 'files' | 'review') || 'files';
   });
   const [artifactInfo, setArtifactInfo] = useState<ArtifactInfo | null>(null);
+  // THE CHECKLIST IS OWNED HERE, not by the review tab, and that is the whole point of putting
+  // it this high. Switching to Files unmounts the review tab, and a reviewer goes to Files to
+  // read the documentation and look at the weights, which is exactly when they have most to
+  // mark. Held one level down, every tick made before that trip is gone on the way back.
+  // Keyed to the artifact, so a move from one model's edit page to another's starts a clean
+  // checklist rather than carrying the previous model's marks over. The route does not remount
+  // this component when only the id changes.
+  const reviewChecklist = useReviewChecklist(artifactId);
   const [showPublishDialog, setShowPublishDialog] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState<string | null>(null);
   const [isStaged, setIsStaged] = useState<boolean>(version === 'stage');
@@ -1741,6 +1750,7 @@ const Edit: React.FC = () => {
           storedTestReport={storedTestReport}
           isStoredReportOutdated={isTestReportOutdated}
           rdfFileName={rdfFileName}
+          checklist={reviewChecklist}
         />
       );
     }

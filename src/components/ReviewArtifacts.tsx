@@ -1033,7 +1033,19 @@ const ReviewArtifacts: React.FC = () => {
           ) : artifacts.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-full text-gray-500">
               <CheckCircleIcon className="h-12 w-12 text-green-500 mb-4" />
-              <p>No {viewMode === 'published' ? "published artifacts found" : "artifacts waiting for review"}</p>
+              {/* ONE SENTENCE PER VIEW. This read "No artifacts waiting for review" in the
+                  Staging and Deletion views too, which are not the review queue: Staging lists
+                  published models with unpublished edits, and Deletion lists deletion requests.
+                  A reader in either one was told about a queue they were not looking at. */}
+              <p data-testid="review-empty-state">
+                {viewMode === 'published'
+                  ? 'No published models found.'
+                  : viewMode === 'staging'
+                    ? 'No published model has unpublished changes waiting.'
+                    : viewMode === 'deletion'
+                      ? 'No deletion requests.'
+                      : 'No models are waiting for review.'}
+              </p>
             </div>
           ) : (
             <div className="bg-white shadow overflow-hidden sm:rounded-md">
@@ -1235,7 +1247,7 @@ const ReviewArtifacts: React.FC = () => {
                                             status === 'in-revision' ? (
                                               <button onClick={() => handleWithdrawRevision(artifact)}
                                                 className={`${active ? 'bg-gray-100' : ''} ${item} text-gray-700`}>
-                                                Withdraw Revision
+                                                Cancel revision request
                                               </button>
                                             ) : (
                                               <button onClick={() => handleStatusChange(artifact, 'in-revision')}

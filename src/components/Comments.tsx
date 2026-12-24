@@ -1,13 +1,27 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Comment, CommentsData } from '../types/comments';
 import { useHyphaStore } from '../store/hyphaStore';
 import { v4 as uuidv4 } from 'uuid';
 import ReviewWriter from './ReviewWriter';
+import { ReviewChecklistState } from '../hooks/useReviewChecklist';
+import { AuthorDisplay, authorDisplay, authorInitials, captureName } from '../utils/commentAuthor';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
 interface CommentsProps {
   artifactId: string;
+  /**
+   * The checklist the panel beside the model is marking, when there is one. Passing it makes the
+   * dialog this component opens the SAME checklist as the panel, so ticks made in either place
+   * are one set of marks and the generated review carries all of them.
+   */
+  checklist?: ReviewChecklistState;
+  /**
+   * Lets the page open the dialog, for the panel's own button. Left out, the dialog is opened
+   * only by the button in the comment box below and this component holds that state itself.
+   */
+  reviewWriterOpen?: boolean;
+  onReviewWriterOpenChange?: (open: boolean) => void;
 }
 
 const markdownStyles = `
@@ -53,28 +67,35 @@ const markdownStyles = `
   }
 `;
 
-const UserIcon: React.FC<{ userName: string }> = ({ userName }) => {
-  const initials = userName
-    .split(' ')
-    .map(n => n[0])
-    .join('')
-    .toUpperCase()
-    .slice(0, 2);
+/** One message for every way the upload can fail, so the promise it makes about the text being
+ *  kept is the same promise every caller keeps. */
+const uploadFailedMessage = 'Your comment was not saved. Check your connection and try again. '
+  + 'The text is still in the box.';
 
-  return (
-    <div className="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center text-blue-600 font-medium text-sm">
-      {initials}
-    </div>
-  );
-};
+/**
+ * The avatar takes a RESOLVED author rather than a raw string, so it cannot take its initials
+ * from an auth subject: `github|10427812` yielded "G" and looked like somebody's monogram.
+ */
+const UserIcon: React.FC<{ author: AuthorDisplay }> = ({ author }) => (
+  <div
+    className={`w-8 h-8 rounded-full flex items-center justify-center font-medium text-sm ${
+      author.nameMissing ? 'bg-gray-100 text-gray-400' : 'bg-blue-100 text-blue-600'}`}
+    title={author.identifier || undefined}
+    aria-hidden="true"
+  >
+    {authorInitials(author)}
+  </div>
+);
 
 const CommentItem: React.FC<{
   comment: Comment;
   onReply: (commentId: string) => void;
   replyTo: string | null;
   onCancelReply: () => void;
-  onAddComment: (content: string, parentId?: string) => void;
-  onEditComment: (commentId: string, content: string) => void;
+  // Both report whether the save landed. They used to return void, so the reply box was emptied
+  // and the editor closed even when nothing had been uploaded.
+  onAddComment: (content: string, parentId?: string) => Promise<boolean>;
+  onEditComment: (commentId: string, content: string) => Promise<boolean>;
   level?: number;
   isLastReply?: boolean;
   comments: Comment[];
@@ -106,19 +127,27 @@ const CommentItem: React.FC<{
 
   const canEdit = isCommentAuthor && isLastUserComment();
 
+  // Resolved once, so the avatar, the byline and the reply prompt cannot disagree about who this
+  // is.
+  const author = authorDisplay(comment);
+
   const handleSubmitEdit = async () => {
     if (!editedContent.trim()) return;
     setIsSubmitting(true);
-    await onEditComment(comment.id, editedContent);
+    const saved = await onEditComment(comment.id, editedContent);
     setIsSubmitting(false);
-    setIsEditing(false);
+    // The editor closes ONLY on success, so a failed edit keeps the new text where it can be
+    // retried instead of collapsing back to the old text with an error beside it.
+    if (saved) setIsEditing(false);
   };
 
   const handleSubmitReply = async () => {
     if (!newReply.trim()) return;
     setIsSubmitting(true);
-    await onAddComment(newReply, comment.parentId || comment.id);
-    setNewReply('');
+    const saved = await onAddComment(newReply, comment.parentId || comment.id);
+    // Cleared ONLY on success, for the reason the error message gives: the text is still in the
+    // box. Releasing the button either way is what makes a retry possible.
+    if (saved) setNewReply('');
     setIsSubmitting(false);
   };
 
@@ -131,11 +160,20 @@ const CommentItem: React.FC<{
   return (
     <div className="bg-white rounded-lg p-2 group">
       <div className="flex gap-2">
-        <UserIcon userName={comment.userName} />
+        <UserIcon author={author} />
         <div className="flex-1">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <span className="font-medium text-sm">{comment.userName}</span>
+              {/* A name, an address, or an honest admission. NEVER an auth subject dressed as a
+                  name: measured on the stored threads, 19 of 27 records have no display name at
+                  all, and printing the id there reads as a fault in the page. */}
+              <span
+                className={`text-sm ${author.nameMissing ? 'text-gray-500 italic' : 'font-medium'}`}
+                title={author.identifier || undefined}
+                data-testid="comment-author"
+              >
+                {author.text}
+              </span>
               <span className="text-gray-500 text-xs">
                 {new Date(comment.createdAt).toLocaleString()}
               </span>
@@ -234,7 +272,7 @@ const CommentItem: React.FC<{
                 <>
                   <div className="flex items-center mb-2">
                     <span className="text-xs text-gray-500">
-                      Replying to {comment.userName}
+                      Replying to {author.text}
                     </span>
                     <button
                       onClick={onCancelReply}
@@ -245,7 +283,11 @@ const CommentItem: React.FC<{
                   </div>
                   <div className="flex gap-3">
                     <div className="flex-shrink-0">
-                      {user && <UserIcon userName={user.name || user.id} />}
+                      {user && (
+                        <UserIcon
+                          author={authorDisplay({ userId: user.id, userName: captureName(user) })}
+                        />
+                      )}
                     </div>
                     <div className="flex-1 flex flex-col gap-3">
                       <textarea
@@ -278,21 +320,150 @@ const CommentItem: React.FC<{
   );
 };
 
-const Comments: React.FC<CommentsProps> = ({ artifactId }) => {
+/**
+ * Whether an error thrown by `get_file` means the file is simply not in the artifact yet,
+ * as opposed to a failure that leaves the thread unknown.
+ *
+ * It has to be decided from the message, because the artifact manager raises one
+ * `RemoteException` type for everything. Measured against the live service (hypha 0.21.136) on
+ * 2026-12-15, a missing file raises a 2019-character message carrying BOTH of these:
+ *
+ *   botocore.exceptions.ClientError: An error occurred (404) when calling the HeadObject
+ *       operation: Not Found
+ *   FileNotFoundError: File 'comments.json' does not exist in the artifact.
+ *
+ * while a readable file returns a URL and does not throw at all.
+ *
+ * BOTH HALVES ARE REQUIRED, and that is the whole point rather than belt and braces. The
+ * server maps the HeadObject probe to that FileNotFoundError inside a bare
+ * `except ClientError:`, so EVERY botocore client error arrives with the same final line: a
+ * 403 from expired or rotated S3 credentials, a 500 InternalError, a 503 SlowDown once
+ * botocore's own retries are exhausted. Keying on the FileNotFoundError tail alone would
+ * classify all of those as "no comments yet", draw an empty thread with a working composer,
+ * and let the next post replace the file. That is precisely the data loss this whole change
+ * exists to stop, merely moved from the fetch to the HeadObject. Only the botocore status
+ * line distinguishes them, so it has to be consulted.
+ *
+ * Matching on the lowercased message is the convention already used for artifact-manager
+ * errors elsewhere here (see `withStageRetry` in components/colab/datasetApi.ts).
+ *
+ * It errs toward "something went wrong", deliberately and in the only safe direction. A
+ * failure misread as an absence loses comments other people wrote. An absence misread as a
+ * failure only asks the first commenter on a fresh model to reload. So if the message ever
+ * stops carrying the botocore line, this returns false and the first comment on an empty
+ * thread is refused until the matcher is updated. That is a worse first-comment experience
+ * and not a loss of anyone's work, which is the trade this is meant to make.
+ */
+export function isMissingFileError(error: unknown): boolean {
+  const message = String((error as Error)?.message ?? error).toLowerCase();
+  if (!message) return false;
+  // The server said, in words, that the artifact does not hold this path.
+  const saysAbsentFromArtifact = message.includes('does not exist in the artifact');
+  // And the underlying object-store probe really was a not-found, rather than a 403 or a 5xx
+  // that the server funnelled into the same FileNotFoundError.
+  const probeWasNotFound =
+    message.includes('(404)') ||
+    message.includes('not found') ||
+    message.includes('nosuchkey');
+  return saysAbsentFromArtifact && probeWasNotFound;
+}
+
+const Comments: React.FC<CommentsProps> = ({
+  artifactId,
+  checklist,
+  reviewWriterOpen,
+  onReviewWriterOpenChange,
+}) => {
   const [comments, setComments] = useState<Comment[]>([]);
   const [newComment, setNewComment] = useState('');
   const [replyTo, setReplyTo] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const { artifactManager, user } = useHyphaStore();
   const [isLoading, setIsLoading] = useState(true);
-  const [showReviewWriter, setShowReviewWriter] = useState(false);
+  // Controlled when the page passes the pair in, so the panel beside the model can open this
+  // dialog, and uncontrolled otherwise, so the comment box's own button still works wherever
+  // the panel is not rendered.
+  const [ownShowReviewWriter, setOwnShowReviewWriter] = useState(false);
+  const showReviewWriter = reviewWriterOpen ?? ownShowReviewWriter;
+  const setShowReviewWriter = onReviewWriterOpenChange ?? setOwnShowReviewWriter;
+  // A reason the thread is not here, shown instead of spinning for ever. Separate from
+  // `isLoading` because "still connecting" and "it did not work" need different words.
+  const [loadError, setLoadError] = useState<string | null>(null);
+  // A failed SAVE, which used to be console.error only, so a comment vanished silently.
+  const [saveError, setSaveError] = useState<string | null>(null);
 
+  // Which artifact's thread is actually in hand: read and parsed, or known not to exist yet. Not
+  // state: nothing renders from it, and it must be readable by the load that sets it without
+  // adding a render pass. Nothing is saved unless it names the current artifact, because a save
+  // replaces the whole file.
+  //
+  // It exists so that the loading state is shown only when there is nothing to show. The load
+  // effect re-runs whenever `artifactManager` changes IDENTITY, and a reconnect replaces that
+  // object, so showing the loading state on every load unmounted a thread that was already on
+  // screen. Each comment holds its own reply and edit drafts in local state, so unmounting
+  // threw away half-written text: exactly the text the save-failure message promises is still
+  // in the box, on the dropped-connection path most likely to need it.
+  const loadedFor = useRef<string | null>(null);
+
+  // Loads overlap: a reconnect starts one while another is still out, and so does moving to another
+  // model. Only the latest may say what the page shows. A comment that was saved outdates every load
+  // that is still out as well, because that one may have looked before the save.
+  const latestLoad = useRef(0);
+  // The model on the page now, for a save that comes back after somebody has moved on.
+  const shownArtifact = useRef(artifactId);
+  shownArtifact.current = artifactId;
+
+  // artifactManager IS A DEPENDENCY, and leaving it out was the bug. The store connects
+  // asynchronously, so on a direct load or a reload this effect ran once with the manager still
+  // null, `loadComments` returned at its guard without clearing `isLoading`, and the effect never
+  // ran again because nothing it depended on changed: "Loading comments..." for ever. Reaching
+  // the page through the queue's Review button worked only because the store was already
+  // connected by then. Measured in the review: 3 of 3 direct loads hung, 2 of 2 via the button
+  // took about a second.
   useEffect(() => {
     loadComments();
-  }, [artifactId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [artifactId, artifactManager]);
+
+  // And if it never arrives, say so rather than spinning. Without this the fix above still
+  // leaves a signed-out or disconnected reader watching the same forever-spinner, which is the
+  // complaint rather than the mechanism.
+  useEffect(() => {
+    if (artifactManager) return;
+    const timer = setTimeout(() => {
+      if (!artifactManager) {
+        setIsLoading(false);
+        setLoadError('Comments could not be loaded, because this page is not connected to the '
+          + 'server. Reload the page, and sign in if you are not already.');
+      }
+    }, 15000);
+    return () => clearTimeout(timer);
+  }, [artifactManager]);
 
   const loadComments = async () => {
+    // Still connecting. `isLoading` deliberately stays true: this IS loading, and the effect
+    // above re-runs the moment the manager arrives.
     if (!artifactManager) return;
+    setLoadError(null);
+    // Back to loading, but ONLY when this artifact's thread has never been loaded. Two
+    // failures meet here and the condition is what separates them.
+    //
+    // Without any of this: the 15 s message clears isLoading to show itself, so a manager
+    // arriving afterwards resumed with it already false. The thread rendered as EMPTY, with a
+    // working Post button, while comments.json was still being fetched, and a comment posted in
+    // that window was saved over a thread read as empty. Other people's review comments, gone,
+    // silently.
+    //
+    // Setting it unconditionally instead: the effect re-runs on every change of
+    // `artifactManager` identity, and a reconnect replaces that object, so a live thread was
+    // unmounted behind the loading line and every half-written reply and edit went with it.
+    //
+    // So it is shown when there is nothing in hand to show, and not otherwise. A reload of a
+    // thread already on screen stays silent and keeps the drafts.
+    if (loadedFor.current !== artifactId) setIsLoading(true);
+    latestLoad.current += 1;
+    const thisLoad = latestLoad.current;
+    const outdated = () => latestLoad.current !== thisLoad;
 
     try {
       // Try to get comments.json
@@ -303,21 +474,51 @@ const Comments: React.FC<CommentsProps> = ({ artifactId }) => {
         _rkwargs: true
       });
 
+      // A URL was minted, so there IS a comments.json. Whatever goes wrong from here on is a
+      // failure to read it and never an absence.
       const response = await fetch(url);
-      if (response.ok) {
-        const data: CommentsData = await response.json();
-        setComments(data.comments);
-      }
+      if (!response.ok) throw new Error(`comments.json answered ${response.status}`);
+      const data: CommentsData = await response.json();
+      if (!Array.isArray(data?.comments)) throw new Error('comments.json holds no list of comments');
+      if (outdated()) return;
+      setComments(data.comments);
+      loadedFor.current = artifactId;
     } catch (error) {
-      // File might not exist yet, which is fine
-      console.log('No comments file found');
+      if (outdated()) return;
+      if (isMissingFileError(error)) {
+        // No comments yet. A real, empty thread, so the first comment can still be posted.
+        setComments([]);
+        loadedFor.current = artifactId;
+      } else {
+        console.error('Could not load comments:', error);
+        // With the thread already on screen, this was a reload after a reconnect. What is shown
+        // stays, with every half-written reply in it. Otherwise nobody knows what the thread
+        // holds, so it is not shown as empty and nothing can be posted over it.
+        if (loadedFor.current !== artifactId) {
+          setLoadError('Comments could not be loaded. Reload the page to try again.');
+        }
+      }
     } finally {
-      setIsLoading(false);
+      if (!outdated()) setIsLoading(false);
     }
   };
 
-  const saveComments = async (updatedComments: Comment[]) => {
-    if (!artifactManager) return;
+  /** Whether the save landed. A verdict rather than a throw, because both callers plain-await
+   *  it with no try, so a throw would leave `isSubmitting` stuck and the button dead. */
+  const saveComments = async (updatedComments: Comment[]): Promise<boolean> => {
+    if (!artifactManager) {
+      setSaveError('Your comment was not saved, because this page is not connected to the '
+        + 'server. Reload the page and try again.');
+      return false;
+    }
+
+    // A second barrier in front of a write that replaces the whole file. The page offers no way to
+    // post while the thread is not in hand, so this is for whatever way is added next.
+    if (loadedFor.current !== artifactId) {
+      setSaveError('Your comment was not saved, because the existing comments could not be loaded. '
+        + 'Reload the page and try again.');
+      return false;
+    }
 
     const commentsData: CommentsData = {
       comments: updatedComments,
@@ -333,7 +534,7 @@ const Comments: React.FC<CommentsProps> = ({ artifactId }) => {
       });
 
       // Upload the comments
-      await fetch(presignedUrl, {
+      const response = await fetch(presignedUrl, {
         method: 'PUT',
         body: JSON.stringify(commentsData, null, 2),
         headers: {
@@ -341,65 +542,102 @@ const Comments: React.FC<CommentsProps> = ({ artifactId }) => {
         }
       });
 
-      setComments(updatedComments);
+      // fetch does NOT throw on a 4xx or 5xx, so without this the catch below never runs and
+      // an upload the object store rejected is reported as saved. That is the realistic
+      // failure here: an expired or forbidden presigned URL, or an S3 5xx.
+      if (!response.ok) {
+        console.error('Error saving comments: upload responded', response.status);
+        setSaveError(uploadFailedMessage);
+        return false;
+      }
+
+      // Saved to the model it was written for. If another one is on the page by now, its thread and
+      // its load are left alone.
+      if (shownArtifact.current === artifactId) {
+        latestLoad.current += 1;
+        setComments(updatedComments);
+        setSaveError(null);
+      }
+      return true;
     } catch (error) {
+      // SHOWN, not only logged. A comment that failed to save used to disappear with the thread
+      // looking unchanged, so the writer had no way to know it had not been posted.
       console.error('Error saving comments:', error);
+      setSaveError(uploadFailedMessage);
+      return false;
     }
   };
 
-  const addComment = async (content: string, parentId?: string) => {
-    if (!content.trim() || !user) return;
+  const addComment = async (content: string, parentId?: string): Promise<boolean> => {
+    if (!content.trim() || !user) return false;
 
     setIsSubmitting(true);
-    
+
     const comment: Comment = {
       id: uuidv4(),
       content: content,
       userId: user.id,
-      userName: user.name || user.id,
+      // NOT `user.name || user.id`. That is how 19 of the 27 stored comments ended up with an
+      // auth subject recorded as their author's display name, permanently and invisibly: an id
+      // in a name field cannot be told apart from somebody actually being called that. An empty
+      // field says "not captured" and can be filled in later.
+      userName: captureName(user),
       createdAt: new Date().toISOString(),
       parentId: parentId
     };
 
-    const updatedComments = [...comments];
-    if (parentId) {
-      const parentComment = updatedComments.find(c => c.id === parentId);
-      if (parentComment) {
-        parentComment.replies = [...(parentComment.replies || []), comment];
-      }
-    } else {
-      updatedComments.push(comment);
-    }
+    // Built WITHOUT touching anything already in `comments`. A spread copies the array and not
+    // the comments in it, so assigning `replies` on one of them used to change the object the
+    // thread is rendering from, and a reply whose upload then failed still appeared as posted.
+    // Replacing the parent with a new object leaves the rendered state alone until a save lands.
+    const updatedComments = parentId
+      ? comments.map(c => (
+          c.id === parentId
+            ? { ...c, replies: [...(c.replies || []), comment] }
+            : c
+        ))
+      : [...comments, comment];
 
-    await saveComments(updatedComments);
-    setNewComment('');
-    setReplyTo(null);
+    const saved = await saveComments(updatedComments);
+    // The box is cleared ONLY on success. On a failure the text stays, which is what the error
+    // message promises, and the button is released either way so a failed attempt can be retried.
+    if (saved) {
+      setNewComment('');
+      setReplyTo(null);
+    }
     setIsSubmitting(false);
+    return saved;
   };
 
-  const editComment = async (commentId: string, newContent: string) => {
-    if (!user) return;
+  const editComment = async (commentId: string, newContent: string): Promise<boolean> => {
+    if (!user) return false;
 
-    const updatedComments = [...comments];
-    let commentToUpdate: Comment | undefined;
+    // Same reason as addComment: the old version assigned `content` on the comment the thread is
+    // rendering from, so a failed edit showed the new text as if it had been saved. This rebuilds
+    // the branch that changed and leaves the rendered state untouched until the save lands.
+    const mine = (c: Comment) => c.id === commentId && c.userId === user.id;
+    let found = false;
 
-    // Search in top-level comments
-    commentToUpdate = updatedComments.find(c => c.id === commentId);
-    
-    // If not found, search in replies
-    if (!commentToUpdate) {
-      for (const comment of updatedComments) {
-        if (comment.replies) {
-          commentToUpdate = comment.replies.find(r => r.id === commentId);
-          if (commentToUpdate) break;
-        }
+    const updatedComments = comments.map(c => {
+      if (mine(c)) {
+        found = true;
+        return { ...c, content: newContent };
       }
-    }
+      if (c.replies?.some(mine)) {
+        found = true;
+        return {
+          ...c,
+          replies: c.replies.map(r => (mine(r) ? { ...r, content: newContent } : r))
+        };
+      }
+      return c;
+    });
 
-    if (commentToUpdate && commentToUpdate.userId === user.id) {
-      commentToUpdate.content = newContent;
-      await saveComments(updatedComments);
-    }
+    // Not the caller's own comment, or no longer in the thread. Nothing was uploaded, so there is
+    // nothing to report as saved.
+    if (!found) return false;
+
+    return await saveComments(updatedComments);
   };
 
   // Add handler for review submission
@@ -420,8 +658,30 @@ const Comments: React.FC<CommentsProps> = ({ artifactId }) => {
     );
   }
 
+  // A reason, where the forever-spinner used to be. Reached when the page never connected.
+  if (loadError) {
+    return (
+      <div
+        data-testid="comments-load-error"
+        role="alert"
+        className="flex items-center justify-center h-full p-4"
+      >
+        <p className="max-w-sm text-center text-sm text-red-900">{loadError}</p>
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col h-full">
+      {saveError && (
+        <div
+          data-testid="comments-save-error"
+          role="alert"
+          className="mb-2 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900"
+        >
+          {saveError}
+        </div>
+      )}
       <style>{markdownStyles}</style>
       <div className="flex items-center gap-2 mb-4">
         {/* Add comment icon */}
@@ -463,7 +723,11 @@ const Comments: React.FC<CommentsProps> = ({ artifactId }) => {
               ) : (
                 <div className="flex gap-3">
                   <div className="flex-shrink-0">
-                    {user && <UserIcon userName={user.name || user.id} />}
+                    {user && (
+                      <UserIcon
+                        author={authorDisplay({ userId: user.id, userName: captureName(user) })}
+                      />
+                    )}
                   </div>
                   <div className="flex-1 flex flex-col gap-3">
                     <textarea
@@ -508,6 +772,7 @@ const Comments: React.FC<CommentsProps> = ({ artifactId }) => {
         isOpen={showReviewWriter}
         onClose={() => setShowReviewWriter(false)}
         onSubmit={handleReviewSubmit}
+        checklist={checklist}
       />
     </div>
   );

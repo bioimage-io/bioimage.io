@@ -59,9 +59,18 @@ const RequestDeletionDialog: React.FC<RequestDeletionDialogProps> = ({
       className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 animate-fadeIn"
       onClick={onClose}
     >
+      {/* ANNOUNCED. This was a plain div, so a screen reader read the page behind it as though
+          nothing had opened, on the one dialog that asks for a model to be deleted.
+          `aria-modal` is what tells assistive technology the rest of the page is inert, and
+          `aria-labelledby` is what gives the dialog its name. */}
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="request-deletion-title"
+        aria-describedby="request-deletion-description"
         className="bg-white rounded-2xl shadow-lg max-w-md w-full mx-4 border border-gray-200 animate-scaleIn"
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => { if (e.key === 'Escape') onClose(); }}
       >
         <div className="p-6 border-b border-gray-200/70">
           <div className="flex items-center">
@@ -70,12 +79,12 @@ const RequestDeletionDialog: React.FC<RequestDeletionDialogProps> = ({
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
               </svg>
             </div>
-            <h3 className="text-lg font-semibold text-gray-800">Request deletion</h3>
+            <h3 id="request-deletion-title" className="text-lg font-semibold text-gray-800">Request deletion</h3>
           </div>
         </div>
 
         <div className="p-6 space-y-4">
-          <p className="text-sm text-gray-600">
+          <p id="request-deletion-description" className="text-sm text-gray-600">
             This marks <span className="font-medium text-gray-800">{modelName}</span> for deletion and
             notifies collection admins, who finalize the removal. The model is not deleted now.
           </p>

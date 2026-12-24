@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Dialog as MuiDialog, TextField } from '@mui/material';
 import Comments from './Comments';
+import ReviewChecklistPanel from './ReviewChecklistPanel';
+import { ReviewChecklistState } from '../hooks/useReviewChecklist';
 import ArtifactCard from './ArtifactCard';
 import ModelTester, { TestResult } from './ModelTester';
 import AdvancedOptions from './AdvancedOptions';
@@ -41,6 +43,14 @@ interface ReviewPublishArtifactProps {
   isStoredReportOutdated?: boolean;
   /** Actual RDF spec filename used by this artifact ('bioimageio.yaml' or 'rdf.yaml'). */
   rdfFileName?: string;
+  /**
+   * The review checklist, owned by the edit page rather than by this component.
+   *
+   * It has to outlive this component: the reviewer switches to the Files tab to look at the
+   * documentation or the weights, which unmounts the whole review tab, and the marks they have
+   * made so far must still be there when they come back.
+   */
+  checklist?: ReviewChecklistState;
 }
 
 const ReviewPublishArtifact: React.FC<ReviewPublishArtifactProps> = ({
@@ -56,9 +66,12 @@ const ReviewPublishArtifact: React.FC<ReviewPublishArtifactProps> = ({
   hasContentChanged,
   defaultComment,
   rdfFileName = 'bioimageio.yaml',
+  checklist,
 }) => {
   const [showPublishDialog, setShowPublishDialog] = useState(false);
   const [showReviewDialog, setShowReviewDialog] = useState(false);
+  // The checklist dialog, opened either by the panel's button or by the one in the comment box.
+  const [showChecklistWriter, setShowChecklistWriter] = useState(false);
 
   const [status, setStatus] = useState<string>('');
   const [modelVersion, setModelVersion] = useState<string>('');
@@ -224,19 +237,29 @@ const ReviewPublishArtifact: React.FC<ReviewPublishArtifactProps> = ({
   );
 
   return (
-    <div className="h-full px-6 py-4 space-y-6">
+    // Two columns from 1280px up: the model on the left, the review checklist stuck beside it on
+    // the right. Below that width the wrapper is a plain block and the panel renders itself as a
+    // button and a drawer instead, so the checklist is never pushed back to the bottom of the
+    // page. The dialogs further down stay inside the left column: they are fixed-position, so
+    // where they sit in the tree does not move them.
+    <div className="xl:flex xl:items-start xl:gap-6 xl:px-6">
+    <div className="h-full px-6 py-4 space-y-6 min-w-0 xl:flex-1 xl:px-0">
       {/* Preview Section */}
       <div className="bg-white rounded-lg shadow p-6">
         
-        <div className="flex items-center justify-between mb-6">
-          <div className="flex items-center gap-2">
+        {/* WRAPS, and the heading does not. Giving the checklist a column of its own narrows
+            this one, and this row used to assume the whole page width: at 1280 the heading
+            broke across three lines and the last button was clipped by the edge of the card.
+            Wrapping puts the buttons on a second line instead of cutting one in half. */}
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+          <div className="flex items-center gap-2 shrink-0">
             <svg className="w-5 h-5 text-gray-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16m-7 6h7" />
             </svg>
-            <h3 className="text-lg font-medium text-gray-900">Review & Actions</h3>
+            <h3 className="text-lg font-medium text-gray-900 whitespace-nowrap">Review & Actions</h3>
           </div>
           
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-3">
             
               <>
                 <button
@@ -350,7 +373,12 @@ const ReviewPublishArtifact: React.FC<ReviewPublishArtifactProps> = ({
 
       {/* Comments */}
       <div className="bg-white rounded-lg shadow p-6">
-        <Comments artifactId={artifactId} />
+        <Comments
+          artifactId={artifactId}
+          checklist={checklist}
+          reviewWriterOpen={showChecklistWriter}
+          onReviewWriterOpenChange={setShowChecklistWriter}
+        />
       </div>
 
       {/* Version History Card */}
@@ -604,6 +632,18 @@ const ReviewPublishArtifact: React.FC<ReviewPublishArtifactProps> = ({
           </div>
         </div>
       </MuiDialog>
+    </div>
+
+      {/* Reviewers only. The checklist is what a reviewer fills in, and a contributor looking at
+          their own submission has no use for a sticky panel of someone else's questions. The
+          button in the comment box below is unchanged and still open to everyone, so nothing a
+          non-reviewer could reach before has been taken away. */}
+      {isReviewer && checklist && (
+        <ReviewChecklistPanel
+          checklist={checklist}
+          onWriteReview={() => setShowChecklistWriter(true)}
+        />
+      )}
     </div>
   );
 };
