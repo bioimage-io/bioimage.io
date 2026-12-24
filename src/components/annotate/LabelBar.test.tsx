@@ -133,4 +133,16 @@ describe('the label bar on the annotate page', () => {
     expect(screen.queryByTestId('label-guide-description')).toBeNull();
     expect(screen.getAllByTestId('label-guide-example')).toHaveLength(1);
   });
+
+  it('closed, offers no label while they are loading', async () => {
+    const p = mount({ loading: true });
+    await userEvent.click(screen.getByRole('button', { name: 'Collapse labels' }));
+    expect(screen.getByRole('button', { name: 'mito' })).toBeDisabled();
+    expect(p.onSelectLabel).not.toHaveBeenCalled();
+  });
+
+  it('does not speak of an order when there is one label', () => {
+    mount({ labels: labels.slice(0, 1), orderUnknown: true });
+    expect(screen.queryByTestId('label-bar-note')).toBeNull();
+  });
 });

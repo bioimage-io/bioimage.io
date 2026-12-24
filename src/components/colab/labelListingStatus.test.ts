@@ -1,5 +1,3 @@
-import fs from 'fs';
-import path from 'path';
 import { discoverLabelsWithStatus } from './datasetApi';
 
 /**
@@ -40,28 +38,5 @@ describe('discoverLabelsWithStatus', () => {
     };
     const out = await discoverLabelsWithStatus(manager as any, 'ws/d0');
     expect(out).toEqual({ labels: [], listed: false });
-  });
-});
-
-/**
- * The annotate page passes that status on. Asserted as SOURCE TEXT, like the
- * wiring guards beside it: AnnotatePage.tsx is a component behind a Hypha
- * server, a kernel, a router and a store, with no jest harness that mounts it.
- * The decision either side of the wire is tested in pageLabelColours.test.ts.
- */
-describe('annotate page wiring', () => {
-  const PAGE = fs.readFileSync(path.join(__dirname, '../../pages/AnnotatePage.tsx'), 'utf8');
-  const start = PAGE.indexOf('await discoverLabelsWithStatus(');
-  const block = PAGE.slice(start, PAGE.indexOf('labelsReadyRef.current?.resolve(coloured)', start));
-
-  it('reads the listing status from discovery', () => {
-    expect(start).toBeGreaterThan(-1);
-    expect(PAGE).not.toMatch(/await discoverLabels\(/);
-  });
-
-  it('marks the labels complete, and colours them as complete, only when the files were read', () => {
-    expect(block).toMatch(/labelsCompleteRef\.current = listed;/);
-    expect(block).toMatch(/withDatasetColours\(mapped\.labels, labelOrderRef\.current, listed\)/);
-    expect(block).not.toMatch(/labelsCompleteRef\.current = true/);
   });
 });

@@ -18,7 +18,7 @@ import SamBoxModelDialog from '../components/annotate/SamBoxModelDialog';
 import { useHyphaService, AnnotationServiceConfig, AllAnnotatedResult, NoImagesResult, maskDataToPolygons } from '../components/annotate/hooks/useHyphaService';
 import { DatasetIndex, BrokerRole, classifyBrokerError, getDataset, isPermissionRefusal, logBrokerFailure } from '../components/colab/brokerApi';
 import { imageLoadBanner } from '../components/colab/imageLoadBanner';
-import { toArtifactId, toAlias, discoverLabelsWithStatus } from '../components/colab/datasetApi';
+import { toArtifactId, toAlias } from '../components/colab/datasetApi';
 import { offersNextTrain, recallFlowCounts, rememberAnnotationSaved } from '../components/colab/datasetFlow';
 import { openImageSource, ImageSourceHandle } from '../components/colab/imageSource';
 import { describeExampleError, imageSourceRefFor } from '../components/colab/brokerApi';
@@ -41,6 +41,7 @@ import { datasetColour, useAnnotationStore, Label } from '../store/annotationSto
 import { useHyphaStore } from '../store/hyphaStore';
 import LabelChip from '../components/annotate/LabelChip';
 import LabelBar from '../components/annotate/LabelBar';
+import { useDatasetLabels } from '../components/annotate/hooks/useDatasetLabels';
 import { useLabelNumberKeys } from '../components/annotate/hooks/useLabelNumberKeys';
 import { imageUrlWhenHere, nextImage, NextImage, WAITING_TEXT, WaitingImageError } from '../components/annotate/waitingImage';
 import AnnotateLayout from '../components/annotate/AnnotateLayout';
@@ -49,8 +50,6 @@ import SaveButton from '../components/annotate/SaveButton';
 import { usePanelExpansion } from '../components/annotate/hooks/usePanelExpansion';
 
 import { useLabelExamples } from '../components/annotate/hooks/useLabelExamples';
-import { toAnnotationLabels } from '../components/annotate/datasetLabels';
-import { sameLabelColours, withDatasetColours } from '../components/annotate/pageLabelColours';
 import { masksToClear, groupByLabel, labelSnapshot, planPerLabelSave, sourceOf } from '../components/annotate/perLabelSave';
 import { snapshotMaskPolygons, excludeAgainstMaskPolygons, inLabel } from '../components/annotate/hooks/useDrawInteraction';
 import VectorSource from 'ol/source/Vector';
@@ -117,6 +116,9 @@ async function throwIfUploadFailed(res: Response, what: string): Promise<void> {
     `Could not upload the annotation ${what} (HTTP ${res.status}).${detail ? ' ' + detail : ''}`,
   );
 }
+
+/** A record without a label list. One object, so it does not look like a new list on every render. */
+const NO_LABELS: DatasetIndex['labels'] = [];
 
 const AnnotatePage: React.FC<AnnotatePageProps> = ({ backTo }) => {
   const location = useLocation();
@@ -232,6 +234,8 @@ const AnnotatePage: React.FC<AnnotatePageProps> = ({ backTo }) => {
   // both of these.
   const [currentImageStem, setCurrentImageStem] = useState<string | null>(null);
   const [datasetIndex, setDatasetIndex] = useState<DatasetIndex | null>(null);
+  // The last read of it failed for another reason than a refusal.
+  const [indexFailed, setIndexFailed] = useState(false);
   // Model types with a stored embedding for the current image (round 34's
   // SamBoxModelDialog badge, round 34b's CellposeConfigDialog Recompute
   // button). `model_types` is annotation-broker 0.9.0+; a missing field
@@ -579,113 +583,11 @@ print('CLAHE packages ready')
   const labelExamples = useLabelExamples(service, activeLabel?.id, activeLabel?.color ?? '#e69f00');
   const labels = useAnnotationStore((s) => s.labels);
   const setActiveLabel = useAnnotationStore((s) => s.setActiveLabel);
-  // Settled once label discovery has answered (or failed), so a restore that
-  // starts before it can wait and restore EVERY label of the image.
-  const labelsReadyRef = useRef<{ promise: Promise<Label[] | void>; resolve: (labels?: Label[]) => void } | null>(null);
-  if (!labelsReadyRef.current) {
-    let resolve: (labels?: Label[]) => void = () => {};
-    const promise = new Promise<Label[] | void>((r) => { resolve = r; });
-    labelsReadyRef.current = { promise, resolve };
-  }
-  const waitForLabels = useCallback(() => labelsReadyRef.current!.promise, []);
   const [markedEmpty, setMarkedEmpty] = useState<Set<string>>(new Set());
   const markedEmptyRef = useRef(markedEmpty);
   markedEmptyRef.current = markedEmpty;
   // Whether the active label has masks on the canvas (re-read on edits).
   const [activeHasMasks, setActiveHasMasks] = useState(false);
-  const setLabels = useAnnotationStore((s) => s.setLabels);
-
-  // The dataset's labels in the broker's stored order, which is what every
-  // label's colour is derived from on every page (see labelColours). Held in
-  // a ref so label discovery colours with the latest order without waiting
-  // for it, and recoloured here when the order arrives or changes.
-  const labelOrderRef = useRef<DatasetIndex['labels'] | null>(null);
-  // True once discovery has put every label the files hold into the store.
-  // Only then may a label the record lists but the files lack be left out of
-  // the colour order (see inStoredOrder).
-  const labelsCompleteRef = useRef(false);
-  useEffect(() => {
-    if (!datasetIndex) return;
-    labelOrderRef.current = datasetIndex.labels ?? [];
-    const { labels: current, activeLabel: active } = useAnnotationStore.getState();
-    if (current.length === 0) return;
-    const next = withDatasetColours(current, labelOrderRef.current, labelsCompleteRef.current);
-    if (sameLabelColours(next, current)) return;
-    setLabels(next, next.find((l) => l.id === active?.id) ?? active);
-  }, [datasetIndex, setLabels]);
-
-  /**
-   * Put the DATASET's labels into the store, and make the session's one active.
-   *
-   * Two steps on purpose, and the order is the point. The label from `?label=`
-   * is applied FIRST, synchronously, from a string the page already holds: it
-   * is what the save path keys its directory on, so it is the one value that
-   * must be right from the first paint whatever the network does. Discovery
-   * then fills in the rest of the set and this label's guide.
-   *
-   * Before this, neither step existed. The store's labels were three hardcoded
-   * demo values, nothing could set them, and every feature a user drew was
-   * stamped with `cell` in the default blue no matter which label they had
-   * opened.
-   *
-   * A failed discovery is deliberately not surfaced: the annotator still has
-   * the right label and can still annotate, and the only thing missing is the
-   * optional guide text. An error banner here would interrupt the work to
-   * report that reference material is unavailable.
-   */
-  useEffect(() => {
-    const sessionLabel = serviceConfig?.label;
-    const artifactId = serviceConfig?.artifactId;
-    if (!sessionLabel) return;
-
-    let active = true;
-    labelsCompleteRef.current = false;
-    const fromUrlOnly = toAnnotationLabels(null, sessionLabel);
-    // Coloured from the dataset's stored label order when it is already
-    // known, grey otherwise, never the name-hash colour that then changed.
-    const firstPaint = withDatasetColours(fromUrlOnly.labels, labelOrderRef.current);
-    setLabels(firstPaint, firstPaint.find((l) => l.id === sessionLabel) ?? fromUrlOnly.active);
-
-    if (!artifactManager || !artifactId) return;
-    (async () => {
-      try {
-        // `session_id` carries the bare ALIAS (buildAnnotateQuery calls
-        // toAlias), and the artifact manager wants the qualified id, so this
-        // has to canonicalise like every other artifact call on this page
-        // does. Passing the alias through made `list_files` fail, and because
-        // the catch below is deliberately silent, the only symptom was a guide
-        // that never appeared.
-        const { labels: discovered, listed } = await discoverLabelsWithStatus(
-          artifactManager,
-          toArtifactId(artifactId),
-        );
-        if (!active) return;
-        const mapped = toAnnotationLabels(discovered, sessionLabel);
-        // Complete only when the files were really read. A refused listing
-        // (a screening-link annotator on a private dataset) comes back empty,
-        // and taking that as the whole set would drop every other label from
-        // the colour order and give this one the first colour.
-        labelsCompleteRef.current = listed;
-        const coloured = withDatasetColours(mapped.labels, labelOrderRef.current, listed);
-        setLabels(coloured, coloured.find((l) => l.id === sessionLabel) ?? mapped.active);
-        labelsReadyRef.current?.resolve(coloured);
-      } catch (err) {
-        // Keep the URL-only set above: the annotator still has the right
-        // label and can still work. Silent to the USER, never silent to a
-        // developer. During this change the call was passing the bare alias
-        // where the artifact manager wants a qualified id, and the only
-        // symptom of that was a guide that never appeared, because an empty
-        // catch cannot be told apart from a dataset whose labels carry no
-        // description.
-        console.warn('[AnnotatePage] label discovery failed, keeping the label from the URL', err);
-        labelsReadyRef.current?.resolve();
-      }
-    })();
-
-    return () => {
-      active = false;
-    };
-  }, [artifactManager, serviceConfig?.artifactId, serviceConfig?.label, setLabels]);
 
   const [isSaving, setIsSaving] = useState(false);
   const [isLoadingImage, setIsLoadingImage] = useState(false);
@@ -783,6 +685,17 @@ print('CLAHE packages ready')
   // of the generic error banner).
   const [permissionDenied, setPermissionDenied] = useState(false);
 
+  // The dataset's labels, in an order that does not change under the user.
+  // `loading` until a number and a click can be trusted (see the hook).
+  const { loading: labelsLoading, orderUnknown: labelOrderUnknown, waitForLabels } = useDatasetLabels({
+    connected: !!service && !permissionDenied,
+    order: datasetIndex ? datasetIndex.labels ?? NO_LABELS : null,
+    orderFailed: indexFailed,
+    artifactManager,
+    artifactId: serviceConfig?.artifactId,
+    sessionLabel: serviceConfig?.label,
+  });
+
   // Whether it was the DATASET INDEX READ that was refused, as opposed to some
   // later action.
   //
@@ -854,6 +767,7 @@ print('CLAHE packages ready')
     let cancelled = false;
     setPermissionDenied(false);
     setIndexRefused(false);
+    setIndexFailed(false);
     setRequestAccessState('idle');
     setRequestAccessError(null);
     service.getDatasetIndex()
@@ -885,6 +799,7 @@ print('CLAHE packages ready')
         } else {
           console.error('[AnnotatePage] Failed to load dataset index:', err);
           setError(message);
+          setIndexFailed(true);
         }
       });
     return () => { cancelled = true; };
@@ -1038,11 +953,12 @@ print('CLAHE packages ready')
 
   /** Make a label the one being drawn: from its row, its chip, or its number key. */
   const selectLabelById = useCallback((id: string) => {
+    if (labelsLoading) return;
     const { labels: current } = useAnnotationStore.getState();
     const next = current.find((l) => l.id === id);
     if (!next) return;
     setActiveLabel(next);
-  }, [setActiveLabel]);
+  }, [setActiveLabel, labelsLoading]);
 
   // Number keys 1 to 8 select the dataset's labels in order (see the hook for
   // when a press is ignored).
@@ -2572,6 +2488,7 @@ print("CLAHE_RESULT:" + result_b64)
           {serviceConfig?.label && (
             <LabelChip
               labels={labels}
+              loading={labelsLoading}
               activeLabel={activeLabel}
               onSelectLabel={selectLabelById}
               markedEmpty={markedEmpty}
@@ -2676,6 +2593,8 @@ print("CLAHE_RESULT:" + result_b64)
             <LabelBar
               disabled={!!permissionDenied}
               labels={labels}
+              loading={labelsLoading}
+              orderUnknown={labelOrderUnknown}
               activeLabel={activeLabel}
               onSelectLabel={selectLabelById}
               hiddenLabels={hiddenLabels}

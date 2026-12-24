@@ -23,6 +23,8 @@ import type { LabelExamplesState } from './hooks/useLabelExamples';
 export interface LabelChipProps {
   /** Every label of the dataset, for the "other labels" list. */
   labels: Label[];
+  /** Not every label is known yet, so none can be chosen. */
+  loading?: boolean;
   /** The one being annotated. */
   activeLabel: Label;
   /**
@@ -42,6 +44,7 @@ export interface LabelChipProps {
 
 const LabelChip: React.FC<LabelChipProps> = ({
   labels,
+  loading = false,
   activeLabel,
   onSelectLabel,
   markedEmpty,
@@ -128,7 +131,7 @@ const LabelChip: React.FC<LabelChipProps> = ({
         onClick={toggle}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`Label ${activeLabel.name}. Press g to see what to annotate${onSelectLabel ? ' or switch label' : ''}.`}
+        aria-label={`Label ${activeLabel.name}. Press g to see what to annotate${onSelectLabel && !loading ? ' or switch label' : ''}.`}
         data-testid="annotate-label-chip"
         sx={{
           display: 'inline-flex',
@@ -167,7 +170,7 @@ const LabelChip: React.FC<LabelChipProps> = ({
         <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {activeLabel.name}
         </Box>
-        {onSelectLabel && labels.length > 1 && (
+        {onSelectLabel && !loading && labels.length > 1 && (
           <Box component="span" aria-hidden="true" sx={{ fontSize: 9, color: 'rgba(15,23,42,0.5)', ml: -0.25 }}>
             ▼
           </Box>
@@ -276,7 +279,12 @@ const LabelChip: React.FC<LabelChipProps> = ({
           </Box>
         )}
 
-        {others.length > 0 && (
+        {loading && onSelectLabel && (
+          <Typography sx={{ mt: 1.25, fontSize: 11.5, color: 'text.secondary' }} data-testid="label-chip-loading">
+            Loading labels...
+          </Typography>
+        )}
+        {!loading && others.length > 0 && (
           <Box sx={{ mt: 1.75, pt: 1.25, borderTop: '1px solid rgba(15,23,42,0.08)' }}>
             <Typography sx={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', color: 'text.secondary', mb: 0.75 }}>
               {onSelectLabel ? 'SWITCH TO' : 'OTHER LABELS HERE'}

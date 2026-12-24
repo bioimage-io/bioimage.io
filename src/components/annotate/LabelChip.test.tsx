@@ -251,5 +251,11 @@ describe('LabelChip', () => {
     expect(screen.queryByTestId('label-examples')).toBeNull();
     expect(screen.getByTestId('annotate-label-guide')).not.toHaveTextContent(/could not|failed/i);
   });
-});
 
+  it('offers no other label while they are loading', () => {
+    render(<LabelChip labels={[mito, nucleus]} activeLabel={mito} onSelectLabel={() => {}} loading />);
+    fireEvent.click(screen.getByTestId('annotate-label-chip'));
+    expect(screen.getByTestId('label-chip-loading')).toHaveTextContent('Loading labels...');
+    expect(screen.queryByTestId(`switch-label-${nucleus.id}`)).toBeNull();
+  });
+});

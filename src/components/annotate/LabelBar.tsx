@@ -19,6 +19,10 @@ import type { LabelExamplesState } from './hooks/useLabelExamples';
  */
 export interface LabelBarProps {
   labels: Label[];
+  /** The order may still change: no numbers, and no label can be chosen. */
+  loading?: boolean;
+  /** The dataset's own order could not be read. */
+  orderUnknown?: boolean;
   activeLabel: Label;
   onSelectLabel: (labelId: string) => void;
   hiddenLabels: readonly string[];
@@ -50,6 +54,8 @@ const EyeIcon: React.FC<{ open: boolean }> = ({ open }) => (
 
 const LabelBar: React.FC<LabelBarProps> = ({
   labels,
+  loading = false,
+  orderUnknown = false,
   activeLabel,
   onSelectLabel,
   hiddenLabels,
@@ -84,7 +90,8 @@ const LabelBar: React.FC<LabelBarProps> = ({
         <StripButton
           key={label.id}
           name={label.name}
-          tooltip={i < 8 ? `${label.name} (${i + 1})` : label.name}
+          disabled={loading}
+          tooltip={i < 8 && !loading ? `${label.name} (${i + 1})` : label.name}
           side="left"
           pressed={label.id === activeLabel.id}
           onClick={() => onSelectLabel(label.id)}
@@ -108,8 +115,9 @@ const LabelBar: React.FC<LabelBarProps> = ({
               component="button"
               type="button"
               onClick={() => onSelectLabel(label.id)}
+              disabled={loading}
               aria-pressed={active}
-              aria-keyshortcuts={i < 8 ? String(i + 1) : undefined}
+              aria-keyshortcuts={i < 8 && !loading ? String(i + 1) : undefined}
               data-testid={`label-bar-row-${label.id}`}
               sx={{
                 flex: 1,
@@ -121,18 +129,19 @@ const LabelBar: React.FC<LabelBarProps> = ({
                 py: 0.75,
                 border: 0,
                 borderRadius: 1.5,
-                cursor: 'pointer',
+                color: 'inherit',
+                cursor: loading ? 'default' : 'pointer',
                 textAlign: 'left',
                 font: 'inherit',
                 bgcolor: active ? 'rgba(15,23,42,0.08)' : 'transparent',
                 opacity: hidden ? 0.45 : 1,
                 transition: 'background-color 120ms ease-out, transform 120ms ease-out',
-                '&:hover': { bgcolor: active ? 'rgba(15,23,42,0.1)' : 'rgba(15,23,42,0.04)' },
-                '&:active': { transform: 'scale(0.98)' },
+                '&:hover:not(:disabled)': { bgcolor: active ? 'rgba(15,23,42,0.1)' : 'rgba(15,23,42,0.04)' },
+                '&:active:not(:disabled)': { transform: 'scale(0.98)' },
                 '&:focus-visible': { outline: '2px solid #7c3aed', outlineOffset: 1 },
               }}
             >
-              {i < 8 && (
+              {i < 8 && !loading && (
                 <Box
                   component="kbd"
                   sx={{
@@ -193,6 +202,14 @@ const LabelBar: React.FC<LabelBarProps> = ({
           </Box>
         );
       })}
+
+      {(loading || (orderUnknown && labels.length > 1)) && (
+        <Typography role="status" data-testid="label-bar-note" sx={{ px: 1, pt: 0.5, fontSize: 11.5, lineHeight: 1.4, color: 'text.secondary' }}>
+          {loading
+            ? 'Loading labels...'
+            : 'The order of the labels could not be read, so it may differ from the dataset page. Reload the page to try again.'}
+        </Typography>
+      )}
 
       <Box component="label" sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 1, pt: 1, pb: 0.5 }}>
         <Typography component="span" sx={{ fontSize: 11.5, color: 'text.secondary', flexShrink: 0 }}>
