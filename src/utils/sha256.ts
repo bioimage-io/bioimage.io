@@ -43,7 +43,7 @@ export async function calculateSHA256(data: string | ArrayBuffer): Promise<strin
  * @returns Promise resolving to hex string of SHA256 hash
  */
 export async function calculateFileSHA256(
-  file: File,
+  file: Blob,
   onProgress?: (progress: number) => void
 ): Promise<string> {
   // For small files, use the simple approach
@@ -87,7 +87,7 @@ export async function calculateFileSHA256(
  * @returns Promise resolving to hex string of SHA256 hash
  */
 export async function calculateFileSHA256Chunked(
-  file: File,
+  file: Blob,
   onProgress?: (progress: number) => void
 ): Promise<string> {
   // Create incremental hasher

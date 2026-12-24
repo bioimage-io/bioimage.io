@@ -3,7 +3,6 @@ import { useDropzone } from 'react-dropzone';
 import JSZip from 'jszip';
 import Editor from '@monaco-editor/react';
 import { useHyphaStore } from '../store/hyphaStore';
-import axios from 'axios';
 import { LinearProgress, Dialog as MuiDialog } from '@mui/material';
 import yaml from 'js-yaml';
 import { Link, useNavigate } from 'react-router-dom';
@@ -18,13 +17,24 @@ import { HYPHA_SERVER_URL } from '../config/hypha';
 import RDFEditor from './RDFEditor';
 import { useFillToWindowBottom } from '../hooks/useFillToWindowBottom';
 import TermsOfService from './TermsOfService';
-import { calculateSHA256, calculateFileSHA256 } from '../utils/sha256';
+import { calculateFileSHA256 } from '../utils/sha256';
 import { updateManifestSha256 } from '../utils/sha-handling';
 import { BIOIMAGEIO_YAML, RDF_YAML, isRdfFileName, endsWithRdfFileName, findRdfFile } from '../utils/rdfFile';
 import { isInternalArtifactFile } from '../utils/internalFiles';
 import { buildReviewerPermissions, buildContributorPermissions } from '../utils/roles';
 import { deriveDownloadWeights, weightStoredPaths, isWeightStoredPath, storedUploadPath } from '../utils/downloadWeights';
 import { logFailure } from '../utils/failureLog';
+import { uploadFile } from '../utils/uploadInParts';
+import { createUploadLog } from '../utils/uploadLog';
+import { keepTrying } from '../utils/serverPatience';
+import { waitingMessage, wholePercent } from '../utils/editPageUpload';
+import { bytesToSend } from '../utils/packageFile';
+import {
+  verifyUploadedFiles,
+  describeVerificationProblems,
+  ExpectedFile,
+  StoredFile,
+} from '../utils/uploadVerification';
 
 // The local extractWeightFiles helper that used to live here is gone. It was the second of two
 // derivations of the same thing: it fed the per-file download_weight argument while
@@ -129,7 +139,6 @@ interface RdfManifest {
 }
 
 // Add these constants near the top of the file, after the interfaces
-const LARGE_FILE_THRESHOLD = 10 * 1024 * 1024; // 10MB threshold for chunked reading
 
 // Add helper function to find emoji for a given name and type
 const findEmoji = (config: any, type: string, name: string): string => {
@@ -202,6 +211,9 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
   const navigate = useNavigate();
   const [isUploading, setIsUploading] = useState(false);
   const [createdArtifactId, setCreatedArtifactId] = useState<string | null>(null);
+  // The draft of a run that did not come to its end. The next run goes on with it. A second one would
+  // leave the first behind in the collection.
+  const unfinishedDraft = useRef<{ id: string; type: string } | null>(null);
 
   // Auto-dismiss uploadStatus after 3s once it's a final state (success or
   // error) or a fire-and-forget info without progress. In-flight progress
@@ -223,6 +235,10 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
   const [generatedEmoji, setGeneratedEmoji] = useState<string | null>(null);
   const [imageDimensions, setImageDimensions] = useState<{ width: number; height: number } | null>(null);
   const [showingTos, setShowingTos] = useState(false);
+  // Set when the post-upload check found something wrong with what arrived. Holding it in state,
+  // rather than only in the transient status line, is what keeps the message on screen: the run
+  // used to navigate away from it immediately.
+  const [verificationProblems, setVerificationProblems] = useState<string | null>(null);
   const [shaDialogState, setShaDialogState] = useState<{
     isOpen: boolean;
     fileName: string;
@@ -374,6 +390,7 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
       }
 
       setFiles(fileNodes);
+      unfinishedDraft.current = null;
       setShowDragDrop(false);
       {
         const status = loadedStatus(totalFiles, fileNodes);
@@ -475,6 +492,7 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
       }
 
       setFiles(fileNodes);
+      unfinishedDraft.current = null;
       setShowDragDrop(false);
       {
         const status = loadedStatus(totalFiles, fileNodes);
@@ -635,6 +653,15 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
     }
   };
 
+  /**
+   * The text of the open file as it is now, with every edit. `selectedFile` is the file as it was
+   * opened, and an editor that is shown again after the terms would start from that old text.
+   */
+  const openText = (): string => {
+    const now = files.find((f) => f.path === selectedFile?.path)?.content ?? selectedFile?.content;
+    return typeof now === 'string' ? now : '';
+  };
+
   const handleFileSelect = async (file: FileNode) => {
     setImageUrl(null);
     setSelectedFile(null);
@@ -681,15 +708,13 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
   const handleEditorChange = (value: string | undefined, file: FileNode) => {
     if (value === undefined || !file) return;
     
-    // Only mark as edited if content actually changed
-    const currentContent = typeof file.content === 'string' ? file.content : '';
-    if (value !== currentContent) {
-      setFiles(files.map(f => 
-        f.path === file.path 
-          ? { ...f, content: value, edited: true }
-          : f
-      ));
-    }
+    // Only mark as edited if content actually changed. Compared with the file as it is now: `file` is
+    // the one that was opened, and typing back to that text has to be kept as well.
+    setFiles(prevFiles => prevFiles.map(f =>
+      f.path === file.path && f.content !== value
+        ? { ...f, content: value, edited: true }
+        : f
+    ));
   };
 
   const handleValidationComplete = (result: ValidationResult) => {
@@ -774,6 +799,8 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
 
     try {
       setIsUploading(true);
+      // The report of an earlier run would cover the terms.
+      setVerificationProblems(null);
       setShowingTos(true);
       setUploadStatus({
         message: 'Please review and agree to our Terms of Service to continue',
@@ -791,6 +818,19 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
   };
 
   const handleAgreeAndUpload = async () => {
+    // Closing or reloading the tab cuts the upload off, so the browser asks first.
+    const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warnBeforeLeaving);
+    const showPause = (name: string, percent: number, progress: number, waitMs: number) =>
+      setUploadStatus({
+        message: waitingMessage(name, percent, waitMs, navigator.onLine),
+        // Any other status is cleared after three seconds.
+        severity: 'info',
+        progress,
+      });
     try {
       // Hide the ToS page immediately after agreement
       setShowingTos(false);
@@ -808,6 +848,9 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
       let manifest: RdfManifest;
       let weightFilePaths: string[] = [];
       const skippedFiles = new Set<string>();
+      // Of the bytes that will be sent. The upload below uses them again.
+      const shaByPath = new Map<string, string>();
+      const sizeByPath = new Map<string, number>();
       
       try {
         // Ensure rdf.yaml content is loaded
@@ -843,39 +886,19 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
            if (endsWithRdfFileName(file.path)) continue;
            
            try {
-             let sha = '';
-             let content: string | ArrayBuffer | null = null;
-             
-             // Determine if we should show progress for this file
-             if (file.file && file.file.size > 10 * 1024 * 1024) {
-               setUploadStatus({
-                 message: `Calculating checksum for ${file.name}...`,
-                 severity: 'info'
-               });
-             }
-             
-             if (file.handle) {
-                const isBinary = !isKnownTextFile(file.name);
-                content = await file.handle.async(isBinary ? 'arraybuffer' : 'string');
-             } else if (file.file) {
-                sha = await calculateFileSHA256(file.file);
-             } else if (file.content) {
-                content = file.content;
-             }
-             
-             if (!sha && content) {
-                 const contentBuffer = typeof content === 'string' 
-                   ? new TextEncoder().encode(content).buffer 
-                   : content as ArrayBuffer;
-                 sha = await calculateSHA256(contentBuffer);
-             }
-             
-             if (sha) {
-                // Determine the key used in the manifest (which corresponds to upload path)
-                let key = file.path;
-                if (key.includes('/')) key = file.name;
-                fileShaMap[key] = sha;
-             }
+             const body = await bytesToSend(file);
+             sizeByPath.set(file.path, body.size);
+             const sha = await calculateFileSHA256(body, body.size > 10 * 1024 * 1024
+               ? wholePercent((percent) => setUploadStatus({
+                   message: `Calculating checksum for ${file.name}... ${percent}%`,
+                   severity: 'info',
+                   progress: percent
+                 }))
+               : undefined);
+             shaByPath.set(file.path, sha);
+
+             // Determine the key used in the manifest (which corresponds to upload path)
+             fileShaMap[file.path.includes('/') ? file.name : file.path] = sha;
            } catch (e) {
              console.error(`Error calculating SHA for ${file.name}`, e);
            }
@@ -958,10 +981,10 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
 
       // Read the collection up front: we need it both to grant reviewers on the
       // new model and to resolve the model's emoji below.
-      const collection = await artifactManager.read({
+      const collection = await keepTrying<any>(() => artifactManager.read({
         artifact_id: 'bioimage-io/bioimage.io',
         _rkwargs: true
-      });
+      }));
 
       // Grant the collection's reviewers write access on the model from creation.
       // Hypha enforces permissions from the committed base config, and `create`
@@ -984,27 +1007,31 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
 
       const downloadWeights = deriveDownloadWeights(manifest);
 
-      // Create new artifact with type-specific alias pattern
-      const artifact = await artifactManager.create({
-        parent_id: "bioimage-io/bioimage.io",
-        alias: aliasPattern,
-        type: manifest.type,
-        manifest: manifest,
-        config: {
-          publish_to: "sandbox_zenodo",
-          permissions: contributorPermissions.permissions,
-          contributor_permission_keys: contributorPermissions.contributorKeys,
-          // Downloads are counted per entry in `download_weights`, so a model created
-          // without one has its weight downloads go uncounted for good: nothing later in
-          // the flow adds it, and 22 of 185 models in the collection are in that state.
-          // Only weight files and the whole-model zip get an entry; see the util for why
-          // the zip key is spelled with hyphens.
-          ...(Object.keys(downloadWeights).length > 0 ? { download_weights: downloadWeights } : {}),
-        },
-        stage: true,
-        _rkwargs: true,
-        overwrite: true,
-      });
+      // Create new artifact with type-specific alias pattern. Not tried again when the connection drops:
+      // the draft may exist by then, and nobody would know its name.
+      const artifact = unfinishedDraft.current?.type === manifest.type
+        ? unfinishedDraft.current
+        : await artifactManager.create({
+            parent_id: "bioimage-io/bioimage.io",
+            alias: aliasPattern,
+            type: manifest.type,
+            manifest: manifest,
+            config: {
+              publish_to: "sandbox_zenodo",
+              permissions: contributorPermissions.permissions,
+              contributor_permission_keys: contributorPermissions.contributorKeys,
+              // Downloads are counted per entry in `download_weights`, so a model created
+              // without one has its weight downloads go uncounted for good: nothing later in
+              // the flow adds it, and 22 of 185 models in the collection are in that state.
+              // Only weight files and the whole-model zip get an entry; see the util for why
+              // the zip key is spelled with hyphens.
+              ...(Object.keys(downloadWeights).length > 0 ? { download_weights: downloadWeights } : {}),
+            },
+            stage: true,
+            _rkwargs: true,
+            overwrite: true,
+          });
+      unfinishedDraft.current = { id: artifact.id, type: manifest.type };
 
       // Extract the ID part from the full artifact ID
       const fullId = artifact.id;
@@ -1085,45 +1112,33 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
         console.log(`Normalizing manifest upload path from "${updatedRdfFile.path}" to "${rdfUploadPath}"`);
       }
 
-      const rdfPutUrl = await artifactManager.put_file({
-        artifact_id: artifact.id,
-        file_path: rdfUploadPath,
-        _rkwargs: true,
-      });
 
-      // Calculate SHA256 and log upload info for rdf.yaml
-      // Also collect all file SHA256 values to update manifest at the end
+      // The checksum of every file, for the manifest at the end.
       const fileSha256Map: { [key: string]: string } = {};
-      
-      try {
-        const rdfContent = typeof updatedRdfFile.content === 'string' 
-          ? updatedRdfFile.content 
-          : new TextDecoder().decode(updatedRdfFile.content as ArrayBuffer);
-        const rdfSha256 = await calculateSHA256(rdfContent);
-        fileSha256Map[rdfUploadPath] = rdfSha256;
-        console.log('📄 Uploading file:', {
-          name: rdfUploadPath,
-          path: rdfUploadPath,
-          size: rdfContent.length,
-          sha256: rdfSha256
-        });
-      } catch (error) {
-        console.error('Error calculating SHA256 for manifest:', error);
-      }
+      // What was sent, compared with what the server holds once everything is up.
+      const uploadedThisRun: ExpectedFile[] = [];
 
-      await axios.put(rdfPutUrl, updatedRdfFile.content, {
-        headers: {
-          "Content-Type": ""
-        }
+      const rdfBody = await bytesToSend(updatedRdfFile);
+      fileSha256Map[rdfUploadPath] = await calculateFileSHA256(rdfBody);
+      await uploadFile({
+        artifactManager,
+        putConfig: { artifact_id: artifact.id, file_path: rdfUploadPath, _rkwargs: true },
+        body: rdfBody,
+        log: createUploadLog(rdfUploadPath),
+        onFailure: (failure) => {
+          if (failure.willRetry) showPause(rdfUploadPath, 0, 0, failure.delayMs);
+        },
+        onWait: (waitMs) => showPause(rdfUploadPath, 0, 0, waitMs),
       });
+      uploadedThisRun.push({ path: rdfUploadPath, size: rdfBody.size });
 
       // Update the artifact with the updated manifest
-      await artifactManager.edit({
+      await keepTrying(() => artifactManager.edit({
         artifact_id: fullId,
         manifest: updatedManifest,
         stage: true,
         _rkwargs: true
-      });
+      }));
 
       // Upload remaining files (manifest already uploaded above). Skip internal
       // platform files (e.g. comments.json) in case the user's package already
@@ -1131,6 +1146,10 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
       const remainingFiles = updatedFiles.filter(
         file => !endsWithRdfFileName(file.path) && !isInternalArtifactFile(file.name)
       );
+      // One bar over the whole package, by bytes. By number of files it stood still for as long as
+      // the weights took.
+      const allBytes = remainingFiles.reduce((sum, f) => sum + (sizeByPath.get(f.path) ?? 0), 0) || 1;
+      let bytesDone = 0;
       for (let index = 0; index < remainingFiles.length; index++) {
         const file = remainingFiles[index];
 
@@ -1142,79 +1161,23 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
             continue;
         }
 
-        setUploadStatus({
-          message: `Uploading ${file.name}...`,
-          severity: 'info',
-          progress: ((index + 1) / (remainingFiles.length + 1)) * 100
-        });
-
+        const log = createUploadLog(file.name);
         try {
-          // Get file content or handle
-          let content: string | ArrayBuffer | null = null;
-          let fileSize = 0;
-          let isLargeFile = false;
-          let fileObject: File | null = null;
-          
-          if (file.handle) {
-            // From zip file
-            const isBinary = !isKnownTextFile(file.name);
-            content = await file.handle.async(isBinary ? 'arraybuffer' : 'string');
-            fileSize = content instanceof ArrayBuffer ? content.byteLength : content.length;
-          } else if (file.file) {
-            // From regular file
-            fileObject = file.file;
-            fileSize = fileObject.size;
-            
-            // Check if this is a large file that needs chunked upload
-            isLargeFile = fileSize > LARGE_FILE_THRESHOLD;
-            
-            if (!isLargeFile) {
-              // For smaller files, load content as before
-              if (!file.loaded || !file.content) {
-                content = await readFileContent(file.file);
-              } else {
-                content = file.content;
-              }
-            }
-            // For large files, we'll use the File object directly with chunked upload
-          } else if (file.content) {
-            // Already loaded content
-            content = file.content;
-            fileSize = content instanceof ArrayBuffer ? content.byteLength : content.length;
-          }
+          const body = await bytesToSend(file);
+          const packageProgress = (percent: number) =>
+            Math.min(100, ((bytesDone + (body.size * percent) / 100) / allBytes) * 100);
+          let shownPercent = 0;
+          const showProgress = wholePercent((percent) => {
+            shownPercent = percent;
+            setUploadStatus({
+              message: `Uploading ${file.name}, file ${index + 1} of ${remainingFiles.length} (${percent}%)`,
+              severity: 'info',
+              progress: packageProgress(percent),
+            });
+          });
+          showProgress(0);
+          const fileSha256 = shaByPath.get(file.path);
 
-          // Which file gets download_weight 1 is decided LOWER DOWN, once the stored path is
-          // known, because the stored path is what Hypha counts against and what the config is
-          // keyed on. It used to be decided here from `file.path` by asking whether either path
-          // ended with the other, which counts a `sample_input.h5` as a weight whenever a weight
-          // file happens to be called `input.h5`.
-          
-          // Calculate SHA256 for the file
-          let fileSha256: string | null = null;
-          try {
-            if (content) {
-              fileSha256 = await calculateSHA256(content);
-            } else if (fileObject) {
-              // Show progress for large file SHA256 calculation
-              if (isLargeFile) {
-                setUploadStatus({
-                  message: `Calculating checksum for ${file.name}...`,
-                  severity: 'info',
-                  progress: ((index) / (remainingFiles.length + 1)) * 100
-                });
-              }
-              fileSha256 = await calculateFileSHA256(fileObject, isLargeFile ? (progress) => {
-                setUploadStatus({
-                  message: `Calculating checksum for ${file.name}... (${Math.round(progress)}%)`,
-                  severity: 'info',
-                  progress: ((index + (progress / 200)) / (remainingFiles.length + 1)) * 100
-                });
-              } : undefined);
-            }
-          } catch (error) {
-            console.error(`Error calculating SHA256 for ${file.name}:`, error);
-          }
-          
           // The path this file is stored under. A directory upload is flattened to the file's
           // own name, which is what `storedUploadPath` encodes, shared with the derivation of
           // config.download_weights so a key cannot be written that no stored file can match.
@@ -1226,16 +1189,6 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
           // EXACTLY the weight files, by stored path. One rule for the config key and for this
           // argument, because Hypha merges this into config.download_weights at commit.
           const isWeightFile = isWeightStoredPath(weightFilePaths, uploadPath);
-          
-          // Debug log for file paths with SHA256
-          console.log('📄 Uploading file:', {
-            name: file.name,
-            path: file.path,
-            uploadPath: uploadPath,
-            isDirectory: file.isDirectory,
-            size: file.size,
-            sha256: fileSha256
-          });
           
           // Store SHA256 in the map using the actual upload path
           if (fileSha256) {
@@ -1256,57 +1209,82 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
             putConfig.download_weight = 1;
           }
 
-          // Get the upload URL with download_weight if this is a weight file
-          const putUrl = await artifactManager.put_file(putConfig);
+          log.info(`file ${index + 1} of ${remainingFiles.length}, ${body.size} bytes, stored as ${uploadPath}, sha256 ${fileSha256 ?? 'unknown'}`
+            + `${file.edited ? ', edited on the page' : ''}${isWeightFile ? ', weights' : ''}`);
+          const pause = (waitMs: number) => showPause(file.name, shownPercent, packageProgress(shownPercent), waitMs);
+          await uploadFile({
+            artifactManager,
+            putConfig,
+            body,
+            log,
+            onProgress: showProgress,
+            onFailure: (failure) => {
+              if (failure.willRetry) pause(failure.delayMs);
+            },
+            onWait: pause,
+          });
+          log.succeeded(`${body.size} bytes sent`);
+          uploadedThisRun.push({ path: uploadPath, size: body.size });
+          bytesDone += body.size;
 
-          if (isLargeFile && fileObject) {
-            // Perform chunked upload for large files
-            await uploadLargeFile(putUrl, fileObject, fileSize, (progress) => {
-              setUploadStatus({
-                message: `Uploading ${file.name}... (${Math.round(progress)}%)`,
-                severity: 'info',
-                progress: ((index + (progress / 100)) / remainingFiles.length) * 100
-              });
-            });
-          } else if (content) {
-            // Regular upload for smaller files
-            const blob = new Blob([content], { type: "application/octet-stream" });
-            await axios.put(putUrl, blob, {
-              headers: {
-                "Content-Type": ""
-              },
-              onUploadProgress: (progressEvent) => {
-                const progress = progressEvent.total
-                  ? (progressEvent.loaded / progressEvent.total) * 100
-                  : 0;
-                
-                setUploadStatus({
-                  message: `Uploading ${file.name}...`,
-                  severity: 'info',
-                  progress: ((index + (progress / 100)) / remainingFiles.length) * 100
-                });
-              }
-            });
-          } else {
-            throw new Error(`No content available for ${file.name}`);
-          }
-
-          // Clear content from memory after successful upload
+          // Clear content from memory after successful upload. Not an edited text, which is nowhere else.
           setFiles(prevFiles => prevFiles.map(f => 
-            f.path === file.path 
+            f.path === file.path && !f.edited
               ? { ...f, content: undefined, loaded: false }
               : f
           ));
 
         } catch (error) {
-          console.error(`Error uploading ${file.name}:`, error);
+          log.failed(error);
           throw new Error(`Failed to upload ${file.name}: ${error instanceof Error ? error.message : 'Unknown error'}`);
+        }
+      }
+
+      // Compare what arrived with what was sent, before the run is called done. An upload that was cut
+      // off is silent: the request ends with 200 and the server holds the first part of the file. A
+      // difference is a warning, because the files are up and the edit page is where one is replaced.
+      let problemsFound = false;
+      if (uploadedThisRun.length > 0) {
+        setUploadStatus({
+          message: 'Checking the size of each uploaded file...',
+          severity: 'info',
+          progress: 100,
+        });
+        try {
+          const listing = await keepTrying(() => artifactManager.list_files({
+            artifact_id: artifact.id,
+            version: 'stage',
+            _rkwargs: true,
+          }));
+          // The listing is one directory deep. A file uploaded into a subdirectory is not in it,
+          // and would be reported as missing, so only the top-level ones are checked rather than
+          // claiming a verdict about files nobody listed.
+          const storedNames = new Set(
+            (listing as StoredFile[]).map((entry) => entry.name),
+          );
+          const checkable = uploadedThisRun.filter(
+            (file) => !file.path.includes('/') || storedNames.has(file.path),
+          );
+          const result = verifyUploadedFiles(checkable, listing as StoredFile[]);
+          const allProblems = describeVerificationProblems(result);
+
+          if (allProblems) {
+            console.warn('Upload verification found problems:', result.problems);
+            setUploadStatus({ message: allProblems, severity: 'warning', progress: 100 });
+            setVerificationProblems(allProblems);
+            // Read below instead of the state, which this run cannot see until it re renders.
+            problemsFound = true;
+          }
+        } catch (error) {
+          // A listing that cannot be read is not evidence of a bad upload, and must not be
+          // reported as one.
+          console.warn('Could not verify the uploaded files:', error);
         }
       }
 
       // Update manifest with all file SHA256 values
       if (Object.keys(fileSha256Map).length > 0) {
-        await artifactManager.edit({
+        await keepTrying(() => artifactManager.edit({
           artifact_id: artifact.id,
           manifest: {
             ...updatedManifest,
@@ -1314,36 +1292,35 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
           },
           stage: true,
           _rkwargs: true
-        });
+        }));
       }
 
-      // After successful upload, redirect to edit page.
-      navigate(`/edit/${encodeURIComponent(artifact.id)}/stage`);
+      // Redirect only when there is nothing to report. When there is, the page keeps the message
+      // on screen with a button that goes to the same place, so the contributor chooses to move on
+      // rather than being moved on past a warning they never saw.
+      if (!problemsFound) {
+        navigate(`/edit/${encodeURIComponent(artifact.id)}/stage`);
+      } else {
+        // The run is over, and it is over here. Without this the Upload button stays disabled
+        // reading "Uploading..." for ever, which says the upload is still going while the page
+        // is telling the contributor it finished badly.
+        setIsUploading(false);
+      }
 
     } catch (error) {
       logFailure(error, { operation: 'upload', step: 'submit' });
-      // If the artifact was already created before the error, navigate to the Edit
-      // page so the user can inspect what was uploaded and retry from there instead
-      // of being stranded on the Upload page with no path forward.
-      if (createdArtifactId) {
-        setUploadStatus({
-          message: error instanceof Error
-            ? `Some files may not have uploaded: ${error.message}. Redirecting to edit page...`
-            : 'Upload partially failed. Redirecting to edit page...',
-          severity: 'error'
-        });
-        setTimeout(() => navigate(`/edit/${encodeURIComponent(createdArtifactId)}/stage`), 2500);
-        showError('Some files may not have uploaded', error, createdArtifactId);
-      } else {
-        setUploadStatus({
-          message: error instanceof Error
-            ? `Upload failed: ${error.message}`
-            : 'Upload failed: Unknown error occurred',
-          severity: 'error'
-        });
-        setIsUploading(false);
-        showError('Upload failed', error);
-      }
+      // It stays on this page, where the files and the edits are. Only here can they be sent again.
+      const next = unfinishedDraft.current
+        ? 'Your files and edits are still here. Validate and upload again to go on with the same draft.'
+        : undefined;
+      setUploadStatus({
+        message: `Upload failed: ${error instanceof Error ? error.message : 'Unknown error occurred'}`,
+        severity: 'error'
+      });
+      setIsUploading(false);
+      showError('Upload failed', error, next);
+    } finally {
+      window.removeEventListener('beforeunload', warnBeforeLeaving);
     }
   };
 
@@ -1413,67 +1390,6 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
 
   // Find the manifest file from the files array (prefers bioimageio.yaml over rdf.yaml)
   const getRdfFile = () => findRdfFile(files);
-
-  // Replace the uploadLargeFile function with this implementation
-  const uploadLargeFile = async (
-    url: string, 
-    file: File, 
-    fileSize: number,
-    onProgress: (progress: number) => void
-  ): Promise<void> => {
-    // For S3 which doesn't support range requests during upload, we'll use
-    // a streaming approach where we read in chunks but upload in a single request
-    
-    try {
-      // Create a custom Blob with a stream source that reads the file in chunks
-      const reader = new FileReader();
-      const xhr = new XMLHttpRequest();
-      
-      // Open the connection
-      xhr.open('PUT', url, true);
-      xhr.setRequestHeader('Content-Type', '');
-      
-      // Set up progress reporting
-      xhr.upload.onprogress = (event) => {
-        if (event.lengthComputable) {
-          const percentComplete = (event.loaded / event.total) * 100;
-          onProgress(percentComplete);
-        }
-      };
-      
-      // Set up completion and error handlers
-      xhr.onload = () => {
-        if (xhr.status >= 200 && xhr.status < 300) {
-          console.log('Upload completed successfully');
-        } else {
-          throw new Error(`Upload failed with status ${xhr.status}`);
-        }
-      };
-      
-      xhr.onerror = () => {
-        throw new Error('Network error occurred during upload');
-      };
-      
-      // Start the upload with the entire file
-      // This will stream from disk rather than loading the entire file into memory at once
-      xhr.send(file);
-      
-      // Wait for the upload to complete
-      return new Promise((resolve, reject) => {
-        xhr.onload = () => {
-          if (xhr.status >= 200 && xhr.status < 300) {
-            resolve();
-          } else {
-            reject(new Error(`Upload failed with status ${xhr.status}`));
-          }
-        };
-        xhr.onerror = () => reject(new Error('Network error occurred during upload'));
-      });
-    } catch (error) {
-      console.error('Error during large file upload:', error);
-      throw error;
-    }
-  };
 
   // Add this function before renderFileContent
   const checkImageDimensions = (url: string, fileName: string) => {
@@ -1667,7 +1583,7 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
                     {uploadStatus && (
                       <div className="flex items-center gap-2 flex-wrap">
                         {/* It wraps instead of being cut off: the percentage is at the end. */}
-                        <span title={uploadStatus.message} className={`${getStatusColor(uploadStatus.severity)} text-base min-w-0 break-words`}>
+                        <span data-testid="upload-status" title={uploadStatus.message} className={`${getStatusColor(uploadStatus.severity)} text-base min-w-0 break-words`}>
                           {shortenWords(uploadStatus.message)}
                         </span>
                       </div>
@@ -1766,7 +1682,38 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
 
           {/* Content area - update height calculation */}
           <div ref={contentAreaRef} className="flex-1 overflow-auto">
-            {showingTos ? (
+            {verificationProblems ? (
+              // Before the other views: the terms and the drop zone would cover it.
+              <div className="h-full flex items-center justify-center">
+                <div className="mt-10 text-center max-w-2xl mx-auto">
+                  <div className="flex flex-col items-center justify-center mb-8" data-testid="upload-verification-problem">
+                    <div className="w-full bg-amber-50 border border-amber-200 rounded-lg p-6 text-left">
+                      <div className="text-lg font-semibold text-amber-900 mb-2">
+                        Some files did not arrive complete
+                      </div>
+                      <div className="text-amber-900">{verificationProblems}</div>
+                      <div className="text-sm text-amber-800 mt-3">
+                        Only the size of each file was compared, so a file can be the right size
+                        and still differ from the one you sent.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        // `uploadedArtifact` is only set where a page is given an artifact.
+                        if (createdArtifactId) {
+                          navigate(`/edit/${encodeURIComponent(createdArtifactId)}/stage`);
+                        }
+                      }}
+                      disabled={!createdArtifactId}
+                      className="mt-4 px-6 py-3 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-300 disabled:cursor-not-allowed text-white rounded-lg font-medium"
+                    >
+                      Continue to the edit page
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : showingTos ? (
               <div className="relative">
                 {/* Notification Banner */}
                 <div className="sticky top-0 z-10 bg-blue-50 border-b border-blue-200 p-4 shadow-sm">
@@ -1783,7 +1730,11 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
                     {/* Agreement Buttons */}
                     <div className="flex justify-center gap-3">
                       <button
-                        onClick={() => setShowingTos(false)}
+                        onClick={() => {
+                          setShowingTos(false);
+                          setIsUploading(false);
+                          setUploadStatus(null);
+                        }}
                         className="bg-gray-100 hover:bg-gray-200 text-gray-700 px-6 py-3 rounded-lg font-medium shadow-sm transition-colors duration-150 ease-in-out flex items-center space-x-2"
                       >
                         <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1995,9 +1946,10 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
                   <div style={{ height: contentAreaHeight }}>
                     <RDFEditor
                       fileName={getRdfFile()?.name || BIOIMAGEIO_YAML}
-                      content={typeof selectedFile.content === 'string' ? selectedFile.content : ''}
+                      content={openText()}
                       onChange={(value) => handleEditorChange(value, selectedFile)}
-                      readOnly={false}
+                      // What is typed now would not be sent any more.
+                      readOnly={isUploading}
                       showModeSwitch={true}
                       userEmail={user?.email}
                     />
@@ -2005,11 +1957,15 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
                 ) : isTextFile(selectedFile.name) ? (
                   <div style={{ height: contentAreaHeight }}>
                     <Editor
+                      // One editor for each file. Read-only, a shared one reports the text of the next file as
+                      // typed into the one before.
+                      key={selectedFile.path}
                       height="100%"
                       language={getEditorLanguage(selectedFile.name)}
-                      value={typeof selectedFile.content === 'string' ? selectedFile.content : ''}
+                      value={openText()}
                       onChange={(value) => handleEditorChange(value, selectedFile)}
                       options={{
+                        readOnly: isUploading,
                         minimap: { enabled: false },
                         scrollBeyondLastLine: true,
                         wordWrap: 'on',

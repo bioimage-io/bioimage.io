@@ -525,6 +525,7 @@ const RDFEditor: React.FC<RDFEditorProps> = ({
           />
 
           <Autocomplete
+            disabled={readOnly}
             fullWidth
             size="small"
             options={licenses}
@@ -609,6 +610,7 @@ const RDFEditor: React.FC<RDFEditorProps> = ({
             <div className="flex gap-2 items-start">
               <Autocomplete
                 multiple
+                disabled={readOnly}
                 freeSolo
                 size="small"
                 options={tagSuggestions}
@@ -655,15 +657,17 @@ const RDFEditor: React.FC<RDFEditorProps> = ({
                 }
               />
               <div>
-                <TagSelection 
-                  onTagSelect={(tag) => {
-                    const currentTags = formData.tags || [];
-                    const sanitizedTag = sanitizeTag(tag);
-                    if (!currentTags.includes(sanitizedTag)) {
-                      handleFormChange('tags', [...currentTags, sanitizedTag]);
-                    }
-                  }} 
-                />
+                {!readOnly && (
+                  <TagSelection 
+                    onTagSelect={(tag) => {
+                      const currentTags = formData.tags || [];
+                      const sanitizedTag = sanitizeTag(tag);
+                      if (!currentTags.includes(sanitizedTag)) {
+                        handleFormChange('tags', [...currentTags, sanitizedTag]);
+                      }
+                    }} 
+                  />
+                )}
               </div>
             </div>
           </div>
