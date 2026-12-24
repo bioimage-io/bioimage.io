@@ -4,6 +4,21 @@ import { maskToGeoJSON } from '../../utils/maskImport';
 
 const isJson = (file: File) => /\.(geo)?json$/i.test(file.name) || /json/i.test(file.type);
 
+/**
+ * The file without its empty shapes. GeoJSON allows a shape with no geometry,
+ * but there is nothing to draw, and on the canvas it would break the next
+ * action that compares masks.
+ */
+function withoutEmptyShapes(data: any): any {
+  if (!Array.isArray(data?.features)) return data;
+  const drawn = data.features.filter((f: any) => {
+    const { geometry } = f ?? {};
+    return !!geometry && !(Array.isArray(geometry.coordinates) && geometry.coordinates.length === 0);
+  });
+  if (data.features.length > 0 && drawn.length === 0) throw new Error('The file has no shapes to draw.');
+  return { ...data, features: drawn };
+}
+
 /** The sentence for the first outline in the file that is no outline, or null. */
 function brokenOutline(data: any): string | null {
   const features: any[] = Array.isArray(data?.features) ? data.features : [];
@@ -61,7 +76,8 @@ export async function importAnnotationFile(
     const data = JSON.parse(await file.text());
     const broken = brokenOutline(data);
     if (broken) throw new Error(broken);
-    importAtOnce(source, beforeChange, (copy) => importGeoJSON(copy, data, height, label));
+    const shapes = withoutEmptyShapes(data);
+    importAtOnce(source, beforeChange, (copy) => importGeoJSON(copy, shapes, height, label));
     return 'GeoJSON loaded successfully';
   }
   if (!width || !height) throw new Error('Wait until the image has loaded.');

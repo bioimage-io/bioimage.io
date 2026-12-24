@@ -1,6 +1,8 @@
 import VectorSource from 'ol/source/Vector';
 import UPNG from 'upng-js';
+import Feature from 'ol/Feature';
 import { Polygon } from 'ol/geom';
+import { trimExistingMasks } from './hooks/useDrawInteraction';
 import * as exporter from './exportAnnotation';
 import { importAnnotationFile } from './importAnnotationFile';
 
@@ -104,4 +106,42 @@ describe('a GeoJSON file that is refused', () => {
     expect(source.getFeatures()).toHaveLength(3);
     expect(source.getFeatures()).toContain(far);
   });
+});
+
+describe('a GeoJSON file with empty shapes', () => {
+  const shape = (geometry: unknown) => ({ type: 'Feature', properties: {}, geometry });
+  const square = (x: number) => shape({ type: 'Polygon', coordinates: [[[x, 0], [x + 4, 0], [x + 4, 4], [x, 4], [x, 0]]] });
+  const geojson = (...features: unknown[]) => file('a.geojson', JSON.stringify({ type: 'FeatureCollection', features }));
+  const NONE = shape(null);
+
+  it.each([
+    ['at the start', [NONE, square(0), square(10)]],
+    ['in the middle', [square(0), NONE, square(10)]],
+    ['at the end', [square(0), square(10), NONE]],
+    ['of an empty polygon', [square(0), shape({ type: 'Polygon', coordinates: [] }), square(10)]],
+  ])('loads the others when one is %s, and a mask can be drawn over them', async (_where, features) => {
+    const { said, source } = await load(geojson(...features));
+    expect(said).toBe('GeoJSON loaded successfully');
+    expect(source.getFeatures()).toHaveLength(2);
+    const drawn = new Feature({ geometry: new Polygon([[[2, 0], [6, 0], [6, 4], [2, 4], [2, 0]]]), label: 'cells' });
+    source.addFeature(drawn);
+    trimExistingMasks(drawn.getGeometry()!, source, drawn, 'cells');
+    expect(source.getFeatures().map((f) => (f.getGeometry() as Polygon).getArea()).sort()).toEqual([16, 16, 8]);
+  });
+
+  it('says so when it has nothing else', async () => {
+    const { said, undos } = await load(geojson(NONE));
+    expect([said, undos]).toEqual(['REFUSED The file has no shapes to draw.', 0]);
+  });
+});
+
+it('stops listening to the masks through its copy once an import is over', async () => {
+  const geo = (x: number) => file('a.geojson', JSON.stringify({ type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[[x, 0], [x + 4, 0], [x + 4, 4], [x, 0]]] } }] }));
+  const { source } = await load(geo(0));
+  const mask = source.getFeatures()[0];
+  const listeners = () => ['change', 'propertychange'].map((type) => mask.getListeners(type)?.length);
+  const before = listeners();
+  await load(geo(20), source);
+  expect(source.getFeatures()).toContain(mask);
+  expect(listeners()).toEqual(before);
 });
