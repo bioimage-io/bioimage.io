@@ -31,6 +31,7 @@ import { resolveTestReportUrl, extractFilePath } from '../utils/urlHelpers';
 import { updateManifestSha256, updateRdfFileReference } from '../utils/sha-handling';
 import { logFailure } from '../utils/failureLog';
 import { mintZenodoVersion } from '../utils/zenodoMint';
+import { emojiFieldError } from '../utils/idEmoji';
 
 // Helper function to extract weight file paths from manifest
 const extractWeightFiles = (manifest: any): string[] => {
@@ -942,9 +943,18 @@ const Edit: React.FC = () => {
         errors.push(`The 'id' field must be "${shortId}"`);
       }
 
-      // Check if id_emoji matches
-      if (manifest.id_emoji !== artifactEmoji) {
-        errors.push(`The 'id_emoji' field must be "${artifactEmoji}"`);
+      // Check if id_emoji matches.
+      //
+      // ABSENT, NULL AND EMPTY ALL MEAN "this artifact has no assigned emoji", and all three
+      // reach this line. The caller coerces the stored side with `|| null`, while a yaml file
+      // that simply has no `id_emoji` key gives `undefined`. Comparing the two raw made
+      // `undefined !== null` true, so the editor refused EVERY save on an artifact without an
+      // emoji, including one that did not touch the emoji at all, and then asked for the field
+      // to be set to the four-character string "null". `emojiFieldError` is where that comparison
+      // and its wording now live, so both can be tested without the editor.
+      const idEmojiError = emojiFieldError(artifactEmoji, manifest.id_emoji, "The 'id_emoji' field");
+      if (idEmojiError) {
+        errors.push(idEmojiError);
       }
 
       // Only check uploader email if not a reviewer (moderators may edit
@@ -959,8 +969,18 @@ const Edit: React.FC = () => {
         if (manifest.config?.bioimageio?.nickname && manifest.config.bioimageio.nickname !== shortId) {
           errors.push(`Legacy nickname field 'config.bioimageio.nickname' must be "${shortId}"`);
         }
-        if (manifest.config?.bioimageio?.nickname_icon && manifest.config.bioimageio.nickname_icon !== artifactEmoji) {
-          errors.push(`Legacy nickname field 'config.bioimageio.nickname_icon' must be "${artifactEmoji}"`);
+        // Same comparison as above, for the same reason. The surrounding test keeps the old
+        // behaviour of ignoring the legacy field when it is absent: only a field that IS there
+        // has to agree.
+        if (manifest.config?.bioimageio?.nickname_icon) {
+          const iconError = emojiFieldError(
+            artifactEmoji,
+            manifest.config.bioimageio.nickname_icon,
+            "Legacy nickname field 'config.bioimageio.nickname_icon'",
+          );
+          if (iconError) {
+            errors.push(iconError);
+          }
         }
       }
 
