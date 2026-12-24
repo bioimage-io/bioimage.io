@@ -15,26 +15,45 @@
  */
 export const SLOW_LOAD_HINT_AFTER_SECONDS = 20;
 
-export const runnerStartupStatus = (opts: {
+/**
+ * After this many seconds the page offers to load the viewer again. A normal start takes 8 to 25 s.
+ * On a slow connection a healthy first load takes longer than this, so the page only offers it and
+ * does not say that anything failed. Loading again is cheap: the viewer's own page keeps the files
+ * that have arrived.
+ */
+export const VIEWER_RETRY_AFTER_SECONDS = 45;
+
+interface ViewerWait {
   /** The model half of the setup has finished. */
   modelReady: boolean;
   /** How long the viewer has been loading, in whole seconds. */
   viewerWaitSeconds: number;
-}): string => {
-  if (!opts.modelReady) {
+  /** The viewer gave up. Nothing goes on until it is loaded again. */
+  viewerFailed?: boolean;
+}
+
+export const offersViewerRetry = (wait: ViewerWait): boolean =>
+  wait.modelReady && (!!wait.viewerFailed || wait.viewerWaitSeconds >= VIEWER_RETRY_AFTER_SECONDS);
+
+export const runnerStartupStatus = (wait: ViewerWait): string => {
+  if (!wait.modelReady) {
     return 'Connecting to the model runner and loading the image viewer.';
   }
+  if (wait.viewerFailed) {
+    return 'The model is ready, but the image viewer did not load. Run unlocks when the viewer arrives.';
+  }
 
-  const elapsed = opts.viewerWaitSeconds > 0
-    ? `Loading the image viewer, ${opts.viewerWaitSeconds}s so far.`
+  const elapsed = wait.viewerWaitSeconds > 0
+    ? `Loading the image viewer, ${wait.viewerWaitSeconds}s so far.`
     : 'Loading the image viewer.';
 
-  // "About a minute" was wrong and the measurements on this branch say so: at 1.5 Mbit/s Run
-  // unlocked 73 to 95 s after the click across every saved pass. A minute and a half is the
-  // honest figure, and a user told to expect a minute would read 90 s as a hang.
-  const hint = opts.viewerWaitSeconds >= SLOW_LOAD_HINT_AFTER_SECONDS
-    ? ' A first load takes a minute and a half or so on a slow connection, and is much faster afterwards.'
+  // "About a minute" was wrong and the measurements say so: at 1.5 Mbit/s Run unlocked 73 to 95 s
+  // after the click. A user told to expect a minute would read 90 s as a hang.
+  const hint = wait.viewerWaitSeconds >= SLOW_LOAD_HINT_AFTER_SECONDS
+    ? ' A first load can take a minute and a half on a slow connection. It is faster afterwards.'
     : '';
 
-  return `The model is ready. ${elapsed} Run unlocks when the viewer arrives, because the viewer holds the image a run is performed on.${hint}`;
+  // In view, because a browser may stop a frame of another site that is not. And short, because
+  // this text stands above the viewer and pushes it down.
+  return `The model is ready. ${elapsed} Run unlocks when the viewer arrives. Keep it in view until then.${hint}`;
 };

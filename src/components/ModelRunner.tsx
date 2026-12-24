@@ -20,7 +20,8 @@ import {
   RUNTIME_STARTING_MESSAGE,
 } from '../utils/runnerErrors';
 import { IMAGEJ_VIEWER_URL } from '../utils/imagejPrefetch';
-import { runnerStartupStatus } from '../utils/runnerStatusText';
+import { offersViewerRetry, runnerStartupStatus } from '../utils/runnerStatusText';
+import { openWithRetry } from '../utils/openWithRetry';
 import { RunnerStages } from '../types/runStatus';
 import { saveRunId, loadRunId, clearRunId } from '../utils/runPersistence';
 
@@ -166,7 +167,6 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
   const [isLoading, setIsLoading] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
   const [currentWindowId, setCurrentWindowId] = useState<string | null>(null);
-  const [isReloading, setIsReloading] = useState(false);
   const [viewerControl, setViewerControl] = useState<ImagejJsController | null>(null);
   const [runner, setRunner] = useState<ExtendedModelRunnerEngine | null>(null);
   const [infoMessage, setInfoMessage] = useState<string>("");
@@ -227,10 +227,18 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
   const [viewerWaitSeconds, setViewerWaitSeconds] = useState<number>(0);
   const initializingRef = useRef<boolean>(false);
 
-  const viewerStatusText = runnerStartupStatus({
-    modelReady,
-    viewerWaitSeconds: viewerWaitSeconds,
-  });
+  const [viewerFailed, setViewerFailed] = useState<boolean>(false);
+  // Asks for another try of the viewer. Set while one is going on.
+  const loadViewerAgainRef = useRef<(() => void) | null>(null);
+  // Counts the viewers asked for by a setup or a reload. One that answers late, after another has
+  // taken its place, must not speak for that one.
+  const viewerRequestRef = useRef(0);
+
+  const viewerWait = { modelReady, viewerWaitSeconds, viewerFailed };
+  const viewerStatusText = runnerStartupStatus(viewerWait);
+  // The model is there and the viewer is not. Whatever else the panel has to say then, the wait and
+  // the way out of it are said as well.
+  const waitingForViewer = modelReady && !modelInitialized && (viewerWaitStartedAt !== null || viewerFailed);
 
   // Tick once a second while the viewer is still loading, and only then.
   useEffect(() => {
@@ -568,6 +576,45 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
     }
   };
 
+  /** Open the image viewer in its container. Resolves when it has arrived, however many tries it takes. */
+  const openViewer = (containerId: string, modelId: string): Promise<any> => {
+    viewerRequestRef.current += 1;
+    const request = viewerRequestRef.current;
+    // Whatever an earlier viewer left there, or two would share the container.
+    const clearContainer = () => document.getElementById(containerId)?.replaceChildren();
+
+    clearContainer();
+    setViewerFailed(false);
+    return openWithRetry<any>({
+      open: () => hyphaCoreAPI.createWindow({
+        name: `Run Model: ${modelId}`,
+        src: IMAGEJ_VIEWER_URL,
+        window_id: containerId
+      }),
+      isCurrent: () => viewerRequestRef.current === request,
+      askedAgain: () => new Promise<void>((resolve) => { loadViewerAgainRef.current = resolve; }),
+      onFailure: (error) => {
+        console.error('The image viewer did not load:', error);
+        setViewerWaitStartedAt(null);
+        setViewerFailed(true);
+      },
+      onAgain: () => {
+        clearContainer();
+        setViewerFailed(false);
+        setViewerWaitStartedAt(Date.now());
+      },
+    });
+  };
+
+  /** Model and viewer are both there: tie them together and unlock the buttons. */
+  const connectViewer = (imagej: any, modelRunner: ExtendedModelRunnerEngine) => {
+    loadViewerAgainRef.current = null;
+    setViewerWaitStartedAt(null);
+    setViewerControl(new ImagejJsController(imagej));
+    setModelInitialized(true);
+    updateButtonStates(true, modelRunner);
+  };
+
   const setupRunner = async () => {
     if (!artifactId || !hyphaCoreAPI || !isHyphaCoreReady) {
       console.error('Cannot setup runner: Missing artifactId or hyphaCoreAPI is not ready');
@@ -603,11 +650,7 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
       setCurrentWindowId(containerId);
       
       // Start both ImageJ and model initialization in parallel
-      const imageJPromise = hyphaCoreAPI.createWindow({
-        name: `Run Model: ${modelId}`,
-        src: IMAGEJ_VIEWER_URL,
-        window_id: containerId
-      });
+      const imageJPromise = openViewer(containerId, modelId);
 
       // Connect the model runner AND load its RDF concurrently with the ImageJ
       // (CheerpJ) boot. loadModel only needs the model-runner service, not the
@@ -630,16 +673,8 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
       // control unlocked 93.5 s after Open on a cold cache, and the model half
       // is not what takes that long.
       //
-      // The ImageJ rejection is caught up front and re-thrown below. Awaiting
-      // the model first would otherwise leave an ImageJ failure unhandled
-      // whenever the model fails too, which Chrome reports as an unhandled
-      // rejection with no connection to the panel the user is looking at.
-      let imageJError: unknown = null;
-      const imageJSettled = imageJPromise.catch((err: unknown) => {
-        imageJError = err;
-        return null;
-      });
-
+      // The viewer's promise never rejects: a try that fails is reported in
+      // the panel, and the next one starts when somebody asks for it.
       const modelRunner = await modelRunnerPromise;
       // The mark the boot measurement reads. Between loadModel resolving and
       // the viewer arriving the component used to log nothing at all, so model
@@ -649,19 +684,11 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
       setModelReady(true);
       setViewerWaitStartedAt(Date.now());
 
-      const imagej = await imageJSettled;
-      setViewerWaitStartedAt(null);
-      if (imageJError) throw imageJError;
+      const imagej = await imageJPromise;
 
-      // The viewer depends on the ImageJ window, so wire it up only once that
-      // window exists. Model + viewer are both ready here, so it's safe to
-      // enable the action buttons (none should activate before the viewer).
-      const viewer = new ImagejJsController(imagej);
-      setViewerControl(viewer);
+      // None of the action buttons may activate before the viewer is there.
+      connectViewer(imagej, modelRunner);
       if (onViewerReady) onViewerReady();
-      setRunner(modelRunner);
-      setModelInitialized(true);
-      updateButtonStates(true, modelRunner);
       setInfoPanel("");
 
       console.log(`Created window ${containerId} for model ${modelId}`);
@@ -681,6 +708,9 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
       // a timer still counting up under an error message says the opposite.
       setViewerWaitStartedAt(null);
       setModelReady(false);
+      // The viewer of this setup may still be on its way. It no longer counts.
+      viewerRequestRef.current += 1;
+      loadViewerAgainRef.current = null;
       const errMsg = error instanceof Error ? error.message : String(error);
       // Runtime still spinning up (expected right after a model-runner update):
       // show the friendly amber notice rather than a setup error.
@@ -843,63 +873,20 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
     }
   };
 
+  /** After an error: start over with whatever is missing or may be broken. */
   const handleReloadApp = async () => {
-    if (!currentWindowId || !hyphaCoreAPI || !isHyphaCoreReady) {
-      console.error('Cannot reload app: Missing windowId or hyphaCoreAPI is not ready');
+    setInfoPanel('');
+    // The model never came up.
+    if (!runner || !modelInitialized || !currentWindowId) {
+      await setupRunner();
       return;
     }
-
-    setIsReloading(true);
-    setIsError(false); // Clear error state when reloading
-
-    try {
-      // Extract model ID from the full artifactId
-      const modelId = artifactId?.split('/').pop() || '';
-      
-      // Create a new window ID
-      const newWindowId = `model-runner-${modelId}-${Date.now()}`;
-      
-      // delete the dom element with the id currentWindowId
-      const domElement = document.getElementById(currentWindowId);
-      if (domElement) {
-        // clear the content of the dom element
-        domElement.innerHTML = '';
-        // set the id of the dom element to the new window id
-        domElement.id = newWindowId;
-      }
-      
-      // Call the container creation callback
-      let containerId = newWindowId;
-      if (createContainerCallback) {
-        containerId = createContainerCallback(newWindowId);
-      }
-      
-      // Small delay to let React update the DOM with the new container element
-      await new Promise(resolve => setTimeout(resolve, 100));
-      
-      // Store the new window ID
-      setCurrentWindowId(containerId);
-      
-      // Create a new window
-      await hyphaCoreAPI.createWindow({
-        name: `Run Model: ${modelId}`,
-        src: IMAGEJ_VIEWER_URL,
-        window_id: containerId
-      });
-      
-      console.log(`Reloaded app in window ${containerId}`);
-      
-      setIsReloading(false);
-      setInputLoaded(false);
-      setInfoPanel("Application reloaded successfully!", false, false);
-    } catch (error) {
-      console.error('Failed to reload app:', error);
-      const errorMessage = error instanceof Error && error.message.includes('Container element') 
-        ? "Failed to create container element. Please make sure the container callback is properly implemented."
-        : "Failed to reload the application. See console for details.";
-      setInfoPanel(errorMessage, false, true);
-      setIsReloading(false);
-    }
+    setModelInitialized(false);
+    updateButtonStates(false, runner);
+    setInputLoaded(false);
+    setViewerWaitStartedAt(Date.now());
+    const imagej = await openViewer(currentWindowId, artifactId?.split('/').pop() || '');
+    connectViewer(imagej, runner);
   };
 
   return (
@@ -1045,7 +1032,7 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               {/* Show spinner for loading states */}
-              {(isWaiting || isLoading || (!modelInitialized && artifactId && hyphaCoreAPI && isHyphaCoreReady && isLoggedIn)) && (
+              {!viewerFailed && (isWaiting || isLoading || (!modelInitialized && artifactId && hyphaCoreAPI && isHyphaCoreReady && isLoggedIn)) && (
                 <div className="flex-shrink-0">
                   <div
                     style={{
@@ -1098,6 +1085,18 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
                             ? "Connecting to Hypha..."
                             : "Ready"
                       ))}
+                {waitingForViewer && (inferCompleted || infoMessage) && (
+                  <div className="mt-2 font-normal">{viewerStatusText}</div>
+                )}
+                {waitingForViewer && offersViewerRetry(viewerWait) && (
+                  <button
+                    type="button"
+                    onClick={() => loadViewerAgainRef.current?.()}
+                    className="mt-2 block px-3 py-1.5 rounded-md text-sm font-medium bg-white border border-blue-300 text-blue-700 hover:bg-blue-100"
+                  >
+                    Load the viewer again
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1133,54 +1132,18 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
               </button>
             )}
 
-            {/* Reload button - only show when there's an error */}
-            {isError && (
+            {/* Reload button - only show when there's an error. While the viewer is missing the
+                offer to load it again is the way on. */}
+            {isError && !waitingForViewer && (
               <button
                 onClick={handleReloadApp}
-                disabled={isReloading}
-                className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-md font-medium transition-colors
-                  ${isReloading
-                    ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                    : 'bg-red-100 text-red-700 hover:bg-red-200 border border-red-300'
-                  }`}
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-md font-medium transition-colors bg-red-100 text-red-700 hover:bg-red-200 border border-red-300"
                 title="Reload the application"
               >
-                {isReloading ? (
-                  <div 
-                    style={{
-                      animation: 'modelRunnerSpin 1s linear infinite',
-                      display: 'inline-block'
-                    }}
-                  >
-                    <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none">
-                      <circle 
-                        cx="12" 
-                        cy="12" 
-                        r="10" 
-                        stroke="currentColor" 
-                        strokeWidth="4" 
-                        strokeDasharray="31.416" 
-                        strokeDashoffset="31.416"
-                        opacity="0.3"
-                      />
-                      <circle 
-                        cx="12" 
-                        cy="12" 
-                        r="10" 
-                        stroke="currentColor" 
-                        strokeWidth="4" 
-                        strokeDasharray="31.416" 
-                        strokeDashoffset="23.562"
-                        strokeLinecap="round"
-                      />
-                    </svg>
-                  </div>
-                ) : (
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                  </svg>
-                )}
-                {isReloading ? 'Reloading...' : 'Reload App'}
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                </svg>
+                Reload App
               </button>
             )}
           </div>

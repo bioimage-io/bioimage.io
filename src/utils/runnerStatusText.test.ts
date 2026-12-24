@@ -1,4 +1,4 @@
-import { runnerStartupStatus, SLOW_LOAD_HINT_AFTER_SECONDS } from './runnerStatusText';
+import { offersViewerRetry, runnerStartupStatus, SLOW_LOAD_HINT_AFTER_SECONDS } from './runnerStatusText';
 
 describe('runnerStartupStatus', () => {
   it('says both halves are starting before the model is ready', () => {
@@ -66,11 +66,38 @@ describe('runnerStartupStatus', () => {
       runnerStartupStatus({ modelReady: true, viewerWaitSeconds: 0 }),
       runnerStartupStatus({ modelReady: true, viewerWaitSeconds: 5 }),
       runnerStartupStatus({ modelReady: true, viewerWaitSeconds: 300 }),
+      runnerStartupStatus({ modelReady: true, viewerWaitSeconds: 0, viewerFailed: true }),
     ];
     for (const text of phases) {
       expect(text).not.toContain('—');
       expect(text).not.toContain('–');
       expect(text).not.toContain(';');
     }
+  });
+});
+
+it('asks to keep the viewer in view, since it may not load otherwise', () => {
+  expect(runnerStartupStatus({ modelReady: true, viewerWaitSeconds: 5 })).toMatch(/keep it in view/i);
+});
+
+it('says that the viewer did not load only when it gave up, and shows no running clock then', () => {
+  const failed = runnerStartupStatus({ modelReady: true, viewerWaitSeconds: 0, viewerFailed: true });
+  expect(failed).toMatch(/did not load/i);
+  expect(failed).not.toMatch(/so far/i);
+  expect(runnerStartupStatus({ modelReady: true, viewerWaitSeconds: 170 })).not.toMatch(/did not load/i);
+});
+
+describe('offersViewerRetry', () => {
+  it('waits out a normal start, which was measured at up to 25 s', () => {
+    expect(offersViewerRetry({ modelReady: true, viewerWaitSeconds: 30 })).toBe(false);
+    expect(offersViewerRetry({ modelReady: true, viewerWaitSeconds: 60 })).toBe(true);
+  });
+
+  it('offers it at once when the viewer gave up', () => {
+    expect(offersViewerRetry({ modelReady: true, viewerWaitSeconds: 0, viewerFailed: true })).toBe(true);
+  });
+
+  it('offers nothing while the model is what is missing', () => {
+    expect(offersViewerRetry({ modelReady: false, viewerWaitSeconds: 60 })).toBe(false);
   });
 });
