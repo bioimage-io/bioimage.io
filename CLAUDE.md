@@ -302,7 +302,7 @@ main checkout and every other worktree share. Run the binary directly instead:
 
     node scripts/check-ui-text.js            # not `pnpm run check-ui-text`
     npx react-scripts test --watchAll=false
-    node scripts/build.js                    # not `pnpm build`; the same build, without copy-docs
+    node scripts/copy-ort-wasm.js && node scripts/build.js && node scripts/copy-docs.js   # not `pnpm build`
 
 `pnpm run` is correct in CI, where the checkout is fresh and `pnpm install` has really run, which
 is why the `Tests` workflow uses it. It is only unsafe in a worktree that borrows another

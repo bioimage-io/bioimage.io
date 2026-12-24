@@ -30,11 +30,14 @@ if (require.main === module) {
   if (error) throw error;
   process.exit(status === null ? 1 : status);
 } else if ((process.argv[1] || '').endsWith(REACT_SCRIPTS_BUILD)) {
-  // react-scripts/scripts/build.js sets these two first, and its configuration reads them on load.
+  // The same order as react-scripts/scripts/build.js: these two variables, then the .env files, then
+  // the webpack configuration. Loaded before the .env files, the configuration would miss a
+  // PUBLIC_URL or BUILD_PATH that is set in one of them.
   process.env.BABEL_ENV = 'production';
   process.env.NODE_ENV = 'production';
   const { createRequire } = require('module');
   const fromBuild = createRequire(process.argv[1]);
+  fromBuild('../config/env');
   const configFile = fromBuild.resolve('../config/webpack.config');
   const createConfig = fromBuild(configFile);
   require.cache[configFile].exports = (...args) => {
