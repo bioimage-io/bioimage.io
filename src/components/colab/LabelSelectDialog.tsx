@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   DatasetLabelRef,
-  discoverLabels,
+  discoverLabelsWithStatus,
   getAnnotatedStems,
   pLimit,
 } from './datasetApi';
@@ -48,14 +48,21 @@ const LabelSelectDialog: React.FC<LabelSelectDialogProps> = ({
   const [labels, setLabels] = useState<DatasetLabelRef[] | null>(null);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let active = true;
+    setError(null);
 
     (async () => {
       try {
-        const found = await discoverLabels(artifactManager, artifactId);
+        const { labels: found, listed } = await discoverLabelsWithStatus(artifactManager, artifactId);
         if (!active) return;
+        // Not read is not the same as none.
+        if (!listed && found.length === 0) {
+          setError('Could not read the labels of this dataset.');
+          return;
+        }
         setLabels(found);
 
         const limit = pLimit(4);
@@ -81,7 +88,7 @@ const LabelSelectDialog: React.FC<LabelSelectDialogProps> = ({
     return () => {
       active = false;
     };
-  }, [artifactManager, artifactId]);
+  }, [artifactManager, artifactId, attempt]);
 
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50" onClick={onClose}>
@@ -100,7 +107,16 @@ const LabelSelectDialog: React.FC<LabelSelectDialogProps> = ({
 
         <div className="p-5 overflow-y-auto space-y-2">
           {error && (
-            <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-600">{error}</div>
+            <div className="flex items-center justify-between gap-3 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-600">
+              <span>{error}</span>
+              <button
+                type="button"
+                onClick={() => setAttempt((n) => n + 1)}
+                className="shrink-0 font-medium underline hover:no-underline"
+              >
+                Try again
+              </button>
+            </div>
           )}
 
           {!error && labels === null && (

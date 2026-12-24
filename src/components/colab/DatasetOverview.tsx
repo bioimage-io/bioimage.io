@@ -1760,6 +1760,13 @@ print("Service registered successfully", end='')
     setIsSavingSplit(true);
     setSplitSaveError(null);
     const label = selectedLabel;
+    // The page's own ways out are off while this runs. The browser's are not,
+    // and then the answer is said where the user is by then.
+    const here = () => splitLabelRef.current === label;
+    const tell = (message: string) => {
+      if (here()) setSplitSaveError(message);
+      else showToast(`Split for "${label}": ${message}`, 'info', 8000);
+    };
     try {
       // A saved split can be extended and never corrected, so the list the user
       // chose from is read once more. If it changed, they decide again.
@@ -1772,12 +1779,13 @@ print("Service registered successfully", end='')
         ]);
       } catch (err) {
         console.warn('[DatasetOverview] could not check the list before saving a split:', err);
-        if (selectedLabelRef.current === label) {
-          setSplitSaveError('Not saved: the annotated images could not be read. Try again.');
-        }
+        tell('Not saved: the annotated images could not be read. Try again.');
         return;
       }
-      if (selectedLabelRef.current !== label) return;
+      if (selectedLabelRef.current !== label) {
+        showToast(`The split for "${label}" was not saved, because you left it.`, 'info', 8000);
+        return;
+      }
       const before = new Set(displayedImageRows.map((r) => r.stem));
       const after = nowImages.filter((i) => i.state !== 'remote' && nowStems.has(i.stem)).map((i) => i.stem);
       const added = after.filter((stem) => !before.has(stem)).length;
@@ -1787,7 +1795,7 @@ print("Service registered successfully", end='')
         setAnnotatedStems(nowStems);
         const count = (n: number) => (n === 1 ? '1 image is' : `${n} images are`);
         const what = [added > 0 && `${count(added)} new in`, gone > 0 && `${count(gone)} gone from`].filter(Boolean).join(' and ');
-        setSplitSaveError(`Not saved: ${what} the list. Check the split and save it again.`);
+        tell(`Not saved: ${what} the list. Check the split and save it again.`);
         return;
       }
       const chosen = (value: 'train' | 'test') => after.filter((stem) => assignment[stem] === value);
@@ -1798,8 +1806,8 @@ print("Service registered successfully", end='')
         ? await createSplit(server, artifactId, label, newSplitName.trim(), train, test, trainPercent / 100)
         : await updateSplit(server, artifactId, label, activeSplitName, train, test);
       putSplit(splitDocToSummary(result));
-      // Saved, but the page shows another label by now.
-      if (selectedLabelRef.current !== label) return;
+      // Saved, but the page shows something else by now.
+      if (!here()) return;
       if (isNew) {
         setExistingSplits((prev) => [...prev, splitDocToSummary(result)]);
         setActiveSplitName(result.name);
@@ -1813,7 +1821,7 @@ print("Service registered successfully", end='')
       setActiveSplit(result);
       setAssignment({});
     } catch (err) {
-      if (selectedLabelRef.current === label) setSplitSaveError(hyphaErrorText(err, 'Failed to save the split.'));
+      tell(hyphaErrorText(err, 'Failed to save the split.'));
     } finally {
       setIsSavingSplit(false);
     }
@@ -2360,7 +2368,9 @@ print("Service registered successfully", end='')
         <div className="flex items-center min-w-0">
           <button
             onClick={() => (splitViewOpen ? closeSplitView() : navigate('/colab'))}
-            className="flex items-center text-blue-600 hover:text-blue-800 transition-colors duration-200 mr-4 shrink-0"
+            // The split being saved belongs to this view.
+            disabled={isSavingSplit}
+            className="flex items-center text-blue-600 hover:text-blue-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-200 mr-4 shrink-0"
             title={splitViewOpen ? 'Back to dataset overview' : 'Back to your datasets'}
           >
             <svg className="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">

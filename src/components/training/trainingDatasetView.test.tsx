@@ -4,6 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import DatasetOverview from '../colab/DatasetOverview';
 import { KernelProvider } from '../colab/KernelContext';
+import LabelSelectDialog from '../colab/LabelSelectDialog';
+import { useToastStore } from '../../store/toastStore';
 import TrainingPage from './TrainingPage';
 import { setTrainingServiceOverride } from '../../utils/trainingServicePin';
 
@@ -1297,6 +1299,79 @@ describe('a split is only ever made from the whole list of its own label', () =>
     mockAnnotatedStems.mockRejectedValue(new Error('connection lost'));
     await userEvent.click(save());
     expect(await screen.findByText('Not saved: the annotated images could not be read. Try again.')).toBeInTheDocument();
+    expect(mockCreateSplit).not.toHaveBeenCalled();
+  });
+});
+
+describe('while a split is saved, and when the labels cannot be read', () => {
+  const TEN = Array.from({ length: 10 }, (_, i) => `n${i}`);
+  const later = <T,>() => {
+    let arrive: (v: T) => void = () => {};
+    return { answer: new Promise<T>((r) => { arrive = r; }), arrive: (v: T) => act(async () => { arrive(v); }) };
+  };
+  const auto = () => screen.getByRole('button', { name: 'Auto-distribute' });
+  const save = () => screen.getByRole('button', { name: 'Create data split' });
+  const backButton = () => screen.getByRole('button', { name: /back/i });
+  const picker = () => screen.getByRole('option', { name: '+ New split' }).closest('select') as HTMLSelectElement;
+  beforeEach(() => {
+    act(() => useToastStore.setState({ open: false, message: '', id: 0 }));
+    mockDiscoverLabels.mockResolvedValue([{ name: LABEL, description: '' }, { name: 'other', description: '' }]);
+    mockListImages.mockResolvedValue(TEN.map((stem) => ({ stem, format: 'tif' })));
+    mockAnnotatedStems.mockResolvedValue(new Set(TEN));
+    mockCreateSplit.mockImplementation(async (_s, _a, label, name, train, test) => doc(name, { label, train, test }));
+    mockGetSplit.mockImplementation(async (_s, _a, _label, name) => doc(name));
+  });
+  /** Ready to save, with the check before the save still on its way. */
+  const saving = async () => {
+    app(`/colab/${ALIAS}?view=split&label=${LABEL}`, <Link to={`/colab/${ALIAS}?view=split&label=other`}>other label</Link>);
+    await waitFor(() => expect(auto()).toBeEnabled());
+    await userEvent.click(auto());
+    const check = later<Set<string>>();
+    mockAnnotatedStems.mockImplementation((_m: unknown, _a: unknown, label: string) =>
+      label === LABEL ? check.answer : Promise.resolve(new Set(TEN)));
+    await userEvent.click(save());
+    return check;
+  };
+
+  it('the dialog says that the labels could not be read, and tries again', async () => {
+    mockLabelsListed.value = false;
+    mockDiscoverLabels.mockResolvedValue([]);
+    app(`/colab/${ALIAS}`);
+    await screen.findByText(/Could not read the labels/);
+    await userEvent.click(screen.getByTestId('data-split'));
+    const dialog = (await screen.findByRole('heading', { name: 'Choose a label' })).closest('div.fixed') as HTMLElement;
+    expect(await within(dialog).findByText('Could not read the labels of this dataset.')).toBeInTheDocument();
+    expect(dialog).not.toHaveTextContent(/No labels have been created/);
+    mockLabelsListed.value = true;
+    mockDiscoverLabels.mockResolvedValue([{ name: LABEL, description: '' }]);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Try again' }));
+    expect(await within(dialog).findByRole('button', { name: /^cells/ })).toBeInTheDocument();
+    expect(dialog).not.toHaveTextContent(/Could not read/);
+  });
+
+  it('control: the dialog says that there are none when there are none', async () => {
+    mockDiscoverLabels.mockResolvedValue([]);
+    render(<LabelSelectDialog artifactManager={MANAGER} artifactId={ARTIFACT} role="owner" onClose={() => {}} onSelect={() => {}} />);
+    expect(await screen.findByText('No labels have been created for this dataset yet.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
+  it('no other split and no way out of the label can be chosen', async () => {
+    const check = await saving();
+    expect(picker()).toBeDisabled();
+    expect(backButton()).toBeDisabled();
+    expect(screen.getByPlaceholderText('Split name')).toBeDisabled();
+    await check.arrive(new Set(TEN));
+    await waitFor(() => expect(mockCreateSplit).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(picker()).toBeEnabled());
+    expect(backButton()).toBeEnabled();
+  });
+
+  it('says so when the browser leaves the label all the same, before the split was saved', async () => {
+    const check = await saving();
+    await userEvent.click(screen.getByText('other label'));
+    await check.arrive(new Set(TEN));
+    await waitFor(() => expect(useToastStore.getState().message).toBe('The split for "cells" was not saved, because you left it.'));
     expect(mockCreateSplit).not.toHaveBeenCalled();
   });
 });

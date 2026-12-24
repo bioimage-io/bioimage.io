@@ -167,7 +167,7 @@ const SplitBuilder: React.FC<SplitBuilderProps> = ({
         <select
           value={activeSplitName ?? '__new__'}
           onChange={(e) => onSelectSplit(e.target.value === '__new__' ? null : e.target.value)}
-          disabled={splitsLoading}
+          disabled={splitsLoading || isSaving}
           className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 disabled:opacity-50"
         >
           <option value="__new__">+ New split</option>
@@ -184,6 +184,7 @@ const SplitBuilder: React.FC<SplitBuilderProps> = ({
             value={newSplitName}
             onChange={(e) => onNewSplitNameChange(e.target.value)}
             placeholder="Split name"
+            disabled={isSaving}
             aria-invalid={nameProblem !== null}
             aria-describedby={nameProblem ? 'split-name-problem' : undefined}
             className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500"
