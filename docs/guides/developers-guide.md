@@ -107,13 +107,35 @@ In both cases, follow the steps outlined in the respective notebooks to generate
 Each method allows flexibility based on your expertise and tools at hand. Always validate your model before uploading to ensure compliance with BioImage.IO specifications.
 
 ### Upload the model to the BioImage Model Zoo
-Once you have created a model in the BioImage.IO format, you can upload it to the BioImage Model Zoo. The process is straightforward and involves the following steps:
-1. Visit the [bioimageio](https://bioimage.io) website and click the "Upload" button to access the model upload page.
-2. Log in using your Google or GitHub account.
-3. Upload a resource file, which can be a single zip archive containing all necessary files, or you can select/drag and drop individual files. The 'rdf.yaml' file needed for uploading can be created in the next step.
-4. Automatically once added the yaml file, you will have to "Review and Edit Your Model", to do this, provide all necessary metadata to create the 'rdf.yaml' file if it was not done yet. Ensure to give a descriptive name and description, and add the maintainer responsible for the upload. See the Model Documentation below for details such as how to name your model.
-    **Important**: For the model description and information, please check the [model documentation section](#model-documentation).
-5. Once ready, click "Validate" and wait for your model to be reviewed.
+Once you have created a model in the BioImage.IO format, you can upload it to the BioImage Model Zoo.
+
+If you would rather have an AI agent do this with you, the upload page offers a prompt that points
+it at [the skill written for the job](https://bioimage.io/skills/bioimageio-models/SKILL.md). That
+is the quickest route for a model that is already packaged, and the skill is worth reading even if
+you upload by hand: it walks the whole pipeline, from gathering the metadata to validating the
+package before submission.
+
+To do it yourself:
+
+1. Visit [bioimage.io](https://bioimage.io) and open the Upload page.
+2. Log in. The Upload and Validate buttons stay disabled until you do, so it is worth doing first.
+3. Add your package. A single zip archive works, and so does a folder. For a model with files over
+   3 GB, choose the folder rather than the zip, because a browser reading a large archive can run
+   out of memory.
+4. Fill in the metadata on the form that appears. Give the model a descriptive name and summary,
+   and name the maintainer responsible for the upload. See the Model Documentation section below,
+   which covers naming, tags, links and covers.
+5. Click Validate. Validation checks the descriptor and that the files it names are present. Fix
+   anything it reports, then validate again.
+6. Click Upload. The terms of service appear at this point, before anything is created, and the
+   model is created only after you agree to them. It is created staged and with the status draft,
+   and the model list asks only for unstaged entries, so a new upload is not among them. The
+   reviewers are given access to it so they can act on it at every stage.
+7. Run Test Model on the edit page. For a new model this is what opens Review and Publish: it stays
+   disabled until the model has a test result, either from a run you start here or from an earlier
+   one stored against the model, and it is also open once the model is already in review.
+8. Open Review and Publish, then Submit for Review. A reviewer takes it from there and may ask for
+   changes.
 
 All models and resources in the BioImage Model Zoo undergo testing and validation before being accepted for publication. Some modifications may be required to meet the publication specifications after uploading.
 

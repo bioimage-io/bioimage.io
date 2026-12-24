@@ -8,6 +8,8 @@ import { LinearProgress, Dialog as MuiDialog } from '@mui/material';
 import yaml from 'js-yaml';
 import { Link, useNavigate } from 'react-router-dom';
 import ModelValidator from './ModelValidator';
+import { flattenFilePaths } from '../utils/fileTree';
+import { describeYamlError } from '../utils/yamlError';
 import AdvancedOptions from './AdvancedOptions';
 import HintTooltip from './HintTooltip';
 import { useModelRunnerConnection } from '../hooks/useModelRunnerConnection';
@@ -149,6 +151,36 @@ const extractNounFromId = (id: string): string => {
   const adjectives = parts.slice(0, -1).join('-'); // All but last part is adjective
   const noun = parts[parts.length - 1]; // Last part is noun
   return noun;
+};
+
+/**
+ * The status line shown after a package is read.
+ *
+ * Reporting "Successfully loaded N files" for a package whose descriptor does not parse was the
+ * reported fault: the only other trace was a minified error in the console, and the form then
+ * rendered empty with no reason given. The count is still useful, so it is kept and the warning
+ * added beside it rather than replacing it.
+ */
+export const loadedStatus = (
+  totalFiles: number,
+  nodes: { path: string; name?: string; content?: unknown; isDirectory?: boolean; children?: any[] }[],
+): { message: string; severity: 'info' | 'warning' } => {
+  const rdf = findRdfFile(nodes);
+  const text = typeof rdf?.content === 'string' ? rdf.content : null;
+  const plural = totalFiles === 1 ? 'file' : 'files';
+  if (!text) {
+    return { message: `Loaded ${totalFiles} ${plural}`, severity: 'info' };
+  }
+  try {
+    yaml.load(text);
+    return { message: `Successfully loaded ${totalFiles} ${plural}`, severity: 'info' };
+  } catch (error) {
+    const problem = describeYamlError(error, rdf?.name || BIOIMAGEIO_YAML);
+    return {
+      message: `Loaded ${totalFiles} ${plural}, but ${problem.summary}`,
+      severity: 'warning',
+    };
+  }
 };
 
 const Upload: React.FC<UploadProps> = ({ artifactId }) => {
@@ -342,11 +374,14 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
 
       setFiles(fileNodes);
       setShowDragDrop(false);
-      setUploadStatus({
-        message: `Successfully loaded ${totalFiles} files`,
-        severity: 'info',
-        progress: 100
-      });
+      {
+        const status = loadedStatus(totalFiles, fileNodes);
+        setUploadStatus({
+          message: status.message,
+          severity: status.severity,
+          progress: 100
+        });
+      }
       
       const rdfFile = findRdfFile(fileNodes);
       if (rdfFile) {
@@ -440,11 +475,14 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
 
       setFiles(fileNodes);
       setShowDragDrop(false);
-      setUploadStatus({
-        message: `Successfully loaded ${totalFiles} files`,
-        severity: 'info',
-        progress: 100
-      });
+      {
+        const status = loadedStatus(totalFiles, fileNodes);
+        setUploadStatus({
+          message: status.message,
+          severity: status.severity,
+          progress: 100
+        });
+      }
       
       const rdfFile = findRdfFile(fileNodes);
       if (rdfFile) {
@@ -1663,6 +1701,13 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
                       onValidationComplete={handleValidationComplete}
                       modelRunners={modelRunners}
                       hideRunnerToggle
+                      availableFiles={
+                        /* The tree is flattened here and nothing more. The resolver treats a
+                           reference as satisfied by any file whose path ends with it after a
+                           slash, so it handles the folder or zip prefix itself and does not
+                           need the paths rewritten relative to the descriptor. */
+                        flattenFilePaths(files)
+                      }
                     />
                     {!uploadedArtifact && (
                       <HintTooltip
@@ -1765,6 +1810,22 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
             ) : showDragDrop ? (
               <div className="h-full flex items-center justify-center">
                 <div className="mt-10 text-center max-w-2xl mx-auto">
+                  {/* Said BEFORE the work, not after it. Logged out, a package would load and the
+                      whole form fill in, and only then did the buttons read "Login to Validate"
+                      and "Please login". Nothing here said an account was needed, or which kind. */}
+                  {!isLoggedIn && (
+                    <div
+                      data-testid="login-required-notice"
+                      className="mb-6 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"
+                    >
+                      <p className="font-semibold">You need to be logged in to upload a model.</p>
+                      <p className="mt-1">
+                        You can prepare and inspect a package without an account, but validating and
+                        uploading need one. Log in from the menu at the top right, for example with a
+                        GitHub or Google account.
+                      </p>
+                    </div>
+                  )}
                   {uploadStatus?.message && uploadStatus.severity === 'info' && uploadStatus.progress !== undefined ? (
                     // Show loading spinner while processing
                     <div className="flex flex-col items-center justify-center mb-8">
@@ -1857,20 +1918,29 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
                       How to upload your model:
                     </h3>
                     <ol className="list-decimal list-inside space-y-3 text-gray-600 text-base">
-                      <li className="leading-relaxed">Prepare your model package following the BioImage.IO specification</li>
+                      <li className="leading-relaxed">Prepare your model package following the <a href="https://bioimage.io/docs/#/bioimageio_spec" className="text-blue-600 underline" target="_blank" rel="noreferrer">BioImage.IO specification</a></li>
                       <li className="leading-relaxed">Ensure your package includes a valid <code className="bg-gray-200 px-1.5 py-0.5 rounded text-sm font-mono">bioimageio.yaml</code> file (or <code className="bg-gray-200 px-1.5 py-0.5 rounded text-sm font-mono">rdf.yaml</code> for legacy models)</li>
+                      {/* WHAT A PACKAGE MUST CONTAIN, said here rather than discovered when
+                          validation refuses. This list is the checks this page actually makes: the
+                          descriptor is required, and every file the descriptor names has to be in
+                          the package, which is what the missing-file check enforces. It is not a
+                          restatement of the whole specification, which is linked above. */}
+                      <li className="leading-relaxed">Include every file the descriptor names:
+                        <ul className="list-disc list-inside ml-6 mt-2 space-y-1 text-sm">
+                          <li>the weight file or files under <code className="bg-gray-200 px-1 rounded text-xs font-mono">weights</code></li>
+                          <li>the test inputs and test outputs it lists</li>
+                          <li>the documentation file it points to, usually <code className="bg-gray-200 px-1 rounded text-xs font-mono">README.md</code></li>
+                          <li>the cover image or images it lists</li>
+                        </ul>
+                        <span className="block mt-2 text-sm">A file the descriptor names and the package does not hold stops validation, and the message says which one.</span>
+                      </li>
                       <li className="leading-relaxed">Upload using one of these methods:
                         <ul className="list-disc list-inside ml-6 mt-2 space-y-1 text-sm">
                           <li><strong>Folder upload:</strong> Drag & drop a folder containing all your model files (recommended for large files)</li>
-                          <li><strong>Multiple files:</strong> Select all files individually</li>
-                          <li><strong>ZIP archive:</strong> Compress all files into a ZIP (not recommended for files &gt;3GB)</li>
+                          <li><strong>ZIP archive:</strong> Compress all files into a ZIP</li>
                         </ul>
                       </li>
                     </ol>
-                    <div className="mt-4 bg-yellow-50 p-3 rounded-md border border-yellow-100 text-sm">
-                      <p className="font-medium text-yellow-700">⚠️ Important Note for Large Files</p>
-                      <p className="text-yellow-600">If your model contains large files (&gt;3GB), please upload a folder or individual files instead of a ZIP archive to avoid memory issues.</p>
-                    </div>
                     <p className="text-sm text-gray-500 mt-6">
                       Need help? Check out our <a href="/docs" className="text-blue-600 hover:underline font-medium">documentation</a>, 
                       read our <Link to="/toc" className="text-blue-600 hover:underline font-medium">terms of service</Link>.
@@ -1922,6 +1992,7 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
                 ) : isRdfFileName(selectedFile.name) ? (
                   <div style={{ height: contentAreaHeight }}>
                     <RDFEditor
+                      fileName={getRdfFile()?.name || BIOIMAGEIO_YAML}
                       content={typeof selectedFile.content === 'string' ? selectedFile.content : ''}
                       onChange={(value) => handleEditorChange(value, selectedFile)}
                       readOnly={false}

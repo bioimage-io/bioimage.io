@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useHyphaStore } from '../store/hyphaStore';
 import { useModelRunners, UseModelRunnersResult } from '../hooks/useModelRunners';
+import { missingReferencedFiles, describeMissingFiles } from '../utils/referencedFiles';
 import RunnerSiteToggle from './RunnerSiteToggle';
 import HintTooltip from './HintTooltip';
 import ReactMarkdown from 'react-markdown';
@@ -32,6 +33,18 @@ interface ModelValidatorProps {
   modelRunners?: UseModelRunnersResult;
   /** Hide the inline runner toggle. Use when a parent renders a shared toggle. */
   hideRunnerToggle?: boolean;
+  /**
+   * The files the package actually contains, as package-relative paths.
+   *
+   * When given, validation first checks that every file the descriptor names is present and
+   * refuses without calling the runner if any is not. The runner is sent the descriptor and
+   * nothing else, so it cannot see the package: a descriptor naming `weights.pt` with no such
+   * file loaded passed with a green tick and enabled the Upload button, and the contributor
+   * learned about it from a reviewer or from a failed test run minutes later.
+   *
+   * Callers that do not have a file list omit this, and validation behaves exactly as before.
+   */
+  availableFiles?: string[];
 }
 
 const ModelValidator: React.FC<ModelValidatorProps> = ({
@@ -41,6 +54,7 @@ const ModelValidator: React.FC<ModelValidatorProps> = ({
   onValidationComplete,
   modelRunners,
   hideRunnerToggle = false,
+  availableFiles,
 }) => {
   const { server, isLoggedIn, user } = useHyphaStore();
   const internalRunners = useModelRunners({ skip: !!modelRunners });
@@ -108,6 +122,22 @@ const ModelValidator: React.FC<ModelValidatorProps> = ({
         onValidationComplete?.(errorResult);
         setIsLoading(false);
         return; // Stop validation if RDF is invalid
+      }
+
+      // The package, before the descriptor. The runner only ever sees the descriptor, so a file
+      // it names but the package lacks is invisible to it. Checked here, and the runner is not
+      // called at all when something is missing: sending a package known to be incomplete to a
+      // service and waiting for its verdict wastes the contributor's time either way.
+      if (availableFiles) {
+        const missing = missingReferencedFiles(rdfDict, availableFiles);
+        if (missing.length > 0) {
+          const missingResult = { success: false, details: describeMissingFiles(missing) };
+          setValidationResult(missingResult);
+          setIsMenuOpen(true);
+          onValidationComplete?.(missingResult);
+          setIsLoading(false);
+          return;
+        }
       }
 
       const result = await runner.validate({rdf_dict: rdfDict, _rkwargs: true}); // Pass the modified dictionary

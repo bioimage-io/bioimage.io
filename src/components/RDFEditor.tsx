@@ -2,6 +2,9 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Editor from '@monaco-editor/react';
 import { Switch, TextField, FormControl, FormHelperText, Autocomplete, Chip } from '@mui/material';
 import yaml from 'js-yaml';
+import { describeYamlError, YamlProblem } from '../utils/yamlError';
+import { injectUploaderEmail, UPLOADER_ADDED_NOTICE } from '../utils/injectUploader';
+import { licenseAdvice } from '../utils/licenseAdvice';
 import TagSelection from './TagSelection';
 import { tagCategories } from './TagSelection';
 
@@ -72,6 +75,8 @@ interface RDFEditorProps {
   readOnly?: boolean;
   showModeSwitch?: boolean;
   userEmail?: string;
+  /** Named in the parse-failure message, so a package with several YAML files says which one. */
+  fileName?: string;
 }
 
 // Add the getCompletion function
@@ -106,12 +111,28 @@ const RDFEditor: React.FC<RDFEditorProps> = ({
   readOnly = false,
   showModeSwitch = true,
   userEmail,
+  fileName = 'the descriptor',
 }) => {
   const [isFormMode, setIsFormMode] = useState(true);
   const [formData, setFormData] = useState<RDFContent>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
+  // The parse failure itself, kept so it can be SHOWN. It used to be recorded as
+  // `errors.yaml = 'Invalid YAML format'`, which nothing rendered, and logged to the console as a
+  // minified class name. The contributor saw an empty form and no reason for it.
+  const [yamlProblem, setYamlProblem] = useState<YamlProblem | null>(null);
+  // Set when the uploader email was added for the contributor, so the page can say so. The file
+  // used to be marked EDITED with no explanation, after being reformatted end to end.
+  const [uploaderAdded, setUploaderAdded] = useState(false);
+
   const [editorContent, setEditorContent] = useState(content);
   const [licenses, setLicenses] = useState<SPDXLicense[]>([]);
+  // A non-SPDX license validated as a pass with a warning beside it, which reads as a pass. This
+  // states the consequence instead. It is deliberately silent when the SPDX list has not loaded:
+  // an empty list means unknown, not wrong, and warning then would accuse a correct file.
+  const licenseNote = licenseAdvice(
+    (formData as { license?: unknown } | null)?.license,
+    licenses.map((l) => l.licenseId),
+  );
   const [isLoadingLicenses, setIsLoadingLicenses] = useState(false);
   const isLoadingLicensesRef = useRef(false);
   const hasFetchedLicensesRef = useRef(false);
@@ -203,26 +224,29 @@ const RDFEditor: React.FC<RDFEditorProps> = ({
     try {
       const parsed = (yaml.load(content) as RDFContent) || {};
 
-      // Auto-fill uploader email from the logged-in user when it's missing.
-      if (userEmail && !parsed.uploader?.email) {
-        const withEmail: RDFContent = {
-          ...parsed,
-          uploader: { ...parsed.uploader, email: userEmail },
-        };
-        const updatedYaml = yaml.dump(withEmail);
-        setEditorContent(updatedYaml);
-        setFormData(withEmail);
+      // Auto-fill the uploader email when it is missing, by editing the TEXT rather than
+      // re-emitting the file. Parsing and dumping replaced the contributor's descriptor with a
+      // semantically equal one: measured on a small file, comments were lost and
+      // `data_range: [0.0, 1.0]` came back as a block list of 0 and 1.
+      const injected = injectUploaderEmail(content, userEmail);
+      if (injected.changed) {
+        setEditorContent(injected.text);
+        setFormData((yaml.load(injected.text) as RDFContent) || parsed);
+        setUploaderAdded(true);
         setIsInternalChange(true);
-        onChange(updatedYaml);
+        onChange(injected.text);
       } else {
         setEditorContent(content);
         setFormData(parsed);
+        setUploaderAdded(false);
       }
       setErrors({});
+      setYamlProblem(null);
     } catch (error) {
       console.error('Error parsing YAML:', error);
       setEditorContent(content);
       setErrors({ yaml: 'Invalid YAML format' });
+      setYamlProblem(describeYamlError(error, fileName));
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [content, userEmail]);
@@ -243,10 +267,12 @@ const RDFEditor: React.FC<RDFEditorProps> = ({
       const parsed = yaml.load(value) as RDFContent;
       setFormData(parsed || {});
       setErrors({});
+      setYamlProblem(null);
       onChange(value);
     } catch (error) {
       console.error('Error parsing YAML:', error);
       setErrors({ yaml: 'Invalid YAML format' });
+      setYamlProblem(describeYamlError(error, fileName));
     }
   };
 
@@ -972,9 +998,48 @@ const RDFEditor: React.FC<RDFEditorProps> = ({
         </div>
       )}
       
+      {yamlProblem && (
+        <div
+          data-testid="yaml-parse-error"
+          className="mx-3 mt-3 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900"
+        >
+          <p className="font-semibold">{yamlProblem.summary}</p>
+          <p className="mt-1">
+            Fix the file in the Advanced RDF Editor. The form is hidden so that filling it in cannot
+            overwrite what you already have.
+          </p>
+          {yamlProblem.snippet && (
+            <pre
+              data-testid="yaml-parse-error-snippet"
+              className="mt-2 overflow-x-auto whitespace-pre rounded bg-white/70 p-2 font-mono text-xs"
+            >{yamlProblem.snippet}</pre>
+          )}
+        </div>
+      )}
+
+      {licenseNote && !yamlProblem && (
+        <div
+          data-testid="license-advice"
+          className="mx-3 mt-3 rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900"
+        >
+          {licenseNote}
+        </div>
+      )}
+
+      {uploaderAdded && !yamlProblem && (
+        <div
+          data-testid="uploader-added-notice"
+          className="mx-3 mt-3 rounded-lg border border-blue-200 bg-blue-50 p-2 text-xs text-blue-900"
+        >
+          {UPLOADER_ADDED_NOTICE}
+        </div>
+      )}
+
       {isFormMode ? (
         <div className="flex-1 overflow-auto">
-          {renderForm()}
+          {/* An unparseable descriptor must not be offered as an empty form: a contributor who
+              fills it in replaces a file that had one fixable line wrong. */}
+          {yamlProblem ? null : renderForm()}
         </div>
       ) : (
         // Only what the mode bar above leaves. At a plain 100% the editor was taller than its box by
