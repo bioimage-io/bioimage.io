@@ -9,6 +9,7 @@ import yaml from 'js-yaml';
 import { Link, useNavigate } from 'react-router-dom';
 import ModelValidator from './ModelValidator';
 import { flattenFilePaths } from '../utils/fileTree';
+import { shortenWords } from '../utils/shortenWords';
 import { describeYamlError } from '../utils/yamlError';
 import AdvancedOptions from './AdvancedOptions';
 import HintTooltip from './HintTooltip';
@@ -1665,8 +1666,9 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
                   <div className="flex-grow min-w-0">
                     {uploadStatus && (
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className={`${getStatusColor(uploadStatus.severity)} text-base truncate`}>
-                          {uploadStatus.message}
+                        {/* It wraps instead of being cut off: the percentage is at the end. */}
+                        <span title={uploadStatus.message} className={`${getStatusColor(uploadStatus.severity)} text-base min-w-0 break-words`}>
+                          {shortenWords(uploadStatus.message)}
                         </span>
                       </div>
                     )}

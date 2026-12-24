@@ -1,12 +1,14 @@
 /**
- * What this file covers: the whole line about an upload can be read on the edit page, at every
- * width. It used to be cut off at its end, and that is where the percentage is.
+ * What this file covers: the whole status line can be read on the edit page and on the upload page,
+ * at every width. It used to be cut off at its end, and that is where the percentage is.
  *
- * SIDE EFFECTS: puts one small file under a fixed name into the reusable draft in
- * `bioimage-io/edit-tests`, so repeated runs replace it.
+ * The upload page is never submitted, so what is read there is the longest line it shows before that.
+ *
+ * SIDE EFFECTS, of the edit page's case only: puts one small file under a fixed name into the
+ * reusable draft in `bioimage-io/edit-tests`, so repeated runs replace it.
  */
 import { test, expect, Locator } from '@playwright/test';
-import { signIn } from './live';
+import { LIVE, signIn } from './live';
 import { ensureDraft, draftEditUrl } from './draft';
 
 // The site's service worker carries requests past `page.route`, so holding one needs it out of the way.
@@ -76,4 +78,24 @@ test('the percentage and the end of an upload message can be read at every width
   const done = page.getByText(/uploaded successfully/);
   await expect(done).toBeVisible({ timeout: 60000 });
   expect(await bothEndsCanBeSeen(done)).toEqual({ start: true, end: true });
+});
+
+test('the end of the longest message can be read on the upload page at every width', async ({ page }) => {
+  test.setTimeout(120000);
+  const files = [
+    { name: 'rdf.yaml', mimeType: 'text/yaml', buffer: Buffer.from('name: a model\n  description: wrongly indented\n') },
+    { name: 'notes.md', mimeType: 'text/plain', buffer: Buffer.from('notes') },
+  ];
+  // The line goes away by itself after a while, so the files are chosen anew for every width.
+  for (const size of WINDOWS) {
+    await page.setViewportSize(size);
+    await page.goto('about:blank');
+    await page.goto(`${LIVE}/#/upload`, { waitUntil: 'domcontentloaded' });
+    const input = page.locator('input[type="file"]:not([webkitdirectory])').first();
+    await input.waitFor({ state: 'attached', timeout: 60000 });
+    await input.setInputFiles(files);
+    const line = page.getByText(/^Loaded 2 files, but .*mapping entry\.$/);
+    await expect(line).toBeVisible({ timeout: 30000 });
+    expect(await bothEndsCanBeSeen(line), `${size.width} px`).toEqual({ start: true, end: true });
+  }
 });
