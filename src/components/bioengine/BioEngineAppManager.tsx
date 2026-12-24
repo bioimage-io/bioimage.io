@@ -1,6 +1,7 @@
 import React, { useState, useCallback, useRef } from 'react';
 import Editor from '@monaco-editor/react';
 import yaml from 'js-yaml';
+import { AppUploadFile, collectAppFiles, ExistingFilesError, UnreadableFilesError } from './appFiles';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -22,6 +23,8 @@ interface RawFileEntry {
   type?: string;
   size?: number;
   last_modified?: number | string;
+  /** Created in this dialog, not in the published app. */
+  added?: boolean;
 }
 
 interface DirEntry {
@@ -286,7 +289,7 @@ const BioEngineAppManager = React.forwardRef<
   // ─── Upload via worker ────────────────────────────────────────────────────
 
   const uploadApp = useCallback(async (
-    filesToUpload: Array<{ name: string; content: string; type: string }>,
+    filesToUpload: AppUploadFile[],
     targetWorkspace?: string,
   ): Promise<string> => {
     const bioengineWorker = await server.getService(serviceId, { mode: 'random' });
@@ -323,8 +326,8 @@ const BioEngineAppManager = React.forwardRef<
         try {
           const url = await am.get_file({ artifact_id: art.id, file_path: 'manifest.yaml', _rkwargs: true });
           const res = await fetch(url);
-          const content = res.ok ? await res.text() : '# Failed to load manifest.yaml';
-          setLoadedFiles({ 'manifest.yaml': { content, language: 'yaml', isEditable: true } });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          setLoadedFiles({ 'manifest.yaml': { content: await res.text(), language: 'yaml', isEditable: true } });
         } catch {
           setLoadedFiles({ 'manifest.yaml': { content: '# Failed to load manifest.yaml', language: 'yaml', isEditable: false } });
         }
@@ -402,9 +405,12 @@ const BioEngineAppManager = React.forwardRef<
       }));
 
       setRawFiles(prev => {
-        const existingNames = new Set(prev.map(f => f.name));
-        const toAdd = normalized.filter(f => !existingNames.has(f.name));
-        return toAdd.length > 0 ? [...prev, ...toAdd] : prev;
+        // A published file takes the place of a new entry with its name, so that
+        // discarding the new one leaves the published one in the list.
+        const published = new Set(normalized.map(f => f.name));
+        const known = prev.filter(f => !(f.added && published.has(f.name)));
+        const knownNames = new Set(known.map(f => f.name));
+        return [...known, ...normalized.filter(f => !knownNames.has(f.name))];
       });
     } catch (_) { /* silently ignore — directory will appear empty */ }
   }, [artifact, fetchedDirs, getArtifactManager]);
@@ -444,7 +450,7 @@ const BioEngineAppManager = React.forwardRef<
 
   const handleDiscardChanges = useCallback(() => {
     setMode('view');
-    setRawFiles(prev => prev.filter(f => !(f.name in newFiles)));
+    setRawFiles(prev => prev.filter(f => !f.added));
     setLoadedFiles(prev => {
       const next = { ...prev };
       Object.keys(newFiles).forEach(k => delete next[k]);
@@ -469,61 +475,12 @@ const BioEngineAppManager = React.forwardRef<
     try {
       const am = await getArtifactManager();
 
-      // Recursively list ALL files in the artifact (upload_app removes any file not in the list)
-      const allFilesFlat: RawFileEntry[] = [];
-      const listDir = async (dirPath: string) => {
-        const opts: any = { artifact_id: artifact.id, _rkwargs: true };
-        if (dirPath) opts.dir_path = dirPath;
-        const entries: RawFileEntry[] = await am.list_files(opts);
-        for (const e of entries || []) {
-          if (e.type === 'directory' || e.name.endsWith('/')) {
-            const sub = e.name.replace(/\/$/, '');
-            await listDir(dirPath ? `${dirPath}/${sub}` : sub);
-          } else {
-            // API may return names relative to dir_path or full artifact-root paths
-            const fullName = (dirPath && !e.name.startsWith(dirPath + '/'))
-              ? `${dirPath}/${e.name}`
-              : e.name;
-            allFilesFlat.push({ ...e, name: fullName });
-          }
-        }
-      };
-      await listDir('');
-
-      const filesToUpload: Array<{ name: string; content: string; type: string }> = [];
-
-      for (const rf of allFilesFlat) {
-        if (deletedFiles.has(rf.name)) continue;
-
-        const editedContent = editedContents[rf.name];
-        if (editedContent !== undefined) {
-          filesToUpload.push({ name: rf.name, content: editedContent, type: 'text' });
-          continue;
-        }
-
-        const loaded = loadedFiles[rf.name];
-        if (loaded?.isEditable) {
-          filesToUpload.push({ name: rf.name, content: loaded.content, type: 'text' });
-          continue;
-        }
-
-        // File not yet loaded — fetch it now if it's a text file
-        if (isEditableFile(rf.name)) {
-          try {
-            const url = await am.get_file({ artifact_id: artifact.id, file_path: rf.name, _rkwargs: true });
-            const res = await fetch(url);
-            if (res.ok) filesToUpload.push({ name: rf.name, content: await res.text(), type: 'text' });
-          } catch { /* skip unloadable — will be removed by worker */ }
-        }
-        // Binary files cannot be re-uploaded through this interface and will be removed by the worker
-      }
-
-      // Add new files (skip any that were discarded via deletedFiles)
-      for (const [path, content] of Object.entries(newFiles)) {
-        if (!deletedFiles.has(path) && !filesToUpload.some(f => f.name === path)) {
-          filesToUpload.push({ name: path, content, type: 'text' });
-        }
-      }
+      // The new version holds exactly these files, so this is all of them or an error.
+      const filesToUpload = await collectAppFiles(am, artifact.id, {
+        edited: editedContents,
+        added: newFiles,
+        deleted: deletedFiles,
+      });
 
       if (!filesToUpload.some(f => f.name === 'manifest.yaml')) {
         throw new Error('manifest.yaml is required');
@@ -533,17 +490,22 @@ const BioEngineAppManager = React.forwardRef<
       onArtifactUpdated?.(artifact.id.split('/')[0]);
       handleCloseDialog();
     } catch (err) {
-      setError(`Failed to update app: ${err instanceof Error ? err.message : String(err)}`);
+      setError(err instanceof UnreadableFilesError
+        ? `Nothing was saved. ${err.message} The app is unchanged and your edits are still here. Check your connection, then press Update App again.`
+        : err instanceof ExistingFilesError
+        ? `Nothing was saved. ${err.message} The app is unchanged and your edits are still here. Open the folder and discard the new file. You can then change the existing one, or delete it and add the new one again.`
+        : `Failed to update app: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setSaving(false);
     }
-  }, [artifact, permission, deletedFiles, editedContents, loadedFiles, newFiles, uploadApp, onArtifactUpdated, getArtifactManager]);
+  }, [artifact, permission, deletedFiles, editedContents, newFiles, uploadApp, onArtifactUpdated, getArtifactManager]);
 
   // ─── Create Copy ─────────────────────────────────────────────────────────
 
   const handleOpenCopyDialog = useCallback(() => {
     setCopyWorkspace(server.config?.workspace || '');
     setCopySaving(false);
+    setError(null);
     setMode('copy');
   }, [server]);
 
@@ -555,66 +517,33 @@ const BioEngineAppManager = React.forwardRef<
     try {
       const am = await getArtifactManager();
 
-      // Recursively collect all files (same as handleUpdateApp)
-      const allFilesFlat: RawFileEntry[] = [];
-      const listDir = async (dirPath: string) => {
-        const opts: any = { artifact_id: artifact.id, _rkwargs: true };
-        if (dirPath) opts.dir_path = dirPath;
-        const entries: RawFileEntry[] = await am.list_files(opts);
-        for (const e of entries || []) {
-          if (e.type === 'directory' || e.name.endsWith('/')) {
-            const sub = e.name.replace(/\/$/, '');
-            await listDir(dirPath ? `${dirPath}/${sub}` : sub);
-          } else {
-            const fullName = (dirPath && !e.name.startsWith(dirPath + '/'))
-              ? `${dirPath}/${e.name}`
-              : e.name;
-            allFilesFlat.push({ ...e, name: fullName });
-          }
-        }
-      };
-      await listDir('');
+      const filesToUpload = await collectAppFiles(am, artifact.id);
+      const manifest = filesToUpload.find(f => f.name === 'manifest.yaml');
+      if (!manifest) throw new Error('This app has no manifest.yaml.');
 
-      const filesToUpload: Array<{ name: string; content: string; type: string }> = [];
-      for (const rf of allFilesFlat) {
-        if (!isEditableFile(rf.name)) continue;
-        const loaded = loadedFiles[rf.name];
-        let content = loaded?.isEditable ? loaded.content : null;
-        if (content === null) {
-          try {
-            const url = await am.get_file({ artifact_id: artifact.id, file_path: rf.name, _rkwargs: true });
-            const res = await fetch(url);
-            if (res.ok) content = await res.text();
-          } catch { continue; }
+      const manifestText = new TextDecoder().decode(Uint8Array.from(atob(manifest.content), c => c.charCodeAt(0)));
+      // Strip workspace prefix from manifest id so the copy gets a clean id
+      try {
+        const obj: any = yaml.load(manifestText);
+        if (obj?.id && typeof obj.id === 'string' && obj.id.includes('/')) {
+          obj.id = obj.id.split('/').pop();
         }
-        if (content === null) continue;
-
-        // Strip workspace prefix from manifest id so the copy gets a clean id
-        if (rf.name === 'manifest.yaml') {
-          try {
-            const obj: any = yaml.load(content);
-            if (obj?.id && typeof obj.id === 'string' && obj.id.includes('/')) {
-              obj.id = obj.id.split('/').pop();
-            }
-            content = yaml.dump(obj, { indent: 2, lineWidth: 120, noRefs: true });
-          } catch { /* use original */ }
-        }
-        filesToUpload.push({ name: rf.name, content, type: 'text' });
-      }
-      if (!filesToUpload.some(f => f.name === 'manifest.yaml')) {
-        throw new Error('manifest.yaml was not loaded. Open the file first to load its content.');
-      }
+        manifest.content = yaml.dump(obj, { indent: 2, lineWidth: 120, noRefs: true });
+        manifest.type = 'text';
+      } catch { /* use original */ }
 
       const targetWs = copyWorkspace.trim() || getWorkerWorkspace() || undefined;
       await uploadApp(filesToUpload, targetWs || undefined);
       onArtifactUpdated?.(targetWs);
       handleCloseDialog();
     } catch (err) {
-      setError(`Failed to create copy: ${err instanceof Error ? err.message : String(err)}`);
+      setError(err instanceof UnreadableFilesError
+        ? `No copy was made. ${err.message} Check your connection, then press Create Copy again.`
+        : `Failed to create copy: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setCopySaving(false);
     }
-  }, [artifact, copyWorkspace, rawFiles, loadedFiles, uploadApp, onArtifactUpdated, getArtifactManager]);
+  }, [artifact, copyWorkspace, uploadApp, onArtifactUpdated, getArtifactManager]);
 
   // ─── Create new app ───────────────────────────────────────────────────────
 
@@ -683,22 +612,32 @@ const BioEngineAppManager = React.forwardRef<
       ? currentDir + raw + '/'
       : currentDir + raw;
 
-    if (newEntryKind === 'folder') {
-      // Add a placeholder file so the folder appears in rawFiles
-      const placeholder = fullPath + '.gitkeep';
-      setRawFiles(prev => [...prev, { name: placeholder, type: 'file', size: 0 }]);
-      setNewFiles(prev => ({ ...prev, [placeholder]: '' }));
-    } else {
-      setRawFiles(prev => [...prev, { name: fullPath, type: 'file', size: 0 }]);
-      setNewFiles(prev => ({ ...prev, [fullPath]: '' }));
+    // A deleted file may be created again, once; anything else with this name stays.
+    const taken = rawFiles.some(f => (
+      newEntryKind === 'folder' || f.type === 'directory'
+        ? `${f.name}/`.startsWith(`${fullPath.replace(/\/$/, '')}/`)
+        : f.name === fullPath
+    ) && (!deletedFiles.has(f.name) || newFiles[f.name] !== undefined));
+    if (taken) {
+      setError(`${fullPath} already exists. Open it in the list to change it, or delete it first.`);
+      return;
+    }
+    setError(null);
+
+    // Add a placeholder file so a new folder appears in rawFiles
+    const path = newEntryKind === 'folder' ? `${fullPath}.gitkeep` : fullPath;
+    setRawFiles(prev => (prev.some(f => f.name === path) ? prev : [...prev, { name: path, type: 'file', size: 0, added: true }]));
+    setNewFiles(prev => ({ ...prev, [path]: '' }));
+    if (newEntryKind === 'file') {
+      setEditedContents(prev => { const next = { ...prev }; delete next[path]; return next; });
       setLoadedFiles(prev => ({
         ...prev,
-        [fullPath]: { content: '', language: getFileLanguage(fullPath), isEditable: true },
+        [path]: { content: '', language: getFileLanguage(path), isEditable: true },
       }));
-      setSelectedFile(fullPath);
+      setSelectedFile(path);
     }
     setNewEntryName('');
-  }, [newEntryName, newEntryKind, currentDir]);
+  }, [newEntryName, newEntryKind, currentDir, rawFiles, deletedFiles, newFiles]);
 
   // ─── Close dialog ─────────────────────────────────────────────────────────
 
@@ -784,7 +723,7 @@ const BioEngineAppManager = React.forwardRef<
             }}
             className={`w-full text-left flex items-center gap-2 px-3 py-1.5 text-xs hover:bg-gray-100 transition-colors ${
               selectedFile === entry.fullPath ? 'bg-blue-50 text-blue-700' : 'text-gray-700'
-            } ${deletedFiles.has(entry.fullPath) ? 'line-through text-gray-400' : ''}`}
+            } ${deletedFiles.has(entry.fullPath) && newFiles[entry.fullPath] === undefined ? 'line-through text-gray-400' : ''}`}
           >
             {entry.kind === 'dir' ? (
               <svg className="w-4 h-4 text-yellow-500 flex-shrink-0" fill="currentColor" viewBox="0 0 24 24">
@@ -808,6 +747,8 @@ const BioEngineAppManager = React.forwardRef<
                     <button
                       onClick={e => {
                         e.stopPropagation();
+                        const discarded = (name: string) => (isNewFile ? name === entry.fullPath : name.startsWith(entry.fullPath));
+                        setRawFiles(prev => prev.filter(f => !(f.added && discarded(f.name))));
                         if (isNewFile) {
                           setNewFiles(prev => { const n = { ...prev }; delete n[entry.fullPath]; return n; });
                           setEditedContents(prev => { const n = { ...prev }; delete n[entry.fullPath]; return n; });
@@ -971,7 +912,7 @@ const BioEngineAppManager = React.forwardRef<
                 <svg className="w-4 h-4 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                 </svg>
-                <pre className="flex-1 whitespace-pre-wrap break-all font-sans max-h-40 overflow-y-auto">{error}</pre>
+                <pre className="flex-1 whitespace-pre-wrap break-words font-sans max-h-40 overflow-y-auto">{error}</pre>
                 <button onClick={() => setError(null)} className="flex-shrink-0 text-red-500 hover:text-red-700">
                   <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
@@ -1011,7 +952,8 @@ const BioEngineAppManager = React.forwardRef<
                           Loading {selectedFile}…
                         </div>
                       ) : (
-                        <div className="flex-1">
+                        // min-h-0: without it the editor keeps its height when a message appears, and covers the buttons below.
+                        <div className="flex-1 min-h-0">
                           <Editor
                             key={editorKey}
                             height="100%"
@@ -1127,7 +1069,7 @@ const BioEngineAppManager = React.forwardRef<
                 <svg className="w-4 h-4 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                 </svg>
-                <pre className="flex-1 whitespace-pre-wrap break-all font-sans max-h-40 overflow-y-auto">{error}</pre>
+                <pre className="flex-1 whitespace-pre-wrap break-words font-sans max-h-40 overflow-y-auto">{error}</pre>
                 <button onClick={() => setError(null)} className="flex-shrink-0"><svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg></button>
               </div>
             </div>
@@ -1259,7 +1201,7 @@ const BioEngineAppManager = React.forwardRef<
           </datalist>
           <p className="text-xs text-gray-500 mb-4">Leave blank to copy into the worker's workspace. You must be a member of any other workspace.</p>
 
-          {error && <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700 max-h-40 overflow-y-auto"><pre className="whitespace-pre-wrap break-all font-sans">{error}</pre></div>}
+          {error && <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700 max-h-40 overflow-y-auto"><pre className="whitespace-pre-wrap break-words font-sans">{error}</pre></div>}
 
           <div className="flex justify-end gap-3">
             <button onClick={() => { setMode('edit'); setError(null); }} className="px-4 py-2 text-sm text-gray-600 border border-gray-300 rounded-lg hover:bg-gray-50">Cancel</button>
@@ -1297,7 +1239,7 @@ const BioEngineAppManager = React.forwardRef<
           placeholder="Enter artifact ID"
           className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-red-500 mb-4"
         />
-        {error && <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700 max-h-40 overflow-y-auto"><pre className="whitespace-pre-wrap break-all font-sans">{error}</pre></div>}
+        {error && <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700 max-h-40 overflow-y-auto"><pre className="whitespace-pre-wrap break-words font-sans">{error}</pre></div>}
         <div className="flex justify-end gap-3">
           <button onClick={() => { setDeleteOpen(false); setDeleteText(''); }} className="px-4 py-2 text-sm text-gray-600 border border-gray-300 rounded-lg hover:bg-gray-50">Cancel</button>
           <button
