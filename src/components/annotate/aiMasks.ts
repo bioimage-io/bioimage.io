@@ -8,7 +8,7 @@ import Feature from 'ol/Feature';
 import GeoJSON from 'ol/format/GeoJSON';
 import { Polygon as OlPolygon } from 'ol/geom';
 import VectorSource from 'ol/source/Vector';
-import { UndoSnapshot, useAnnotationStore } from '../../store/annotationStore';
+import { datasetColour, UndoSnapshot, useAnnotationStore } from '../../store/annotationStore';
 import { excludeAgainstMaskPolygons, inLabel, snapshotMaskPolygons } from './hooks/useDrawInteraction';
 
 export const REPLACEABLE = '_cellpose_preview';
@@ -49,7 +49,7 @@ export function makeUndoStep(vs: VectorSource, last: LastRun | null, refining: b
 export function replaceAiMasks(
   vs: VectorSource,
   polygons: { coordinates: number[][][] }[],
-  label: { id: string; color: string } | null | undefined,
+  label: { id: string; color: string; defaultColor?: string } | null | undefined,
 ): number {
   // By their mark, not by identity: an undo puts copies on the canvas.
   vs.getFeatures()
@@ -66,8 +66,8 @@ export function replaceAiMasks(
       // files it under that label (masks are saved per label).
       feature.setProperties({
         label: label?.id,
-        edge_color: label?.color ?? '#0084ff',
-        face_color: label?.color ?? '#0084ff',
+        edge_color: label ? datasetColour(label) : '#0084ff',
+        face_color: label ? datasetColour(label) : '#0084ff',
         edge_width: 2,
         [REPLACEABLE]: true,
       });

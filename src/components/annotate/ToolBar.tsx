@@ -148,6 +148,7 @@ const ToolBar: React.FC<ToolBarProps> = ({
         // the tool once it is ready.
         onClick: onOpenSamBoxConfig,
         disabled: !microSamAvailable,
+        hint: aiBoxReady ? undefined : 'Click to choose a model.',
         reason: 'The micro-sam segmentation service is currently offline',
       },
     ],

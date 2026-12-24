@@ -17,7 +17,7 @@ import Collection from 'ol/Collection';
 import GeoJSON from 'ol/format/GeoJSON';
 import { Geometry, Polygon as OlPolygon, LineString as OlLineString, Circle as OlCircle } from 'ol/geom';
 import * as turf from '@turf/turf';
-import { useAnnotationStore, AnnotationTool, BRUSH_RADIUS_STEP } from '../../../store/annotationStore';
+import { datasetColour, useAnnotationStore, AnnotationTool, BRUSH_RADIUS_STEP } from '../../../store/annotationStore';
 import { strokeGate, trackDraw } from '../strokeGate';
 
 const HIGHLIGHT_STYLE = new Style({
@@ -1135,8 +1135,8 @@ export function useDrawInteraction(
             if (poly) {
               const newFeature = turfFeatureToOl(poly, {
                 label: label.id,
-                edge_color: label.color,
-                face_color: label.color,
+                edge_color: datasetColour(label),
+                face_color: datasetColour(label),
                 edge_width: 2,
               });
               vectorSource.addFeature(newFeature);
@@ -1231,8 +1231,8 @@ export function useDrawInteraction(
           const label = activeLabelRef.current;
           e.feature.setProperties({
             label: label.id,
-            edge_color: label.color,
-            face_color: label.color,
+            edge_color: datasetColour(label),
+            face_color: datasetColour(label),
             edge_width: 2,
           });
 

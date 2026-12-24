@@ -1,6 +1,6 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Box } from '@mui/material';
-import { usePanelExpansion } from './hooks/usePanelExpansion';
+import { PanelBoxId, usePanelExpansion } from './hooks/usePanelExpansion';
 import { useResponsiveLayout } from './hooks/useResponsiveLayout';
 
 /** Between two boxes, and between a box and the edge of the page. */
@@ -30,12 +30,15 @@ const Slot: React.FC<{ name: string; sx?: object; children: React.ReactNode }> =
  */
 const AnnotateLayout: React.FC<AnnotateLayoutProps> = ({ tools, labels, actions, info, save }) => {
   const { isStacked, isLow, isTight } = useResponsiveLayout();
-  const closeAll = usePanelExpansion((s) => s.closeAll);
+  const { open, closeAll, reopenStored } = usePanelExpansion();
+  const wasTight = useRef(false);
 
   // Several boxes can be open from a time when the page was larger.
   useEffect(() => {
     if (isTight) closeAll();
-  }, [isTight, closeAll]);
+    else if (wasTight.current) reopenStored();
+    wasTight.current = isTight;
+  }, [isTight, closeAll, reopenStored]);
 
   const column = { display: 'flex', flexDirection: 'column', gap: GAP, minHeight: 0 } as const;
   const root = {
@@ -53,14 +56,16 @@ const AnnotateLayout: React.FC<AnnotateLayoutProps> = ({ tools, labels, actions,
   } as const;
 
   if (isStacked) {
+    // A closed box is one row of icons. Only an open one can give way.
+    const rigid = (box: PanelBoxId) => (open[box] ? undefined : { flexShrink: 0 });
     return (
       <Box sx={{ ...root, flexDirection: 'column' }} data-testid="annotate-boxes" data-layout="stacked">
         <Box sx={{ ...column, flex: '0 1 auto' }}>
-          <Slot name="tools">{tools}</Slot>
-          <Slot name="labels">{labels}</Slot>
+          <Slot name="tools" sx={rigid('tools')}>{tools}</Slot>
+          <Slot name="labels" sx={rigid('labels')}>{labels}</Slot>
         </Box>
         <Box sx={{ ...column, flex: '0 1 auto' }}>
-          <Slot name="actions">{actions}</Slot>
+          <Slot name="actions" sx={rigid('actions')}>{actions}</Slot>
           {/* Closed, the information stands beside Save. Open, above it. */}
           <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: GAP, flexShrink: 0 }}>
             <Slot name="info">{info}</Slot>

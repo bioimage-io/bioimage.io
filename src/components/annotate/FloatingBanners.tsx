@@ -133,8 +133,8 @@ const FloatingBanners: React.FC<FloatingBannersProps> = ({ banners }) => {
                 bgcolor: typeColors[banner.type],
                 color: '#fff',
                 borderRadius: 1.5,
-                // A banner lies over the action panel. Only its own button takes
-                // clicks, so everything beneath it stays usable.
+                // A banner lies over the image, on a small page over a box. Only
+                // its own buttons take clicks, so what is beneath stays usable.
                 pointerEvents: 'none',
               }}
             >

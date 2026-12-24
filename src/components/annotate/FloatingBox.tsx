@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Box, ButtonBase, Divider, IconButton, Tooltip, Typography } from '@mui/material';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
@@ -38,6 +38,19 @@ export const FloatingBox: React.FC<FloatingBoxProps> = ({
   const { isStacked, isTight, isCompact } = useResponsiveLayout();
   const isOpen = usePanelExpansion((s) => s.open[box]);
   const setOpen = usePanelExpansion((s) => s.setOpen);
+
+  // The header and the open button take each other's place, so the focus moves
+  // along for someone who works with the keyboard.
+  const toggleRef = useRef<HTMLButtonElement | null>(null);
+  const toggled = useRef(false);
+  const toggle = () => {
+    toggled.current = true;
+    setOpen(box, !isOpen, isTight);
+  };
+  useEffect(() => {
+    if (toggled.current) toggleRef.current?.focus();
+    toggled.current = false;
+  }, [isOpen]);
 
   const towardsEdge = isStacked
     ? (side === 'left' ? ExpandLessIcon : ExpandMoreIcon)
@@ -81,7 +94,8 @@ export const FloatingBox: React.FC<FloatingBoxProps> = ({
           tooltip={`${title}: open`}
           side={side}
           icon={<OpenIcon fontSize="small" />}
-          onClick={() => setOpen(box, true, isTight)}
+          onClick={toggle}
+          buttonRef={toggleRef}
         />
         <Divider flexItem orientation={isStacked ? 'vertical' : 'horizontal'} sx={{ opacity: 0.35 }} />
         {strip}
@@ -98,7 +112,8 @@ export const FloatingBox: React.FC<FloatingBoxProps> = ({
       <Box
         component="button"
         type="button"
-        onClick={() => setOpen(box, false, isTight)}
+        ref={toggleRef}
+        onClick={toggle}
         aria-label={`Collapse ${noun}`}
         aria-expanded
         sx={{
@@ -153,13 +168,15 @@ export const StripButton: React.FC<{
   tool?: string;
   sx?: object;
   pressed?: boolean;
-}> = ({ name, icon, side, onClick, onDoubleClick, tooltip, disabled, tool, sx, pressed }) => {
+  buttonRef?: React.Ref<HTMLButtonElement>;
+}> = ({ name, icon, side, onClick, onDoubleClick, tooltip, disabled, tool, sx, pressed, buttonRef }) => {
   const { isStacked, isCompact } = useResponsiveLayout();
   const placement = isStacked ? (side === 'left' ? 'bottom' : 'top') : side === 'left' ? 'right' : 'left';
   return (
     <Tooltip title={tooltip ?? name} placement={placement}>
       <span>
         <IconButton
+          ref={buttonRef}
           size={isCompact ? 'medium' : 'small'}
           data-tool={tool}
           onClick={onClick}
@@ -197,6 +214,8 @@ export interface BoxItem {
   disabled?: boolean;
   /** Why it is disabled. */
   reason?: string;
+  /** What pressing it does first, for the tooltip of the closed box. */
+  hint?: string;
   /** Shown right below it in the open box. */
   below?: React.ReactNode;
 }
@@ -286,7 +305,7 @@ export const ItemBox: React.FC<Omit<FloatingBoxProps, 'strip' | 'children'> & { 
               key={item.id}
               tool={item.id}
               name={item.label ?? item.name}
-              tooltip={item.disabled && item.reason ? item.reason : `${item.name}${item.shortcut ? ` (${item.shortcut})` : ''}${item.notice ? `. ${item.notice}` : ''}`}
+              tooltip={item.disabled && item.reason ? item.reason : `${item.name}${item.shortcut ? ` (${item.shortcut})` : ''}${item.notice ? `. ${item.notice}` : ''}${item.hint ? `. ${item.hint}` : ''}`}
               side={box.side}
               icon={item.icon}
               onClick={item.onClick}

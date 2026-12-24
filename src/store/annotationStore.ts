@@ -37,6 +37,13 @@ export interface Label {
   guideState?: 'loading' | 'loaded' | 'unavailable';
 }
 
+/**
+ * The colour written into a mask. It is saved with the dataset, so it is the
+ * dataset's and never the one a person picked for their own screen.
+ */
+export const datasetColour = (label: { color: string; defaultColor?: string }): string =>
+  label.defaultColor ?? label.color;
+
 const DEFAULT_LABELS: Label[] = [
   { id: 'cell', name: 'Cell', color: '#0084ff' },
   { id: 'nucleus', name: 'Nucleus', color: '#fa3c4c' },
@@ -84,7 +91,7 @@ function readOwnColours(scope: string): Record<string, string> {
 /** The same label object when the user has no colour of their own for it. */
 const withOwnColour = (label: Label, own: Record<string, string>): Label => {
   const { defaultColor, ...rest } = label;
-  const theirs = defaultColor ?? label.color;
+  const theirs = datasetColour(label);
   const mine = own[label.id];
   if (mine && mine !== theirs) return { ...rest, color: mine, defaultColor: theirs };
   return defaultColor === undefined ? label : { ...rest, color: theirs };
@@ -333,7 +340,7 @@ export const useAnnotationStore = create<AnnotationState>((set, get) => ({
       const { [labelId]: _previous, ...others } = state.ownColours;
       const hex = colour === null ? null : normaliseHex(colour);
       const label = state.labels.find((l) => l.id === labelId);
-      const isDefault = hex === null || hex === (label?.defaultColor ?? label?.color);
+      const isDefault = hex === null || (!!label && hex === datasetColour(label));
       const ownColours = isDefault ? others : { ...others, [labelId]: hex };
       if (state.hiddenLabelsScope) {
         try {

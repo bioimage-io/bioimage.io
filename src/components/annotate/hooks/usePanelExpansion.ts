@@ -33,13 +33,18 @@ interface PanelExpansionState {
    */
   setOpen: (box: PanelBoxId, open: boolean, exclusive: boolean) => void;
   closeAll: () => void;
+  /** As the user last left them, once there is room again. */
+  reopenStored: () => void;
   /** Whether the boxes show their help texts, or only icon, name and key. */
   helpTexts: boolean;
   toggleHelpTexts: () => void;
 }
 
+const storedOpen = () =>
+  Object.fromEntries(BOXES.map((box) => [box, readStored(KEYS[box], roomy)])) as Record<PanelBoxId, boolean>;
+
 export const usePanelExpansion = create<PanelExpansionState>((set) => ({
-  open: Object.fromEntries(BOXES.map((box) => [box, readStored(KEYS[box], roomy)])) as Record<PanelBoxId, boolean>,
+  open: storedOpen(),
   setOpen: (box, open, exclusive) => {
     store(KEYS[box], open);
     set((state) => ({
@@ -50,6 +55,7 @@ export const usePanelExpansion = create<PanelExpansionState>((set) => ({
   },
   // Not stored: this is the page's size talking, not the user.
   closeAll: () => set({ open: { tools: false, labels: false, actions: false, info: false } }),
+  reopenStored: () => set({ open: storedOpen() }),
   helpTexts: readStored(HELP_TEXTS_KEY, true),
   toggleHelpTexts: () => set((state) => {
     store(HELP_TEXTS_KEY, !state.helpTexts);

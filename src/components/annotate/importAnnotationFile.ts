@@ -66,7 +66,7 @@ export async function importAnnotationFile(
     source: VectorSource;
     width: number;
     height: number;
-    label?: { id: string; color: string };
+    label?: { id: string; color: string; defaultColor?: string };
     /** Called once the file is known to be good, before the canvas changes. */
     beforeChange: () => void;
   },

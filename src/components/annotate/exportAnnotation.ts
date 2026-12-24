@@ -1,3 +1,4 @@
+import { datasetColour } from '../../store/annotationStore';
 import VectorSource from 'ol/source/Vector';
 import GeoJSON from 'ol/format/GeoJSON';
 import Feature from 'ol/Feature';
@@ -44,7 +45,7 @@ export function importGeoJSON(
   vectorSource: VectorSource,
   geojsonData: any,
   imageHeight: number,
-  defaultLabel?: { id: string; color: string },
+  defaultLabel?: { id: string; color: string; defaultColor?: string },
   options?: { trimOverlaps?: boolean }
 ): void {
   const trimOverlaps = options?.trimOverlaps !== false;
@@ -81,8 +82,8 @@ export function importGeoJSON(
     if (defaultLabel) {
       feature.setProperties({
         label: defaultLabel.id,
-        edge_color: defaultLabel.color,
-        face_color: defaultLabel.color,
+        edge_color: datasetColour(defaultLabel),
+        face_color: datasetColour(defaultLabel),
         edge_width: 2,
       });
     }

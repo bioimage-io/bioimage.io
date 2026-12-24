@@ -146,6 +146,7 @@ const LabelChip: React.FC<LabelChipProps> = ({
           fontWeight: 600,
           letterSpacing: '0.02em',
           color: 'rgba(15,23,42,0.85)',
+          minWidth: 0,
           maxWidth: { xs: 140, sm: 'none' },
           transition: `transform 140ms ${FLOAT_EASE_OUT}, border-color 140ms ease`,
           '&:hover': { borderColor: 'rgba(15,23,42,0.35)' },

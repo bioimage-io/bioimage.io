@@ -37,16 +37,16 @@ export function withDatasetColours<T extends { id: string; color: string }>(
 
 /**
  * Whether the store already holds exactly these labels, in this order, with
- * these colours, so writing `next` would change nothing. The order counts as
+ * these colours (behind any the user picked), so writing `next` would change nothing. The order counts as
  * well as the colours: the number keys follow it, and the order can change
  * while no colour does (every label past the eighth, or the order re-read).
  */
 export function sameLabelColours(
   next: readonly { id: string; color: string }[],
-  current: readonly { id: string; color: string }[],
+  current: readonly { id: string; color: string; defaultColor?: string }[],
 ): boolean {
   return (
     next.length === current.length &&
-    next.every((l, i) => l.id === current[i].id && l.color === current[i].color)
+    next.every((l, i) => l.id === current[i].id && l.color === (current[i].defaultColor ?? current[i].color))
   );
 }

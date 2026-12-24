@@ -127,3 +127,29 @@ it('has one box open at a time on a phone', async () => {
   await userEvent.click(screen.getByRole('button', { name: 'Expand actions' }));
   expect(usePanelExpansion.getState().open).toEqual({ tools: false, labels: false, actions: true, info: false });
 });
+
+it('opens the boxes again as they were left, once the page is large again', () => {
+  localStorage.setItem('bioimage-labels-expanded', 'false');
+  windowOf(700, 600);
+  const { unmount } = render(<Page />);
+  expect(Object.values(usePanelExpansion.getState().open)).toEqual([false, false, false, false]);
+  act(() => usePanelExpansion.getState().reopenStored());
+  expect(usePanelExpansion.getState().open).toEqual({ tools: true, labels: false, actions: true, info: true });
+  unmount();
+});
+
+it('comes back after a reload with the help texts as they were', () => {
+  localStorage.setItem('bioimage-annotate-help-texts', 'false');
+  jest.isolateModules(() => {
+    expect(require('./hooks/usePanelExpansion').usePanelExpansion.getState().helpTexts).toBe(false);
+  });
+});
+
+it('moves the focus along when a box is opened or closed with the keyboard', async () => {
+  render(<Page />);
+  screen.getByRole('button', { name: 'Collapse actions' }).focus();
+  await userEvent.keyboard('{Enter}');
+  expect(screen.getByRole('button', { name: 'Expand actions' })).toHaveFocus();
+  await userEvent.keyboard('{Enter}');
+  expect(screen.getByRole('button', { name: 'Collapse actions' })).toHaveFocus();
+});

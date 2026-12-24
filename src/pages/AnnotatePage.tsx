@@ -35,7 +35,7 @@ import ShortTextIcon from '@mui/icons-material/ShortText';
 import SubjectIcon from '@mui/icons-material/Subject';
 import { exportGeoJSON, renderInstanceSegmentationPNG } from '../components/annotate/exportAnnotation';
 import { importAnnotationFile } from '../components/annotate/importAnnotationFile';
-import { useAnnotationStore, Label } from '../store/annotationStore';
+import { datasetColour, useAnnotationStore, Label } from '../store/annotationStore';
 import { useHyphaStore } from '../store/hyphaStore';
 import LabelChip from '../components/annotate/LabelChip';
 import LabelBar from '../components/annotate/LabelBar';
@@ -1561,8 +1561,8 @@ print('CLAHE packages ready')
             const feature = new Feature({ geometry: polygon });
             feature.setProperties({
               label: label.id,
-              edge_color: label.color,
-              face_color: label.color,
+              edge_color: datasetColour(label),
+              face_color: datasetColour(label),
               edge_width: 2,
             });
             vs.addFeature(feature);
@@ -2523,7 +2523,7 @@ print("CLAHE_RESULT:" + result_b64)
           )}
           {serviceConfig?.microSamSession && (
             <Tooltip title={`Using the fine-tuned model from session ${serviceConfig.microSamSession.sessionId}`}>
-              <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300 tracking-wide">
+              <span className="min-w-0 truncate px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300 tracking-wide">
                 Fine-tuned model
               </span>
             </Tooltip>
