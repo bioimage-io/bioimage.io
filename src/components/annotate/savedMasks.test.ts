@@ -130,10 +130,20 @@ describe('the annotate page', () => {
     expect(page).toMatch(/savedMasksPageRef\.current = \{\s*reopen: \(\) => \{ if \(currentImageStem\) loadImageByStem\(currentImageStem\); \},\s*save: handleSave,/);
   });
 
-  it('forgets what it read before another image is fetched, and after a save', () => {
-    const load = page.slice(page.indexOf('const loadImageByStem = useCallback('));
-    expect(load.indexOf('forgetSavedMasks();')).toBeLessThan(load.indexOf('await '));
-    expect(page).toMatch(/forgetSavedMasks\(\);\s*vs\.clear\(\);/);
+  it('takes the last image, its masks and its name away in one step, once the next one has opened', () => {
+    const start = page.indexOf('const loadImageByStem = useCallback(');
+    const load = page.slice(start, page.indexOf('await restoreSavedAnnotation(', start));
+    const step = load.slice(load.lastIndexOf('await '));
+    for (const line of ['vs.clear();', 'forgetSavedMasks();', 'setCurrentImageStem(stem);', 'setImageInfo(displayUrl,']) {
+      expect(load.split(line)).toHaveLength(2);
+      expect(step).toContain(line);
+    }
+    // Not for a load the user has switched away from.
+    expect(step.indexOf('mySeq !== imageLoadSeqRef.current')).toBeLessThan(step.indexOf('vs.clear();'));
+  });
+
+  it('drops a read that still runs once a save is done', () => {
+    expect(page).toMatch(/savedMasksSaved\(\);\s*hasUnsavedRef\.current = false;/);
   });
 
   it('records each label as it is written, in case a later one fails', () => {

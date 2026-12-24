@@ -134,3 +134,19 @@ it('opens the image again when there is none to place the masks on', async () =>
   expect(reopen).toHaveBeenCalledTimes(1);
   expect(read).toEqual([]);
 });
+
+it('after a save knows what is stored, and drops a read of what was there before', async () => {
+  down.clear();
+  let deliver: () => void = () => {};
+  service.getMyAnnotationUrl.mockImplementation((_stem: string, l: string) => (l === 'nuclei'
+    ? new Promise((resolve) => { deliver = () => resolve({ exists: true, geojson_read_url: l }); })
+    : Promise.resolve({ exists: false })));
+  render(<Page />);
+  let reading: Promise<void>;
+  await act(async () => { reading = guard.restore('a', 100, 0); await Promise.resolve(); });
+  act(() => { guard.readRef.current.set('nuclei', 'as written'); guard.saved(); });
+  await act(async () => { deliver(); await reading; });
+  expect(vs.getFeatures()).toHaveLength(0);
+  expect(guard.readRef.current.get('nuclei')).toBe('as written');
+  expect(await asks(['nuclei'])).toBe(false);
+});

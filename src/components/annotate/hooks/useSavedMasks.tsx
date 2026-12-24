@@ -32,19 +32,29 @@ export function useSavedMasks({ removeBanner, image, setLoading, pageRef, ...opt
   const [asked, setAsked] = useState<HiddenSaves | null>(null);
   const restore = useRestoreSavedAnnotation({ ...options, restoredRef: readRef, failureBannerRef, retryRef });
 
-  /** Another image opens, or a save has replaced what was read. */
-  const forget = useCallback(() => {
-    readRef.current = new Map();
+  const hideFailure = useCallback(() => {
     if (failureBannerRef.current !== null) removeBanner(failureBannerRef.current);
     failureBannerRef.current = null;
   }, [removeBanner]);
+
+  /** Another image has opened. */
+  const forget = useCallback(() => {
+    readRef.current = new Map();
+    hideFailure();
+  }, [hideFailure]);
+
+  /** A save is done. What was written is in `readRef`, and a read that still
+   *  runs is about what was there before, so it is dropped with the old map. */
+  const saved = useCallback(() => {
+    readRef.current = new Map(readRef.current);
+    hideFailure();
+  }, [hideFailure]);
 
   retryRef.current = async () => {
     // Without the image there is no size to place the masks by.
     if (!image) { pageRef.current.reopen(); return; }
     const mySeq = imageLoadSeqRef.current;
-    if (failureBannerRef.current !== null) removeBanner(failureBannerRef.current);
-    failureBannerRef.current = null;
+    hideFailure();
     // Covers the page as on the first read, so nothing is drawn meanwhile.
     setLoading(true);
     try {
@@ -77,5 +87,5 @@ export function useSavedMasks({ removeBanner, image, setLoading, pageRef, ...opt
     />
   );
 
-  return { readRef, restore, forget, mayWrite, dialog };
+  return { readRef, restore, forget, saved, hideFailure, mayWrite, dialog };
 }

@@ -14,6 +14,7 @@ import {
   MyAnnotationUrl as BrokerMyAnnotationUrl,
   getDatasetIndex as brokerGetDatasetIndex,
   getImageUrl as brokerGetImageUrl,
+  requestPendingImage as brokerRequestPendingImage,
   getMyAnnotationUrl as brokerGetMyAnnotationUrl,
   getSaveUrls as brokerGetSaveUrls,
   getEmbeddingUrls as brokerGetEmbeddingUrls,
@@ -113,7 +114,10 @@ export interface AllAnnotatedResult {
 }
 
 export interface NoImagesResult {
-  status: 'no_images';
+  /** 'waiting': there are images, but none that can be opened now. */
+  status: 'no_images' | 'waiting';
+  /** The one image this is about, to be tried again. */
+  stem?: string;
   message: string;
 }
 
@@ -128,6 +132,8 @@ export interface AnnotationDataService {
    *  what lets an `&image=<stem>` deep link render before the index or the
    *  role check resolves. */
   getImageUrl: (imageStem: string) => Promise<BrokerImageUrl>;
+  /** Ask for an image that waits in the provider's mounted folder. */
+  requestPendingImage: (imageStem: string) => Promise<{ state: 'pending' | 'uploaded'; online: boolean }>;
   /** Claim the right to write an OME-TIFF copy of a remote image, and get the
    *  presigned PUT url to write it to (broker v0.11.0). Resolves with
    *  `already: true` when someone else already materialised it, and rejects
@@ -852,6 +858,8 @@ export function useHyphaService(config: AnnotationServiceConfig | null): {
           getDatasetIndex: async () => withRetry(() => brokerGetDatasetIndex(server, artifactId)),
           getImageUrl: async (imageStem: string) =>
             withRetry(() => brokerGetImageUrl(server, artifactId, imageStem)),
+          requestPendingImage: async (imageStem: string) =>
+            brokerRequestPendingImage(server, artifactId, imageStem),
           startMaterialiseImage: async (imageStem: string) =>
             brokerStartMaterialise(server, artifactId, imageStem),
           finishMaterialiseImage: async (imageStem: string, levels: number) =>

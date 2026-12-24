@@ -119,6 +119,14 @@ export interface DatasetIndex {
   labels: DatasetLabel[];
   my_annotations: Record<string, Record<string, DatasetIndexAnnotation>>;
   role: BrokerRole;
+  /**
+   * Images in a folder mounted in the provider's browser, not uploaded yet
+   * (broker 0.15.0+, for annotators and above). They are not in `images`,
+   * which is the list of what splits and training can use.
+   */
+  pending_images?: { stem: string; online: boolean }[];
+  /** How many of them there are, for everybody. */
+  pending_count?: number;
 }
 
 /**
@@ -154,7 +162,9 @@ export type ImageUrl =
        */
       planes?: Record<string, number> | null;
       level0_shape?: number[] | null;
-    };
+    }
+  /** It waits in the provider's mounted folder (broker 0.15.0+). */
+  | { stem: string; kind: 'pending'; online: boolean };
 
 /**
  * A rectangle of a store, in level-0 pixel coordinates (design §2).
@@ -849,6 +859,17 @@ export function usableRecord(
   return { planes, shape };
 }
 
+/** Ask the provider's page to upload one waiting image (broker 0.15.0+). */
+export async function requestPendingImage(
+  server: any,
+  artifactId: string,
+  imageStem: string,
+): Promise<{ state: 'pending' | 'uploaded'; online: boolean }> {
+  return callBroker(server, (broker) =>
+    broker.request_pending_image({ artifact_id: artifactId, image_stem: imageStem, _rkwargs: true }),
+  );
+}
+
 /**
  * Turn a broker `ImageUrl` into something `openImageSource` accepts.
  *
@@ -857,6 +878,7 @@ export function usableRecord(
  * shape is translated.
  */
 export function imageSourceRefFor(url: ImageUrl): ImageSourceRef {
+  if (url.kind === 'pending') throw new Error('This image is not uploaded yet.');
   if (url.kind === 'ngff') {
     return {
       kind: 'ngff',

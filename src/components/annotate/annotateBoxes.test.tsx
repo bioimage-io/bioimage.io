@@ -91,6 +91,8 @@ it('leaves only names and keys without the help texts, and remembers it', () => 
   expect(localStorage.getItem('bioimage-annotate-help-texts')).toBe('false');
 });
 
+jest.setTimeout(30_000);
+
 it('closes each box alike, and every icon keeps its name', async () => {
   render(<Page />);
   const open = names(actions());

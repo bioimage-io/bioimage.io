@@ -64,6 +64,7 @@ export function makeEvaluationDeps(opts: {
     if (image.kind === 'ngff') {
       throw new Error(`${stem} is a linked OME-Zarr source, which is not scored here.`);
     }
+    if (image.kind === 'pending') throw new Error(`${stem} is not uploaded yet.`);
     const { chw, scaledW, scaledH } = await getImagePixelsCHW(image.read_url, t.width, t.height);
     if (!pictures.has(stem)) pictures.set(stem, pictureFromCHW(chw, scaledW, scaledH));
     if (!svc) svc = await resolvePinnedTrainingService(server);

@@ -1,0 +1,269 @@
+import React from 'react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import Feature from 'ol/Feature';
+import { Polygon } from 'ol/geom';
+import VectorSource from 'ol/source/Vector';
+import { useHyphaStore } from '../store/hyphaStore';
+import AnnotatePage from './AnnotatePage';
+
+/**
+ * The page itself, with stand-ins for the service, the image reader and the
+ * map: what is on screen, and whether work on it is safe, when the next image
+ * waits on the provider's computer or cannot be opened.
+ */
+
+let service: any;
+let index: any;
+/** Stem to what the service answers. Files are there unless named here. */
+let waits: Record<string, boolean>;
+let broken: Set<string>;
+let canvas: VectorSource | null;
+
+jest.mock('../components/LoginButton', () => ({ __esModule: true, default: () => null }));
+jest.mock('../components/annotate/hooks/useHyphaService', () => ({
+  useHyphaService: () => ({
+    service: mockService(), loading: false, error: null, cellposeAvailable: false, microSamAvailable: false,
+    retry: () => {}, probeAvailability: () => {},
+  }),
+  maskDataToPolygons: () => [],
+}));
+const mockService = () => service;
+const mockDecoder = {
+  decodeBox: async () => null, reset: () => {}, setEmbeddingLoader: () => {}, decoderReady: false, loadedModelType: null,
+  ensureSession: async () => {},
+};
+const mockKernel = { isReady: false, executeCode: null, requestKernel: () => {} };
+jest.mock('../components/colab/KernelContext', () => ({ useSharedKernelIfAvailable: () => mockKernel }));
+jest.mock('../components/annotate/hooks/useMicroSamDecoder', () => ({
+  useMicroSamDecoder: () => mockDecoder,
+}));
+// jsdom has no canvas to draw the mask image on.
+jest.mock('../components/annotate/exportAnnotation', () => ({
+  ...jest.requireActual('../components/annotate/exportAnnotation'), renderInstanceSegmentationPNG: () => new Blob([]),
+}));
+jest.mock('../components/colab/datasetApi', () => ({
+  ...jest.requireActual('../components/colab/datasetApi'),
+  discoverLabelsWithStatus: async () => ({ labels: [{ name: 'cells', description: '' }], listed: true }),
+}));
+jest.mock('../components/colab/imageSource', () => ({
+  openImageSource: async (ref: string) => {
+    if (mockBroken().has(ref)) throw new Error('This file is no image.');
+    return {
+      width: 100, height: 100, close: () => {}, displayUrl: async () => `blob:${ref}`,
+      getDrawable: async () => { throw new Error('no pixels'); }, levelForLongAxis: () => 0,
+    };
+  },
+}));
+const mockBroken = () => broken;
+jest.mock('../components/annotate/AnnotationViewer', () => ({
+  __esModule: true,
+  // As the real one: a new source for every image.
+  default: ({ imageUrl, onVectorSourceReady }: any) => {
+    const React_ = require('react');
+    const Source = require('ol/source/Vector').default;
+    const ref = React_.useRef(null);
+    React_.useEffect(() => { ref.current = new Source(); mockSetCanvas(ref.current); }, [imageUrl]);
+    React_.useEffect(() => { onVectorSourceReady(() => ref.current); }, [onVectorSourceReady]);
+    return React_.createElement('div', { 'data-testid': 'viewer' }, imageUrl);
+  },
+}));
+const mockSetCanvas = (vs: VectorSource) => { canvas = vs; };
+
+const confirm = jest.fn();
+beforeEach(() => {
+  useHyphaStore.setState({ artifactManager: {} } as any);
+  (['log', 'info', 'warn', 'error'] as const).forEach((level) => jest.spyOn(console, level).mockImplementation(() => {}));
+  localStorage.setItem('bioimage-annotation-tutorial-seen', '1');
+  waits = {};
+  broken = new Set();
+  canvas = null;
+  confirm.mockReset().mockReturnValue(true);
+  window.confirm = confirm;
+  index = { images: [], embeddings: {}, labels: [{ name: 'cells' }], my_annotations: {}, role: 'annotator' };
+  service = {
+    getDatasetIndex: async () => ({ ...index }),
+    getImageUrl: async (stem: string) => (stem in waits
+      ? { stem, kind: 'pending', online: waits[stem] }
+      : { stem, kind: 'file', read_url: stem }),
+    requestPendingImage: async (stem: string) => ({ state: 'pending', online: waits[stem] }),
+    getMyAnnotationUrl: async () => ({ exists: false }),
+    getLabelExampleUrls: async () => [],
+    getEmbeddingUrls: async () => { throw new Error('none'); },
+    getSaveUrls: async () => ({ timestamp: '1', geojson_put_url: 'g', png_put_url: 'p' }),
+  };
+  global.fetch = (async () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '' })) as any;
+});
+afterEach(() => jest.restoreAllMocks());
+
+const open = (image?: string) => render(
+  <MemoryRouter initialEntries={[`/colab/annotate?session_id=annotation-a&label=cells${image ? `&image=${image}` : ''}`]}>
+    <AnnotatePage />
+  </MemoryRouter>,
+);
+const button = (name: string | RegExp) => screen.findByRole('button', { name }, { timeout: 5000 });
+const shown = (stem: string) => waitFor(() => expect(screen.getByTestId('viewer')).toHaveTextContent(`blob:${stem}`), { timeout: 5000 });
+const notLoading = () => waitFor(() => expect(screen.queryByText('Loading image...')).toBeNull(), { timeout: 5000 });
+const draw = () => act(() => {
+  canvas!.addFeature(new Feature({ geometry: new Polygon([[[0, 0], [9, 0], [9, 9], [0, 0]]]), label: 'cells' }));
+});
+const masks = () => canvas!.getFeatures().length;
+const leavingAsks = () => {
+  const e = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(e);
+  return e.defaultPrevented;
+};
+jest.setTimeout(30_000);
+
+it('leaves no endless spinner when the first image waits and the user stops', async () => {
+  index.pending_images = [{ stem: 'w', online: true }];
+  waits.w = true;
+  open();
+  await userEvent.click(await button('Stop waiting'));
+  expect(await screen.findByText('No Image to Open Now')).toBeInTheDocument();
+  await notLoading();
+  await button('Browse images');
+  delete waits.w;
+  await userEvent.click(await button('Try again'));
+  await shown('w');
+});
+
+it('says so when the first image is on a computer that is not connected, and lists it', async () => {
+  index.pending_images = [{ stem: 'w', online: false }];
+  index.images = [{ stem: 'a' }];
+  index.my_annotations = { cells: { a: { latest_ts: '1' } } };
+  open();
+  expect(await screen.findByText(/You have annotated every uploaded image for "cells"\. 1 image is on the provider's computer/)).toBeInTheDocument();
+  await userEvent.click(await button('Browse images'));
+  expect(await screen.findByText("Not uploaded, the provider's computer is not connected")).toBeInTheDocument();
+  await userEvent.click(screen.getByText('a'));
+  await shown('a');
+});
+
+it.each([['waits', () => { waits.b = false; }], ['cannot be opened', () => { broken.add('b'); }]])(
+  'keeps the saved masks on screen when the next image %s, and asks before new work is dropped', async (_what, fail) => {
+    index.images = [{ stem: 'a' }, { stem: 'b' }];
+    fail();
+    open('a');
+    await shown('a');
+    await notLoading();
+    draw();
+    expect(leavingAsks()).toBe(true);
+    index.my_annotations = { cells: { a: { latest_ts: '1' } } };
+    await userEvent.click(await button('Save Annotation'));
+    await screen.findByText(/not connected now|This file is no image/, {}, { timeout: 5000 });
+    await notLoading();
+    await shown('a');
+    expect(masks()).toBe(1);
+    expect(leavingAsks()).toBe(false);
+
+    draw();
+    expect(leavingAsks()).toBe(true);
+    if (!('b' in waits)) return;
+    confirm.mockReturnValue(false);
+    delete waits.b;
+    await userEvent.click(await button('Try again'));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(masks()).toBe(2);
+    confirm.mockReturnValue(true);
+    await userEvent.click(await button('Try again'));
+    await shown('b');
+    expect(masks()).toBe(0);
+  },
+);
+
+it('counts work on the second image as unsaved too', async () => {
+  index.images = [{ stem: 'a' }, { stem: 'b' }];
+  open('a');
+  await shown('a');
+  await notLoading();
+  index.my_annotations = { cells: { a: { latest_ts: '1' } } };
+  await userEvent.click(await button('Save Annotation'));
+  await shown('b');
+  await notLoading();
+  expect(leavingAsks()).toBe(false);
+  draw();
+  expect(leavingAsks()).toBe(true);
+});
+
+/** Image a annotated and saved, and "All Images Annotated" on screen. */
+const finished = async () => {
+  written = [];
+  global.fetch = (async (url: string, init?: any) => {
+    if (init?.method === 'PUT' && url === 'g') written.push(JSON.parse(await textOf(init.body)).features.length);
+    return { ok: true, status: 200, json: async () => ({}), text: async () => '' };
+  }) as any;
+  index.images = [{ stem: 'a' }];
+  open('a');
+  await shown('a');
+  await notLoading();
+  draw();
+  index.my_annotations = { cells: { a: { latest_ts: '1' } } };
+  await userEvent.click(await button('Save Annotation'));
+  await screen.findByText('All Images Annotated', {}, { timeout: 5000 });
+};
+let written: number[];
+const textOf = (blob: Blob) => new Promise<string>((resolve) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(reader.result as string);
+  reader.readAsText(blob);
+});
+
+it.each([['waits', () => { waits.b = false; }], ['cannot be opened', () => { broken.add('b'); }]])(
+  'stores nothing empty when a new image %s after everything was annotated', async (_what, fail) => {
+    await finished();
+    expect(written).toEqual([1]);
+    index.images = [{ stem: 'a' }, { stem: 'b' }];
+    fail();
+    await userEvent.click(await button('Check for new images'));
+    await screen.findByText(/not connected now|This file is no image/, {}, { timeout: 5000 });
+    await notLoading();
+    expect(screen.getByText('All Images Annotated')).toBeInTheDocument();
+    // Behind the card, but a keyboard still reaches it.
+    screen.getByRole('button', { name: 'Save Annotation', hidden: true }).click();
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+    expect(written).not.toContain(0);
+  },
+);
+
+it('shows one card at a time, in both directions', async () => {
+  await finished();
+  index.pending_images = [{ stem: 'w', online: false }];
+  await userEvent.click(await button('Check for new images'));
+  expect(await screen.findByText('No Image to Open Now')).toBeInTheDocument();
+  expect(screen.queryByText('All Images Annotated')).toBeNull();
+  index.pending_images = [];
+  await userEvent.click(await button('Try again'));
+  expect(await screen.findByText('All Images Annotated')).toBeInTheDocument();
+  expect(screen.queryByText('No Image to Open Now')).toBeNull();
+});
+
+it('tries the image of the link again, not the next one', async () => {
+  index.images = [{ stem: 'a' }];
+  waits.w = false;
+  open('w');
+  await screen.findByText('No Image to Open Now', {}, { timeout: 5000 });
+  delete waits.w;
+  await userEvent.click(await button('Try again'));
+  await shown('w');
+});
+
+it('puts the saved masks on the canvas on screen when an image is opened from the card', async () => {
+  await finished();
+  const stored = { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[[0, 0], [9, 0], [9, 9], [0, 0]]] } }] };
+  // Answers at once, before the new viewer has made its canvas.
+  service.getMyAnnotationUrl = async () => ({ exists: true, geojson_read_url: 'g' });
+  global.fetch = (async (_url: string, init?: any) => {
+    if (init?.method === 'PUT') written.push(-1);
+    return { ok: true, status: 200, json: async () => stored, text: async () => '' };
+  }) as any;
+  const old = canvas;
+  await userEvent.click(await button('Browse images'));
+  await userEvent.click(within(await screen.findByRole('dialog')).getByText('a'));
+  await shown('a');
+  await waitFor(() => expect(canvas).not.toBe(old));
+  await waitFor(() => expect(masks()).toBe(1), { timeout: 5000 });
+  await notLoading();
+  expect(leavingAsks()).toBe(false);
+});

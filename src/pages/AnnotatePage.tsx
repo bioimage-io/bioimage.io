@@ -40,6 +40,7 @@ import { useHyphaStore } from '../store/hyphaStore';
 import LabelChip from '../components/annotate/LabelChip';
 import LabelBar from '../components/annotate/LabelBar';
 import { useLabelNumberKeys } from '../components/annotate/hooks/useLabelNumberKeys';
+import { imageUrlWhenHere, nextImage, NextImage, WAITING_TEXT, WaitingImageError } from '../components/annotate/waitingImage';
 import AnnotateLayout from '../components/annotate/AnnotateLayout';
 import ImageInfoBox from '../components/annotate/ImageInfoBox';
 import SaveButton from '../components/annotate/SaveButton';
@@ -961,15 +962,6 @@ print('CLAHE packages ready')
     }
   }, [service, handleRetryConnection]);
 
-  // Pick a random stem from `index` that this user hasn't annotated yet
-  // under `label`. Returns null when everything is annotated.
-  const pickNextUnannotated = useCallback((index: DatasetIndex, label: string): string | null => {
-    const annotated = index.my_annotations[label] || {};
-    const remaining = index.images.filter((img) => !annotated[img.stem]);
-    if (remaining.length === 0) return null;
-    return remaining[Math.floor(Math.random() * remaining.length)].stem;
-  }, []);
-
   // Detect low contrast by sampling luminance values from the loaded image.
   // Returns true when the 5th–95th percentile luminance range is below 60/255.
   const detectLowContrast = useCallback(async (source: ImageSourceHandle): Promise<boolean> => {
@@ -1022,7 +1014,8 @@ print('CLAHE packages ready')
       vs.un('removefeature', mark);
       vs.un('changefeature', mark);
     };
-  }, [getVectorSource]);
+    // The viewer makes a new source for every image, before this runs.
+  }, [getVectorSource, imageUrl]);
 
   const helpTexts = usePanelExpansion((st) => st.helpTexts);
   const toggleHelpTexts = usePanelExpansion((st) => st.toggleHelpTexts);
@@ -1073,7 +1066,7 @@ print('CLAHE packages ready')
       vs.un('addfeature', recheck);
       vs.un('removefeature', recheck);
     };
-  }, [getVectorSource, activeLabel]);
+  }, [getVectorSource, activeLabel, imageUrl]);
 
   // "None in this image" marks belong to one image.
   useEffect(() => {
@@ -1126,7 +1119,8 @@ print('CLAHE packages ready')
   // `useRestoreSavedAnnotation`.
   const savedMasksPageRef = useRef({ reopen: () => {}, save: (_agreed: string[]) => {} });
   const {
-    readRef, restore: restoreSavedAnnotation, forget: forgetSavedMasks, mayWrite, dialog: replaceSavedDialog,
+    readRef, restore: restoreSavedAnnotation, forget: forgetSavedMasks, saved: savedMasksSaved,
+    hideFailure: hideRestoreFailure, mayWrite, dialog: replaceSavedDialog,
   } = useSavedMasks({
     service,
     waitForVectorSource,
@@ -1144,41 +1138,45 @@ print('CLAHE packages ready')
     pageRef: savedMasksPageRef,
   });
 
+  /**
+   * Say that there is no next image, and why. One card at a time, and it stays
+   * until an image has opened. The viewer goes away behind it, and with it the
+   * canvas, so what was read for that canvas is forgotten. Kept, an empty new
+   * canvas looked as if the user had removed every mask.
+   */
+  const showNoNextImage = useCallback((next: Exclude<NextImage, { stem: string }>, label: string) => {
+    const done = next.none === 'done';
+    setAllAnnotatedInfo(done
+      ? { status: 'all_annotated', total: next.total, annotated: next.annotated, label, message: next.message }
+      : null);
+    setNoImagesInfo(done ? null : { status: next.none === 'waiting' ? 'waiting' : 'no_images', message: next.message });
+    forgetSavedMasks();
+    // The next image waits for the canvas of a new viewer, not for this one.
+    getVectorSourceRef.current = undefined;
+  }, [forgetSavedMasks]);
+
   // Load one image by stem: fetches a fresh presigned read url for just this
   // image (broker v0.5.0's `get_image_url`, public-min role) instead of
   // looking it up in a full index fetch. This call doesn't depend on
   // `datasetIndex`, which is what lets an `&image=<stem>` deep link render
   // before the index or the μSAM probe resolve.
   //
-  // Two things happen around the image itself. The vector source is emptied
-  // first, because it is shared across image switches and masks left in it
-  // would otherwise be exported against the next image's stem on save. Then
-  // the caller's own saved annotation for this (label, stem) pair is fetched
+  // Two things happen around the image itself. The masks of the last image go
+  // in the same step as its picture and its name, so none of the three can be
+  // saved for another image. Then the caller's own saved annotation for this (label, stem) pair is fetched
   // and imported, so reopening an image shows the work already done on it.
   // Without that fetch the round trip is one-way: you can save, but you can
   // never come back and correct.
+  const loadImageRef = useRef<(stem: string) => void>(() => {});
+  const waitingRef = useRef<AbortController | null>(null);
+  const datasetRoleRef = useRef<string | null>(null);
+  datasetRoleRef.current = datasetIndex?.role ?? null;
+  useEffect(() => () => waitingRef.current?.abort(), []);
   const loadImageByStem = useCallback(async (stem: string, showBanner = true) => {
     if (!service || !serviceConfig) return;
     const mySeq = ++imageLoadSeqRef.current;
     setIsLoadingImage(true);
     setError(null);
-    setAllAnnotatedInfo(null);
-    setNoImagesInfo(null);
-    setIsCLAHEActive(false);
-    setIsLowContrast(false);
-    setOriginalImageUrl(null);
-    setClaheEnhancedUrl(null);
-    // Read through the ref, not the captured state: on the deep-link fast
-    // path this callback can predate the viewer's registration. Nothing to
-    // clear in that case, but when switching images it is what stops the
-    // previous image's masks from being exported against this one's stem.
-    const vs = getVectorSourceRef.current?.();
-    if (vs) vs.clear();
-    useAnnotationStore.setState({ undoStack: [], canUndo: false });
-    hasUnsavedRef.current = false;
-    // The masks read for the previous image say nothing about this one. Kept,
-    // they made a save on an image that did not open store it as empty.
-    forgetSavedMasks();
     // A previous image's failure is not this one's. Cleared here rather than
     // in the catch, so a banner that is still on screen from the last attempt
     // cannot be read as describing the image now loading.
@@ -1186,12 +1184,32 @@ print('CLAHE packages ready')
       removeBanner(imageErrorBannerRef.current);
       imageErrorBannerRef.current = null;
     }
-    const bannerId = showBanner ? addBanner('Loading image...', 'loading', 0) : 0;
+    hideRestoreFailure();
+    let bannerId = showBanner ? addBanner('Loading image...', 'loading', 0) : 0;
+    waitingRef.current?.abort();
+    const waiting = new AbortController();
+    let cameLate = false;
+    waitingRef.current = waiting;
     try {
       // Either a presigned file URL or a remote OME-Zarr store root; the
       // broker says which, and `imageSourceRefFor` is the one translation.
-      const ref = imageSourceRefFor(await service.getImageUrl(stem));
-      setCurrentImageStem(stem);
+      //
+      // An image that is not uploaded yet may take a while, or never come.
+      const url = await imageUrlWhenHere(service, stem, {
+        isManager: () => ['manager', 'owner'].includes(datasetRoleRef.current ?? ''),
+        signal: waiting.signal,
+        onWaiting: () => {
+          if (bannerId) removeBanner(bannerId);
+          bannerId = addBanner(WAITING_TEXT, 'loading', 0, undefined, { label: 'Stop waiting', onClick: () => waiting.abort() });
+          cameLate = true;
+        },
+      });
+      if (mySeq !== imageLoadSeqRef.current) return;
+      if (cameLate) {
+        removeBanner(bannerId);
+        bannerId = addBanner('Loading image...', 'loading', 0);
+      }
+      const ref = imageSourceRefFor(url);
 
       const source = await openImageSource(ref);
 
@@ -1234,6 +1252,30 @@ print('CLAHE packages ready')
         source.close();
         return;
       }
+      // From here on nothing can fail, so the last image goes and this one comes
+      // in one step. Taking its masks and its name away any earlier left the last
+      // picture on screen under the name of an image that did not open, and a
+      // save stored what was drawn on it for the wrong image.
+      setAllAnnotatedInfo(null);
+      setNoImagesInfo(null);
+      setIsCLAHEActive(false);
+      setIsLowContrast(false);
+      setOriginalImageUrl(null);
+      setClaheEnhancedUrl(null);
+      // Read through the ref, not the captured state: on the deep-link fast
+      // path this callback can predate the viewer's registration. Nothing to
+      // clear in that case, but when switching images it is what stops the
+      // previous image's masks from being exported against this one's stem.
+      const vs = getVectorSourceRef.current?.();
+      if (vs) vs.clear();
+      useAnnotationStore.setState({ undoStack: [], canUndo: false });
+      hasUnsavedRef.current = false;
+      // The masks read for the previous image say nothing about this one. Kept,
+      // they made a save on an image that did not open store it as empty.
+      forgetSavedMasks();
+      setCurrentImageStem(stem);
+      // The list of images, their sizes and the progress count it from now on.
+      if (cameLate) service.getDatasetIndex().then(setDatasetIndex).catch(() => {});
       // Swap first, close after: the outgoing handle may own the object URL
       // that is still painted on screen.
       const previous = imageSourceRef.current;
@@ -1271,6 +1313,20 @@ print('CLAHE packages ready')
       // Same sequence guard as the success path: a load the user has already
       // switched away from must not replace the current image with its error.
       if (mySeq === imageLoadSeqRef.current) {
+        if (err instanceof WaitingImageError) {
+          setHasLoadedOnce(true);
+          if (!imageSourceRef.current) {
+            // Nothing is on screen to go on with, so the message is the page.
+            setNoImagesInfo({ status: 'waiting', message: err.message, stem });
+          } else if (err.reason !== 'stopped') {
+            imageErrorBannerRef.current = addBanner(err.message, 'warning', 0, undefined, {
+              label: 'Try again',
+              // The last image is still there and may have been worked on.
+              onClick: () => { if (confirmLeaveWithUnsavedWork()) loadImageRef.current(stem); },
+            });
+          }
+          return;
+        }
         const reason = err?.message || 'Failed to load image';
         setError(reason);
         const banner = imageLoadBanner(err);
@@ -1321,8 +1377,9 @@ print('CLAHE packages ready')
     }
   }, [
     service, serviceConfig, setImageInfo, setError, addBanner, removeBanner,
-    detectLowContrast, restoreSavedAnnotation, forgetSavedMasks,
+    detectLowContrast, restoreSavedAnnotation, forgetSavedMasks, hideRestoreFailure,
   ]);
+  loadImageRef.current = loadImageByStem;
 
   // First-open materialisation (colab-c-ometiff-design.md §8).
   //
@@ -1418,27 +1475,15 @@ print('CLAHE packages ready')
   // `initialImageStem` is set so this doesn't race the fast path above.
   useEffect(() => {
     if (!datasetIndex || hasLoadedOnce || !serviceConfig || initialImageStem) return;
-    if (datasetIndex.images.length === 0) {
-      setNoImagesInfo({ status: 'no_images', message: 'This dataset has no images yet.' });
-      setHasLoadedOnce(true);
-      return;
-    }
-    const stem = pickNextUnannotated(datasetIndex, serviceConfig.label);
-    if (!stem) {
-      const annotatedCount = Object.keys(datasetIndex.my_annotations[serviceConfig.label] || {}).length;
-      setAllAnnotatedInfo({
-        status: 'all_annotated',
-        total: datasetIndex.images.length,
-        annotated: annotatedCount,
-        label: serviceConfig.label,
-        message: `You have annotated all ${datasetIndex.images.length} image${datasetIndex.images.length !== 1 ? 's' : ''} for "${serviceConfig.label}".`,
-      });
+    const next = nextImage(datasetIndex, serviceConfig.label);
+    if (!('stem' in next)) {
+      showNoNextImage(next, serviceConfig.label);
       setHasLoadedOnce(true);
       return;
     }
     setIsLoading(true);
-    loadImageByStem(stem, false).finally(() => setIsLoading(false));
-  }, [datasetIndex, hasLoadedOnce, serviceConfig, initialImageStem, pickNextUnannotated, loadImageByStem, setIsLoading]);
+    loadImageByStem(next.stem, false).finally(() => setIsLoading(false));
+  }, [datasetIndex, hasLoadedOnce, serviceConfig, initialImageStem, showNoNextImage, loadImageByStem, setIsLoading]);
 
   // Refetch the dataset index and load the next unannotated image (or show
   // a terminal state). Called after a save and from the "Retry"/"Check for
@@ -1449,30 +1494,17 @@ print('CLAHE packages ready')
     try {
       const index = await service.getDatasetIndex();
       setDatasetIndex(index);
-      if (index.images.length === 0) {
-        setNoImagesInfo({ status: 'no_images', message: 'This dataset has no images yet.' });
+      const next = nextImage(index, serviceConfig.label);
+      if (!('stem' in next)) {
+        showNoNextImage(next, serviceConfig.label);
         return;
       }
-      const stem = pickNextUnannotated(index, serviceConfig.label);
-      if (!stem) {
-        const annotatedCount = Object.keys(index.my_annotations[serviceConfig.label] || {}).length;
-        setAllAnnotatedInfo({
-          status: 'all_annotated',
-          total: index.images.length,
-          annotated: annotatedCount,
-          label: serviceConfig.label,
-          message: `You have annotated all ${index.images.length} image${index.images.length !== 1 ? 's' : ''} for "${serviceConfig.label}".`,
-        });
-        return;
-      }
-      setAllAnnotatedInfo(null);
-      setNoImagesInfo(null);
-      await loadImageByStem(stem);
+      await loadImageByStem(next.stem);
     } catch (err: any) {
       console.error('[AnnotatePage] Failed to advance to next image:', err);
       setError(err.message || 'Failed to load next image');
     }
-  }, [service, serviceConfig, pickNextUnannotated, loadImageByStem, setError]);
+  }, [service, serviceConfig, showNoNextImage, loadImageByStem, setError]);
 
   // Open the image picker. The dataset index is already loaded, so this is
   // just a visibility toggle.
@@ -2062,16 +2094,9 @@ print('CLAHE packages ready')
       if (sessionId) rememberAnnotationSaved(toAlias(sessionId));
       console.log('[AnnotatePage] Save complete');
 
-      // What is stored now is not what was read, and a read still running must
-      // not put the old masks back.
-      forgetSavedMasks();
-      vs.clear();
-      // After `vs.clear()`, not before: clear fires `removefeature` per
-      // feature, which the watcher above reads as an edit. Setting the flag
-      // first would leave it back on, and `advanceToNextImage` can return
-      // without loading another image (the "all annotated" screen), so
-      // nothing downstream would clear it and the next exit would prompt
-      // about work that was just saved.
+      // The masks stay until the next image has opened. If none does, they are
+      // still what is on this image, and they are saved.
+      savedMasksSaved();
       hasUnsavedRef.current = false;
       useAnnotationStore.setState({ undoStack: [], canUndo: false });
       await advanceToNextImage();
@@ -2091,7 +2116,7 @@ print('CLAHE packages ready')
     } finally {
       setIsSaving(false);
     }
-  }, [service, currentImageStem, imageWidth, imageHeight, setError, getVectorSource, advanceToNextImage, addBanner, removeBanner, mayWrite, readRef, forgetSavedMasks, activeLabel, labels, serviceConfig?.label, sessionId]);
+  }, [service, currentImageStem, imageWidth, imageHeight, setError, getVectorSource, advanceToNextImage, addBanner, removeBanner, mayWrite, readRef, savedMasksSaved, activeLabel, labels, serviceConfig?.label, sessionId]);
   savedMasksPageRef.current = {
     reopen: () => { if (currentImageStem) loadImageByStem(currentImageStem); },
     save: handleSave,
@@ -2780,14 +2805,30 @@ print("CLAHE_RESULT:" + result_b64)
               }}
             >
               <Typography variant="h5" fontWeight={600} gutterBottom>
-                No Images Available
+                {noImagesInfo.status === 'waiting' ? 'No Image to Open Now' : 'No Images Available'}
               </Typography>
               <Typography variant="body1" color="text.secondary" sx={{ mb: 3 }}>
                 {noImagesInfo.message}
               </Typography>
-              <MuiButton variant="outlined" onClick={() => advanceToNextImage()}>
-                Retry
-              </MuiButton>
+              <Box sx={{ display: 'flex', gap: 1.5, justifyContent: 'center', flexWrap: 'wrap' }}>
+                <MuiButton
+                  variant="outlined"
+                  onClick={() => {
+                    if (!noImagesInfo.stem) { advanceToNextImage(); return; }
+                    // For the list of images, which may have changed meanwhile.
+                    service?.getDatasetIndex().then(setDatasetIndex).catch(() => {});
+                    loadImageByStem(noImagesInfo.stem);
+                  }}
+                  sx={{ textTransform: 'none' }}
+                >
+                  Try again
+                </MuiButton>
+                {noImagesInfo.status === 'waiting' && datasetIndex?.pending_images && (
+                  <MuiButton variant="outlined" onClick={handleOpenRefinePicker} sx={{ textTransform: 'none' }}>
+                    Browse images
+                  </MuiButton>
+                )}
+              </Box>
             </Box>
           </Box>
         )}
@@ -2975,7 +3016,7 @@ print("CLAHE_RESULT:" + result_b64)
             <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', py: 4 }}>
               <CircularProgress size={28} />
             </Box>
-          ) : datasetIndex.images.length === 0 ? (
+          ) : datasetIndex.images.length + (datasetIndex.pending_images?.length ?? 0) === 0 ? (
             <Box sx={{ p: 3, textAlign: 'center' }}>
               <Typography variant="body2" color="text.secondary">
                 No images in this dataset.
@@ -2983,7 +3024,8 @@ print("CLAHE_RESULT:" + result_b64)
             </Box>
           ) : (
             <List dense sx={{ maxHeight: 360, overflowY: 'auto' }}>
-              {datasetIndex.images.map((img) => {
+              {[...datasetIndex.images, ...(datasetIndex.pending_images ?? [])].map((img) => {
+                const waits = 'online' in img;
                 const isAnnotated = Boolean(
                   serviceConfig && datasetIndex.my_annotations[serviceConfig.label]?.[img.stem],
                 );
@@ -3001,7 +3043,9 @@ print("CLAHE_RESULT:" + result_b64)
                     </ListItemIcon>
                     <ListItemText
                       primary={img.stem}
-                      secondary={isAnnotated ? 'Annotated' : 'Not annotated'}
+                      secondary={waits
+                        ? (img.online ? 'Not uploaded yet' : "Not uploaded, the provider's computer is not connected")
+                        : isAnnotated ? 'Annotated' : 'Not annotated'}
                     />
                   </ListItemButton>
                 );
