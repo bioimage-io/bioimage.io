@@ -72,3 +72,54 @@ it('releases only once however often it is asked', () => {
   b();
   expect(isSessionHeld()).toBe(false);
 });
+
+it.each([['a visitor without a login', false], ['somebody whose login has run out', true]])(
+  'repairs a dropped connection after a login, also when %s lost it before',
+  async (_, wasSignedIn) => {
+    const server = { getService: async () => ({}), config: { user: { id: 'me' } }, disconnect: async () => {} };
+    localStorage.clear();
+    useHyphaStore.setState({ isLoggedIn: wasSignedIn, server: wasSignedIn ? server : null } as any);
+    await expect(useHyphaStore.getState().attemptReconnect()).resolves.toBe(false);
+    await run(60000);
+
+    signIn();
+    mockConnect.mockResolvedValue(server);
+    const login = useHyphaStore.getState().connect({ server_url: 'https://x', token: 't' });
+    await run(1000);
+    await login;
+    await run(60000);
+    mockConnect.mockClear();
+
+    useHyphaStore.setState({ isConnected: false, server: null });
+    // Two callers at once share one attempt.
+    const { attemptReconnect } = useHyphaStore.getState();
+    const both = Promise.all([attemptReconnect(), attemptReconnect()]);
+    await run(5000);
+    await expect(both).resolves.toEqual([true, true]);
+    expect(mockConnect).toHaveBeenCalledTimes(1);
+  },
+);
+
+it('an attempt from before a logout does not make the next login connect twice', async () => {
+  const release = holdSession();
+  const server = { getService: async () => ({}), config: { user: { id: 'me' } }, disconnect: async () => {} };
+  mockConnect.mockRejectedValue(new Error('unreachable'));
+  const old = useHyphaStore.getState().attemptReconnect();
+  await run(500); // It has failed once and waits for its next try.
+  await useHyphaStore.getState().logout();
+
+  signIn();
+  mockConnect.mockReset();
+  let answer: (value: unknown) => void = () => {};
+  mockConnect.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+  const first = useHyphaStore.getState().attemptReconnect();
+  await run(20000);
+  await expect(old).resolves.toBe(false);
+  const second = useHyphaStore.getState().attemptReconnect();
+  await run(20000);
+  expect(mockConnect).toHaveBeenCalledTimes(1);
+  answer(server);
+  await run(1000);
+  await expect(Promise.all([first, second])).resolves.toEqual([true, true]);
+  release();
+});

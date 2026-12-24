@@ -299,7 +299,7 @@ export const useHyphaStore = create<HyphaState>((set, get) => ({
     }
 
     const began = signOuts;
-    reconnectPromise = (async () => {
+    const running = (async () => {
       // Show the reconnecting state as soon as an attempt actually starts.
       set({ connectionStatus: 'reconnecting' });
       try {
@@ -344,14 +344,18 @@ export const useHyphaStore = create<HyphaState>((set, get) => ({
         await get().logout();
         return false;
       } finally {
-        // A logout has cleared it already, and it may be the next login's by now.
-        if (signOuts === began) {
-          lastReconnectAt = Date.now();
-          reconnectPromise = null;
-        }
+        // After a logout the time belongs to the next login.
+        if (signOuts === began) lastReconnectAt = Date.now();
       }
     })();
-    return reconnectPromise;
+    reconnectPromise = running;
+    // Only its own: a logout may have cleared it, and it may be the next
+    // login's by now. Not from inside the attempt: without a token that logs
+    // out and ends before the line above has stored it, and the finished
+    // attempt would answer every later caller.
+    const forget = () => { if (reconnectPromise === running) reconnectPromise = null; };
+    running.then(forget, forget);
+    return running;
   },
   myArtifactsPage: 1,
   myArtifactsTotalItems: 0,
