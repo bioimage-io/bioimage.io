@@ -368,6 +368,17 @@ export function isMissingFileError(error: unknown): boolean {
   return saysAbsentFromArtifact && probeWasNotFound;
 }
 
+/** What somebody has under way about one model. */
+interface Underway {
+  draft: string;
+  replyTo: string | null;
+  isSubmitting: boolean;
+  /** A failed save, which used to be logged only, so a comment vanished silently. */
+  saveError: string | null;
+}
+
+const NOTHING_UNDERWAY: Underway = { draft: '', replyTo: null, isSubmitting: false, saveError: null };
+
 const Comments: React.FC<CommentsProps> = ({
   artifactId,
   checklist,
@@ -375,9 +386,16 @@ const Comments: React.FC<CommentsProps> = ({
   onReviewWriterOpenChange,
 }) => {
   const [comments, setComments] = useState<Comment[]>([]);
-  const [newComment, setNewComment] = useState('');
-  const [replyTo, setReplyTo] = useState<string | null>(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  // Kept for each model, because this component stays when the page moves on to another one. A save
+  // that comes back late then ends what was under way for its own model, and no text is lost.
+  const [underway, setUnderway] = useState<Record<string, Underway>>({});
+  const { draft, replyTo, isSubmitting, saveError } = underway[artifactId] ?? NOTHING_UNDERWAY;
+  const update = (change: Partial<Underway> | ((now: Underway) => Partial<Underway>)) =>
+    setUnderway((all) => {
+      const now = all[artifactId] ?? NOTHING_UNDERWAY;
+      return { ...all, [artifactId]: { ...now, ...(typeof change === 'function' ? change(now) : change) } };
+    });
+  const setReplyTo = (id: string | null) => update({ replyTo: id });
   const { artifactManager, user } = useHyphaStore();
   const [isLoading, setIsLoading] = useState(true);
   // Controlled when the page passes the pair in, so the panel beside the model can open this
@@ -389,8 +407,6 @@ const Comments: React.FC<CommentsProps> = ({
   // A reason the thread is not here, shown instead of spinning for ever. Separate from
   // `isLoading` because "still connecting" and "it did not work" need different words.
   const [loadError, setLoadError] = useState<string | null>(null);
-  // A failed SAVE, which used to be console.error only, so a comment vanished silently.
-  const [saveError, setSaveError] = useState<string | null>(null);
 
   // Which artifact's thread is actually in hand: read and parsed, or known not to exist yet. Not
   // state: nothing renders from it, and it must be readable by the load that sets it without
@@ -507,16 +523,16 @@ const Comments: React.FC<CommentsProps> = ({
    *  it with no try, so a throw would leave `isSubmitting` stuck and the button dead. */
   const saveComments = async (updatedComments: Comment[]): Promise<boolean> => {
     if (!artifactManager) {
-      setSaveError('Your comment was not saved, because this page is not connected to the '
-        + 'server. Reload the page and try again.');
+      update({ saveError: 'Your comment was not saved, because this page is not connected to the '
+        + 'server. Reload the page and try again.' });
       return false;
     }
 
     // A second barrier in front of a write that replaces the whole file. The page offers no way to
     // post while the thread is not in hand, so this is for whatever way is added next.
     if (loadedFor.current !== artifactId) {
-      setSaveError('Your comment was not saved, because the existing comments could not be loaded. '
-        + 'Reload the page and try again.');
+      update({ saveError: 'Your comment was not saved, because the existing comments could not be loaded. '
+        + 'Reload the page and try again.' });
       return false;
     }
 
@@ -547,7 +563,7 @@ const Comments: React.FC<CommentsProps> = ({
       // failure here: an expired or forbidden presigned URL, or an S3 5xx.
       if (!response.ok) {
         console.error('Error saving comments: upload responded', response.status);
-        setSaveError(uploadFailedMessage);
+        update({ saveError: uploadFailedMessage });
         return false;
       }
 
@@ -556,14 +572,18 @@ const Comments: React.FC<CommentsProps> = ({
       if (shownArtifact.current === artifactId) {
         latestLoad.current += 1;
         setComments(updatedComments);
-        setSaveError(null);
+        // The thread is in hand with that, and the load that would have ended the waiting is outdated.
+        loadedFor.current = artifactId;
+        setLoadError(null);
+        setIsLoading(false);
       }
+      update({ saveError: null });
       return true;
     } catch (error) {
       // SHOWN, not only logged. A comment that failed to save used to disappear with the thread
       // looking unchanged, so the writer had no way to know it had not been posted.
       console.error('Error saving comments:', error);
-      setSaveError(uploadFailedMessage);
+      update({ saveError: uploadFailedMessage });
       return false;
     }
   };
@@ -571,7 +591,7 @@ const Comments: React.FC<CommentsProps> = ({
   const addComment = async (content: string, parentId?: string): Promise<boolean> => {
     if (!content.trim() || !user) return false;
 
-    setIsSubmitting(true);
+    update({ isSubmitting: true });
 
     const comment: Comment = {
       id: uuidv4(),
@@ -601,11 +621,7 @@ const Comments: React.FC<CommentsProps> = ({
     const saved = await saveComments(updatedComments);
     // The box is cleared ONLY on success. On a failure the text stays, which is what the error
     // message promises, and the button is released either way so a failed attempt can be retried.
-    if (saved) {
-      setNewComment('');
-      setReplyTo(null);
-    }
-    setIsSubmitting(false);
+    update(saved ? { isSubmitting: false, draft: '', replyTo: null } : { isSubmitting: false });
     return saved;
   };
 
@@ -643,10 +659,9 @@ const Comments: React.FC<CommentsProps> = ({
   // Add handler for review submission
   const handleReviewSubmit = (reviewComment: string) => {
     // Append the review comment to existing content with a newline
-    setNewComment(prev => {
-      const prefix = prev.trim() ? prev.trim() + '\n\n' : '';
-      return prefix + reviewComment;
-    });
+    update(({ draft: before }) => ({
+      draft: (before.trim() ? before.trim() + '\n\n' : '') + reviewComment,
+    }));
     setShowReviewWriter(false);
   };
 
@@ -731,8 +746,8 @@ const Comments: React.FC<CommentsProps> = ({
                   </div>
                   <div className="flex-1 flex flex-col gap-3">
                     <textarea
-                      value={newComment}
-                      onChange={(e) => setNewComment(e.target.value)}
+                      value={draft}
+                      onChange={(e) => update({ draft: e.target.value })}
                       placeholder="Write a comment..."
                       className="w-full min-h-[80px] p-2 text-sm border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                     />
@@ -749,8 +764,8 @@ const Comments: React.FC<CommentsProps> = ({
                       </button>
 
                       <button
-                        onClick={() => addComment(newComment)}
-                        disabled={!newComment.trim()}
+                        onClick={() => addComment(draft)}
+                        disabled={!draft.trim()}
                         className="px-4 py-1.5 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:bg-gray-300 disabled:cursor-not-allowed flex items-center gap-1"
                       >
                         <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">

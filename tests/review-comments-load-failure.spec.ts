@@ -394,7 +394,7 @@ async function readsAfter(page: Page, before: number) {
   return heldReads(page);
 }
 
-async function openHeldThread(page: Page, holdUploads = false): Promise<{ held: Held; first: number }> {
+async function openHeldThread(page: Page, holdUploads = false, uploadStatus = 200): Promise<{ held: Held; first: number }> {
   let releaseUploads = () => {};
   const gate = holdUploads ? new Promise<void>((resolve) => { releaseUploads = resolve; }) : Promise.resolve();
   const held: Held = { uploads: [], releaseUploads: () => releaseUploads() };
@@ -403,7 +403,7 @@ async function openHeldThread(page: Page, holdUploads = false): Promise<{ held: 
   await page.route((url) => url.pathname === UPLOAD_URL, async (route) => {
     held.uploads.push(JSON.parse(route.request().postData() ?? '{}').comments.map((c: any) => c.content));
     await gate;
-    await route.fulfill({ status: 200, body: '' });
+    await route.fulfill({ status: uploadStatus, body: '' });
   });
   await page.goto('/#/');
   await waitForStoreSeam(page);
@@ -508,5 +508,61 @@ for (const [name, saveFirst] of [['13. before', true], ['14. after', false]] as 
     await expect(loadingLine(page)).toBeHidden();
     await expect(page.getByText(EXISTING_COMMENT.content)).toBeVisible();
     await expect(page.getByText('ABOUT THE FIRST MODEL')).toBeHidden();
+  });
+}
+
+for (const [name, otherLoaded] of [['15. before', false], ['16. after', true]] as const) {
+  test(`${name} the next model has loaded, somebody goes back, and the save ends the waiting`, async ({ page }) => {
+    const { held, first } = await openHeldThread(page, true);
+    await answer(page, 0, first, 'absent');
+    await post(page, held, 'SAVED SLOWLY');
+    await go(page, OTHER_ID);
+    const second = await readsAfter(page, first);
+    if (otherLoaded) await answer(page, first, second, [EXISTING_COMMENT]);
+    await go(page, TOY_ID);
+    const third = await readsAfter(page, second);
+
+    held.releaseUploads();
+
+    await expect(page.getByText('SAVED SLOWLY', { exact: true })).toBeVisible({ timeout: 10000 });
+    await expect(loadingLine(page)).toBeHidden();
+    await expect(page.getByText(EXISTING_COMMENT.content)).toBeHidden();
+    // This load looked before the save.
+    await answer(page, second, third, 'absent');
+    await expect(page.getByText('SAVED SLOWLY', { exact: true })).toBeVisible();
+    await post(page, held, 'NEXT');
+    expect(held.uploads[1]).toEqual(['SAVED SLOWLY', 'NEXT']);
+  });
+}
+
+for (const [name, status] of [['17. a save that worked', 200], ['18. a save that failed', 500]] as const) {
+  test(`${name} leaves the comment box of the next model alone`, async ({ page }) => {
+    const { held, first } = await openHeldThread(page, true, status);
+    await answer(page, 0, first, 'absent');
+    await post(page, held, 'ABOUT THE FIRST MODEL');
+    await go(page, OTHER_ID);
+    const second = await readsAfter(page, first);
+    await answer(page, first, second, 'absent');
+    // The first save is still out, and this model has its own box to write in.
+    await expect(commentBox(page)).toHaveValue('');
+    await commentBox(page).fill('Half of a comm');
+
+    held.releaseUploads();
+    await page.waitForTimeout(700);
+
+    await expect(commentBox(page)).toHaveValue('Half of a comm');
+    await expect(page.getByTestId('comments-save-error')).toBeHidden();
+
+    // Back at the first model: its text is where the message says, or in the thread.
+    await go(page, TOY_ID);
+    const third = await readsAfter(page, second);
+    if (status === 200) {
+      await answer(page, second, third, [{ ...EXISTING_COMMENT, content: 'ABOUT THE FIRST MODEL' }]);
+      await expect(commentBox(page)).toHaveValue('');
+    } else {
+      await answer(page, second, third, 'absent');
+      await expect(page.getByTestId('comments-save-error')).toContainText('The text is still in the box.');
+      await expect(commentBox(page)).toHaveValue('ABOUT THE FIRST MODEL');
+    }
   });
 }
