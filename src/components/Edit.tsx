@@ -23,6 +23,7 @@ import { keepTrying } from '../utils/serverPatience';
 import { holdSession } from '../utils/sessionHold';
 import { showToast } from '../store/toastStore';
 import { testAfterPublishing } from '../utils/publishedModelTest';
+import { shortenWords } from '../utils/shortenWords';
 import { UploadHttpError } from '../utils/uploadRetry';
 import { previewContent, storedFileProblem, waitingMessage, wholePercent } from '../utils/editPageUpload';
 import { calculateSHA256, calculateFileSHA256 } from '../utils/sha256';
@@ -3669,12 +3670,13 @@ const Edit: React.FC = () => {
                   <div className="flex-grow min-w-0 lg:max-w-[50%]">
                     {uploadStatus && (
                       <div className="flex items-center gap-2">
-                        <span className={`text-base truncate ${
+                        {/* It wraps instead of being cut off: the percentage is at the end. */}
+                        <span title={uploadStatus.message} className={`text-base min-w-0 break-words ${
                           uploadStatus.severity === 'error' ? 'text-red-600' :
                           uploadStatus.severity === 'success' ? 'text-green-600' :
                           'text-blue-600'
                         }`}>
-                          {uploadStatus.message}
+                          {shortenWords(uploadStatus.message)}
                         </span>
                       </div>
                     )}
