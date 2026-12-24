@@ -168,7 +168,10 @@ beforeEach(() => {
 describe('the page asks the rule the right question', () => {
   it('tells an owner with annotations to train', async () => {
     mountIt();
-    expect(await screen.findByTestId('dataset-next-step-train')).toBeInTheDocument();
+    // Its two buttons are the row of actions itself, so there is no strip.
+    await waitFor(() => expect(screen.getByTestId('data-split').className).toMatch(/bg-blue-600/));
+    expect(screen.getByRole('button', { name: 'Continue to training' })).toBeInTheDocument();
+    expect(screen.queryByTestId('dataset-next-step')).toBeNull();
   });
 
   it('tells an owner with no labels to define the task', async () => {
@@ -193,9 +196,10 @@ describe('the page asks the rule the right question', () => {
     // The reason is half of what makes this better than a row of eight. A
     // strip that rendered the label and dropped the sentence would satisfy
     // every case above.
+    world({ images: ['a', 'b'], labels: ['cells'], collaborators: 1, annotated: [] });
     mountIt();
     const strip = await screen.findByTestId('dataset-next-step');
-    expect(strip).toHaveTextContent(/annotations to train on/i);
+    expect(strip).toHaveTextContent(/nothing has been annotated yet/i);
   });
 });
 
@@ -361,23 +365,23 @@ describe('the page header', () => {
  * on a thing that was always on the page.
  */
 describe('pressing the step does what the step says', () => {
-  it('opens the label chooser when the step is to train, and then TRAINS', async () => {
-    // The heading alone cannot grade this. Annotate and train open the SAME
-    // component with the SAME heading, so a train handler wired to the
+  it('opens the label chooser when the step is to make a data split, and then the split view', async () => {
+    // The heading alone cannot grade this. Annotate and split open the SAME
+    // component with the SAME heading, so a split handler wired to the
     // annotate dialog produces an identical first screen. Choosing a label is
-    // where the two part: annotate navigates away, train opens the finetune
-    // view in place.
-    world({ images: ['a', 'b'], labels: ['cells'], collaborators: 1, annotated: ['a'] });
+    // where the two part: annotate navigates away, split opens the split
+    // view of this page.
+    world({ images: ['a', 'b'], labels: ['cells', 'nuclei'], collaborators: 1, annotated: ['a'] });
     render(
       <MemoryRouter>
         <LocationProbe />
         <DatasetOverview artifactId={ARTIFACT} server={{}} user={OWNER} artifactManager={{}} />
       </MemoryRouter>,
     );
-    await screen.findByTestId('dataset-next-step-train');
+    await screen.findByTestId('data-split');
     expect(screen.queryByRole('heading', { name: /choose a label/i })).toBeNull();
 
-    await userEvent.click(screen.getByTestId('dataset-next-step-train'));
+    await userEvent.click(screen.getByTestId('data-split'));
     expect(await screen.findByRole('heading', { name: /choose a label/i })).toBeInTheDocument();
 
     // Scoped to the dialog. The page's own label list exposes a role=button
@@ -387,7 +391,7 @@ describe('pressing the step does what the step says', () => {
     const dialog = heading.closest('div.fixed') as HTMLElement;
     await userEvent.click(within(dialog).getByRole('button', { name: /cells/i }));
 
-    // The positive half, and the one that does the work: only the finetune
+    // The positive half, and the one that does the work: only the split
     // view renders a split builder. Asserting just "did not navigate" would
     // pass for a handler that does nothing at all.
     expect(await screen.findByTestId('split-count-train')).toBeInTheDocument();

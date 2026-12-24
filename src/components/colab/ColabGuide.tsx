@@ -153,14 +153,12 @@ const ColabGuide: React.FC<ColabGuideProps> = ({ supportedFileTypes, onClose }) 
                 6
               </div>
               <div>
-                <h5 className="font-semibold text-gray-800 mb-1">Set Up a Train/Test Split</h5>
+                <h5 className="font-semibold text-gray-800 mb-1">Create a Data Split</h5>
                 <p className="text-sm text-gray-600">
-                  Click <strong>Train a model</strong> on a label to open its split builder. The image list on the left
-                  groups into <strong>Train</strong>, <strong>Validation</strong>, and <strong>Unused</strong>{' '}
-                  sections, click an image's badge to move it between sections, or use{' '}
-                  <strong>Auto-distribute</strong> to fill a target train percentage automatically. Splits are named
-                  and add-only: once you create one, you can extend it with more images later, but a train image can
-                  never move to validation.
+                  Click <strong>Create data split</strong> on the dataset page. Click an image's badge to move it
+                  between <strong>Train</strong>, <strong>Validation</strong> and <strong>Unused</strong>, or use{' '}
+                  <strong>Auto-distribute</strong>. You can add images to a saved split later, but not move or remove
+                  them.
                 </p>
               </div>
             </div>
@@ -173,8 +171,8 @@ const ColabGuide: React.FC<ColabGuideProps> = ({ supportedFileTypes, onClose }) 
               <div>
                 <h5 className="font-semibold text-gray-800 mb-1">Train and Use Your Model</h5>
                 <p className="text-sm text-gray-600">
-                  In the same split builder, pick a base model and click <strong>Start training</strong>. Training
-                  needs densely annotated images: every object in each training image should have a mask. Track
+                  Click <strong>Continue to training</strong>, pick a data split and a base model, and click{' '}
+                  <strong>Start training</strong>. Every object in each training image should have a mask. Track
                   progress on the dataset's <strong>Training runs</strong> page, and once a run shows{' '}
                   <strong>Checkpoint ready</strong>, click <strong>Use for annotation</strong> to send you back to the
                   annotator with that model active.

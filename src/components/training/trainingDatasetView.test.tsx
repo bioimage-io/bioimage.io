@@ -1,34 +1,33 @@
 import React from 'react';
-import { act, configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import DatasetOverview from '../colab/DatasetOverview';
+import { KernelProvider } from '../colab/KernelContext';
 import TrainingPage from './TrainingPage';
 import { setTrainingServiceOverride } from '../../utils/trainingServicePin';
 
 /**
- * The user's actual click, end to end: the training route renders the real
- * dataset view for a real label.
+ * From a dataset to a run, over the two real pages: the dataset page makes a
+ * data split, the Train page asks for everything else.
  *
- * WHY THIS IS A SECOND FILE. `trainingKernelProvider.test.tsx` mocks the three
- * route elements down to a probe, which is what lets it be a test about a React
- * provider rather than about the Hypha store. The cost is that it cannot show
- * the REAL view renders: its red is a probe calling `useSharedKernel`, so it
- * proves a probe needs a provider. A reviewer was right to reject the claim
- * that the committed tests covered the reported click, and this file is that
- * coverage. The two cannot live in one file, because this one needs
- * `FinetunePage` and `Finetune` UNMOCKED.
+ * Both pages are mounted in one router, unmocked, so a click on one arrives on
+ * the other. `KernelContext` is real too: the published Train page once went
+ * blank because a view on it needed a kernel provider that no route supplied,
+ * and tests that stubbed the kernel stayed green. The Train page is therefore
+ * mounted WITHOUT a provider here, as in the app.
  *
- * `KernelContext` is NOT mocked here. That is the whole point: the pre-existing
- * mount tests for this view stub the kernel module wholesale, which is exactly
- * why they stayed green while the published page was blank. Everything stubbed
- * below is data (the broker, the artifact layer, the training capabilities and
- * the Hypha store), and nothing stubbed is the thing under test.
+ * Everything stubbed below is data: the broker, the artifact layer, the
+ * training service and the Hypha store.
  */
 
 const OWNER = { id: 'github|1', email: 'owner@example.org' };
 const ALIAS = 'annotation-abc';
 const ARTIFACT = `bioimage-io/${ALIAS}`;
 const LABEL = 'cells';
+// One object each, as in the app: a new one per render would read everything again.
+const SERVER = {};
+const MANAGER = {};
 
 const mockGetDataset = jest.fn();
 const mockGetDatasetIndex = jest.fn();
@@ -44,6 +43,8 @@ beforeEach(() => { mockCapabilities.value = null; });
 const mockListSplits = jest.fn();
 const mockGetSplit = jest.fn();
 const mockCreateSplit = jest.fn();
+const mockStart = jest.fn();
+const mockSetCheckpoint = jest.fn();
 const mockDiscoverLabels = jest.fn();
 const mockListImages = jest.fn();
 const mockLabelTotals = jest.fn();
@@ -57,6 +58,7 @@ jest.mock('../colab/brokerApi', () => ({
   listSplits: (...a: unknown[]) => mockListSplits(...a),
   getSplit: (...a: unknown[]) => mockGetSplit(...a),
   createSplit: (...a: unknown[]) => mockCreateSplit(...a),
+  setSplitCheckpoint: (...a: unknown[]) => mockSetCheckpoint(...a),
 }));
 
 jest.mock('../colab/datasetApi', () => ({
@@ -74,7 +76,10 @@ const mockExports = { value: [] as unknown[] };
 beforeEach(() => { mockSessions.value = {}; mockExports.value = []; });
 jest.mock('../../utils/trainingServicePin', () => ({
   ...jest.requireActual('../../utils/trainingServicePin'),
-  resolvePinnedTrainingService: async () => ({ list_training_sessions: async () => mockSessions.value }),
+  resolvePinnedTrainingService: async () => ({
+    list_training_sessions: async () => mockSessions.value,
+    start_training: (...a: unknown[]) => mockStart(...a),
+  }),
 }));
 jest.mock('../../utils/finetuneCheckpoints', () => ({
   ...jest.requireActual('../../utils/finetuneCheckpoints'),
@@ -145,59 +150,308 @@ beforeEach(() => {
   mockGetSplit.mockResolvedValue(null);
 });
 
-const walkTo = (search: string) =>
+const Where = () => {
+  const { pathname, search } = useLocation();
+  return <output data-testid="where">{pathname + search}</output>;
+};
+/** What the page says, without the address the probe above prints. */
+const page = () => document.body.textContent!.replace(where()!, '');
+const where = () => screen.getByTestId('where').textContent;
+const app = (address: string, extra: React.ReactNode = null) =>
   render(
-    <MemoryRouter initialEntries={[`/training/${ALIAS}/finetune${search}`]}>
+    <MemoryRouter initialEntries={[address]}>
+      <Where />
+      {extra}
       <Routes>
+        <Route
+          path="/colab/:alias"
+          element={
+            <KernelProvider>
+              <DatasetOverview artifactId={ARTIFACT} server={SERVER} user={OWNER} artifactManager={MANAGER} />
+            </KernelProvider>
+          }
+        />
         <Route path="/training/*" element={<TrainingPage />} />
       </Routes>
     </MemoryRouter>,
   );
+const splitView = (label = LABEL) => app(`/colab/${ALIAS}?view=split&label=${label}`);
+const trainPage = (search = '') => app(`/training/${ALIAS}/finetune${search}`);
 
-describe('the reported click: training route, dataset, label chip', () => {
-  // THE REPORTED CASE. With `TrainingPage.tsx` at its pre-fix state
-  // this fails, and it fails the way the user saw: nothing renders.
-  it('renders the real dataset view for the chosen label', async () => {
-    walkTo(`?label=${LABEL}`);
-    // Asked for by a sentence a reader actually sees, and one that NAMES the
-    // chosen label, rather than by a test id. A test id can sit on a tree that
-    // rendered nothing else, and the complaint was a blank page. This string
-    // comes from inside the dataset view's configure state, so it cannot be
-    // satisfied by the training page's own header.
-    expect(
-      await screen.findByText(
-        `Assign images from the list on the left, then create a split for "${LABEL}".`,
-      ),
-    ).toBeInTheDocument();
+/** The two answers of the broker for one saved split. */
+const summary = (name = 'saved', over: object = {}) =>
+  ({ name, label: LABEL, n_train: 1, n_test: 0, ratio: 0.8, checkpoint: null, ...over });
+const doc = (name = 'saved', over: object = {}) =>
+  ({ name, label: LABEL, train: ['a'], test: [], ratio: 0.8, annotation_counts: { a: 1 }, history: [], checkpoint: null, ...over });
+
+/** The two buttons of the dataset page, and what the second says while it cannot be used. */
+describe('the way from the dataset page to the Train page', () => {
+  const next = () => screen.findByRole('button', { name: 'Continue to training' });
+  const split = () => screen.getByTestId('data-split');
+  const hint = () => screen.queryByTestId('continue-hint');
+  const settled = async () => {
+    app(`/colab/${ALIAS}`);
+    const button = await next();
+    await waitFor(() => expect(button).toHaveAccessibleDescription('Create a data split first'));
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(hint()).toBeNull();
+    expect(split()).not.toHaveAttribute('data-highlighted');
+    return button;
+  };
+  const shown = () => {
+    expect(hint()).toHaveTextContent('Create a data split first');
+    expect(split()).toHaveAttribute('data-highlighted', 'true');
+    expect(split()).toHaveTextContent('Create data split');
+  };
+
+  it('says "Create a data split first" on hover, and points at that button', async () => {
+    const button = await settled();
+    await userEvent.hover(button);
+    shown();
+    await userEvent.unhover(button);
+    expect(hint()).toBeNull();
+    expect(split()).not.toHaveAttribute('data-highlighted');
   });
 
-  it('reaches the parts of the view a reader needs, not just its first line', async () => {
-    // One string could survive a half-rendered tree. These are from different
-    // panels of the configure view: the split builder, the trainer choice and
-    // the step that leaves for the parameters page.
-    walkTo(`?label=${LABEL}`);
-    expect(await screen.findByText(/Split builder/i)).toBeInTheDocument();
-    expect(await screen.findByText(/Continue to training/i)).toBeInTheDocument();
-    expect(await screen.findByText(/micro-SAM/i)).toBeInTheDocument();
+  it('says it on keyboard focus, and Escape hides it', async () => {
+    const button = await settled();
+    act(() => button.focus());
+    shown();
+    await userEvent.keyboard('{Escape}');
+    expect(hint()).toBeNull();
   });
 
-  it('does not go blank: the page has content, which is what was reported missing', async () => {
-    const { container } = walkTo(`?label=${LABEL}`);
-    await screen.findByText(
-      `Assign images from the list on the left, then create a split for "${LABEL}".`,
-    );
-    // The published symptom was the body at ZERO characters, so the absence is
-    // asserted and not only the presence. Measured at 822 here; the bound is
-    // well under that so ordinary copy edits do not make this case lie.
-    expect((container.textContent ?? '').length).toBeGreaterThan(400);
+  it('says it on a tap, goes nowhere, and a tap elsewhere hides it', async () => {
+    const button = await settled();
+    // A touch screen gives no hover, and Safari gives the button no focus.
+    fireEvent.click(button);
+    shown();
+    expect(where()).toBe(`/colab/${ALIAS}`);
+    fireEvent.pointerDown(document.body);
+    expect(hint()).toBeNull();
   });
 
-  it('still renders the label-picker state when no label is chosen yet', async () => {
-    // The step before the click. It shares the route and must not have been
-    // broken by the provider, and unlike the case above it does not reach the
-    // dataset view at all, so it would stay green if the view were removed.
-    walkTo('');
-    expect(await screen.findByText(/Choose what to train on/i)).toBeInTheDocument();
+  it('opens the Train page once there is a split', async () => {
+    mockListSplits.mockResolvedValue([summary()]);
+    app(`/colab/${ALIAS}`);
+    const button = await next();
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'false'));
+    expect(split()).toHaveTextContent('Data splits (1)');
+    await userEvent.click(button);
+    expect(await screen.findByLabelText('Data split')).toBeInTheDocument();
+    expect(where()).toBe(`/training/${ALIAS}/finetune`);
+  });
+
+  it('lets someone through when the splits could not be read, and the Train page says so', async () => {
+    mockListSplits.mockRejectedValue(new Error('The list is not readable.'));
+    app(`/colab/${ALIAS}`);
+    const button = await next();
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'false'));
+    await userEvent.click(button);
+    expect(await screen.findByText(/Could not read the data splits. The list is not readable./)).toBeInTheDocument();
+    mockListSplits.mockResolvedValue([summary()]);
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByLabelText('Data split')).toBeInTheDocument();
+  });
+
+  it('is enabled by saving a split, with no reload, and hands that split over', async () => {
+    const stems = ['a', 'b', 'c', 'd', 'e'];
+    mockListImages.mockResolvedValue(stems.map((stem) => ({ stem, format: 'tif' })));
+    mockAnnotatedStems.mockResolvedValue(new Set(stems));
+    mockCreateSplit.mockImplementation(async (_s, _a, label, name, train, test) => doc(name, { label, train, test }));
+    mockGetSplit.mockImplementation(async (_s, _a, _label, name) => doc(name));
+    await settled();
+    await userEvent.click(split());
+    expect(where()).toBe(`/colab/${ALIAS}?view=split&label=${LABEL}`);
+    const button = await next();
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    await userEvent.hover(button);
+    expect(hint()).toHaveTextContent('Create a data split first');
+    expect(screen.getByTestId('save-split-frame')).toHaveAttribute('data-highlighted', 'true');
+    await userEvent.unhover(button);
+    await userEvent.click(await screen.findByRole('button', { name: /^a is unused/i }));
+    await userEvent.click(screen.getByRole('button', { name: 'Create data split' }));
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'false'));
+    // Back on the dataset page it is enabled as well.
+    await userEvent.click(screen.getByRole('button', { name: /back/i }));
+    expect(await screen.findByTestId('data-split')).toHaveTextContent('Data splits (1)');
+    expect(await next()).toHaveAttribute('aria-disabled', 'false');
+    mockListSplits.mockResolvedValue([summary('default')]);
+    await userEvent.click(split());
+    const again = await next();
+    await waitFor(() => expect(again).toHaveAttribute('aria-disabled', 'false'));
+    await userEvent.click(again);
+    expect(where()).toBe(`/training/${ALIAS}/finetune?label=${LABEL}&split=default`);
+  });
+
+  it('does not leave unsaved changes to a split behind', async () => {
+    mockListSplits.mockResolvedValue([summary('saved')]);
+    mockGetSplit.mockResolvedValue(doc('saved', { train: ['b'] }));
+    splitView();
+    const button = await next();
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'false'));
+    await userEvent.click(screen.getByRole('button', { name: /^a is unused/i }));
+    expect(button).toHaveAccessibleDescription('Save your changes to the split first');
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+  });
+});
+
+describe('the dataset page', () => {
+  it('has no model, parameter or service setting where a split is made', async () => {
+    mockCapabilities.value = { models: [{ model_type: 'cpsam', backend: 'cellpose', family: 'cellpose', size: 'base', trainable: true }] };
+    splitView();
+    // Anchors: the panel is there.
+    expect(await screen.findByRole('button', { name: 'Create data split' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /auto-distribute/i })).toBeInTheDocument();
+    expect(page()).not.toMatch(/Trainer|Run it on|Start from|Base model|Advanced|epochs|Cellpose|micro-SAM/i);
+  });
+
+  it('asks which label when the address names none, and takes the only one', async () => {
+    app(`/colab/${ALIAS}?view=split`);
+    await waitFor(() => expect(where()).toBe(`/colab/${ALIAS}?view=split&label=${LABEL}`));
+    expect(await screen.findByRole('button', { name: 'Create data split' })).toBeInTheDocument();
+  });
+
+  it('lets the user choose between labels', async () => {
+    mockDiscoverLabels.mockResolvedValue([{ name: LABEL, description: '' }, { name: 'other', description: '' }]);
+    app(`/colab/${ALIAS}?view=split`);
+    const dialog = (await screen.findByRole('heading', { name: 'Choose a label' })).closest('div.fixed') as HTMLElement;
+    await userEvent.click(await within(dialog).findByRole('button', { name: /^other/ }));
+    await waitFor(() => expect(where()).toBe(`/colab/${ALIAS}?view=split&label=other`));
+  });
+
+  it('says so for a label that is not there, and falls back to no other', async () => {
+    splitView('nuclei');
+    expect(await screen.findByTestId('split-label-missing')).toHaveTextContent(/nuclei/);
+    expect(mockListSplits).not.toHaveBeenCalledWith(expect.anything(), ARTIFACT, LABEL);
+  });
+
+  it('control: says nothing for one that is', async () => {
+    splitView();
+    await screen.findByRole('button', { name: 'Create data split' });
+    expect(screen.queryByTestId('split-label-missing')).toBeNull();
+  });
+});
+
+describe('the Train page', () => {
+  const NUCLEI = summary('first', { label: 'nuclei', n_train: 7, n_test: 2 });
+  const picker = () => screen.findByLabelText('Data split') as Promise<HTMLSelectElement>;
+  const chosen = (s: HTMLSelectElement) => s.selectedOptions[0].textContent;
+  const cpsam = { model_type: 'cpsam', backend: 'cellpose', family: 'cellpose', size: 'base', trainable: true };
+  beforeEach(() => {
+    mockCapabilities.value = { models: [cpsam], parameters: [] };
+    mockGetDatasetIndex.mockResolvedValue({ images: [], labels: [{ name: LABEL }, { name: 'nuclei' }] });
+    mockGetTrainingUrls.mockImplementation(async (_s, _a, label, name) => ({
+      train: [{ stem: 'a', image_url: `https://x/${label}/${name}.png`, geojson_url: '' }],
+      test: [{ stem: 'b', image_url: 'https://x/val.png', geojson_url: '' }],
+    }));
+    mockStart.mockResolvedValue({ session_id: 's9', status: 'PREPARING' });
+    mockSetCheckpoint.mockResolvedValue({});
+    setTrainingServiceOverride('x/y:model-finetune');
+  });
+  afterEach(() => setTrainingServiceOverride(null));
+
+  it('says one sentence without a split, and its button opens the split part of the dataset page', async () => {
+    trainPage();
+    const box = await screen.findByTestId('no-split');
+    expect(box.querySelectorAll('p')).toHaveLength(1);
+    expect(box).toHaveTextContent('Training needs a data split, and this dataset has none yet.');
+    expect(screen.queryByRole('button', { name: 'Start training' })).toBeNull();
+    await userEvent.click(within(box).getByRole('link', { name: 'Create a data split' }));
+    await waitFor(() => expect(where()).toBe(`/colab/${ALIAS}?view=split&label=${LABEL}`));
+    expect(await screen.findByRole('button', { name: /auto-distribute/i })).toBeInTheDocument();
+  });
+
+  it('does not call it none while the splits are still loading', async () => {
+    mockListSplits.mockReturnValue(new Promise(() => {}));
+    trainPage();
+    expect(await screen.findByText('Looking for data splits...')).toBeInTheDocument();
+    expect(screen.queryByTestId('no-split')).toBeNull();
+  });
+
+  it('offers every saved split of every label, and starts a run with exactly the one picked', async () => {
+    mockListSplits.mockResolvedValue([summary(), NUCLEI]);
+    trainPage();
+    const select = await picker();
+    expect(within(select).getByRole('option', { name: 'cells: saved' })).toBeInTheDocument();
+    // Nothing is picked for the user when there is a choice.
+    expect(select.value).toBe('');
+    const start = screen.getByRole('button', { name: 'Start training' });
+    expect(start).toBeDisabled();
+    await userEvent.selectOptions(select, within(select).getByRole('option', { name: 'nuclei: first' }));
+    expect(where()).toBe(`/training/${ALIAS}/finetune?label=nuclei&split=first`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Base' }));
+    await waitFor(() => expect(start).toBeEnabled());
+    await userEvent.click(start);
+    await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+    expect(mockStart.mock.calls[0][0]).toMatchObject({
+      model_type: 'cpsam',
+      label: `${ALIAS}/nuclei`,
+      train_images: ['https://x/nuclei/first.png'],
+    });
+    await waitFor(() => expect(mockSetCheckpoint).toHaveBeenCalled());
+    expect(mockSetCheckpoint.mock.calls[0].slice(1, 4)).toEqual([ARTIFACT, 'nuclei', 'first']);
+  });
+
+  describe('links from before the split had its own page', () => {
+    beforeEach(() => mockListSplits.mockResolvedValue([summary(), summary('second'), NUCLEI]));
+
+    it('a label alone picks its split when it has one', async () => {
+      trainPage('?label=nuclei');
+      expect(chosen(await picker())).toBe('nuclei: first');
+    });
+
+    it('a label with several splits asks', async () => {
+      trainPage(`?label=${LABEL}`);
+      expect((await picker()).value).toBe('');
+    });
+
+    it('label, split and model are all taken over, and the run can start', async () => {
+      trainPage('?label=nuclei&split=first&model=cpsam');
+      expect(chosen(await picker())).toBe('nuclei: first');
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Start training' })).toBeEnabled());
+    });
+
+    it('a link that names a model starts from that model, not from the last run of the split', async () => {
+      const run = { session_id: '2026-01-01-000000-aaaaaaaa', model_type: 'cpsam', backend: 'cellpose', status: 'COMPLETED', checkpoint_available: true };
+      mockSessions.value = { a: run };
+      mockListSplits.mockResolvedValue([summary('saved', { checkpoint: { session_id: run.session_id, model_type: 'cpsam' } })]);
+      trainPage(`?label=${LABEL}&split=saved&model=cpsam`);
+      const start = await screen.findByRole('button', { name: 'Start training' });
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Previous run' })).toBeEnabled());
+      await waitFor(() => expect(start).toBeEnabled());
+      await userEvent.click(start);
+      await waitFor(() => expect(mockStart).toHaveBeenCalled());
+      expect(mockStart.mock.calls[0][0]).not.toHaveProperty('resume_session_id');
+    });
+
+    it('control: without a model in the address it goes on from that run', async () => {
+      const run = { session_id: '2026-01-01-000000-aaaaaaaa', model_type: 'cpsam', backend: 'cellpose', status: 'COMPLETED', checkpoint_available: true };
+      mockSessions.value = { a: run };
+      mockListSplits.mockResolvedValue([summary('saved', { checkpoint: { session_id: run.session_id, model_type: 'cpsam' } })]);
+      trainPage(`?label=${LABEL}&split=saved`);
+      const start = await screen.findByRole('button', { name: 'Start training' });
+      await screen.findByRole('option', { name: /aaaa/ });
+      await waitFor(() => expect(start).toBeEnabled());
+      await userEvent.click(start);
+      await waitFor(() => expect(mockStart).toHaveBeenCalled());
+      expect(mockStart.mock.calls[0][0]).toMatchObject({ resume_session_id: run.session_id });
+    });
+
+    it('a run to continue from is kept, also when the service does not list it', async () => {
+      trainPage('?label=nuclei&split=first&model=cpsam&resume=2026-01-01-000000-cccccccc');
+      const start = await screen.findByRole('button', { name: 'Start training' });
+      await waitFor(() => expect(start).toBeEnabled());
+      await userEvent.click(start);
+      await waitFor(() => expect(mockStart).toHaveBeenCalled());
+      expect(mockStart.mock.calls[0][0]).toMatchObject({ resume_session_id: '2026-01-01-000000-cccccccc' });
+    });
+
+    it('a split that is gone is named, and nothing can be started', async () => {
+      trainPage(`?label=${LABEL}&split=gone&model=cpsam`);
+      expect(await screen.findByText(`The split "gone" for "${LABEL}" is not in this dataset. Pick another one.`)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Start training' })).toBeDisabled();
+    });
   });
 });
 
@@ -219,7 +473,7 @@ describe('choices made while the saved splits are still loading', () => {
 
   it('stay on the new split when the list arrives', async () => {
     const arrive = lateSplits();
-    walkTo(`?label=${LABEL}`);
+    splitView();
     await userEvent.click(await screen.findByRole('button', { name: /auto-distribute/i }));
     await arrive();
     expect(await screen.findByRole('option', { name: 'trained-split (trained)' })).toBeInTheDocument();
@@ -228,7 +482,7 @@ describe('choices made while the saved splits are still loading', () => {
 
   it('control: with nothing started, the saved split opens as before', async () => {
     const arrive = lateSplits();
-    walkTo(`?label=${LABEL}`);
+    splitView();
     await screen.findByRole('button', { name: /auto-distribute/i });
     await arrive();
     await waitFor(() => expect(picker().value).toBe('trained-split'));
@@ -236,7 +490,7 @@ describe('choices made while the saved splits are still loading', () => {
 
   it('stay on the new split when only its name was typed', async () => {
     const arrive = lateSplits();
-    walkTo(`?label=${LABEL}`);
+    splitView();
     const name = await screen.findByPlaceholderText('Split name');
     await userEvent.clear(name);
     await userEvent.type(name, 'mine');
@@ -261,11 +515,11 @@ describe('a saved split whose contents are still loading', () => {
     let arrive: (v: unknown) => void = () => {};
     mockListSplits.mockResolvedValue([TRAINED]);
     mockGetSplit.mockReturnValue(new Promise((r) => { arrive = r; }));
-    walkTo(`?label=${LABEL}`);
+    splitView();
     await waitFor(() => expect(picker().value).toBe('trained-split'));
     expect(await auto()).toBeDisabled();
     expect(screen.getByRole('button', { name: /^a is unused/i })).toBeDisabled();
-    expect(screen.getByRole('button', { name: /extend split/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /extend data split/i })).toBeDisabled();
     // Said, by the counts and by the image list, instead of "0 train, 1 unused".
     expect(screen.getAllByText('Loading split...')).toHaveLength(2);
     expect(screen.queryByTestId('split-count-unused')).toBeNull();
@@ -283,7 +537,7 @@ describe('a saved split whose contents are still loading', () => {
   it('takes none when they could not be read at all', async () => {
     mockListSplits.mockResolvedValue([TRAINED]);
     mockGetSplit.mockRejectedValue(new Error('connection lost'));
-    walkTo(`?label=${LABEL}`);
+    splitView();
     await screen.findByText(/connection lost/);
     expect(await auto()).toBeDisabled();
     expect(screen.getAllByText('Split not loaded')).toHaveLength(2);
@@ -298,14 +552,7 @@ describe('changing to another label', () => {
   const walkBetween = () => {
     const both = [{ name: LABEL, description: '' }, { name: OTHER, description: '' }];
     mockDiscoverLabels.mockResolvedValue(both);
-    render(
-      <MemoryRouter initialEntries={[`/training/${ALIAS}/finetune?label=${LABEL}`]}>
-        <Link to={`/training/${ALIAS}/finetune?label=${OTHER}`}>go to other</Link>
-        <Routes>
-          <Route path="/training/*" element={<TrainingPage />} />
-        </Routes>
-      </MemoryRouter>,
-    );
+    app(`/colab/${ALIAS}?view=split&label=${LABEL}`, <Link to={`/colab/${ALIAS}?view=split&label=${OTHER}`}>go to other</Link>);
   };
 
   it('does not take the first label\'s split for the second one\'s, though both are named the same', async () => {
@@ -342,7 +589,7 @@ it('says why Auto-distribute has nothing to do when only the held-out images are
   mockAnnotatedStems.mockResolvedValue(new Set(stems));
   mockListSplits.mockResolvedValue([{ name: 'default', label: LABEL, checkpoint: null }]);
   mockGetSplit.mockResolvedValue({ name: 'default', label: LABEL, checkpoint: null, train: ['a'], test: ['b'], annotation_counts: { a: 1, b: 1 } });
-  walkTo(`?label=${LABEL}`);
+  splitView();
   expect(await screen.findByTestId('held-out-only')).toHaveTextContent(
     'The 2 images left are kept out of training, to score the model on.',
   );
@@ -373,13 +620,13 @@ describe('what the split builder says when a split cannot be saved or read', () 
     mockListImages.mockResolvedValue(stems.map((stem) => ({ stem, format: 'tif' })));
     mockLabelTotals.mockResolvedValue({ annotatedStems: new Set(stems), totalAnnotations: 5, perStemCounts: { a: 1, b: 1, c: 1, d: 1, e: 1 } });
     mockAnnotatedStems.mockResolvedValue(new Set(stems));
-    walkTo(`?label=${LABEL}`);
+    splitView();
     const auto = await screen.findByRole('button', { name: /auto-distribute/i });
     await waitFor(() => expect(auto).toBeEnabled());
     await userEvent.click(auto);
     await waitFor(() => expect(create()).toBeEnabled());
   };
-  const create = () => screen.getByRole('button', { name: 'Create split' });
+  const create = () => screen.getByRole('button', { name: 'Create data split' });
 
   it.each(['first run', 'First', 'zellen_ä'])('names the rule for "%s" and sends nothing', async (bad) => {
     await ready();
@@ -417,7 +664,7 @@ describe('what the split builder says when a split cannot be saved or read', () 
 
   it('shows one sentence when the splits cannot be listed', async () => {
     mockListSplits.mockRejectedValue(refusal('The list is not readable.'));
-    walkTo(`?label=${LABEL}`);
+    splitView();
     expect(await screen.findByText('The list is not readable.')).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(/Traceback/);
   });
@@ -425,19 +672,27 @@ describe('what the split builder says when a split cannot be saved or read', () 
   it('shows one sentence when one split cannot be read', async () => {
     mockListSplits.mockResolvedValue([{ name: 'saved', label: LABEL, checkpoint: null }]);
     mockGetSplit.mockRejectedValue(refusal('The split is not readable.'));
-    walkTo(`?label=${LABEL}`);
+    splitView();
     expect(await screen.findByText('The split is not readable.')).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(/Traceback/);
   });
 });
 
 describe('which trainers the page offers', () => {
+  // The split holds a training image, and a service set by hand is a target.
+  beforeEach(() => {
+    mockListSplits.mockResolvedValue([summary()]);
+    mockGetDatasetIndex.mockResolvedValue({ images: [], labels: [{ name: LABEL }] });
+    mockGetTrainingUrls.mockResolvedValue({ train: [{ stem: 'a' }], test: [] });
+    setTrainingServiceOverride('x/y:model-finetune');
+  });
+  afterEach(() => setTrainingServiceOverride(null));
   const model = (model_type: string, backend: string, family: string) => ({ model_type, backend, family, size: 'base', trainable: true });
   const interactive = model('vit_b_lm-interactive', 'microsam-interactive', 'lm');
 
   it('leaves out the ones it has no name for, with their base models', async () => {
     mockCapabilities.value = { models: [model('vit_b_lm', 'microsam', 'lm'), model('cpsam', 'cellpose', 'cellpose'), interactive] };
-    walkTo(`?label=${LABEL}`);
+    trainPage();
     expect(await screen.findByRole('button', { name: 'micro-SAM' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cellpose-SAM' })).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(/interactive/);
@@ -454,7 +709,7 @@ describe('which trainers the page offers', () => {
     mockCapabilities.value = { models: both, parameters: [] };
     mockSessions.value = { a: run('2026-01-01-000000-aaaaaaaa', 'vit_b_lm-interactive', 'microsam-interactive') };
     mockExports.value = [exported('prompts', 'vit_b_lm-interactive')];
-    walkTo(`?label=${LABEL}`);
+    trainPage();
     expect(await screen.findByRole('button', { name: 'Exported model' })).toBeDisabled();
     await waitFor(() => expect(screen.queryByText(/Looking for checkpoints/)).toBeNull());
     expect(screen.getByRole('button', { name: 'Previous run' })).toBeDisabled();
@@ -465,11 +720,11 @@ describe('which trainers the page offers', () => {
     mockCapabilities.value = { models: both, parameters: [] };
     mockSessions.value = { a: run('2026-01-01-000000-aaaaaaaa', 'cpsam', 'cellpose'), b: run('2026-01-01-000000-bbbbbbbb', 'vit_b_lm-interactive', 'microsam-interactive') };
     mockExports.value = [exported('prompts', 'vit_b_lm-interactive'), exported('cells', 'cpsam')];
-    walkTo(`?label=${LABEL}`);
+    trainPage();
     const source = await screen.findByRole('button', { name: 'Exported model' });
     await waitFor(() => expect(source).toBeEnabled());
     await userEvent.click(source);
-    expect(screen.getByRole('option', { name: /cells/ })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: /^cells .*cpsam/ })).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: /prompts/ })).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: 'Previous run' }));
     expect(screen.getByRole('option', { name: /aaaa/ })).toBeInTheDocument();
@@ -478,29 +733,25 @@ describe('which trainers the page offers', () => {
 
   it('leaves out a trainer the service refuses to start', async () => {
     mockCapabilities.value = { models: [{ ...both[0], allowlisted: false }, both[1]] };
-    walkTo(`?label=${LABEL}`);
+    trainPage();
     expect(await screen.findByRole('button', { name: 'Cellpose-SAM' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'micro-SAM' })).toBeNull();
   });
 
   it('says so, and starts nothing, when the service has only such ones', async () => {
     mockCapabilities.value = { models: [interactive] };
-    mockListSplits.mockResolvedValue([{ name: 'saved', label: LABEL, checkpoint: null }]);
-    mockGetSplit.mockResolvedValue({ name: 'saved', label: LABEL, train: ['a'], test: [], annotation_counts: { a: 1 }, history: [], checkpoint: null });
-    walkTo(`?label=${LABEL}`);
+    trainPage();
     expect(await screen.findByText(/This service has no trainer that this page can start/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Base' })).toBeNull();
-    const next = screen.getByRole('button', { name: 'Continue to training' });
+    const next = screen.getByRole('button', { name: 'Start training' });
     await waitFor(() => expect(next).toHaveAttribute('title', 'This service has no trainer that this page can start.'));
     expect(next).toBeDisabled();
   });
 
   it('asks for a base model when the preset one is not on this service', async () => {
     mockCapabilities.value = { models: [both[1]] };
-    mockListSplits.mockResolvedValue([{ name: 'saved', label: LABEL, checkpoint: null }]);
-    mockGetSplit.mockResolvedValue({ name: 'saved', label: LABEL, train: ['a'], test: [], annotation_counts: { a: 1 }, history: [], checkpoint: null });
-    walkTo(`?label=${LABEL}`);
-    const next = await screen.findByRole('button', { name: 'Continue to training' });
+    trainPage();
+    const next = await screen.findByRole('button', { name: 'Start training' });
     await waitFor(() => expect(next).toHaveAttribute('title', 'Pick a base model.'));
     expect(next).toBeDisabled();
     await userEvent.click(screen.getByRole('button', { name: 'Base' }));
@@ -510,20 +761,18 @@ describe('which trainers the page offers', () => {
   it('continues no run of a model the service no longer trains', async () => {
     mockCapabilities.value = { models: [both[1]], parameters: [] };
     mockSessions.value = { a: run('2026-01-01-000000-aaaaaaaa', 'vit_b_lm', 'microsam') };
-    walkTo(`?label=${LABEL}`);
+    trainPage();
     await screen.findByRole('button', { name: 'Cellpose-SAM' });
     await waitFor(() => expect(screen.queryByText(/Looking for checkpoints/)).toBeNull());
     expect(screen.getByRole('button', { name: 'Previous run' })).toBeDisabled();
   });
 
   it('goes back to the base model when the run picked by hand leaves the list', async () => {
-    mockListSplits.mockResolvedValue([{ name: 'saved', label: LABEL, checkpoint: null }]);
-    mockGetSplit.mockResolvedValue({ name: 'saved', label: LABEL, train: ['a'], test: [], annotation_counts: { a: 1 }, history: [], checkpoint: null });
     mockSessions.value = {
       a: { ...run('2026-01-01-000000-aaaaaaaa', 'cpsam', 'cellpose'), end_time: 2 },
       b: run('2026-01-01-000000-bbbbbbbb', 'vit_b_lm', 'microsam'),
     };
-    walkTo(`?label=${LABEL}`);
+    trainPage();
     const previous = await screen.findByRole('button', { name: 'Previous run' });
     await waitFor(() => expect(previous).toBeEnabled());
     await userEvent.click(previous);
@@ -531,32 +780,26 @@ describe('which trainers the page offers', () => {
     await userEvent.selectOptions(pick.closest('select')!, pick);
     // The list of the service arrives, and has no micro-SAM.
     mockCapabilities.value = { models: [{ ...both[1], model_type: 'cpsam' }], parameters: [] };
-    fireEvent.change(screen.getByRole('slider'), { target: { value: '60' } });
+    await userEvent.click(screen.getByRole('button', { name: 'More parameters' }));
     await waitFor(() => expect(screen.queryByRole('option', { name: /aaaa|bbbb/ })).toBeNull());
     // The one that is left can be picked, and is then the one that is used.
     await userEvent.click(screen.getByRole('button', { name: 'Previous run' }));
     expect(screen.getByRole('option', { name: /aaaa/ })).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Continue to training' })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Start training' })).toBeEnabled());
   });
 
   describe('with a model in the page address, and everything else ready', () => {
-    const REFUSAL = 'This page cannot start runs with this model. Go back to the dataset and pick another base model.';
+    const REFUSAL = 'This page cannot start runs with this model. Pick another base model.';
     const openWith = async (type: string) => {
-      // The split holds a training image, and a service set by hand is a target.
-      mockGetDatasetIndex.mockResolvedValue({ images: [], labels: [{ name: LABEL }] });
-      mockGetTrainingUrls.mockResolvedValue({ train: [{ stem: 'a' }], test: [] });
-      setTrainingServiceOverride('x/y:model-finetune');
-      walkTo(`?label=${LABEL}&split=saved&model=${type}`);
+      trainPage(`?label=${LABEL}&split=saved&model=${type}`);
       const start = await screen.findByRole('button', { name: /start training/i });
       await screen.findByText(/1 training image/);
       return start;
     };
-    afterEach(() => setTrainingServiceOverride(null));
 
     it('starts a model of the service', async () => {
       mockCapabilities.value = { models: both, parameters: [] };
       expect(await openWith('cpsam')).toBeEnabled();
-      expect(document.body).toHaveTextContent(/training cpsam from its base weights/);
       expect(screen.queryByText(REFUSAL)).toBeNull();
     });
 
@@ -571,7 +814,7 @@ describe('which trainers the page offers', () => {
       expect(await openWith(type)).toBeDisabled();
       expect(screen.getByText(REFUSAL)).toBeInTheDocument();
       // Nor is a model named, which would read as the one that can be trained.
-      expect(document.body).not.toHaveTextContent(/interactive|vit_b_lm|cpsam|base weights/);
+      expect(page()).not.toMatch(/interactive|vit_b_lm|cpsam|base weights/);
     });
 
     it('waits for the list of the service, and does not call that a refusal', async () => {

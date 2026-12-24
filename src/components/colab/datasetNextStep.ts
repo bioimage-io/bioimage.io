@@ -174,7 +174,8 @@ const COPY: Record<Exclude<NextStepId, 'unknown'>, Omit<NextStep, 'id'>> = {
     reason: 'Nothing has been annotated yet.',
   },
   train: {
-    label: 'Train a model',
+    // The page has no strip for this one: its two buttons are in the row below.
+    label: 'Create data split',
     reason: 'There are annotations to train on.',
   },
 };

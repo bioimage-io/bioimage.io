@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { clickLabelRow } from './shownLabels';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useSharedKernel } from './KernelContext';
 import { ImagePreview } from './ImagePreview';
 import {
@@ -56,8 +56,6 @@ import {
 import { openImageSource, ImageSourceHandle } from './imageSource';
 import { exampleStems, isExample } from './labelExamples';
 import ImportRemoteSourceModal from './ImportRemoteSourceModal';
-import { resolvePinnedTrainingService } from '../../utils/trainingServicePin';
-import { useTrainingCapabilities } from '../../hooks/useTrainingCapabilities';
 import { isSmallImageDims, readImageDimensions, SMALL_IMAGE_WARNING_TEXT } from '../../utils/imageSize';
 import HintTooltip from '../HintTooltip';
 import LabelManager from './LabelManager';
@@ -66,8 +64,6 @@ import { showToast } from '../../store/toastStore';
 import { heldOutStems, onlyHeldOutLeft, planAutoDistribute } from '../../utils/heldOut';
 import LabelOverlayPreview from './LabelOverlayPreview';
 import { LABEL_COLOUR_UNCOLOURED, inStoredOrder, labelColoursFor } from './labelColours';
-import { isListedBackend, isModelOffered } from '../training/trainingAllowList';
-import { useStartFrom } from './useStartFrom';
 import AddImagesMenu from './AddImagesMenu';
 import ImageSourcesList from './ImageSourcesList';
 import { forgetFolder, recallFolder, rememberFolder } from './folderMemory';
@@ -82,22 +78,20 @@ import {
   uploadFromFolder,
   useMountedFolder,
 } from '../../store/mountedFolder';
-import FinetuneView, { CheckpointSource, ResumableSession } from '../training/FinetuneView';
-// ONE NAME FOR THIS ACTION, and it is not this component's to invent. A
-// click-through found three ("Train a model", "Fine-tune a model", "Finetune"),
-// two of them here. See training/trainingVocabulary.ts.
+import SplitBuilder from '../training/SplitBuilder';
+import ContinueToTraining from '../training/ContinueToTraining';
+import { useDatasetSplits } from '../training/useDatasetSplits';
 import {
+  SPLIT_ACTION,
   SPLIT_CYCLE_HINT,
+  SPLIT_FIRST,
   SPLIT_LABELS,
-  TRAINING_ACTION,
 } from '../training/trainingVocabulary';
 import {
   canMountLocalFolder,
   describeFolderPickError,
   NO_LOCAL_FOLDER_SUPPORT,
 } from '../../utils/localFolderSupport';
-import { ExportedCheckpoint, listExportedCheckpoints } from '../../utils/finetuneCheckpoints';
-import { buildTrainingModelOptions, supportsInitCheckpoint } from '../../utils/trainingModels';
 import AnnotationStatsView from './AnnotationStatsView';
 import CopyId from './CopyId';
 import KernelStatusPill from './KernelStatusPill';
@@ -125,27 +119,6 @@ export interface DatasetOverviewProps {
   // separate header row above (colab-rework-plan.md #14 item 7).
   kernelStatus?: 'idle' | 'busy' | 'starting' | 'error';
   onOpenGuide?: () => void;
-  /**
-   * Render as the CONFIGURATION view for this label, rather than as the
-   * dataset page: NO header and NO Back button, because the host page draws
-   * its own breadcrumb and title and owns navigating away. The image list,
-   * the label stats and the split builder are what remain.
-   *
-   * NOTHING IN THIS REPOSITORY PASSES IT YET, and that is the point rather
-   * than dead code. It is the seam the TRAINING PAGE mounts this component
-   * through, from `src/components/training/Finetune.tsx`, which lands after
-   * this. That page passes `finetuneLabel={pendingLabel}` and a guard in its
-   * own tree asserts the line, so the seam going away would turn their suite
-   * red rather than quietly cost their page its configuration view.
-   *
-   * Why that page mounts this component instead of reimplementing it: the
-   * configuration view needs this file's image list, label stats and split
-   * state. Training configuration used to be a toggle in here with no URL of
-   * its own, which a review called out against the clause asking for
-   * configuration to be its own page; what changes is HOW it is reached, not
-   * what it is.
-   */
-  finetuneLabel?: string | null;
 }
 
 // The preview panel is ~360 px tall and at most a few hundred wide, so a
@@ -154,7 +127,7 @@ export interface DatasetOverviewProps {
 // visibly soft image on a high-DPI screen.
 const PREVIEW_LONG_AXIS_PX = 1024;
 
-// Shown on the remote-image icon and reused by the finetune-view note, so the
+// Shown on the remote-image icon and reused by the split-view note, so the
 // two never say different things about what "remote" costs the user.
 const REMOTE_IMAGE_HINT =
   'Remote source. It can be viewed and annotated, but it holds no pixels in this dataset, so it cannot be used for training yet.';
@@ -220,7 +193,6 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   artifactManager,
   kernelStatus,
   onOpenGuide,
-  finetuneLabel,
 }) => {
   const navigate = useNavigate();
   const { executeCode, mountDirectory, requestKernel, kernelStatus: sharedKernelStatus } = useSharedKernel();
@@ -341,7 +313,7 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   // Whether `labels` came from a file listing that was really read. A refused
   // listing gives no labels, and must not count as the dataset having none.
   const [labelsListed, setLabelsListed] = useState(false);
-  const [selectedLabel, setSelectedLabel] = useState(finetuneLabel ?? '');
+  const [selectedLabel, setSelectedLabel] = useState('');
   // Round 35: lets the images-loading effect below read the current label
   // without depending on it directly, so a label switch alone doesn't
   // re-trigger a full image-list refetch.
@@ -429,46 +401,43 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   const [uploadProgress, setUploadProgress] = useState<{ current: number; total: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // --- Finetune view (colab-rework-plan.md §23.2) ---
-  // Reuses `selectedLabel` as the finetune view's active label, so the
+  // --- Split view (colab-rework-plan.md §23.2) ---
+  // Reuses `selectedLabel` as the split view's active label, so the
   // existing annotatedStems effect (keyed on selectedLabel) doubles as the
   // "images with annotations for this label" filter with no new fetching.
-  const [showFinetuneLabelDialog, setShowFinetuneLabelDialog] = useState(false);
-  /** True when this component IS the configuration page rather than the dataset page. */
-  const configuring = !!finetuneLabel;
-  /** Set when the host asked to configure a label this dataset does not have. */
+  const [showSplitLabelDialog, setShowSplitLabelDialog] = useState(false);
+  // The split view has an address, `?view=split&label=…`, so the Train page can
+  // send someone to it, and a reload or the back button keeps the place.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const splitAsked = searchParams.get('view') === 'split';
+  const splitLabel = splitAsked ? searchParams.get('label') : null;
+  const splitViewOpen = !!splitLabel;
+  /** Set when the address asks for a label this dataset does not have. */
   const [labelMissing, setLabelMissing] = useState(false);
+  const openSplitView = (label: string) => setSearchParams({ view: 'split', label });
+  const closeSplitView = () => setSearchParams({});
 
-  // Open from the FIRST render, not after an effect: the split and stats
-  // effects key off `finetuneViewOpen` and `selectedLabel`, so a frame
-  // mounted with the view shut would start the dataset-mode reads and then
-  // immediately start the other ones.
-  const [finetuneViewOpen, setFinetuneViewOpen] = useState(!!finetuneLabel);
-
-  // FOLLOW THE PROP. The host page takes the label from its URL, so a link
-  // straight to another label, or the back button between two of them, has
-  // to move the view rather than leaving it on whatever was first mounted.
+  // Follows the address: a link to another label, or the back button between
+  // two of them, moves the view.
   useEffect(() => {
-    if (!finetuneLabel) return;
-    setSelectedLabel(finetuneLabel);
-    setFinetuneViewOpen(true);
-  }, [finetuneLabel]);
+    if (splitLabel) setSelectedLabel(splitLabel);
+  }, [splitLabel]);
 
   // Only offer expand/collapse when the (collapsed, single-line) description
   // actually overflows — re-measure whenever the text or view changes.
   useEffect(() => {
-    if (finetuneViewOpen || descExpanded || !descriptionNode) return;
+    if (splitViewOpen || descExpanded || !descriptionNode) return;
     const measure = () => setDescTruncated(descriptionNode.scrollWidth > descriptionNode.clientWidth);
     measure();
     window.addEventListener('resize', measure);
     return () => window.removeEventListener('resize', measure);
-  }, [datasetMeta?.description, finetuneViewOpen, descExpanded, descriptionNode]);
+  }, [datasetMeta?.description, splitViewOpen, descExpanded, descriptionNode]);
 
   // --- Split authoring (broker v0.7.0, colab-rework-plan.md §23.1/§23.4) ---
   // Per-label, named, add-only splits. Lifted up here (rather than local to
-  // FinetuneView) because the per-row assignment badges rendered by
+  // SplitBuilder) because the per-row assignment badges rendered by
   // renderImageRow (left panel) and the split-builder controls (right panel,
-  // FinetuneView) both need to read/write the same `assignment` state.
+  // SplitBuilder) both need to read/write the same `assignment` state.
   const [existingSplits, setExistingSplits] = useState<SplitSummary[]>([]);
   const [splitsLoading, setSplitsLoading] = useState(false);
   const [activeSplitName, setActiveSplitName] = useState<string | null>(null);
@@ -494,25 +463,6 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   }, [selectedLabel]);
   const [isSavingSplit, setIsSavingSplit] = useState(false);
   const [splitSaveError, setSplitSaveError] = useState<string | null>(null);
-  const [ftModelType, setFtModelType] = useState<string>('vit_t_lm');
-  const [ftExportedCheckpointId, setFtExportedCheckpointId] = useState<string | null>(null);
-  const [finishedSessions, setFinishedSessions] = useState<ResumableSession[]>([]);
-  const [resumableSessionsLoading, setResumableSessionsLoading] = useState(false);
-  const [exportedCheckpoints, setExportedCheckpoints] = useState<ExportedCheckpoint[]>([]);
-  const [exportedCheckpointsLoading, setExportedCheckpointsLoading] = useState(false);
-  // Which base models the pinned model-finetune replica's GPU can actually
-  // fit. Fetched here rather than in FinetuneView because that panel is
-  // presentational and has no `server`; see utils/trainingCapabilities.ts for
-  // why this must come from the same pinned replica that runs the training.
-  const { capabilities: trainingCapabilities, loading: trainingCapabilitiesLoading } =
-    useTrainingCapabilities(finetuneViewOpen ? server : null);
-  // Only runs of a model this service still trains. Any other would be refused
-  // at the start, and shown here under another trainer's name.
-  const resumableSessions = useMemo(() => {
-    if (!trainingCapabilities) return finishedSessions;
-    const models = buildTrainingModelOptions(trainingCapabilities);
-    return finishedSessions.filter((s) => !s.model_type || isModelOffered(models, s.model_type));
-  }, [finishedSessions, trainingCapabilities]);
   // A cloud image that's a member of some split, blocking delete (§23.4
   // supersedes §20 item 4's "remove from split and delete": splits are
   // add-only now, so there's no clean removal path, only a block).
@@ -570,6 +520,11 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
 
   const role: BrokerRole | undefined = dataset?.role;
   const canManage = role === 'owner' || role === 'manager';
+  const datasetSplits = useDatasetSplits(server, artifactId, canManage);
+  const { reload: reloadSplits, put: putSplit } = datasetSplits;
+  useEffect(() => {
+    if (refreshTick > 0) reloadSplits();
+  }, [refreshTick, reloadSplits]);
 
   // --- Images ---
   // Round 35: this is the sole trigger for the images-list refresh button's
@@ -654,10 +609,9 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
     };
   }, [server, artifactId, canManage, refreshTick]);
 
-  // --- Splits for the finetune view's active label (broker v0.7.0) ---
-  const [splitsRefreshTick, setSplitsRefreshTick] = useState(0);
+  // --- Splits for the split view's active label (broker v0.7.0) ---
   useEffect(() => {
-    if (!canManage || !finetuneViewOpen || !selectedLabel) {
+    if (!canManage || !splitViewOpen || !selectedLabel) {
       setExistingSplits([]);
       setActiveSplitName(null);
       return;
@@ -679,13 +633,13 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
     return () => {
       active = false;
     };
-  }, [server, artifactId, canManage, finetuneViewOpen, selectedLabel, splitsRefreshTick]);
+  }, [server, artifactId, canManage, splitViewOpen, selectedLabel]);
 
   // Full doc for the active split, fetched separately from the compact
   // `existingSplits` summaries above (broker v0.7.0 `list_splits` never
   // returns `train`/`test` membership).
   useEffect(() => {
-    if (!canManage || !finetuneViewOpen || !selectedLabel || !activeSplitName) {
+    if (!canManage || !splitViewOpen || !selectedLabel || !activeSplitName) {
       setActiveSplit(null);
       return;
     }
@@ -704,98 +658,7 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
     return () => {
       active = false;
     };
-  }, [server, artifactId, canManage, finetuneViewOpen, selectedLabel, activeSplitName]);
-
-  const {
-    source: ftCheckpointSource,
-    runId: ftResumeSessionId,
-    pickSource,
-    pickRun,
-    followSplit,
-  } = useStartFrom({
-    splitRun: activeSplit?.checkpoint?.session_id ?? null,
-    split: activeSplit,
-    runs: resumableSessions,
-    scope: `${finetuneViewOpen}|${selectedLabel}`,
-  });
-  const handleCheckpointSourceChange = (next: CheckpointSource) => {
-    pickSource(next);
-    if (next === 'exported' && !ftExportedCheckpointId) {
-      setFtExportedCheckpointId(exportedCheckpoints[0]?.artifactId ?? null);
-    }
-  };
-
-  // --- Checkpoints the user can continue training from ---
-  // Only the pinned replica's own finished sessions qualify: `resume_session_id`
-  // resolves against that worker's local disk, so a run from another replica is
-  // not reachable no matter what its id says. Failure is silent on purpose,
-  // "Base model" stays available and is the common case.
-  useEffect(() => {
-    if (!canManage || !finetuneViewOpen || !server) {
-      setFinishedSessions([]);
-      return;
-    }
-    let active = true;
-    setResumableSessionsLoading(true);
-    (async () => {
-      try {
-        const svc = await resolvePinnedTrainingService(server);
-        const all = await svc.list_training_sessions({ _rkwargs: true });
-        if (!active) return;
-        const mine = Object.values(all || {})
-          .filter((s: any) => s?.checkpoint_available && s?.status === 'COMPLETED' && isListedBackend(s?.backend))
-          .sort((a: any, b: any) => (b?.end_time ?? 0) - (a?.end_time ?? 0)) as ResumableSession[];
-        setFinishedSessions(mine);
-      } catch (err) {
-        if (active) {
-          console.warn('[DatasetOverview] Could not list resumable checkpoints:', err);
-          setFinishedSessions([]);
-        }
-      } finally {
-        if (active) setResumableSessionsLoading(false);
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [server, canManage, finetuneViewOpen]);
-
-  // The durable counterpart to the sessions above: models the user exported to
-  // bioimage.io that carry resumable weights. Only asked for once the trainer
-  // is known to accept `init_checkpoint`, since the listing walks the whole
-  // collection's staged children (staged artifacts are not server-side
-  // indexed, so there is no cheaper query) and there is no point paying for
-  // that when the answer cannot be used.
-  useEffect(() => {
-    if (!canManage || !finetuneViewOpen || !artifactManager || !user) {
-      setExportedCheckpoints([]);
-      return;
-    }
-    if (!supportsInitCheckpoint(trainingCapabilities)) {
-      setExportedCheckpoints([]);
-      return;
-    }
-    let active = true;
-    setExportedCheckpointsLoading(true);
-    (async () => {
-      try {
-        const found = await listExportedCheckpoints(artifactManager, user);
-        // Only those whose trainer this page offers and this service has.
-        const models = buildTrainingModelOptions(trainingCapabilities);
-        if (active) setExportedCheckpoints(found.filter((c) => isModelOffered(models, c.modelType)));
-      } catch (err) {
-        if (active) {
-          console.warn('[DatasetOverview] Could not list exported checkpoints:', err);
-          setExportedCheckpoints([]);
-        }
-      } finally {
-        if (active) setExportedCheckpointsLoading(false);
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [artifactManager, user, canManage, finetuneViewOpen, trainingCapabilities]);
+  }, [server, artifactId, canManage, splitViewOpen, selectedLabel, activeSplitName]);
 
   // --- Labels + per-label annotated counts ---
   const reloadLabels = useCallback(async () => {
@@ -803,20 +666,15 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
       const { labels: found, listed } = await discoverLabelsWithStatus(artifactManager, artifactId);
       setLabels(found);
       setLabelsListed(listed);
-      // IN CONFIGURATION MODE THERE IS NO FALLBACK. The dataset page may
-      // sensibly drop to the first label when the selected one disappears,
-      // because the user is browsing. The configuration view is addressed
-      // BY label from the host's URL, so falling back silently configures a
-      // different one: the breadcrumb still says `nuclei`, the split
-      // builder is editing `cells`, the follow-the-prop effect does not
-      // fire again because the prop never changed, and a user can save a
-      // split or start a run against the wrong label. A review caught this.
-      // Keep the requested label and let the view say it is not there.
+      // THE SPLIT VIEW HAS NO FALLBACK. The dataset page may drop to the first
+      // label when the selected one disappears, because the user is browsing.
+      // The split view is addressed BY label, so falling back would edit the
+      // splits of another label than the one in the address.
       setSelectedLabel((prev) => {
-        if (configuring) return finetuneLabel as string;
+        if (splitLabel) return splitLabel;
         return prev && found.some((l) => l.name === prev) ? prev : found[0]?.name ?? '';
       });
-      setLabelMissing(configuring && !found.some((l) => l.name === finetuneLabel));
+      setLabelMissing(!!splitLabel && !found.some((l) => l.name === splitLabel));
       // Drop shown labels that no longer exist, and on the first load show the
       // label the page opened on, so the preview starts with an overlay.
       // Decided OUTSIDE the updater: an updater must be pure (React may call it
@@ -824,8 +682,8 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
       // label the first one had just shown.
       const initialise = !shownInitialised.current && found.length > 0;
       if (initialise) shownInitialised.current = true;
-      const first = configuring
-        ? (finetuneLabel as string)
+      const first = splitLabel
+        ? splitLabel
         : found.some((l) => l.name === selectedLabelRef.current)
           ? selectedLabelRef.current
           : found[0]?.name;
@@ -850,11 +708,7 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
     } catch (err) {
       setError((err as Error).message || 'Failed to load labels.');
     }
-    // `configuring` and `finetuneLabel` are read inside, so they belong
-    // here: without them this callback keeps the values it was created
-    // with, and a host that changes the label would get the no-fallback
-    // decision made against the previous one.
-  }, [artifactManager, artifactId, configuring, finetuneLabel]);
+  }, [artifactManager, artifactId, splitLabel]);
 
   // A label created or deleted here changes the broker's label order, which
   // is what every label's colour is derived from, so the record is re-read
@@ -1524,13 +1378,13 @@ print("Service registered successfully", end='')
   // swallowed) while a dialog is open, so files dropped on it do not go to
   // the dataset behind it.
   const dropEnabled =
-    canManage && !!dataset && !finetuneViewOpen && !pickedUploading && !mounting && !waitingForKernel;
+    canManage && !!dataset && !splitViewOpen && !pickedUploading && !mounting && !waitingForKernel;
   const dialogOpen =
     showImportRemoteModal ||
     showShareModal ||
     showDeleteDatasetModal ||
     showAnnotateDialog ||
-    showFinetuneLabelDialog ||
+    showSplitLabelDialog ||
     !!deleteLabelTarget ||
     !!blockedDeleteInfo;
   const draggingFiles = useFileDrop(dropEnabled, (files) => void uploadFiles(files), dialogOpen);
@@ -1741,7 +1595,7 @@ print("Service registered successfully", end='')
 
   const cloudImageRows = useMemo(() => imageRows.filter((r) => r.isCloud), [imageRows]);
 
-  // Finetune view (colab-rework-plan.md §23.2): the image list is filtered
+  // Split view (colab-rework-plan.md §23.2): the image list is filtered
   // to cloud images with >0 annotation files for the selected label,
   // reusing the annotatedStems set already fetched for the Labels box.
   //
@@ -1750,13 +1604,13 @@ print("Service registered successfully", end='')
   // only produce a rejection at save time, which is a worse way to learn it.
   const displayedImageRows = useMemo(
     () =>
-      finetuneViewOpen
+      splitViewOpen
         ? cloudImageRows.filter((r) => r.state !== 'remote' && annotatedStems.has(r.stem))
         : imageRows,
-    [finetuneViewOpen, cloudImageRows, annotatedStems, imageRows],
+    [splitViewOpen, cloudImageRows, annotatedStems, imageRows],
   );
 
-  // Only counted for the note below: annotated work that the finetune view is
+  // Only counted for the note below: annotated work that the split view is
   // hiding. Zero for every dataset with no remote images, which is all of them
   // until someone imports one.
   const hiddenRemoteAnnotatedCount = useMemo(
@@ -1764,16 +1618,16 @@ print("Service registered successfully", end='')
     [cloudImageRows, annotatedStems],
   );
 
-  // Drop the selection if it falls outside the finetune-filtered list, e.g.
+  // Drop the selection if it falls outside the split-filtered list, e.g.
   // right after entering the view with an unannotated image selected.
   useEffect(() => {
-    if (!finetuneViewOpen) return;
+    if (!splitViewOpen) return;
     if (selectedStem && !displayedImageRows.some((r) => r.stem === selectedStem)) {
       setSelectedStem(null);
     }
-  }, [finetuneViewOpen, displayedImageRows, selectedStem]);
+  }, [splitViewOpen, displayedImageRows, selectedStem]);
 
-  // §23.4 item 3 (revised, message HaWNeJ1HaN): the finetune-view image list
+  // §23.4 item 3 (revised, message HaWNeJ1HaN): the split-view image list
   // groups rows into Train / Test / Unused sections with headers, mirroring
   // the old dataset-global split UI's layout, rather than a flat list with
   // only a per-row badge. Locked (already-committed) split members render
@@ -1874,6 +1728,7 @@ print("Service registered successfully", end='')
       // (which still fires for the create case, since the name just changed).
       setActiveSplit(result);
       setAssignment({});
+      putSplit(splitDocToSummary(result));
     } catch (err) {
       setSplitSaveError(hyphaErrorText(err, 'Failed to save the split.'));
     } finally {
@@ -1881,45 +1736,76 @@ print("Service registered successfully", end='')
     }
   };
 
-  // Step 1 ends here. The training page owns the parameters, the actual
-  // start_training call and the monitoring, so this only hands over what was
-  // chosen: which label, which split, which architecture, and which checkpoint
-  // to start from. Everything travels in the URL so the page survives a
-  // reload and the link can be shared.
-  const handleContinueToTraining = () => {
-    if (!activeSplitName) return;
-    const resumeSession =
-      ftCheckpointSource === 'session' && ftResumeSessionId
-        ? resumableSessions.find((s) => s.session_id === ftResumeSessionId)
-        : undefined;
-    const exported =
-      ftCheckpointSource === 'exported' && ftExportedCheckpointId
-        ? exportedCheckpoints.find((c) => c.artifactId === ftExportedCheckpointId)
-        : undefined;
-    const params = new URLSearchParams({
-      label: selectedLabel,
-      split: activeSplitName,
-      // A checkpoint dictates its own architecture, so it wins over whatever
-      // the base-model picker last had selected.
-      model: resumeSession?.model_type ?? exported?.modelType ?? ftModelType,
-    });
-    if (resumeSession) params.set('resume', resumeSession.session_id);
-    if (exported) {
-      params.set('initArtifact', exported.artifactId);
-      params.set('initFile', exported.checkpointFile);
-      if (exported.staged) params.set('initStaged', '1');
-    }
-    // Training is its own page now. The query string is what carries the
-    // dataset's selection across, so the reader lands there configured rather
-    // than having to pick the dataset again.
-    navigate(`/training/${toAlias(artifactId)}/finetune?${params.toString()}`);
+  // The Train page asks for everything else. The address carries the split, so
+  // the page survives a reload and the link can be shared.
+  const continueToTraining = (split?: { label: string; name: string }) => {
+    const params = split ? `?${new URLSearchParams({ label: split.label, split: split.name })}` : '';
+    navigate(`/training/${toAlias(artifactId)}/finetune${params}`);
   };
 
+  const {
+    splits: allSplits,
+    error: allSplitsError,
+  } = datasetSplits;
+  // Not read is not the same as none: the Train page then says what went wrong.
+  const continueBlocked = allSplitsError
+    ? null
+    : allSplits === null
+    ? 'Looking for data splits...'
+    : allSplits.length === 0
+    ? SPLIT_FIRST
+    : null;
+  const [pointAtSplit, setPointAtSplit] = useState(false);
+  const canSplit = !!labels && labels.length > 0;
+  // The Train page's button for a dataset without a split names no label, so it
+  // is asked for here, or taken when there is only one.
+  useEffect(() => {
+    if (!splitAsked || splitLabel || labels === null) return;
+    if (labels.length === 1) setSearchParams({ view: 'split', label: labels[0].name }, { replace: true });
+    else if (labels.length > 1) setShowSplitLabelDialog(true);
+    else setSearchParams({}, { replace: true });
+  }, [splitAsked, splitLabel, labels, setSearchParams]);
+  const startSplit = () => {
+    if (labels?.length === 1) openSplitView(labels[0].name);
+    else setShowSplitLabelDialog(true);
+  };
+  // The two stay in the action bar whatever the next step is, so they do not
+  // move while the page loads. When training is the next step, the one to use
+  // is blue, and the strip above has nothing to add.
+  const trainIsNext = nextStep?.id === 'train';
+  const noSplit = continueBlocked === SPLIT_FIRST;
+  const quietStep =
+    'px-3.5 py-2 bg-white border border-gray-200 rounded-lg hover:border-purple-300 hover:bg-purple-50 text-sm font-medium text-gray-700 transition-[background-color,border-color,transform,box-shadow] duration-150';
+  const strongStep =
+    'px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-semibold shadow-sm transition-[background-color,transform,box-shadow] duration-150';
+  const splitSteps = (
+    <>
+      <button
+        onClick={startSplit}
+        disabled={!canSplit}
+        title={labels?.length === 0 ? 'Add a label first' : undefined}
+        data-testid="data-split"
+        data-highlighted={pointAtSplit || undefined}
+        className={`${trainIsNext && noSplit ? strongStep : quietStep} active:scale-[0.97] disabled:opacity-50 ${
+          pointAtSplit ? 'ring-2 ring-purple-400 ring-offset-2' : ''
+        }`}
+      >
+        {allSplits && allSplits.length > 0 ? `Data splits (${allSplits.length})` : SPLIT_ACTION}
+      </button>
+      <ContinueToTraining
+        blocked={continueBlocked}
+        onContinue={() => continueToTraining()}
+        onHint={(shown) => setPointAtSplit(shown && noSplit)}
+        className={trainIsNext && continueBlocked === null ? strongStep : quietStep}
+      />
+    </>
+  );
+
   // colab-rework-plan.md §23.4 item 3: split-assignment badge shown per row
-  // while the finetune view is open, replacing the plain emerald checkmark.
+  // while the split view is open, replacing the plain emerald checkmark.
   // Locked (already-committed split member) badges are read-only static
   // labels; everything else cycles unused -> train -> test -> unused on
-  // click, mirroring the FinetuneView skeleton's original badge styling.
+  // click, like the badges in the split panel.
   const splitBadgeClass = (value: 'train' | 'test' | 'unused') =>
     value === 'train'
       ? 'bg-blue-100 text-blue-700'
@@ -1927,7 +1813,7 @@ print("Service registered successfully", end='')
       ? 'bg-amber-100 text-amber-700'
       : 'bg-gray-100 text-gray-500';
 
-  const renderFinetuneBadge = (row: ImageRow) => {
+  const renderSplitBadge = (row: ImageRow) => {
     const isLocked = activeSplit?.train.includes(row.stem) || activeSplit?.test.includes(row.stem);
     if (isLocked) {
       const value: 'train' | 'test' = activeSplit!.train.includes(row.stem) ? 'train' : 'test';
@@ -2008,7 +1894,7 @@ print("Service registered successfully", end='')
           </span>
         )}
         {/* The row carries its own controls (upload, and the split pill while
-            the finetune view is open), so it cannot itself be a <button> —
+            the split view is open), so it cannot itself be a <button> —
             a button inside a button is invalid markup that the browser
             reparses into something the code never described. Keep the
             whole-row click target with an explicit role and key handling
@@ -2114,8 +2000,8 @@ print("Service registered successfully", end='')
               </HintTooltip>
             )}
           </div>
-          {finetuneViewOpen && row.isCloud ? (
-            renderFinetuneBadge(row)
+          {splitViewOpen && row.isCloud ? (
+            renderSplitBadge(row)
           ) : (
             // The slot is always there, whether or not the tick is. Without
             // it a row WITH a tick gives its filename less room than a row
@@ -2374,40 +2260,22 @@ print("Service registered successfully", end='')
         </div>
       )}
 
-      {/* SAID, not just recorded. The host asked to configure a label this
-          dataset does not have, usually a renamed or deleted one or a typo
-          in a shared link. Without this the page would quietly configure
-          nothing while the host's breadcrumb named the label, which is the
-          same silent wrongness as configuring the wrong one. */}
       {labelMissing && (
         <div
-          data-testid="configure-label-missing"
+          data-testid="split-label-missing"
           className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-sm text-amber-800"
         >
-          This dataset has no label called "{finetuneLabel}". It may have been renamed or
-          removed. Pick a label on the dataset page to set up a run.
+          This dataset has no label called "{splitLabel}". It may have been renamed or removed.
         </div>
       )}
 
-      {/* THE HOST PAGE OWNS THE HEADER in configuration mode: it draws
-          its own breadcrumb and title, and a second Back button with a
-          second heading under them reads as two pages stacked. */}
-      {!configuring && (
-      <>
       {/* Header */}
       <div className="flex items-center justify-between mb-5 gap-4">
         <div className="flex items-center min-w-0">
           <button
-            // No `configuring` arm here, deliberately. This button lives
-            // inside the header, and the header does not render in
-            // configuration mode, so any such branch would be unreachable.
-            // The host page's own breadcrumb owns going back. A review
-            // caught a version of this file that had the branch anyway,
-            // with a source guard asserting it: dead code pinned by a test
-            // that could only read it.
-            onClick={() => (finetuneViewOpen ? setFinetuneViewOpen(false) : navigate('/colab'))}
+            onClick={() => (splitViewOpen ? closeSplitView() : navigate('/colab'))}
             className="flex items-center text-blue-600 hover:text-blue-800 transition-colors duration-200 mr-4 shrink-0"
-            title={finetuneViewOpen ? 'Back to dataset overview' : 'Back to your datasets'}
+            title={splitViewOpen ? 'Back to dataset overview' : 'Back to your datasets'}
           >
             <svg className="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
@@ -2417,22 +2285,22 @@ print("Service registered successfully", end='')
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 min-w-0">
               <h1 className="text-2xl font-bold text-gray-900 truncate">
-                {finetuneViewOpen ? `${TRAINING_ACTION}: ${selectedLabel}` : (datasetMeta?.name ?? toAlias(artifactId))}
+                {splitViewOpen ? `Data split: ${selectedLabel}` : (datasetMeta?.name ?? toAlias(artifactId))}
               </h1>
               {/* The alias used to be a third line under the title. The people
                   who need it are pasting it into an API call, so it is one
                   click here instead of permanent furniture. */}
-              {!finetuneViewOpen && <CopyId value={toAlias(artifactId)} what="dataset identifier" />}
+              {!splitViewOpen && <CopyId value={toAlias(artifactId)} what="dataset identifier" />}
             </div>
             <p
-              ref={finetuneViewOpen ? undefined : setDescriptionNode}
-              onClick={!finetuneViewOpen && descTruncated ? () => setDescExpanded((v) => !v) : undefined}
+              ref={splitViewOpen ? undefined : setDescriptionNode}
+              onClick={!splitViewOpen && descTruncated ? () => setDescExpanded((v) => !v) : undefined}
               className={`text-sm text-gray-600 mt-0.5 ${
-                !finetuneViewOpen && !descExpanded ? 'truncate' : ''
-              } ${!finetuneViewOpen && descTruncated ? 'cursor-pointer hover:text-gray-800' : ''}`}
-              title={!finetuneViewOpen && descTruncated ? (descExpanded ? 'Click to collapse' : 'Click to expand') : undefined}
+                !splitViewOpen && !descExpanded ? 'truncate' : ''
+              } ${!splitViewOpen && descTruncated ? 'cursor-pointer hover:text-gray-800' : ''}`}
+              title={!splitViewOpen && descTruncated ? (descExpanded ? 'Click to collapse' : 'Click to expand') : undefined}
             >
-              {finetuneViewOpen
+              {splitViewOpen
                 ? (datasetMeta?.name ?? toAlias(artifactId))
                 : formatDatasetDescription(datasetMeta?.description)}
             </p>
@@ -2455,11 +2323,9 @@ print("Service registered successfully", end='')
           </div>
         )}
       </div>
-      </>
-      )}
 
       {/* The five steps of the flow: where this dataset is, and what is next. */}
-      {!finetuneViewOpen && (
+      {!splitViewOpen && (
         <div className="mb-3 px-3 py-2 bg-white border border-gray-200 rounded-xl">
           <FlowStepBar
             steps={flowStepsHere}
@@ -2489,7 +2355,7 @@ print("Service registered successfully", end='')
         there is nothing to suggest. A disabled primary button is a promise the
         page cannot keep yet.
       */}
-      {!finetuneViewOpen && nextStep && (
+      {!splitViewOpen && nextStep && !trainIsNext && (
         <div
           className="flex flex-wrap items-center gap-3 mb-3 px-4 py-3 bg-white border border-gray-200 rounded-xl"
           data-testid="dataset-next-step"
@@ -2503,7 +2369,6 @@ print("Service registered successfully", end='')
               if (nextStep.id === 'define-task') setNewLabelRequests((n) => n + 1);
               else if (nextStep.id === 'invite') setShowShareModal(true);
               else if (nextStep.id === 'annotate') navigateToAnnotate(navigate, artifactId, selectedLabel);
-              else if (nextStep.id === 'train') setShowFinetuneLabelDialog(true);
             }}
             className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-semibold shadow-sm transition-[transform,background-color] duration-150 active:scale-[0.97] disabled:opacity-50 disabled:cursor-not-allowed"
             data-testid={`dataset-next-step-${nextStep.id}`}
@@ -2517,7 +2382,7 @@ print("Service registered successfully", end='')
       {/* Action bar: everything else you may do, at a lower weight than the
           step above. */}
       <div className="flex flex-wrap items-center gap-2 mb-4">
-        {!finetuneViewOpen && (
+        {!splitViewOpen && (
           <>
             {/* Not before the list is read: with no images the button is in
                 the strip above, and it must not move while someone uses it. */}
@@ -2574,7 +2439,7 @@ print("Service registered successfully", end='')
           </button>
         )}
         <div className="ml-auto flex items-center gap-2">
-          {!finetuneViewOpen && (
+          {!splitViewOpen && (
             <button
               onClick={() => setShowShareModal(true)}
               // Quieted to match the rest of this row. It used to be a
@@ -2593,16 +2458,8 @@ print("Service registered successfully", end='')
               )}
             </button>
           )}
-          {!finetuneViewOpen && (
-            <button
-              onClick={() => setShowFinetuneLabelDialog(true)}
-              disabled={!labels || labels.length === 0}
-              className="px-3.5 py-2 bg-white border border-gray-200 rounded-lg hover:border-purple-300 hover:bg-purple-50 text-sm font-medium text-gray-700 transition-colors disabled:opacity-50"
-            >
-              {TRAINING_ACTION}
-            </button>
-          )}
-          {!finetuneViewOpen && (
+          {!splitViewOpen && splitSteps}
+          {!splitViewOpen && (
             <a
               href={downloadZipUrl}
               className="px-3.5 py-2 bg-white border border-gray-200 rounded-lg hover:border-purple-300 hover:bg-purple-50 text-sm font-medium text-gray-700 transition-colors"
@@ -2613,7 +2470,7 @@ print("Service registered successfully", end='')
         </div>
       </div>
 
-      {!finetuneViewOpen && smallImageCount > 0 && (
+      {!splitViewOpen && smallImageCount > 0 && (
         <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5 mb-4">
           {smallImageCount} local image{smallImageCount === 1 ? ' is' : 's are'} below 256 px on a side. AI segmentation quality may be reduced for {smallImageCount === 1 ? 'it' : 'those'}.
         </p>
@@ -2633,7 +2490,7 @@ print("Service registered successfully", end='')
             <div>
               <h3 className="text-sm font-semibold text-gray-900">Images</h3>
               <p className="text-xs text-gray-400">
-                {finetuneViewOpen
+                {splitViewOpen
                   ? `${displayedImageRows.length} annotated`
                   : `${imageRows.length} total${localImages.length > 0 ? ` · ${localImages.length} not uploaded` : ''}`}
               </p>
@@ -2663,7 +2520,7 @@ print("Service registered successfully", end='')
               </svg>
             </button>
           </div>
-          {!finetuneViewOpen && images !== null && (
+          {!splitViewOpen && images !== null && (
             <ImageSourcesList
               folder={folderHere && { name: folderHere.name, waiting: localImages.length, mounted: folderHere.mounted, shared: folderShared }}
               isPublic={!!dataset?.public}
@@ -2676,7 +2533,7 @@ print("Service registered successfully", end='')
               onUploadAll={() => void handleUploadAll()}
             />
           )}
-          {finetuneViewOpen && hiddenRemoteAnnotatedCount > 0 && (
+          {splitViewOpen && hiddenRemoteAnnotatedCount > 0 && (
             <p className="px-4 py-2 text-xs text-indigo-700 bg-indigo-50 border-b border-indigo-100">
               {hiddenRemoteAnnotatedCount} annotated image{hiddenRemoteAnnotatedCount === 1 ? ' is' : 's are'} not
               listed here because {hiddenRemoteAnnotatedCount === 1 ? 'it is a remote source' : 'they are remote sources'}.
@@ -2691,7 +2548,7 @@ print("Service registered successfully", end='')
               <div className="flex items-center justify-center py-8">
                 <Spinner className="w-6 h-6 text-purple-600" />
               </div>
-            ) : finetuneViewOpen ? (
+            ) : splitViewOpen ? (
               displayedImageRows.length === 0 ? (
                 <p className="text-sm text-gray-400 text-center py-8 px-4">
                   No annotated images yet for this label.
@@ -2986,8 +2843,8 @@ print("Service registered successfully", end='')
           }`}
         >
           <div className="flex-1 min-h-0">
-            {finetuneViewOpen ? (
-              <FinetuneView
+            {splitViewOpen ? (
+              <SplitBuilder
                 label={selectedLabel}
                 alias={toAlias(artifactId)}
                 existingSplits={existingSplits}
@@ -2999,7 +2856,6 @@ print("Service registered successfully", end='')
                 splitPending={splitPending}
                 heldOutOnly={heldOutOnly}
                 onSelectSplit={(name) => {
-                  if (name !== activeSplitName) followSplit();
                   setActiveSplitName(name);
                 }}
                 newSplitName={newSplitName}
@@ -3015,22 +2871,9 @@ print("Service registered successfully", end='')
                 isSaving={isSavingSplit}
                 saveError={splitSaveError}
                 onSaveSplit={handleSaveSplit}
-                modelType={ftModelType}
-                onModelTypeChange={setFtModelType}
-                trainingCapabilities={trainingCapabilities}
-                trainingCapabilitiesLoading={trainingCapabilitiesLoading}
-                checkpointSource={ftCheckpointSource}
-                onCheckpointSourceChange={handleCheckpointSourceChange}
-                resumableSessions={resumableSessions}
-                resumableSessionsLoading={resumableSessionsLoading}
-                resumeSessionId={ftResumeSessionId}
-                onResumeSessionIdChange={pickRun}
-                exportedCheckpoints={exportedCheckpoints}
-                exportedCheckpointsLoading={exportedCheckpointsLoading}
-                exportedCheckpointId={ftExportedCheckpointId}
-                onExportedCheckpointIdChange={setFtExportedCheckpointId}
-                initCheckpointSupported={supportsInitCheckpoint(trainingCapabilities)}
-                onContinueToTraining={handleContinueToTraining}
+                onContinueToTraining={() => {
+                  if (activeSplitName) continueToTraining({ label: selectedLabel, name: activeSplitName });
+                }}
               />
             ) : (
               <LabelManager
@@ -3071,7 +2914,7 @@ print("Service registered successfully", end='')
         same confirmation dialog; what changes is that a person has to go
         looking for it, and that the page now says what goes with it.
       */}
-      {!finetuneViewOpen && role === 'owner' && (
+      {!splitViewOpen && role === 'owner' && (
         <div
           className="mt-6 px-4 py-3.5 border border-red-100 bg-red-50/40 rounded-xl flex flex-wrap items-center justify-between gap-4"
           data-testid="dataset-danger-zone"
@@ -3101,20 +2944,22 @@ print("Service registered successfully", end='')
         />
       )}
 
-      {showFinetuneLabelDialog && (
+      {showSplitLabelDialog && (
         <LabelSelectDialog
           artifactManager={artifactManager}
           artifactId={artifactId}
           role={role}
-          onClose={() => setShowFinetuneLabelDialog(false)}
+          onClose={() => {
+            setShowSplitLabelDialog(false);
+            if (splitAsked) closeSplitView();
+          }}
           // The ONE caller that cannot use an empty label. The other two open
           // this dialog in order to start annotating, where an empty label is
           // the normal choice. See the prop's own comment.
           requireAnnotations
           onSelect={(l) => {
-            setSelectedLabel(l);
-            setShowFinetuneLabelDialog(false);
-            setFinetuneViewOpen(true);
+            setShowSplitLabelDialog(false);
+            openSplitView(l);
           }}
         />
       )}

@@ -51,7 +51,7 @@ describe('the training pages are reachable', () => {
   });
 
   it('is linked from the dataset page, not only addressable by URL', () => {
-    const panel = read('FinetuneView.tsx');
+    const panel = read('SplitBuilder.tsx');
     expect(panel).toMatch(/href=\{`\/#\/training\/\$\{alias\}\/runs`\}/);
     // The link carries the PAGE'S OWN NAME rather than "All runs", which was a
     // third name for a thing already called two others. The constant is
@@ -59,15 +59,6 @@ describe('the training pages are reachable', () => {
     // be renamed apart.
     expect(panel).toContain('{RUNS_PAGE}');
     expect(panel).toMatch(/import \{[^}]*RUNS_PAGE[^}]*\} from '\.\/trainingVocabulary'/);
-  });
-
-  it('is reached by a CLICK from the dataset page, not just by a link in a panel', () => {
-    // The lead's rule for this work: do not land a route that no click
-    // reaches. The dataset page's label chooser is the one way in, and it has
-    // to point at the training page rather than the Colab page's old copy.
-    const overview = read('../colab/DatasetOverview.tsx');
-    expect(overview).toMatch(/navigate\(`\/training\/\$\{toAlias\(artifactId\)\}\/finetune\?/);
-    expect(overview).not.toMatch(/navigate\(`\/colab\/\$\{toAlias\(artifactId\)\}\/finetune\?/);
   });
 
   it('the page mounts the panel, which mounts the container, which mounts the view', () => {
@@ -213,7 +204,7 @@ describe('the split vocabulary, for the two files that moved here', () => {
    * than a courtesy.
    *
    * That lane's `splitVocabulary.test.ts` asserted these two occurrences while
-   * `FinetuneView.tsx` and `Finetune.tsx` still lived in `colab/`. Moving those
+   * `SplitBuilder.tsx` and `Finetune.tsx` still lived in `colab/`. Moving those
    * files here made its guard open paths that no longer exist, so it was scoped
    * to the files that lane still owns. These two travel with MY files, so
    * without this block nothing guards them on either side: the merged tree
@@ -225,7 +216,7 @@ describe('the split vocabulary, for the two files that moved here', () => {
    * arguments. Renaming it would be a protocol change dressed as a wording fix.
    */
   it('keeps the broker wire key exactly where it is', () => {
-    const view = codeOnly(read('FinetuneView.tsx'));
+    const view = codeOnly(read('SplitBuilder.tsx'));
     expect(view).toMatch(/assignment\[r\.stem\] === 'test'/);
   });
 
@@ -267,7 +258,7 @@ describe('the training pages say one thing once, and in one vocabulary', () => {
   const flat = (src: string) => src.replace(/\s+/g, ' ');
   const page = flat(read('../../pages/TrainingRunsPage.tsx'));
   const view = flat(read('TrainingRunsView.tsx'));
-  const finetuneView = flat(read('FinetuneView.tsx'));
+  const finetuneView = flat(read('SplitBuilder.tsx'));
   const finetune = flat(read('Finetune.tsx'));
 
   it('does not print the same reassurance twice on one screen', () => {
@@ -306,81 +297,8 @@ describe('the training pages say one thing once, and in one vocabulary', () => {
 });
 
 describe('training configuration is its OWN PAGE, not a toggle', () => {
-  const overview = read('../colab/DatasetOverview.tsx');
   const finetune = read('Finetune.tsx');
   const page = read('../../pages/TrainingRunsPage.tsx');
-
-  it('is reached by navigating to a URL', () => {
-    // The dataset page's action used to flip a local boolean, so the
-    // configuration had no address: it could not be linked, reloaded or
-    // returned to, and a review graded the clause RED on exactly that. The
-    // label chooser now navigates.
-    // The query string, not `?label=` specifically: the dataset page builds it
-    // with URLSearchParams, so the label is one of several parameters and the
-    // literal form this used to pin is not what the call site says.
-    expect(overview).toMatch(/navigate\(`\/training\/\$\{toAlias\(artifactId\)\}\/finetune\?/);
-    // This used to also assert that the old in-place open was GONE, so there
-    // was one way in. The Colab page's old in-page fine-tuning view is still
-    // on main on purpose: it is removed in one commit by the Colab lane once
-    // the training page lands. Until then that assertion would fail on a tree
-    // that is correct, so it waits for that commit rather than living here.
-  });
-
-  it('renders the configuration view from the route, for the label in the URL', () => {
-    expect(finetune).toMatch(/import DatasetOverview from '\.\.\/colab\/DatasetOverview'/);
-    expect(finetune).toMatch(/finetuneLabel=\{pendingLabel\}/);
-  });
-
-  it('does not pass a prop the component it mounts does not declare', () => {
-    // THE ARM I SHOULD NOT HAVE REMOVED, and the reason it is written as a
-    // coupled assertion rather than two separate ones.
-    //
-    // Round 1 refused this branch because `Finetune.tsx` renders
-    // `<DatasetOverview finetuneLabel={pendingLabel} />` while
-    // `DatasetOverviewProps` in this tree does not declare `finetuneLabel`.
-    // React silently drops an undeclared prop, so instead of a configuration
-    // view for that label the whole Colab dataset page renders nested inside
-    // the training page, in its default state. Measured: the prop appears 8
-    // times in that file on the branch the configuration view came from, and 0
-    // times on main, which is the version this tree has.
-    //
-    // My first version of this file asserted the PASS and then deleted the
-    // DECLARE half, because the declare half failed here. That reasoning was
-    // backwards: a prop that main does not declare means the CODE passing it is
-    // broken against main, not that the test is wrong. Deleting the failing half
-    // turned the guard into something that pins a call to a prop that does not
-    // exist.
-    //
-    // So the two halves are now ONE case. It cannot be satisfied by weakening
-    // either side: it goes green when the Colab lane's `finetuneLabel` change
-    // lands, or if this tree stops passing the prop, and it stays red for as
-    // long as the mismatch exists.
-    // THREE HALVES, not two, after a review pointed out the gap. Declaring a
-    // prop is not reading one: a component can list `finetuneLabel` in its
-    // props interface, never destructure it, and React will hand it over to
-    // nobody. From the call site that is indistinguishable from the original
-    // defect, and the two-part version of this arm would have called it fixed.
-    //
-    // `codeOnly` on both sides because the identifier is named in prose in
-    // each file, including in this very explanation, and a comment must not be
-    // able to satisfy a guard.
-    const overview = codeOnly(read('../colab/DatasetOverview.tsx'));
-    const passes = /finetuneLabel=\{/.test(finetune);
-    const declares = /finetuneLabel\s*\??\s*:/.test(overview);
-    // The destructuring list, which is where a function component reads it.
-    const destructures = /^\s*finetuneLabel,\s*$/m.test(overview);
-    expect({ passes, declares, destructures }).toEqual({
-      passes,
-      declares: passes,
-      destructures: passes,
-    });
-  });
-
-  it('offers a label to configure when the URL names none', () => {
-    // A page that needs a query parameter and says nothing without one is a
-    // dead end for anyone who reaches it from a bookmark or the breadcrumb.
-    expect(finetune).toMatch(/Choose what to train on/);
-  });
 
   it("does NOT also list the runs, which is the progress page's job", () => {
     // The reviewer's words: "/finetune is still the progress page". It listed
@@ -505,7 +423,6 @@ describe('the action has ONE name, and it is "Train a model"', () => {
 
   it('says it once, in the module the other files read', () => {
     expect(vocabulary).toMatch(/export const TRAINING_PAGE = 'Train a model';/);
-    expect(vocabulary).toMatch(/export const TRAINING_ACTION = 'Train a model';/);
     // THE CONSTANT WAS RENAMED, not just revalued. `FINETUNE_PAGE` holding
     // "Train a model" is exactly the drift this module exists to prevent, and
     // it would read as correct in every call site.
@@ -520,12 +437,11 @@ describe('the action has ONE name, and it is "Train a model"', () => {
     }
   });
 
-  it('reaches the dataset page’s button through the constant', () => {
-    // The button said "Finetune", one of the three names, and it is the one a
-    // reader meets first. It lives under `colab/`, which is why it goes
-    // through the shared constant rather than being retyped.
-    expect(overview).toMatch(/import \{[^}]*TRAINING_ACTION[^}]*\} from '\.\.\/training\/trainingVocabulary'/s);
-    expect(overview).toMatch(/\{TRAINING_ACTION\}/);
+  it('names the two steps before a run once as well', () => {
+    expect(vocabulary).toMatch(/export const SPLIT_ACTION = 'Create data split';/);
+    expect(overview).toMatch(/SPLIT_ACTION\}/);
+    expect(codeOnly(read('SplitBuilder.tsx'))).toMatch(/SPLIT_ACTION : /);
+    expect(codeOnly(read('ContinueToTraining.tsx'))).toMatch(/\{CONTINUE_ACTION\}/);
   });
 
   it('keeps "fine-tune" for the METHOD, in exactly one sentence', () => {
@@ -541,14 +457,9 @@ describe('the action has ONE name, and it is "Train a model"', () => {
   });
 
   it('does not put the one name on two different actions', () => {
-    // Unifying the names surfaced a duplicate rather than creating one: the
-    // split-builder panel carried a link to the configuration page, behind a
-    // `hideFinetuneLink` prop that NOTHING ever passed, and the panel is
-    // mounted in exactly one place, the dataset page, which already has a
-    // "Train a model" button. So the same words sat twice on one screen
-    // meaning two things, and the link was the worse of the two because it
-    // dropped the split being built.
-    const view = codeOnly(read('FinetuneView.tsx'));
+    // The split panel once carried a link of the same name as the dataset
+    // page's button, which dropped the split being made.
+    const view = codeOnly(read('SplitBuilder.tsx'));
     expect(view).not.toMatch(/hideFinetuneLink/);
     expect(view).not.toMatch(/\/#\/training\/\$\{alias\}\/finetune/);
     // The runs link stays: different question, different name.
@@ -557,13 +468,13 @@ describe('the action has ONE name, and it is "Train a model"', () => {
     // reasoning above true. If a second one appears this arm should be
     // revisited rather than deleted.
     const overview = codeOnly(read('../colab/DatasetOverview.tsx'));
-    expect((overview.match(/<FinetuneView/g) || []).length).toBe(1);
+    expect((overview.match(/<SplitBuilder/g) || []).length).toBe(1);
   });
 });
 
 describe('the trainer and the site are picked by NAME', () => {
   const picker = codeOnly(read('TrainingTargetPicker.tsx'));
-  const view = codeOnly(read('FinetuneView.tsx'));
+  const view = codeOnly(read('RunStartPicker.tsx'));
   const finetune = codeOnly(read('Finetune.tsx'));
 
   it('offers the allow-listed trainers and the discovered sites', () => {
@@ -573,20 +484,19 @@ describe('the trainer and the site are picked by NAME', () => {
     expect(view).toMatch(/useTrainingWorkers\(\)/);
   });
 
-  it('keeps the raw service id BEHIND the Advanced fold, on both pages', () => {
+  it('keeps the raw service id BEHIND the Advanced fold, and in one place', () => {
     // Demoted, not deleted: it is the only route to a development deployment.
     // What must not come back is it being the control a biologist meets.
-    for (const src of [picker, finetune]) {
-      const servicePicker = src.indexOf('<TrainingServicePicker');
-      const advanced = src.indexOf('advancedOpen');
-      expect(servicePicker).toBeGreaterThan(-1);
-      expect(advanced).toBeGreaterThan(-1);
-      // The fold's state is declared before the control it hides.
-      expect(advanced).toBeLessThan(servicePicker);
-    }
+    const servicePicker = picker.indexOf('<TrainingServicePicker');
+    const advanced = picker.indexOf('advancedOpen');
+    expect(servicePicker).toBeGreaterThan(-1);
+    expect(advanced).toBeGreaterThan(-1);
+    // The fold's state is declared before the control it hides.
+    expect(advanced).toBeLessThan(servicePicker);
     // And it is not ALSO rendered unconditionally beside the chips, which is
     // what "behind the fold" would otherwise fail to mean.
     expect(view).not.toMatch(/<TrainingServicePicker/);
+    expect(finetune).not.toMatch(/<TrainingServicePicker/);
   });
 
   it('narrows the base models to the chosen trainer', () => {
@@ -801,7 +711,7 @@ describe('training has one front door', () => {
 
 describe('the form shows two things, and explains the rest on request', () => {
   const finetune = codeOnly(read('Finetune.tsx'));
-  const view = codeOnly(read('FinetuneView.tsx'));
+  const view = codeOnly(read('SplitBuilder.tsx'));
 
   it('fronts the epoch count with named lengths', () => {
     expect(finetune).toMatch(/TRAINING_LENGTHS\.map/);
@@ -837,14 +747,14 @@ describe('the form shows two things, and explains the rest on request', () => {
   it('keeps at most one visible sentence beside each section heading', () => {
     // Not a count of words, which would be unmaintainable: a count of the
     // sections that gained a disclosure, so removing one is visible here.
-    expect((view.match(/<InfoButton/g) || []).length).toBeGreaterThanOrEqual(3);
+    expect((view.match(/<InfoButton/g) || []).length).toBeGreaterThanOrEqual(2);
     expect((finetune.match(/<InfoButton/g) || []).length).toBeGreaterThanOrEqual(2);
   });
 });
 
 describe('the split has ONE source of truth', () => {
   const vocabulary = read('trainingVocabulary.ts');
-  const view = codeOnly(read('FinetuneView.tsx'));
+  const view = codeOnly(read('SplitBuilder.tsx'));
   const overview = codeOnly(read('../colab/DatasetOverview.tsx'));
   const finetune = codeOnly(read('Finetune.tsx'));
 
@@ -947,7 +857,6 @@ describe('the pages promise only what a run reports', () => {
 describe('a label with nothing annotated cannot be trained on', () => {
   const dialog = codeOnly(read('../colab/LabelSelectDialog.tsx'));
   const overview = codeOnly(read('../colab/DatasetOverview.tsx'));
-  const finetune = codeOnly(read('Finetune.tsx'));
 
   it('refuses it in the chooser, with the reason on screen', () => {
     expect(dialog).toMatch(/requireAnnotations && count === 0/);
@@ -963,18 +872,9 @@ describe('a label with nothing annotated cannot be trained on', () => {
     expect((overview.match(/requireAnnotations/g) || []).length).toBe(1);
   });
 
-  it('refuses it in the training page’s own chooser too', () => {
-    // There are two ways to pick a label for a run, and fixing one of them is
-    // a half-fix that looks complete from whichever side was tested.
-    expect(finetune).toMatch(/const empty = count === 0;/);
-    expect(finetune).toMatch(/disabled=\{empty\}/);
-    expect(finetune).toMatch(/nothing annotated yet/);
-  });
-
   it('does not refuse a label whose count could not be READ', () => {
     // `undefined` is "we could not count it", which is not "it is empty".
     // `count === 0` rather than `!count` is the whole of that distinction.
     expect(dialog).not.toMatch(/requireAnnotations && !count/);
-    expect(finetune).not.toMatch(/const empty = !count;/);
   });
 });

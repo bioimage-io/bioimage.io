@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   BrokerAccessError,
@@ -25,25 +25,27 @@ import {
   getTrainingSitePreference,
 } from '../../utils/trainingServicePin';
 import TrainingBreadcrumb from './TrainingBreadcrumb';
-import DatasetOverview from '../colab/DatasetOverview';
-import { getAnnotatedStems, pLimit } from '../colab/datasetApi';
+import RunStartPicker, { CheckpointSource } from './RunStartPicker';
+import { splitViewPath, useDatasetSplits } from './useDatasetSplits';
+import { useRunSources } from './useRunSources';
+import { useStartFrom } from './useStartFrom';
 import { useDatasetName } from './useDatasetName';
 import { useTrainingCapabilities } from '../../hooks/useTrainingCapabilities';
-import { isModelOffered, modelTypeText } from './trainingAllowList';
+import { isModelOffered, trainersFor } from './trainingAllowList';
 import {
   backendOfModel,
   buildTrainingModelOptions,
   defaultTrainingParams,
+  supportsInitCheckpoint,
   trainingParamAdvisories,
   trainingParamsFor,
   validateTrainingParams,
 } from '../../utils/trainingModels';
-import { resolveInitCheckpointUrl } from '../../utils/finetuneCheckpoints';
+import { ExportedCheckpoint, resolveInitCheckpointUrl } from '../../utils/finetuneCheckpoints';
 import { readinessFor, RunReadiness } from '../../utils/runReadiness';
 import { ForegroundProbe, probeTrainForeground } from '../../utils/trainForeground';
 import { buildStartTrainingImages, unresolvableCount } from '../../utils/startTrainingCall';
 import LoginButton from '../LoginButton';
-import TrainingServicePicker from './TrainingServicePicker';
 
 export interface FinetuneProps {
   artifactId: string;
@@ -178,14 +180,12 @@ export const resolveExportSplit = (splits: SplitSummary[], sessionId: string): R
   return null;
 };
 
-// Step 2 of the fine-tuning flow. The dataset's finetune view (step 1) picks
-// the split, the architecture and the checkpoint to start from, then hands
-// those over in the query string. Everything about HOW to train lives here:
-// the parameter form for the chosen backend, the start_training call, the
-// progress monitoring and the export to a bioimage.io draft.
+// The Train page. The dataset page made a data split; everything about training
+// on it is here: which split, which model, the parameters, the service, and the
+// start_training call.
 //
-// The handover travels in the URL rather than in router state so a reload
-// keeps the configuration and the link can be shared.
+// What is picked is kept in the address, so a reload keeps it, the link can be
+// shared, and links from before the split moved to the dataset page still work.
 const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, user, artifactManager }) => {
   const navigate = useNavigate();
 
@@ -203,19 +203,71 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
   // read only by a `sortedSessions` that was itself unused. The runs page owns
   // all of it now, in `TrainingRunsPanel`.
 
-  // --- New run, configured from step 1's query string ---
+  const role: BrokerRole | undefined = dataset?.role;
+  const canManage = role === 'owner' || role === 'manager';
+
+  // --- Which data split ---
   const [searchParams, setSearchParams] = useSearchParams();
-  const pendingLabel = searchParams.get('label');
-  const pendingSplit = searchParams.get('split');
-  const pendingModelType = searchParams.get('model');
-  const pendingResumeId = searchParams.get('resume');
-  // An exported model to start from: the artifact holding it, the package
-  // member with the weights, and whether that artifact is still an unpublished
-  // draft. Set by the dataset's finetune view, see utils/finetuneCheckpoints.ts.
-  const pendingInitArtifact = searchParams.get('initArtifact');
-  const pendingInitFile = searchParams.get('initFile');
-  const pendingInitStaged = searchParams.get('initStaged') === '1';
-  const hasPendingRun = !!(pendingLabel && pendingSplit && pendingModelType);
+  const askedLabel = searchParams.get('label');
+  const askedSplit = searchParams.get('split');
+  const { splits, error: splitsError, reload: reloadSplits } = useDatasetSplits(server, artifactId, canManage);
+  const askedFor = (s: SplitSummary) => s.label === askedLabel && s.name === askedSplit;
+  // With one split to choose from there is nothing to choose, also when an
+  // older link names only the label.
+  const candidates = (splits ?? []).filter((s) => !askedLabel || s.label === askedLabel);
+  const chosen: SplitSummary | null = askedSplit
+    ? splits?.find(askedFor) ?? null
+    : candidates.length === 1
+    ? candidates[0]
+    : null;
+  const pendingLabel = chosen?.label ?? null;
+  const pendingSplit = chosen?.name ?? null;
+  const hasPendingRun = chosen !== null;
+  const splitMissing = !!askedSplit && splits !== null && !chosen;
+
+  /** Changes the address in place: undefined or empty removes a part. */
+  const putInAddress = (parts: Record<string, string | null | undefined>) =>
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        Object.entries(parts).forEach(([k, v]) => (v ? next.set(k, v) : next.delete(k)));
+        return next;
+      },
+      { replace: true },
+    );
+  const NO_START = { model: null, resume: null, initArtifact: null, initFile: null, initStaged: null };
+
+  // --- What it starts from ---
+  // Read once: from then on the page's own state decides, and writes the
+  // address. An exported model is the artifact holding it, the package member
+  // with the weights, and whether it is still an unpublished draft.
+  const [asked] = useState(() => {
+    const model = searchParams.get('model');
+    const resume = searchParams.get('resume');
+    const artifact = searchParams.get('initArtifact');
+    const file = searchParams.get('initFile');
+    const exported: ExportedCheckpoint | null =
+      model && !resume && artifact && file
+        ? {
+            artifactId: artifact,
+            name: artifact.split('/').pop() ?? artifact,
+            modelType: model,
+            checkpointFile: file,
+            staged: searchParams.get('initStaged') === '1',
+          }
+        : null;
+    const source: CheckpointSource = resume ? 'session' : exported ? 'exported' : 'base';
+    return {
+      model,
+      run: model && resume ? { session_id: resume, model_type: model } : null,
+      exported,
+      // A link that names a model means that start, not the split's last run.
+      start: model ? { source, runId: resume } : null,
+    };
+  });
+  const [baseModel, setBaseModel] = useState(asked.model ?? 'vit_t_lm');
+  const [baseModelPicked, setBaseModelPicked] = useState(asked.model !== null);
+  const [exportedId, setExportedId] = useState<string | null>(asked.exported?.artifactId ?? null);
 
   const {
     capabilities: trainingCapabilities,
@@ -227,6 +279,53 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
   // capabilities failure as "do not let them press the button". See the hook's
   // header for why that distinction exists.
   const trainerUnreachable = hasPendingRun && !capabilitiesLoading && !!capabilitiesError;
+
+  const { runs, runsLoading, exports, exportsLoading } = useRunSources({
+    enabled: hasPendingRun,
+    server,
+    user,
+    artifactManager,
+    capabilities: trainingCapabilities,
+    linkedRun: asked.run,
+    linkedExport: asked.exported,
+  });
+  const splitKey = chosen ? `${chosen.label}/${chosen.name}` : '';
+  const { source, runId, pickSource, pickRun } = useStartFrom({
+    splitRun: chosen?.checkpoint?.session_id ?? null,
+    split: splitKey,
+    runs,
+    scope: splitKey,
+    asked: asked.start,
+  });
+  const run = source === 'session' ? runs.find((r) => r.session_id === runId) ?? null : null;
+  const exported = source === 'exported' ? exports.find((c) => c.artifactId === exportedId) ?? null : null;
+  // A checkpoint dictates its own architecture, so it wins over whatever the
+  // base-model picker last had selected.
+  const pendingModelType = run?.model_type ?? exported?.modelType ?? baseModel;
+  const checkpointChosen = source === 'base' || !!run || !!exported;
+
+  const putStart = (next: CheckpointSource, run_: typeof run, exported_: typeof exported) =>
+    putInAddress({
+      label: pendingLabel,
+      split: pendingSplit,
+      ...NO_START,
+      ...(next === 'session' && run_ ? { model: run_.model_type, resume: run_.session_id } : {}),
+      ...(next === 'exported' && exported_
+        ? {
+            model: exported_.modelType,
+            initArtifact: exported_.artifactId,
+            initFile: exported_.checkpointFile,
+            initStaged: exported_.staged ? '1' : null,
+          }
+        : {}),
+      ...(next === 'base' ? { model: baseModelPicked ? baseModel : null } : {}),
+    });
+  const handlePickSource = (next: CheckpointSource) => {
+    pickSource(next);
+    const first = exports.find((c) => c.artifactId === exportedId) ?? exports[0] ?? null;
+    if (next === 'exported') setExportedId(first?.artifactId ?? null);
+    putStart(next, runs.find((r) => r.session_id === runId) ?? runs[0] ?? null, first);
+  };
 
   // Whether the split named in the query string holds anything trainable.
   // `hasPendingRun` is a truthiness check on three query parameters and
@@ -306,7 +405,7 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
           reason:
             'Could not check whether this run can start. ' +
             readableServiceError(err, 'The dataset service did not answer.') +
-            ' Try again from the finetune view for this dataset.',
+            ' Reload the page to try again.',
         });
       });
     return () => {
@@ -366,14 +465,16 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
   const trainerOffered =
     !!trainingCapabilities &&
     isModelOffered(buildTrainingModelOptions(trainingCapabilities), pendingModelType);
-  const trainerRefused = !!trainingCapabilities && !trainerOffered;
+  // The preset base model nobody picked is a choice still to make, not a refusal.
+  const modelMissing = source === 'base' && !baseModelPicked && !!trainingCapabilities && !trainerOffered;
+  const trainerRefused = !!trainingCapabilities && !trainerOffered && !modelMissing;
 
   // `haveTrainingTarget` is derived just above, from the live worker list.
   // It is in this gate rather than only in the picker's wording because a
   // review found the two disagreeing: the picker said no site would take a run
   // while this button happily started one.
   const canStart =
-    hasPendingRun && trainerOffered && !trainerUnreachable && readiness.state === 'ready' && haveTrainingTarget;
+    hasPendingRun && checkpointChosen && trainerOffered && !trainerUnreachable && readiness.state === 'ready' && haveTrainingTarget;
   // VALIDATION FRACTION IS NOT A FIELD ANY MORE, and it is dropped here rather
   // than only hidden, so it is not sent either. The trainer reads it only
   // inside `if not val:` and its own description is "Val split fraction when
@@ -406,7 +507,7 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
   // The epoch field, fronted by three named lengths. The field itself stays,
-  // under Advanced, so a count that is none of the three is still reachable and
+  // under More parameters, so a count that is none of the three is still reachable and
   // still shown as what it is.
   const epochSpec = paramSpecs.find((spec) => spec.name === 'n_epochs') ?? null;
   const selectedLength = lengthForEpochs(epochSpec ? params[epochSpec.name] : null);
@@ -494,20 +595,12 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
       };
       // Resuming is replica-local by construction, which is fine because every
       // call on this page goes through the same pin.
-      if (pendingResumeId) call.resume_session_id = pendingResumeId;
+      if (run) call.resume_session_id = run.session_id;
       // Starting from an exported model instead: sign a download URL for the
       // weights here, with the user's own token, and hand the worker only the
       // URL. Mutually exclusive with resume_session_id, which step 1 enforces
       // by offering the two as separate sources.
-      if (!pendingResumeId && pendingInitArtifact && pendingInitFile) {
-        call.init_checkpoint = await resolveInitCheckpointUrl(artifactManager, {
-          artifactId: pendingInitArtifact,
-          name: pendingInitArtifact,
-          modelType: pendingModelType,
-          checkpointFile: pendingInitFile,
-          staged: pendingInitStaged,
-        });
-      }
+      if (exported) call.init_checkpoint = await resolveInitCheckpointUrl(artifactManager, exported);
 
       const svc = await resolvePinnedTrainingService(server);
       const status = await svc.start_training(call);
@@ -564,41 +657,6 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
       setStarting(false);
     }
   };
-
-  const role: BrokerRole | undefined = dataset?.role;
-  const canManage = role === 'owner' || role === 'manager';
-
-  // HOW MANY IMAGES EACH LABEL HAS ANNOTATED, for the chooser below.
-  // A label with none cannot be trained on: the run is accepted, ingests
-  // nothing, and dies with "No training pairs with foreground labels after
-  // ingestion". A click-through picked exactly such a label from a chooser that
-  // showed the count and let it through, so this chooser now needs the count
-  // too. Undefined means the read failed and the label stays selectable, since
-  // "we could not count it" is not "it is empty".
-  const [labelCounts, setLabelCounts] = useState<Record<string, number>>({});
-  const labelNames = (dataset?.labels ?? []).map((l) => l.name).join(',');
-  useEffect(() => {
-    if (!artifactManager || !labelNames) return;
-    let active = true;
-    const names = labelNames.split(',');
-    const limit = pLimit(4);
-    Promise.all(
-      names.map((name) =>
-        limit(async () => {
-          try {
-            const stems = await getAnnotatedStems(artifactManager, artifactId, name);
-            if (active) setLabelCounts((prev) => ({ ...prev, [name]: stems.size }));
-          } catch {
-            // Best effort, same as the dialog's. The label keeps no count and
-            // stays selectable.
-          }
-        }),
-      ),
-    );
-    return () => {
-      active = false;
-    };
-  }, [artifactManager, artifactId, labelNames]);
 
   // --- Role guard (same shape as DatasetOverview's, condensed) ---
   useEffect(() => {
@@ -688,102 +746,76 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
         <p className="text-sm text-gray-500">{datasetName || artifactAlias}</p>
       </div>
 
-      {/* STEP ONE, ON THIS PAGE. Choosing the images and the starting model
-          used to happen on the dataset page, behind a button, with no URL of
-          its own: it could not be linked, reloaded or returned to. It is the
-          first half of configuring a run, so it belongs on the page that
-          configures runs. The view itself is unchanged and still lives in
-          the dataset component, which owns the image list and the split
-          state; what moved is where it is reached from. */}
-      {!hasPendingRun && pendingLabel && (
-        <DatasetOverview
-          artifactId={artifactId}
-          server={server}
-          user={user}
-          artifactManager={artifactManager}
-          finetuneLabel={pendingLabel}
-        />
+      {splits === null && !splitsError && (
+        <div className="mb-6 flex items-center gap-2 text-sm text-gray-500" role="status">
+          <Spinner className="w-4 h-4 text-gray-400" />
+          Looking for data splits...
+        </div>
       )}
-
-      {!hasPendingRun && !pendingLabel && (
-        <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-6 mb-6">
-          <h2 className="text-base font-semibold text-gray-900 mb-1">Choose what to train on</h2>
-          <p className="text-sm text-gray-500 mb-4">
-            A run is trained on one annotation label. Pick the one you want to train a model for.
-          </p>
-          {(dataset.labels ?? []).length === 0 ? (
-            <p className="text-sm text-gray-500">
-              This dataset has no annotation labels yet, so there is nothing to train on. Add one
-              on the dataset page and annotate some images first.
-            </p>
-          ) : (
-            <div className="flex flex-wrap gap-2">
-              {(dataset.labels ?? []).map((l) => {
-                const count = labelCounts[l.name];
-                const empty = count === 0;
-                return (
-                  <button
-                    key={l.name}
-                    type="button"
-                    onClick={() => setSearchParams({ label: l.name })}
-                    disabled={empty}
-                    className={`px-3.5 py-2 rounded-lg border text-sm font-medium transition-colors ${
-                      empty
-                        ? 'border-gray-200 bg-gray-50 text-gray-400 cursor-not-allowed'
-                        : 'border-gray-200 bg-white text-gray-700 hover:border-purple-300 hover:bg-purple-50'
-                    }`}
-                  >
-                    {l.name}
-                    {count !== undefined && (
-                      <span className={`ml-1.5 font-normal ${empty ? 'text-amber-700' : 'text-gray-400'}`}>
-                        {empty ? 'nothing annotated yet' : `${count} annotated`}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          )}
+      {splits === null && splitsError && (
+        <div className="mb-6 flex flex-wrap items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700">
+          <span className="mr-auto">Could not read the data splits. {splitsError}</span>
+          <button type="button" onClick={reloadSplits} className="font-medium underline hover:no-underline">
+            Try again
+          </button>
+        </div>
+      )}
+      {splits?.length === 0 && (
+        <div
+          data-testid="no-split"
+          className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gray-200 bg-white p-6 shadow-sm"
+        >
+          <p className="text-sm text-gray-600">Training needs a data split, and this dataset has none yet.</p>
+          <Link
+            to={splitViewPath(artifactAlias, askedLabel)}
+            className="shrink-0 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition-[transform,background-color] duration-150 hover:bg-blue-700 active:scale-[0.97]"
+          >
+            Create a data split
+          </Link>
         </div>
       )}
 
-      {hasPendingRun && (
+      {splits !== null && splits.length > 0 && (
         <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-6 mb-6">
-          <h2 className="text-base font-semibold text-gray-900 mb-1">New training run</h2>
-          <p className="text-sm text-gray-500 mb-4">
-            Split <span className="font-medium text-gray-700">{pendingSplit}</span> of label{' '}
-            <span className="font-medium text-gray-700">{pendingLabel}</span>
-            {/* Not for a refused model: its shown name can be that of one that is offered. */}
-            {!trainerRefused && (
-              <>
-                , training{' '}
-                <span className="font-medium text-gray-700">{modelTypeText(pendingModelType)}</span>
-                {pendingResumeId ? (
-                  <>
-                    {' '}from the checkpoint of run{' '}
-                    <span className="font-mono text-gray-700">{pendingResumeId.slice(0, 8)}</span>
-                  </>
-                ) : pendingInitArtifact ? (
-                  <>
-                    {' '}from the weights in{' '}
-                    <span className="font-mono text-gray-700">{pendingInitArtifact.split('/').pop()}</span>
-                  </>
-                ) : (
-                  ' from its base weights'
-                )}
-                {targetWorker ? (
-                  <>
-                    {' '}on <span className="font-medium text-gray-700">{targetWorker.site.name}</span>
-                  </>
-                ) : null}
-              </>
-            )}
-            .
-          </p>
+          <h2 className="text-base font-semibold text-gray-900 mb-4">New training run</h2>
 
-          {trainerRefused && (
+          <div className="mb-1.5 flex items-center justify-between gap-3">
+            <label htmlFor="data-split" className="block text-xs font-medium text-gray-500">
+              Data split
+            </label>
+            <Link
+              to={splitViewPath(artifactAlias, pendingLabel ?? askedLabel)}
+              className="text-xs font-medium text-purple-600 hover:text-purple-700"
+            >
+              Create or extend a split
+            </Link>
+          </div>
+          <select
+            id="data-split"
+            value={chosen ? String(splits.indexOf(chosen)) : ''}
+            onChange={(e) => {
+              const next = splits[Number(e.target.value)];
+              // Another split starts from its own last run again.
+              putInAddress({ ...NO_START, label: next.label, split: next.name });
+            }}
+            disabled={starting}
+            className="mb-3 w-full rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm focus:border-purple-500 focus:ring-2 focus:ring-purple-500"
+          >
+            {!chosen && (
+              <option value="" disabled>
+                Pick a data split
+              </option>
+            )}
+            {splits.map((s, i) => (
+              // The label is in the text: a closed list shows nothing else of it.
+              <option key={`${s.label}/${s.name}`} value={i}>
+                {`${s.label}: ${s.name}${s.checkpoint ? ' (trained before)' : ''}`}
+              </option>
+            ))}
+          </select>
+          {splitMissing && (
             <div className="mb-3 px-3.5 py-2.5 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-800">
-              This page cannot start runs with this model. Go back to the dataset and pick another base model.
+              The split "{askedSplit}" for "{askedLabel}" is not in this dataset. Pick another one.
             </div>
           )}
 
@@ -808,13 +840,50 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
               {readiness.reason}
             </div>
           )}
+          {hasPendingRun && (
+            <RunStartPicker
+              alias={artifactAlias}
+              modelType={baseModel}
+              onModelTypeChange={(value) => {
+                setBaseModel(value);
+                setBaseModelPicked(true);
+                pickSource('base');
+                putInAddress({ label: pendingLabel, split: pendingSplit, ...NO_START, model: value });
+              }}
+              trainingCapabilities={trainingCapabilities}
+              trainingCapabilitiesLoading={capabilitiesLoading}
+              checkpointSource={source}
+              onCheckpointSourceChange={handlePickSource}
+              resumableSessions={runs}
+              resumableSessionsLoading={runsLoading}
+              resumeSessionId={runId}
+              onResumeSessionIdChange={(id) => {
+                pickRun(id);
+                putStart('session', runs.find((r) => r.session_id === id) ?? null, null);
+              }}
+              exportedCheckpoints={exports}
+              exportedCheckpointsLoading={exportsLoading}
+              exportedCheckpointId={exportedId}
+              onExportedCheckpointIdChange={(id) => {
+                setExportedId(id);
+                putStart('exported', null, exports.find((c) => c.artifactId === id) ?? null);
+              }}
+              initCheckpointSupported={supportsInitCheckpoint(trainingCapabilities)}
+            />
+          )}
+          {trainerRefused && (
+            <div className="mb-3 px-3.5 py-2.5 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-800">
+              This page cannot start runs with this model. Pick another base model.
+            </div>
+          )}
+
           {/* HOW LONG, and nothing else, visible. The seven raw
               hyperparameters this replaced were all on screen at once with a
               help line under each: a form for someone who already trains
               models. Epochs is the one knob the reader has an opinion about,
-              so it gets three named lengths, and the rest sit under Advanced
+              so it gets three named lengths, and the rest sit under More parameters
               at the defaults the trainer itself reports. */}
-          {epochSpec && (
+          {hasPendingRun && epochSpec && (
             <div className="mb-4">
               <div className="mb-1.5 flex items-center gap-1.5">
                 <label className="block text-xs font-medium text-gray-500">Training length</label>
@@ -855,12 +924,12 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
                 })}
               </div>
               {/* A COUNT THAT IS NONE OF THE THREE is shown as what it is,
-                  rather than snapped to the nearest chip. The Advanced fold
+                  rather than snapped to the nearest chip. That fold
                   still holds the field, so this state is reachable. */}
               {!selectedLength && (
                 <p className="mt-1 text-[0.65rem] text-gray-400">
                   {params[epochSpec.name]
-                    ? `Set to ${params[epochSpec.name]} epochs under Advanced.`
+                    ? `Set to ${params[epochSpec.name]} epochs under More parameters.`
                     : 'The trainer will choose the number of epochs.'}
                 </p>
               )}
@@ -869,7 +938,7 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
 
           {/* EVERYTHING ELSE, folded. Each field's help line, which used to sit
               permanently under it, is behind that field's own info button. */}
-          {advancedSpecs.length > 0 && (
+          {hasPendingRun && advancedSpecs.length > 0 && (
             <div className="mb-4">
               <button
                 type="button"
@@ -893,7 +962,7 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
                     strokeLinejoin="round"
                   />
                 </svg>
-                Advanced
+                More parameters
               </button>
               {advancedOpen && (
                 <div className="mt-2 grid grid-cols-2 gap-3">
@@ -937,15 +1006,12 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
                       />
                     </div>
                   )}
-                  <div className="col-span-2">
-                    <TrainingServicePicker />
-                  </div>
                 </div>
               )}
             </div>
           )}
 
-          {advisories.length > 0 && (
+          {hasPendingRun && advisories.length > 0 && (
             <ul className="mb-4 space-y-1">
               {advisories.map((a) => (
                 <li key={a} className="text-xs text-amber-700">
@@ -958,7 +1024,7 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
           {trainerUnreachable && (
             <div className="mb-3 px-3.5 py-2.5 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
               The training service did not answer, so a run cannot be started right now. Try again in
-              a few minutes, or pick another site on the previous step. The full error is in the
+              a few minutes, or pick another site above. The full error is in the
               browser console.
             </div>
           )}
@@ -974,7 +1040,15 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
               onClick={() => handleStartTraining()}
               disabled={starting || !canStart}
               title={
-                trainerRefused
+                !hasPendingRun
+                  ? 'Pick a data split.'
+                  : modelMissing
+                  ? trainersFor(buildTrainingModelOptions(trainingCapabilities).map((o) => o.backend)).length === 0
+                    ? 'This service has no trainer that this page can start.'
+                    : 'Pick a base model.'
+                  : !checkpointChosen
+                  ? 'Pick the checkpoint to start from.'
+                  : trainerRefused
                   ? 'This page cannot start runs with this model.'
                   : trainerUnreachable
                   ? 'The training service did not answer.'
@@ -1004,13 +1078,6 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
                 {startPhase}
               </span>
             )}
-            <button
-              onClick={() => setSearchParams({}, { replace: true })}
-              disabled={starting}
-              className="px-3.5 py-2 text-sm font-medium text-gray-500 hover:text-gray-700 transition-colors disabled:opacity-50"
-            >
-              Discard
-            </button>
           </div>
         </div>
       )}

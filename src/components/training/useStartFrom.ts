@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { CheckpointSource } from '../training/FinetuneView';
+import type { CheckpointSource } from './RunStartPicker';
 
 interface Options {
   /** The run the opened split was last trained with, or null. */
@@ -8,8 +8,10 @@ interface Options {
   split: unknown;
   /** The runs that can be continued now. */
   runs: readonly { session_id: string }[];
-  /** A change of this drops what was picked by hand, such as another label. */
+  /** A change of this drops what was picked by hand, such as another split. Empty while it is not known. */
   scope: string;
+  /** What the page's address asks for. Counts as picked by hand. */
+  asked?: { source: CheckpointSource; runId: string | null } | null;
 }
 
 /**
@@ -25,16 +27,21 @@ interface Options {
  * the place of a choice made in the meantime. The choice ends when its run
  * leaves the list, or when the user opens another split.
  */
-export function useStartFrom({ splitRun, split, runs, scope }: Options) {
-  const [source, setSource] = useState<CheckpointSource>('base');
-  const [runId, setRunId] = useState<string | null>(null);
-  const picked = useRef(false);
+export function useStartFrom({ splitRun, split, runs, scope, asked = null }: Options) {
+  const [source, setSource] = useState<CheckpointSource>(asked?.source ?? 'base');
+  const [runId, setRunId] = useState<string | null>(asked?.runId ?? null);
+  const picked = useRef(asked !== null);
+  const scoped = useRef(scope);
 
   const followSplit = useCallback(() => {
     picked.current = false;
   }, []);
 
-  useEffect(followSplit, [scope, followSplit]);
+  useEffect(() => {
+    if (!scope || scoped.current === scope) return;
+    if (scoped.current) followSplit();
+    scoped.current = scope;
+  }, [scope, followSplit]);
 
   useEffect(() => {
     const listed = (id: string | null) => id !== null && runs.some((r) => r.session_id === id);

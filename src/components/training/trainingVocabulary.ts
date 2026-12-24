@@ -37,8 +37,14 @@
  */
 export const TRAINING_PAGE = 'Train a model';
 
-/** The action that opens it, on a dataset or a label. The same words. */
-export const TRAINING_ACTION = 'Train a model';
+/**
+ * The two steps from annotations to a run. The dataset page makes the split,
+ * and the Train page does everything after it.
+ */
+export const SPLIT_ACTION = 'Create data split';
+export const CONTINUE_ACTION = 'Continue to training';
+/** Why the second cannot be used before the first. */
+export const SPLIT_FIRST = 'Create a data split first';
 
 /** The page that lists runs, and the heading of any list of them. */
 export const RUNS_PAGE = 'Training runs';
