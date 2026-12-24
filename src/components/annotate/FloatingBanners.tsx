@@ -8,12 +8,19 @@ import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
 import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
 
+/** One thing the user can do about the message. */
+export interface BannerAction {
+  label: string;
+  onClick: () => void;
+}
+
 export interface Banner {
   id: number;
   message: string;
   details?: string; // full error details for info popup
   type: 'info' | 'loading' | 'success' | 'warning' | 'error';
   timeout?: number; // ms, 0 = manual dismiss
+  action?: BannerAction;
 }
 
 let nextId = 0;
@@ -31,9 +38,9 @@ export function useBanners() {
     }
   }, []);
 
-  const addBanner = useCallback((message: string, type: Banner['type'] = 'info', timeout = 5000, details?: string): number => {
+  const addBanner = useCallback((message: string, type: Banner['type'] = 'info', timeout = 5000, details?: string, action?: BannerAction): number => {
     const id = ++nextId;
-    setBanners((prev) => [...prev, { id, message, type, timeout, details }]);
+    setBanners((prev) => [...prev, { id, message, type, timeout, details, action }]);
     if (timeout > 0) {
       const timer = setTimeout(() => removeBanner(id), timeout);
       timersRef.current.set(id, timer);
@@ -130,6 +137,19 @@ const FloatingBanners: React.FC<FloatingBannersProps> = ({ banners }) => {
               <Typography variant="body2" sx={{ fontWeight: 500, flex: 1 }}>
                 {banner.message}
               </Typography>
+              {banner.action && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={banner.action.onClick}
+                  sx={{
+                    color: '#fff', borderColor: 'rgba(255,255,255,0.7)', flexShrink: 0, pointerEvents: 'auto',
+                    '&:hover': { borderColor: '#fff', bgcolor: 'rgba(255,255,255,0.15)' },
+                  }}
+                >
+                  {banner.action.label}
+                </Button>
+              )}
               {banner.details && (
                 <IconButton
                   size="small"

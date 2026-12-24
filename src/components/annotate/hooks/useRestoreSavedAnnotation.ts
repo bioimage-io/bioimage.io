@@ -1,9 +1,11 @@
 import { useCallback, useRef, MutableRefObject } from 'react';
 import VectorSource from 'ol/source/Vector';
 import { importGeoJSON } from '../exportAnnotation';
-import { Label, useAnnotationStore } from '../../../store/annotationStore';
-import { groupByLabel, labelSnapshot } from '../perLabelSave';
-import { isPermissionRefusal } from '../../colab/brokerApi';
+import { Label } from '../../../store/annotationStore';
+import type { BannerAction } from '../FloatingBanners';
+import { labelSnapshot } from '../perLabelSave';
+import { addStoredMasks, StoredLabel } from '../savedMasks';
+import { isPermissionRefusal, withRetry } from '../../colab/brokerApi';
 
 /**
  * Put the caller's own saved annotation for (label, stem) back on the canvas.
@@ -33,9 +35,9 @@ interface AnnotationUrlSource {
   ) => Promise<{ exists?: boolean; geojson_read_url: string } | null>;
 }
 
-type AddBanner = (message: string, kind: 'info' | 'warning', timeoutMs: number, detail?: string) => void;
+type AddBanner = (message: string, kind: 'info' | 'warning', timeoutMs: number, detail?: string, action?: BannerAction) => number | void;
 
-interface Options {
+export interface Options {
   service: AnnotationUrlSource | null;
   /** Resolves once the drawing layer exists, or null if it never does. */
   waitForVectorSource: (timeoutMs?: number) => Promise<VectorSource | null>;
@@ -60,14 +62,22 @@ interface Options {
   waitForLabels?: () => Promise<Label[] | void>;
   /** The page's image-load generation counter, for abandoning a stale load. */
   imageLoadSeqRef: MutableRefObject<number>;
-  /** Cleared on a successful restore: restored work is not unsaved work. */
+  /** Left as it was by a restore: restored work is not unsaved work. */
   hasUnsavedRef: MutableRefObject<boolean>;
   /**
-   * Filled with a snapshot of each label restored for the image (reset at
-   * the start of every restore), so Save rewrites only labels that changed.
-   * An explicit empty save is recorded as an empty snapshot.
+   * Filled with a snapshot of each label READ for the image, so Save rewrites
+   * only labels that changed. Nothing saved, and an explicit empty save, are
+   * both an empty snapshot. A label that is absent was not read, so Save must
+   * not replace what is stored for it without asking.
+   *
+   * A new map is made for every image, and by the page after a save. A read
+   * that ends after its map was replaced is dropped.
    */
   restoredRef?: MutableRefObject<Map<string, string>>;
+  /** The banner of a failed read, so it does not outlive its image. */
+  failureBannerRef?: MutableRefObject<number | null>;
+  /** What "Try again" does: call the returned callback with `missingOnly`. */
+  retryRef?: MutableRefObject<() => void>;
 }
 
 export const useRestoreSavedAnnotation = ({
@@ -80,6 +90,8 @@ export const useRestoreSavedAnnotation = ({
   imageLoadSeqRef,
   hasUnsavedRef,
   restoredRef,
+  failureBannerRef,
+  retryRef,
 }: Options) => {
   const waitForLabelsRef = useRef(waitForLabels);
   waitForLabelsRef.current = waitForLabels;
@@ -94,12 +106,14 @@ export const useRestoreSavedAnnotation = ({
   const toldForRef = useRef<AnnotationUrlSource | null>(null);
 
   return useCallback(
-    async (stem: string, imageHeightPx: number, mySeq: number) => {
+    async (stem: string, imageHeightPx: number, mySeq: number, missingOnly = false) => {
       if (!service) {
         console.warn('[AnnotatePage] restore skipped: no annotation service yet');
         return;
       }
-      if (restoredRef) restoredRef.current = new Map();
+      const read = missingOnly && restoredRef ? restoredRef.current : new Map<string, string>();
+      if (restoredRef) restoredRef.current = read;
+      const stale = () => mySeq !== imageLoadSeqRef.current || (!!restoredRef && restoredRef.current !== read);
       try {
         let discovered: Label[] | void = undefined;
         if (waitForLabelsRef.current) {
@@ -107,69 +121,111 @@ export const useRestoreSavedAnnotation = ({
             waitForLabelsRef.current(),
             new Promise<void>((r) => setTimeout(r, 10_000)),
           ]);
-          if (mySeq !== imageLoadSeqRef.current) return;
+          if (stale()) return;
         }
         // The labels discovery handed over win over the props: the page may
         // not have re-rendered since discovery wrote them.
         const active = activeLabelRef.current;
         const known = discovered && discovered.length > 0 ? discovered : labelsRef.current ?? [];
-        const all = known.length > 0 ? known : active ? [active] : [];
+        const all = (known.length > 0 ? known : active ? [active] : []).filter((label) => !read.has(label.id));
         // One read per label, in parallel. A label with nothing saved is null.
+        // One failed label must not hide the masks of the others.
+        const failed: { label: Label; error: any }[] = [];
         const found = await Promise.all(
           all.map(async (label) => {
-            const saved = await service.getMyAnnotationUrl(stem, label.id);
-            if (!saved || !saved.exists) return null;
-            const res = await fetch(saved.geojson_read_url);
-            if (!res.ok) throw new Error(`HTTP ${res.status} reading the saved annotation for ${label.name}`);
-            return { label, data: await res.json() };
+            try {
+              // The service tries this call three times itself.
+              const saved = await service.getMyAnnotationUrl(stem, label.id);
+              if (!saved || !saved.exists) return { label, data: null };
+              const data = await withRetry(async () => {
+                const res = await fetch(saved.geojson_read_url);
+                if (!res.ok) throw new Error(`HTTP ${res.status} reading the saved annotation for ${label.name}`);
+                const body = await res.json();
+                if (!Array.isArray(body?.features)) throw new Error('the stored file is not an annotation');
+                return body;
+              });
+              return { label, data };
+            } catch (error) {
+              failed.push({ label, error });
+              return null;
+            }
           }),
         );
-        if (mySeq !== imageLoadSeqRef.current) return;
-        const restored = found.filter((f): f is { label: Label; data: any } => !!f);
-        if (restored.length === 0) {
-          console.log('[AnnotatePage] No saved annotation of yours for', stem);
-          return;
-        }
+        if (stale()) return;
 
-        const vs = await waitForVectorSource();
-        if (mySeq !== imageLoadSeqRef.current) return;
-        if (!vs) throw new Error('the annotation canvas never became ready');
-        vs.clear();
-        // No overlap trimming: this has to reproduce what was stored, not
-        // re-resolve it like a fresh draw would. With trimming on, reloading
-        // and saving rewrites the user's masks a little on every cycle. Each
-        // label's features are stamped with THAT label, not the active one.
-        for (const { label, data } of restored) {
-          // An explicit empty save ("none of this label in this image") has
-          // no features, and importGeoJSON refuses an empty file.
-          if (!Array.isArray(data?.features) || data.features.length === 0) continue;
-          importGeoJSON(vs, data, imageHeightPx, label, { trimOverlaps: false });
+        const answered = found.filter((f): f is { label: Label; data: any } => !!f);
+        const restored = answered.filter((f) => f.data);
+        if (restored.length > 0) {
+          const vs = await waitForVectorSource();
+          if (stale()) return;
+          if (!vs) throw new Error('the annotation canvas never became ready');
+          // Putting stored masks back is not unsaved work. Masks drawn before
+          // this, after a first try that failed, still are.
+          const hadUnsaved = hasUnsavedRef.current;
+          let count = 0;
+          const back: StoredLabel[] = [];
+          const snapshots = new Map<string, string>();
+          for (const { label, data } of restored) {
+            // An explicit empty save ("none of this label in this image") has
+            // no features, and importGeoJSON refuses an empty file.
+            const stored = new VectorSource();
+            if (data.features.length > 0) {
+              try {
+                // No overlap trimming among the stored masks: this has to
+                // reproduce what was stored, not re-resolve it like a fresh
+                // draw would. With trimming on, reloading and saving rewrites
+                // the user's masks a little on every cycle. Each label's
+                // features are stamped with THAT label, not the active one.
+                importGeoJSON(stored, data, imageHeightPx, label, { trimOverlaps: false });
+              } catch (error) {
+                failed.push({ label, error });
+                continue;
+              }
+            }
+            const features = stored.getFeatures();
+            back.push({ labelId: label.id, masks: stored });
+            snapshots.set(label.id, labelSnapshot(features));
+            count += features.length;
+          }
+          const gaveWay = addStoredMasks(vs, back);
+          // Only now, or a label that was not placed would count as shown.
+          snapshots.forEach((snapshot, id) => read.set(id, snapshot));
+          hasUnsavedRef.current = hadUnsaved;
+          const shown = restored.filter((r) => read.has(r.label.id));
+          if (shown.length > 0) {
+            console.log('[AnnotatePage] Restored', count, 'saved masks for', stem, 'across', shown.length, 'label(s)');
+            const which = shown.map((r) => r.label.name).join(', ');
+            addBanner(
+              `Loaded your saved annotation for this image (${count} mask${count === 1 ? '' : 's'}: ${which}). Saving replaces it.`,
+              'info',
+              8000,
+            );
+            if (gaveWay > 0) {
+              addBanner(
+                `${gaveWay} of the masks you added since overlapped your saved ones and ${gaveWay === 1 ? 'was' : 'were'} cut or removed. Press Ctrl+Z to keep yours instead.`,
+                'warning',
+                20000,
+              );
+            }
+          }
+        } else if (failed.length === 0) {
+          console.log('[AnnotatePage] No saved annotation of yours for', stem);
         }
-        // The restored state is the baseline, so an undo must not be able to
-        // step back past it into the empty canvas, and it is not unsaved work.
-        useAnnotationStore.setState({ undoStack: [], canUndo: false });
-        hasUnsavedRef.current = false;
-        if (restoredRef) {
-          const byLabel = groupByLabel(vs.getFeatures(), active?.id ?? '');
-          const map = new Map<string, string>();
-          for (const { label } of restored) map.set(label.id, labelSnapshot(byLabel.get(label.id) ?? []));
-          restoredRef.current = map;
+        for (const { label, data } of answered) if (!data) read.set(label.id, '');
+
+        if (failed.length > 0) {
+          throw Object.assign(
+            new Error(failed.map(({ label, error }) => `${label.name}: ${error?.message || String(error)}`).join('\n')),
+            { labels: failed.map(({ label }) => label.name) },
+          );
         }
-        const count = vs.getFeatures().length;
-        console.log('[AnnotatePage] Restored', count, 'saved masks for', stem, 'across', restored.length, 'label(s)');
-        const which = restored.map((r) => r.label.name).join(', ');
-        addBanner(
-          `Loaded your saved annotation for this image (${count} mask${count === 1 ? '' : 's'}: ${which}). Saving replaces it.`,
-          'info',
-          8000,
-        );
       } catch (err: any) {
         const detail = err?.message || String(err);
         if (isPermissionRefusal(detail)) {
           // The normal answer to a visitor who may look but not annotate, so
           // there is no annotation of theirs to miss, and no fault to log.
           console.info('[AnnotatePage] no saved annotation to restore: this visitor may not annotate here');
-          if (mySeq !== imageLoadSeqRef.current || toldForRef.current === service) return;
+          if (stale() || toldForRef.current === service) return;
           toldForRef.current = service;
           addBanner(
             detail.includes("User 'anonymous'")
@@ -181,13 +237,16 @@ export const useRestoreSavedAnnotation = ({
           return;
         }
         console.error('[AnnotatePage] restoreSavedAnnotation failed:', detail);
-        if (mySeq !== imageLoadSeqRef.current) return;
-        addBanner(
-          'Could not load your saved annotation for this image. It is still stored, but it is not shown here, and saving now would replace it.',
+        if (stale()) return;
+        const which = Array.isArray(err?.labels) ? ` for ${err.labels.join(', ')}` : '';
+        const bannerId = addBanner(
+          `Could not load saved masks${which} on this image. Anything you saved before is still stored.`,
           'warning',
           0,
           detail,
+          retryRef ? { label: 'Try again', onClick: () => retryRef.current() } : undefined,
         );
+        if (failureBannerRef && typeof bannerId === 'number') failureBannerRef.current = bannerId;
       }
     },
     // `activeLabel` is deliberately ABSENT, and that is the whole point of
@@ -195,7 +254,7 @@ export const useRestoreSavedAnnotation = ({
     // with it, in the no-deep-link effect's dependencies, so a label arriving
     // mid-load re-picks and re-fetches the image. The refs are refs and so
     // are stable by construction.
-    [service, waitForVectorSource, addBanner, imageLoadSeqRef, hasUnsavedRef, restoredRef],
+    [service, waitForVectorSource, addBanner, imageLoadSeqRef, hasUnsavedRef, restoredRef, failureBannerRef, retryRef],
   );
 };
 

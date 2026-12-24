@@ -1,9 +1,12 @@
 import { renderHook, act } from '@testing-library/react';
 import VectorSource from 'ol/source/Vector';
 import Feature from 'ol/Feature';
+import GeoJSON from 'ol/format/GeoJSON';
 import { Polygon as OlPolygon } from 'ol/geom';
 import { useRestoreSavedAnnotation } from './useRestoreSavedAnnotation';
-import { Label } from '../../../store/annotationStore';
+import { Label, useAnnotationStore } from '../../../store/annotationStore';
+import * as savedMasks from '../savedMasks';
+import { groupByLabel, planPerLabelSave } from '../perLabelSave';
 
 /**
  * The guard a review asked for, and the one thing the round-2 verdict still
@@ -207,7 +210,172 @@ describe('when the saved annotation cannot be read', () => {
 
   it('still warns, and logs the whole error, when it is a real failure', async () => {
     const { said, logged } = await run('RemoteError: Traceback (most recent call last):\nOSError: storage is down');
-    expect(said[0][0]).toMatch(/^Could not load your saved annotation for this image\./);
+    expect(said[0][0]).toBe('Could not load saved masks for cells on this image. Anything you saved before is still stored.');
     expect(logged).toMatch(/^error: .*Traceback[\s\S]*storage is down/);
+  });
+});
+
+/**
+ * Seen on the live page: one failed request, and the page went on as if the
+ * image had no masks. The next save then replaced the four that were stored.
+ */
+describe('a read that fails', () => {
+  const square = (x: number, size = 5) => [[[x, 0], [x + size, 0], [x + size, size], [x, size], [x, 0]]];
+  const file = (...xs: number[]) => ({
+    type: 'FeatureCollection',
+    features: xs.map((x) => ({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: square(x) } })),
+  });
+  const HEIGHT = 512;
+  /** A mask drawn on the canvas, whose y axis is flipped against the file's. */
+  const drawn = (x: number, label: string, size = 5) => {
+    const geometry = new OlPolygon(square(x, size));
+    geometry.scale(1, -1, [0, 0]);
+    geometry.translate(0, HEIGHT);
+    return new Feature({ geometry, label });
+  };
+  const areas = (vs: VectorSource, label: string) => (vs.getFeatures() as Feature<OlPolygon>[])
+    .filter((f) => f.get('label') === label).map((f) => f.getGeometry()!.getArea()).sort((a, b) => a - b);
+
+  /** `fails[url]`: how many more downloads of that file fail. */
+  const page = (files: Record<string, any>, fails: Record<string, number>) => {
+    jest.useFakeTimers();
+    (['log', 'error'] as const).forEach((level) => jest.spyOn(console, level).mockImplementation(() => {}));
+    global.fetch = jest.fn(async (url: string) => {
+      if (fails[url] > 0) { fails[url] -= 1; throw new TypeError('Failed to fetch'); }
+      return { ok: true, json: async () => files[url] };
+    }) as any;
+    useAnnotationStore.setState({ undoStack: [], canUndo: false });
+    const restoredRef = { current: new Map<string, string>() };
+    const failureBannerRef = { current: null as number | null };
+    const retryRef = { current: jest.fn() };
+    const service = {
+      getMyAnnotationUrl: jest.fn(async (_stem: string, label?: string) => ({ exists: !!files[label!], geojson_read_url: label! })),
+    };
+    const all = setUp({
+      service, activeLabel: LOADED, labels: [LOADED, OTHER], restoredRef, failureBannerRef, retryRef, addBanner: jest.fn(() => 7),
+    } as any);
+    const read = async (missingOnly = false) => {
+      await act(async () => {
+        const running = all.hook.result.current('stem-1', HEIGHT, 0, missingOnly);
+        for (let i = 0; i < 6; i += 1) {
+          for (let k = 0; k < 20; k += 1) await Promise.resolve();
+          jest.advanceTimersByTime(1000);
+        }
+        await running;
+      });
+    };
+    const said = () => (all.options.addBanner as jest.Mock).mock.calls.map(([message]) => message as string);
+    const wouldWrite = () => Array.from(planPerLabelSave({
+      current: groupByLabel(all.vectorSource.getFeatures(), ''), restored: restoredRef.current, markedEmpty: new Set(),
+    }).keys());
+    return { ...all, restoredRef, failureBannerRef, retryRef, read, said, wouldWrite, vs: all.vectorSource };
+  };
+  afterEach(() => { jest.useRealTimers(); jest.restoreAllMocks(); });
+
+  it('is tried two more times before the page says anything', async () => {
+    const t = page({ cells: file(0, 20) }, { cells: 2 });
+    await t.read();
+    expect(areas(t.vs, 'cells')).toEqual([25, 25]);
+    expect(t.said().join()).not.toMatch(/Could not load/);
+  });
+
+  it('hides the masks of its own label only, and offers to try again', async () => {
+    const t = page({ cells: file(0), nuclei: file(20) }, { cells: 99 });
+    await t.read();
+    expect(global.fetch).toHaveBeenCalledTimes(4);
+    expect([areas(t.vs, 'cells'), areas(t.vs, 'nuclei')]).toEqual([[], [25]]);
+    expect(Array.from(t.restoredRef.current.keys())).toEqual(['nuclei']);
+    const call = (t.options.addBanner as jest.Mock).mock.calls.find(([m]) => /Could not load/.test(m))!;
+    expect(call[0]).toBe('Could not load saved masks for cells on this image. Anything you saved before is still stored.');
+    expect(call[4].label).toBe('Try again');
+    call[4].onClick();
+    expect(t.retryRef.current).toHaveBeenCalledTimes(1);
+    expect(t.failureBannerRef.current).toBe(7);
+  });
+
+  it('counts a label with nothing saved as read', async () => {
+    const t = page({ cells: file(0) }, {});
+    await t.read();
+    expect(Array.from(t.restoredRef.current.keys()).sort()).toEqual(['cells', 'nuclei']);
+  });
+
+  it('keeps what was drawn when the masks come later, on the canvas and through an undo', async () => {
+    const t = page({ cells: file(0, 20), nuclei: file(40) }, { cells: 3 });
+    await t.read();
+    const format = new GeoJSON();
+    useAnnotationStore.getState().pushUndo({ geojson: format.writeFeatures(t.vs.getFeatures()) });
+    // Over 3 of the first stored mask's 5 columns: 15 of its own 100.
+    t.vs.addFeature(drawn(2, 'cells', 10));
+    t.options.hasUnsavedRef.current = true;
+
+    await t.read(true);
+    expect(t.options.service!.getMyAnnotationUrl).toHaveBeenCalledTimes(3);
+    expect(areas(t.vs, 'cells')).toEqual([25, 25, 85]);
+    expect(t.said()).toContain('1 of the masks you added since overlapped your saved ones and was cut or removed. Press Ctrl+Z to keep yours instead.');
+    expect(areas(t.vs, 'nuclei')).toEqual([25]);
+    expect(t.options.hasUnsavedRef.current).toBe(true);
+    expect(t.wouldWrite()).toEqual(['cells']);
+
+    const undo = () => {
+      t.vs.clear();
+      t.vs.addFeatures(format.readFeatures(useAnnotationStore.getState().popUndo()!.geojson));
+    };
+    // First the drawn mask whole. The stored one it lay on, of which 10 of 25
+    // are left, gives way.
+    undo();
+    expect(areas(t.vs, 'cells')).toEqual([25, 100]);
+    // Then the step from before the drawing. It holds the stored masks too, so
+    // there is nothing to save, instead of an empty label.
+    undo();
+    expect(areas(t.vs, 'cells')).toEqual([25, 25]);
+    expect(t.wouldWrite()).toEqual([]);
+  });
+
+  it('leaves nothing to save after a second try with nothing drawn', async () => {
+    const t = page({ cells: file(0, 3) }, { cells: 3 });
+    await t.read();
+    await t.read(true);
+    // These two overlap, and are shown as they were stored.
+    expect(areas(t.vs, 'cells')).toEqual([25, 25]);
+    expect(t.options.hasUnsavedRef.current).toBe(false);
+    expect(t.wouldWrite()).toEqual([]);
+  });
+
+  it('counts no label as read when the masks could not be placed', async () => {
+    const t = page({ cells: file(0), nuclei: file(20) }, {});
+    jest.spyOn(savedMasks, 'addStoredMasks').mockImplementation(() => { throw new Error('no room'); });
+    await t.read();
+    expect(Array.from(t.restoredRef.current.keys())).toEqual([]);
+    expect(t.said().join()).toMatch(/Could not load saved masks/);
+  });
+
+  it('brings the masks back around a broken shape from an imported file', async () => {
+    const t = page({ cells: file(0, 20), nuclei: file(40) }, { cells: 3, nuclei: 3 });
+    await t.read();
+    const [a, b] = drawn(0, 'cells').getGeometry()!.getCoordinates()[0];
+    t.vs.addFeature(new Feature({ geometry: new OlPolygon([[a, b, a]]), label: 'cells' }));
+    await t.read(true);
+    expect(areas(t.vs, 'cells')).toEqual([0, 25, 25]);
+    expect(areas(t.vs, 'nuclei')).toEqual([25]);
+    expect(t.wouldWrite()).toEqual(['cells']);
+  });
+
+  it('takes a stored file that is no annotation as a failed read, not as an empty one', async () => {
+    const t = page({ cells: file(0) }, {});
+    global.fetch = jest.fn(async () => ({ ok: true, json: async () => null })) as any;
+    await t.read();
+    expect(t.restoredRef.current.has('cells')).toBe(false);
+    expect(t.said().join()).toMatch(/Could not load saved masks for cells/);
+  });
+
+  it('puts nothing on the canvas once a save has replaced what it was reading', async () => {
+    const t = page({ cells: file(0) }, {});
+    await act(async () => {
+      const running = t.hook.result.current('stem-1', HEIGHT, 0);
+      t.restoredRef.current = new Map();
+      await running;
+    });
+    expect(t.vs.getFeatures()).toHaveLength(0);
+    expect(t.said()).toEqual([]);
   });
 });

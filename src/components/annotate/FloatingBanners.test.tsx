@@ -27,3 +27,10 @@ it('lets clicks through a banner, except on its details button', async () => {
   await userEvent.click(details[0]);
   expect(await screen.findByText('the full text')).toBeInTheDocument();
 });
+
+it('takes clicks on the action of a banner', async () => {
+  const onClick = jest.fn();
+  render(<FloatingBanners banners={[{ id: 1, message: 'Failed', type: 'warning', action: { label: 'Try again', onClick } }]} />);
+  await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(onClick).toHaveBeenCalledTimes(1);
+});

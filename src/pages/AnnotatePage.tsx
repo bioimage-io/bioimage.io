@@ -26,7 +26,7 @@ import { hyphaErrorText } from '../components/colab/hyphaErrorText';
 import { materialiseImage } from '../components/colab/materialise';
 import { CopyGate, NotInDatasetError, storeEmbedding, untilAborted } from '../components/colab/storedEmbedding';
 import { useCellposeMaskGen } from '../components/annotate/hooks/useCellposeMaskGen';
-import { useRestoreSavedAnnotation } from '../components/annotate/hooks/useRestoreSavedAnnotation';
+import { useSavedMasks } from '../components/annotate/hooks/useSavedMasks';
 import { useMicroSamDecoder } from '../components/annotate/hooks/useMicroSamDecoder';
 import { MICRO_SAM_MODEL_TYPE } from '../utils/microSamService';
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
@@ -43,7 +43,7 @@ import { useRightEdgeOf } from '../components/annotate/hooks/useRightEdgeOf';
 import { useLabelExamples } from '../components/annotate/hooks/useLabelExamples';
 import { toAnnotationLabels } from '../components/annotate/datasetLabels';
 import { sameLabelColours, withDatasetColours } from '../components/annotate/pageLabelColours';
-import { masksToClear, groupByLabel, planPerLabelSave, sourceOf } from '../components/annotate/perLabelSave';
+import { masksToClear, groupByLabel, labelSnapshot, planPerLabelSave, sourceOf } from '../components/annotate/perLabelSave';
 import { snapshotMaskPolygons, excludeAgainstMaskPolygons, inLabel } from '../components/annotate/hooks/useDrawInteraction';
 import VectorSource from 'ol/source/Vector';
 import ImageLayer from 'ol/layer/Image';
@@ -571,9 +571,6 @@ print('CLAHE packages ready')
   const labelExamples = useLabelExamples(service, activeLabel?.id, activeLabel?.color ?? '#e69f00');
   const labels = useAnnotationStore((s) => s.labels);
   const setActiveLabel = useAnnotationStore((s) => s.setActiveLabel);
-  // Per image: what each label held when the image opened (filled by the
-  // restore), and which labels the user marked "none in this image".
-  const restoredRef = useRef<Map<string, string>>(new Map());
   // Settled once label discovery has answered (or failed), so a restore that
   // starts before it can wait and restore EVERY label of the image.
   const labelsReadyRef = useRef<{ promise: Promise<Label[] | void>; resolve: (labels?: Label[]) => void } | null>(null);
@@ -1122,7 +1119,10 @@ print('CLAHE packages ready')
   // back on the canvas, through a hook so the identity rule that the image
   // loader relies on lives beside the reason for it, and is testable. See
   // `useRestoreSavedAnnotation`.
-  const restoreSavedAnnotation = useRestoreSavedAnnotation({
+  const savedMasksPageRef = useRef({ reopen: () => {}, save: (_agreed: string[]) => {} });
+  const {
+    readRef, restore: restoreSavedAnnotation, forget: forgetSavedMasks, mayWrite, dialog: replaceSavedDialog,
+  } = useSavedMasks({
     service,
     waitForVectorSource,
     addBanner,
@@ -1131,7 +1131,12 @@ print('CLAHE packages ready')
     waitForLabels,
     imageLoadSeqRef,
     hasUnsavedRef,
-    restoredRef,
+    removeBanner,
+    image: loadedSource && loadedSource.stem === currentImageStem
+      ? { stem: loadedSource.stem, height: loadedSource.handle.height }
+      : null,
+    setLoading: setIsLoadingImage,
+    pageRef: savedMasksPageRef,
   });
 
   // Load one image by stem: fetches a fresh presigned read url for just this
@@ -1166,6 +1171,9 @@ print('CLAHE packages ready')
     if (vs) vs.clear();
     useAnnotationStore.setState({ undoStack: [], canUndo: false });
     hasUnsavedRef.current = false;
+    // The masks read for the previous image say nothing about this one. Kept,
+    // they made a save on an image that did not open store it as empty.
+    forgetSavedMasks();
     // A previous image's failure is not this one's. Cleared here rather than
     // in the catch, so a banner that is still on screen from the last attempt
     // cannot be read as describing the image now loading.
@@ -1308,7 +1316,7 @@ print('CLAHE packages ready')
     }
   }, [
     service, serviceConfig, setImageInfo, setError, addBanner, removeBanner,
-    detectLowContrast, restoreSavedAnnotation,
+    detectLowContrast, restoreSavedAnnotation, forgetSavedMasks,
   ]);
 
   // First-open materialisation (colab-c-ometiff-design.md §8).
@@ -1987,7 +1995,7 @@ print('CLAHE packages ready')
     setHasCellposeResult(false);
   }, [activeLabelId]);
 
-  const handleSave = useCallback(async () => {
+  const handleSave = useCallback(async (agreed: string[] = []) => {
     const vs = getVectorSource?.();
     if (!vs) return;
 
@@ -1996,7 +2004,7 @@ print('CLAHE packages ready')
     const fallbackLabel = activeLabel?.id ?? serviceConfig?.label ?? '';
     const plan = planPerLabelSave({
       current: groupByLabel(vs.getFeatures(), fallbackLabel),
-      restored: restoredRef.current,
+      restored: readRef.current,
       markedEmpty: markedEmptyRef.current,
     });
     if (plan.size === 0) {
@@ -2016,6 +2024,10 @@ print('CLAHE packages ready')
     setIsSaving(true);
     const saveBannerId = addBanner('Saving annotation...', 'loading', 0);
     try {
+      if (!(await mayWrite(currentImageStem, Array.from(plan.keys()), agreed))) {
+        removeBanner(saveBannerId);
+        return;
+      }
       for (const [label, features] of Array.from(plan)) {
         const saveUrls = await service.getSaveUrls(currentImageStem, label);
         console.log('[AnnotatePage] Got save URLs for', label, 'timestamp:', saveUrls.timestamp);
@@ -2033,6 +2045,8 @@ print('CLAHE packages ready')
         const pngRes = await fetch(saveUrls.png_put_url, { method: 'PUT', body: pngBlob });
         await throwIfUploadFailed(pngRes, 'mask image');
         console.log('[AnnotatePage] Saved', features.length, 'masks for', label);
+        // In case a later label fails: this one is stored as it is now.
+        readRef.current.set(label, labelSnapshot(features));
       }
 
       removeBanner(saveBannerId);
@@ -2043,6 +2057,9 @@ print('CLAHE packages ready')
       if (sessionId) rememberAnnotationSaved(toAlias(sessionId));
       console.log('[AnnotatePage] Save complete');
 
+      // What is stored now is not what was read, and a read still running must
+      // not put the old masks back.
+      forgetSavedMasks();
       vs.clear();
       // After `vs.clear()`, not before: clear fires `removefeature` per
       // feature, which the watcher above reads as an edit. Setting the flag
@@ -2069,7 +2086,11 @@ print('CLAHE packages ready')
     } finally {
       setIsSaving(false);
     }
-  }, [service, currentImageStem, imageWidth, imageHeight, setError, getVectorSource, advanceToNextImage, addBanner, removeBanner, activeLabel, labels, serviceConfig?.label, sessionId]);
+  }, [service, currentImageStem, imageWidth, imageHeight, setError, getVectorSource, advanceToNextImage, addBanner, removeBanner, mayWrite, readRef, forgetSavedMasks, activeLabel, labels, serviceConfig?.label, sessionId]);
+  savedMasksPageRef.current = {
+    reopen: () => { if (currentImageStem) loadImageByStem(currentImageStem); },
+    save: handleSave,
+  };
 
   const handleUndo = useCallback(() => {
     console.log('[AnnotatePage] Undo triggered');
@@ -2559,7 +2580,7 @@ print("CLAHE_RESULT:" + result_b64)
           />
           <ActionPanel
             disabled={!!permissionDenied}
-            onSave={handleSave}
+            onSave={() => handleSave()}
             onUndo={handleUndo}
             onResetView={() => resetView?.()}
             onZoomIn={handleZoomIn}
@@ -2883,6 +2904,8 @@ print("CLAHE_RESULT:" + result_b64)
         onConfirm={handleConfirmClear}
         onCancel={() => setClearConfirmOpen(false)}
       />
+
+      {replaceSavedDialog}
 
       {cellposeDialogElement}
 

@@ -405,7 +405,8 @@ export interface TrainingUrls {
  * write-path RPCs already self-heal stage-mode issues internally, but
  * read-path RPCs (`get_dataset_index`, `get_embedding_urls`) do not, and
  * broker RPCs in general should tolerate a transient network/Ray hiccup
- * (colab-rework-plan.md F5).
+ * (colab-rework-plan.md F5). A refused permission is an answer, not a hiccup,
+ * so it is passed on at once.
  */
 export async function withRetry<T>(
   fn: () => Promise<T>,
@@ -418,7 +419,7 @@ export async function withRetry<T>(
       return await fn();
     } catch (err) {
       lastErr = err;
-      if (attempt === maxAttempts) throw err;
+      if (attempt === maxAttempts || isPermissionRefusal(String((err as Error)?.message ?? err))) throw err;
       await new Promise((resolve) => setTimeout(resolve, backoffMs));
     }
   }

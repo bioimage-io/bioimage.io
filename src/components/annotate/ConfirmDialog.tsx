@@ -16,6 +16,8 @@ interface ConfirmDialogProps {
   cancelLabel?: string;
   onConfirm: () => void;
   onCancel: () => void;
+  /** A second way on, next to confirming. */
+  other?: { label: string; onClick: () => void };
 }
 
 const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
@@ -26,6 +28,7 @@ const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   cancelLabel = 'Cancel',
   onConfirm,
   onCancel,
+  other,
 }) => {
   return (
     <Dialog open={open} onClose={onCancel} PaperProps={{ sx: { borderRadius: 3 } }}>
@@ -37,6 +40,7 @@ const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
         <Button onClick={onCancel} color="inherit">
           {cancelLabel}
         </Button>
+        {other && <Button onClick={other.onClick}>{other.label}</Button>}
         <Button onClick={onConfirm} variant="contained" color="error">
           {confirmLabel}
         </Button>
