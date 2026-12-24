@@ -56,16 +56,18 @@ const AnnotateLayout: React.FC<AnnotateLayoutProps> = ({ tools, labels, actions,
   } as const;
 
   if (isStacked) {
-    // A closed box is one row of icons. Only an open one can give way.
-    const rigid = (box: PanelBoxId) => (open[box] ? undefined : { flexShrink: 0 });
+    // A closed box is one row of icons. Only an open one can give way, and so
+    // can only the half of the page that holds one. Otherwise what a half holds
+    // would stick out of it, over the other half or off the page.
+    const shrink = (...boxes: PanelBoxId[]) => ({ flexShrink: boxes.some((box) => open[box]) ? 1 : 0 });
     return (
       <Box sx={{ ...root, flexDirection: 'column' }} data-testid="annotate-boxes" data-layout="stacked">
-        <Box sx={{ ...column, flex: '0 1 auto' }}>
-          <Slot name="tools" sx={rigid('tools')}>{tools}</Slot>
-          <Slot name="labels" sx={rigid('labels')}>{labels}</Slot>
+        <Box sx={{ ...column, ...shrink('tools', 'labels') }} data-testid="annotate-boxes-top">
+          <Slot name="tools" sx={shrink('tools')}>{tools}</Slot>
+          <Slot name="labels" sx={shrink('labels')}>{labels}</Slot>
         </Box>
-        <Box sx={{ ...column, flex: '0 1 auto' }}>
-          <Slot name="actions" sx={rigid('actions')}>{actions}</Slot>
+        <Box sx={{ ...column, ...shrink('actions') }} data-testid="annotate-boxes-bottom">
+          <Slot name="actions" sx={shrink('actions')}>{actions}</Slot>
           {/* Closed, the information stands beside Save. Open, above it. */}
           <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: GAP, flexShrink: 0 }}>
             <Slot name="info">{info}</Slot>

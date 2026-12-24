@@ -131,11 +131,22 @@ it('has one box open at a time on a phone', async () => {
 it('opens the boxes again as they were left, once the page is large again', () => {
   localStorage.setItem('bioimage-labels-expanded', 'false');
   windowOf(700, 600);
-  const { unmount } = render(<Page />);
+  const { rerender } = render(<Page />);
   expect(Object.values(usePanelExpansion.getState().open)).toEqual([false, false, false, false]);
-  act(() => usePanelExpansion.getState().reopenStored());
+  windowOf(1366, 768);
+  rerender(<Page />);
   expect(usePanelExpansion.getState().open).toEqual({ tools: true, labels: false, actions: true, info: true });
-  unmount();
+});
+
+it('lets only the half of a phone page with an open box give way', async () => {
+  windowOf(375, 667);
+  render(<Page />);
+  const halves = () => ['top', 'bottom'].map((half) => getComputedStyle(screen.getByTestId(`annotate-boxes-${half}`)).flexShrink);
+  expect(halves()).toEqual(['0', '0']);
+  await userEvent.click(screen.getByRole('button', { name: 'Expand toolbar' }));
+  expect(halves()).toEqual(['1', '0']);
+  await userEvent.click(screen.getByRole('button', { name: 'Expand actions' }));
+  expect(halves()).toEqual(['0', '1']);
 });
 
 it('comes back after a reload with the help texts as they were', () => {
