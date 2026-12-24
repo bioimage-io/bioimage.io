@@ -659,6 +659,8 @@ export function excludeAgainstMaskPolygons(
 }
 
 export interface DrawInteractionOptions {
+  /** The image on the map. The tool is attached again when it changes. */
+  imageUrl?: string | null;
   /** Invoked with an OL-space box extent [minX, minY, maxX, maxY] (display
    *  pixels) when the user finishes drawing an AI-box. The page owns the
    *  μSAM decode, undo snapshot, and committed feature. */
@@ -1393,7 +1395,9 @@ export function useDrawInteraction(
       selectedFeatures.forEach((f) => f.setStyle(undefined as any));
       selectedFeatures.clear();
     };
-  }, [activeTool, mapRef, vectorSourceRef, pushUndo, imageWidth, imageHeight, drawMode, options?.aiBoxReady]);
+    // `imageUrl`, because every image gets a map of its own. The size alone does
+    // not tell: the next image usually has the same.
+  }, [activeTool, mapRef, vectorSourceRef, pushUndo, options?.imageUrl, imageWidth, imageHeight, drawMode, options?.aiBoxReady]);
 
   return { selectedFeatures: selectedFeaturesRef, attemptExpanderOrMerge };
 }

@@ -60,6 +60,7 @@ const AnnotationViewer: React.FC<AnnotationViewerProps> = ({
     imageHeight,
   );
   const { attemptExpanderOrMerge } = useDrawInteraction(map, vectorSource, {
+    imageUrl,
     onSamBox,
     microSamAvailable,
     aiBoxReady,
