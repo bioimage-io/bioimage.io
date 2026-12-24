@@ -71,3 +71,10 @@ it('takes the default again for another label', () => {
   h.rerender({ ...loaded, scope: 'nuclei' });
   expect(now(h)).toEqual(['session', 'of-split']);
 });
+
+it.each(['base', 'exported'] as const)('keeps "%s" picked by hand when another split is opened', (source) => {
+  const h = setup(loaded);
+  act(() => h.result.current.pickSource(source));
+  h.rerender({ ...loaded, scope: 'nuclei' });
+  expect(h.result.current.source).toBe(source);
+});

@@ -127,7 +127,8 @@ const SplitBuilder: React.FC<SplitBuilderProps> = ({
     : lockedTrainCount === 0
     ? 'This split has no training images yet'
     : null;
-  const [pointAtSave, setPointAtSave] = useState(false);
+  const [hintShown, setHintShown] = useState(false);
+  const pointAtSave = hintShown && (isNewSplit || hasStagedChanges);
 
   return (
     <div className="bg-white rounded-2xl border border-gray-200 p-4 h-full flex flex-col overflow-y-auto">
@@ -284,7 +285,7 @@ const SplitBuilder: React.FC<SplitBuilderProps> = ({
       <ContinueToTraining
         blocked={blocked}
         onContinue={onContinueToTraining}
-        onHint={(shown) => setPointAtSave(shown && (isNewSplit || hasStagedChanges))}
+        onHint={setHintShown}
         hintAbove
         wrapperClassName="w-full shrink-0"
         className="w-full px-3.5 py-2 bg-white border border-gray-200 rounded-lg hover:border-purple-300 hover:bg-purple-50 text-sm font-medium text-gray-700 transition-[background-color,border-color,transform] duration-150"

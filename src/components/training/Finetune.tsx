@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   BrokerAccessError,
@@ -53,6 +53,12 @@ export interface FinetuneProps {
   server: any;
   user: any;
   artifactManager: any;
+}
+
+interface TrainFormProps extends FinetuneProps {
+  /** The page's address, and the only way this page changes it. */
+  address: URLSearchParams;
+  writeAddress: (next: URLSearchParams) => void;
 }
 
 type TrainingStatusValue = 'PREPARING' | 'TRAINING' | 'COMPLETED' | 'FAILED' | 'STOPPED' | 'UNKNOWN';
@@ -186,7 +192,15 @@ export const resolveExportSplit = (splits: SplitSummary[], sessionId: string): R
 //
 // What is picked is kept in the address, so a reload keeps it, the link can be
 // shared, and links from before the split moved to the dataset page still work.
-const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, user, artifactManager }) => {
+const TrainForm: React.FC<TrainFormProps> = ({
+  artifactId,
+  artifactAlias,
+  server,
+  user,
+  artifactManager,
+  address,
+  writeAddress,
+}) => {
   const navigate = useNavigate();
 
   const [dataset, setDataset] = useState<DatasetWithRole | null>(null);
@@ -207,9 +221,8 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
   const canManage = role === 'owner' || role === 'manager';
 
   // --- Which data split ---
-  const [searchParams, setSearchParams] = useSearchParams();
-  const askedLabel = searchParams.get('label');
-  const askedSplit = searchParams.get('split');
+  const askedLabel = address.get('label');
+  const askedSplit = address.get('split');
   const { splits, error: splitsError, reload: reloadSplits } = useDatasetSplits(server, artifactId, canManage);
   const askedFor = (s: SplitSummary) => s.label === askedLabel && s.name === askedSplit;
   // With one split to choose from there is nothing to choose, also when an
@@ -226,26 +239,22 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
   const splitMissing = !!askedSplit && splits !== null && !chosen;
 
   /** Changes the address in place: undefined or empty removes a part. */
-  const putInAddress = (parts: Record<string, string | null | undefined>) =>
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        Object.entries(parts).forEach(([k, v]) => (v ? next.set(k, v) : next.delete(k)));
-        return next;
-      },
-      { replace: true },
-    );
+  const putInAddress = (parts: Record<string, string | null | undefined>) => {
+    const next = new URLSearchParams(address);
+    Object.entries(parts).forEach(([k, v]) => (v ? next.set(k, v) : next.delete(k)));
+    writeAddress(next);
+  };
   const NO_START = { model: null, resume: null, initArtifact: null, initFile: null, initStaged: null };
 
   // --- What it starts from ---
-  // Read once: from then on the page's own state decides, and writes the
-  // address. An exported model is the artifact holding it, the package member
+  // Read once: from then on this form's own state decides, and writes the
+  // address. An address that comes from outside gives a new form, see below. An exported model is the artifact holding it, the package member
   // with the weights, and whether it is still an unpublished draft.
   const [asked] = useState(() => {
-    const model = searchParams.get('model');
-    const resume = searchParams.get('resume');
-    const artifact = searchParams.get('initArtifact');
-    const file = searchParams.get('initFile');
+    const model = address.get('model');
+    const resume = address.get('resume');
+    const artifact = address.get('initArtifact');
+    const file = address.get('initFile');
     const exported: ExportedCheckpoint | null =
       model && !resume && artifact && file
         ? {
@@ -253,7 +262,7 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
             name: artifact.split('/').pop() ?? artifact,
             modelType: model,
             checkpointFile: file,
-            staged: searchParams.get('initStaged') === '1',
+            staged: address.get('initStaged') === '1',
           }
         : null;
     const source: CheckpointSource = resume ? 'session' : exported ? 'exported' : 'base';
@@ -304,6 +313,7 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
   const pendingModelType = run?.model_type ?? exported?.modelType ?? baseModel;
   const checkpointChosen = source === 'base' || !!run || !!exported;
 
+  const trainerOffers = (model: string) => isModelOffered(buildTrainingModelOptions(trainingCapabilities), model);
   const putStart = (next: CheckpointSource, run_: typeof run, exported_: typeof exported) =>
     putInAddress({
       label: pendingLabel,
@@ -318,7 +328,7 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
             initStaged: exported_.staged ? '1' : null,
           }
         : {}),
-      ...(next === 'base' ? { model: baseModelPicked ? baseModel : null } : {}),
+      ...(next === 'base' ? { model: baseModelPicked || trainerOffers(baseModel) ? baseModel : null } : {}),
     });
   const handlePickSource = (next: CheckpointSource) => {
     pickSource(next);
@@ -637,7 +647,7 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
       // finished at this point and the run list is no longer on this page,
       // so staying here would leave the user looking at an empty
       // configuration form wondering whether anything started.
-      setSearchParams({}, { replace: true });
+      writeAddress(new URLSearchParams());
       // The runs page starts its own poll loop when it mounts, so the run just
       // started is picked up there. This page used to refresh and restart a
       // loop of its own here, for a list it no longer shows.
@@ -795,8 +805,9 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
             value={chosen ? String(splits.indexOf(chosen)) : ''}
             onChange={(e) => {
               const next = splits[Number(e.target.value)];
-              // Another split starts from its own last run again.
-              putInAddress({ ...NO_START, label: next.label, split: next.name });
+              // A base model or an exported model picked by hand stays. A run
+              // belongs to the split it was picked for.
+              putInAddress({ ...(source === 'session' ? NO_START : {}), label: next.label, split: next.name });
             }}
             disabled={starting}
             className="mb-3 w-full rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm focus:border-purple-500 focus:ring-2 focus:ring-purple-500"
@@ -1131,6 +1142,34 @@ const Finetune: React.FC<FinetuneProps> = ({ artifactId, artifactAlias, server, 
         </div>
       )}
     </div>
+  );
+};
+
+/**
+ * The form, made anew for every address that comes from outside: a second link
+ * opened in the same tab, or the back button. Otherwise the form would take
+ * the new link's split and keep the model of the one before. The form's own
+ * changes to the address do not count, so they lose nothing.
+ */
+const Finetune: React.FC<FinetuneProps> = (props) => {
+  const [address, setAddress] = useSearchParams();
+  const current = address.toString();
+  const known = useRef(current);
+  const form = useRef(0);
+  if (known.current !== current) {
+    known.current = current;
+    form.current += 1;
+  }
+  return (
+    <TrainForm
+      key={`${props.artifactId}#${form.current}`}
+      {...props}
+      address={address}
+      writeAddress={(next) => {
+        known.current = next.toString();
+        setAddress(next, { replace: true });
+      }}
+    />
   );
 };
 

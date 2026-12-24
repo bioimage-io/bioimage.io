@@ -5,7 +5,7 @@ export interface ContinueToTrainingProps {
   /** Why it cannot continue yet, in a few words; null when it can. */
   blocked: string | null;
   onContinue: () => void;
-  /** The reason is being shown, so the page can point at the button that helps. */
+  /** Whether a reason is being shown. Which one is `blocked` at that moment, and it can change meanwhile. */
   onHint?: (shown: boolean) => void;
   className: string;
   /** For the wrapper, e.g. full width. */

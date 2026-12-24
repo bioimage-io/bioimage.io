@@ -61,6 +61,14 @@ jest.mock('../colab/brokerApi', () => ({
   setSplitCheckpoint: (...a: unknown[]) => mockSetCheckpoint(...a),
 }));
 
+// The dialog's own steps are tested elsewhere; here only what follows them.
+jest.mock('../colab/DeleteArtifactModal', () => ({
+  __esModule: true,
+  default: ({ onLabelDeleteSuccess }: { onLabelDeleteSuccess?: () => void }) => (
+    <button onClick={onLabelDeleteSuccess}>stub: label deleted</button>
+  ),
+}));
+
 jest.mock('../colab/datasetApi', () => ({
   ...jest.requireActual('../colab/datasetApi'),
   discoverLabels: (...a: unknown[]) => mockDiscoverLabels(...a),
@@ -284,6 +292,31 @@ describe('the way from the dataset page to the Train page', () => {
     expect(where()).toBe(`/training/${ALIAS}/finetune?label=${LABEL}&split=default`);
   });
 
+  it.each(['hover', 'focus'] as const)('points at the button also when the reason changes during %s', async (how) => {
+    let arrive: (v: unknown) => void = () => {};
+    mockListSplits.mockReturnValue(new Promise((r) => { arrive = r; }));
+    app(`/colab/${ALIAS}`);
+    const button = await next();
+    if (how === 'hover') await userEvent.hover(button);
+    else act(() => button.focus());
+    expect(hint()).toHaveTextContent('Looking for data splits...');
+    expect(split()).not.toHaveAttribute('data-highlighted');
+    await act(async () => { arrive([]); });
+    shown();
+  });
+
+  it('is disabled again when the label with the only split is deleted', async () => {
+    mockListSplits.mockResolvedValue([summary()]);
+    app(`/colab/${ALIAS}`);
+    const button = await next();
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'false'));
+    mockListSplits.mockResolvedValue([]);
+    await userEvent.click(await screen.findByRole('button', { name: `Delete label "${LABEL}"` }));
+    await userEvent.click(await screen.findByRole('button', { name: 'stub: label deleted' }));
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'));
+    expect(split()).toHaveTextContent('Create data split');
+  });
+
   it('does not leave unsaved changes to a split behind', async () => {
     mockListSplits.mockResolvedValue([summary('saved')]);
     mockGetSplit.mockResolvedValue(doc('saved', { train: ['b'] }));
@@ -445,6 +478,41 @@ describe('the Train page', () => {
       await userEvent.click(start);
       await waitFor(() => expect(mockStart).toHaveBeenCalled());
       expect(mockStart.mock.calls[0][0]).toMatchObject({ resume_session_id: '2026-01-01-000000-cccccccc' });
+    });
+
+    it('a second link in the same tab is taken over whole, not only its split', async () => {
+      mockCapabilities.value = { models: [cpsam, { ...cpsam, model_type: 'vit_b_lm', backend: 'microsam', family: 'lm' }], parameters: [] };
+      app(
+        `/training/${ALIAS}/finetune?label=${LABEL}&split=saved&model=vit_b_lm`,
+        <Link to={`/training/${ALIAS}/finetune?label=nuclei&split=first&model=cpsam&resume=RUN`}>second link</Link>,
+      );
+      expect(chosen(await picker())).toBe('cells: saved');
+      await userEvent.click(screen.getByText('second link'));
+      await waitFor(async () => expect(chosen(await picker())).toBe('nuclei: first'));
+      const start = screen.getByRole('button', { name: 'Start training' });
+      await waitFor(() => expect(start).toBeEnabled());
+      await userEvent.click(start);
+      await waitFor(() => expect(mockStart).toHaveBeenCalled());
+      expect(mockStart.mock.calls[0][0]).toMatchObject({ label: `${ALIAS}/nuclei`, model_type: 'cpsam', resume_session_id: 'RUN' });
+    });
+
+    it('a picked base model stays when another split is picked, on the page and in the address', async () => {
+      const last = { session_id: '2026-01-01-000000-aaaaaaaa', model_type: 'cpsam', backend: 'cellpose', status: 'COMPLETED', checkpoint_available: true };
+      mockSessions.value = { a: last };
+      mockListSplits.mockResolvedValue([summary(), { ...NUCLEI, checkpoint: { session_id: last.session_id, model_type: 'cpsam' } }]);
+      trainPage(`?label=${LABEL}&split=saved`);
+      const select = await picker();
+      await userEvent.click(await screen.findByRole('button', { name: 'Base' }));
+      await userEvent.selectOptions(select, within(select).getByRole('option', { name: /^nuclei: first/ }));
+      const params = new URLSearchParams(where()!.split('?')[1]);
+      expect(Object.fromEntries(params)).toEqual({ label: 'nuclei', split: 'first', model: 'cpsam' });
+      const start = screen.getByRole('button', { name: 'Start training' });
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Previous run' })).toBeEnabled());
+      await waitFor(() => expect(start).toBeEnabled());
+      await userEvent.click(start);
+      await waitFor(() => expect(mockStart).toHaveBeenCalled());
+      expect(mockStart.mock.calls[0][0]).toMatchObject({ model_type: 'cpsam', label: `${ALIAS}/nuclei` });
+      expect(mockStart.mock.calls[0][0]).not.toHaveProperty('resume_session_id');
     });
 
     it('a split that is gone is named, and nothing can be started', async () => {

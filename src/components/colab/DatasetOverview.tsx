@@ -1755,7 +1755,8 @@ print("Service registered successfully", end='')
     : allSplits.length === 0
     ? SPLIT_FIRST
     : null;
-  const [pointAtSplit, setPointAtSplit] = useState(false);
+  const [hintShown, setHintShown] = useState(false);
+  const pointAtSplit = hintShown && continueBlocked === SPLIT_FIRST;
   const canSplit = !!labels && labels.length > 0;
   // The Train page's button for a dataset without a split names no label, so it
   // is asked for here, or taken when there is only one.
@@ -1795,7 +1796,7 @@ print("Service registered successfully", end='')
       <ContinueToTraining
         blocked={continueBlocked}
         onContinue={() => continueToTraining()}
-        onHint={(shown) => setPointAtSplit(shown && noSplit)}
+        onHint={setHintShown}
         className={trainIsNext && continueBlocked === null ? strongStep : quietStep}
       />
     </>
@@ -3019,6 +3020,8 @@ print("Service registered successfully", end='')
           onLabelDeleteSuccess={() => {
             setDeleteLabelTarget(null);
             reloadLabelsAndOrder();
+            // Its data splits went with it.
+            reloadSplits();
           }}
         />
       )}

@@ -8,7 +8,7 @@ interface Options {
   split: unknown;
   /** The runs that can be continued now. */
   runs: readonly { session_id: string }[];
-  /** A change of this drops what was picked by hand, such as another split. Empty while it is not known. */
+  /** The split. Another one drops a run picked by hand, which belongs to the one before. Empty while not known. */
   scope: string;
   /** What the page's address asks for. Counts as picked by hand. */
   asked?: { source: CheckpointSource; runId: string | null } | null;
@@ -25,7 +25,7 @@ interface Options {
  * What the user picked stays. The split and the list of runs load seconds after
  * the page can be used, and are read again later, so the default must not take
  * the place of a choice made in the meantime. The choice ends when its run
- * leaves the list, or when the user opens another split.
+ * leaves the list. Another split ends the choice of a run, not that of a model.
  */
 export function useStartFrom({ splitRun, split, runs, scope, asked = null }: Options) {
   const [source, setSource] = useState<CheckpointSource>(asked?.source ?? 'base');
@@ -39,9 +39,9 @@ export function useStartFrom({ splitRun, split, runs, scope, asked = null }: Opt
 
   useEffect(() => {
     if (!scope || scoped.current === scope) return;
-    if (scoped.current) followSplit();
+    if (scoped.current && source === 'session') followSplit();
     scoped.current = scope;
-  }, [scope, followSplit]);
+  }, [scope, source, followSplit]);
 
   useEffect(() => {
     const listed = (id: string | null) => id !== null && runs.some((r) => r.session_id === id);
