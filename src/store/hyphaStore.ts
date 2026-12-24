@@ -17,6 +17,10 @@ let activeConnectKey: string | null = null;
 // plus a cooldown timestamp so a burst of failures doesn't hammer the server.
 let reconnectPromise: Promise<boolean> | null = null;
 let lastReconnectAt = 0;
+// Raised by every logout. What was started for the login before it compares
+// this before it writes anything, so it can neither sign the user in again
+// nor delete a login made since.
+let signOuts = 0;
 const RECONNECT_MAX_ATTEMPTS = 2;      // "once or twice" before logging out
 const RECONNECT_RETRY_DELAY_MS = 1500; // brief backoff between the two attempts
 const RECONNECT_HELD_DELAY_MS = 5000; // between attempts while something holds the session
@@ -287,15 +291,21 @@ export const useHyphaStore = create<HyphaState>((set, get) => ({
     // Rate-limit: after a recent attempt, don't fire again; report the
     // current connection state instead so a burst of failing RPC calls
     // doesn't trigger a storm of reconnects.
-    if (Date.now() - lastReconnectAt < RECONNECT_COOLDOWN_MS) {
+    const cooldown = RECONNECT_COOLDOWN_MS - (Date.now() - lastReconnectAt);
+    // Work that holds the session is not left without an attempt: a second
+    // drop right after a reconnect would otherwise never be tried again.
+    if (cooldown > 0 && (get().isConnected || !isSessionHeld())) {
       return get().isConnected;
     }
 
+    const began = signOuts;
     reconnectPromise = (async () => {
       // Show the reconnecting state as soon as an attempt actually starts.
       set({ connectionStatus: 'reconnecting' });
       try {
+        if (cooldown > 0) await waitForConnection(cooldown);
         for (let attempt = 1; attempt <= RECONNECT_MAX_ATTEMPTS || isSessionHeld(); attempt++) {
+          if (signOuts !== began) return false;
           const savedToken = getSavedToken();
           // No valid cached token -> nothing to reconnect with; fall through
           // to the logout below so the UI clearly shows "not logged in".
@@ -314,6 +324,7 @@ export const useHyphaStore = create<HyphaState>((set, get) => ({
             }, { suppressBanner: true, keepSession: isSessionHeld() });
             return true; // reconnected; connect() refreshed server + artifactManager
           } catch (err) {
+            if (signOuts !== began) return false;
             console.warn(`Hypha reconnect attempt ${attempt} failed:`, err);
             if (isSessionHeld()) {
               await waitForConnection(RECONNECT_HELD_DELAY_MS);
@@ -322,17 +333,22 @@ export const useHyphaStore = create<HyphaState>((set, get) => ({
             }
           }
         }
+        if (signOuts !== began) return false;
         // Reconnection failed (or no valid token). Log the user out and drop
         // the stale token so the app presents a clean not-logged-in state
         // instead of a stuck error.
         set({ connectionStatus: 'disconnected' });
         localStorage.removeItem('token');
         localStorage.removeItem('tokenExpiry');
+        lastReconnectAt = Date.now();
         await get().logout();
         return false;
       } finally {
-        lastReconnectAt = Date.now();
-        reconnectPromise = null;
+        // A logout has cleared it already, and it may be the next login's by now.
+        if (signOuts === began) {
+          lastReconnectAt = Date.now();
+          reconnectPromise = null;
+        }
       }
     })();
     return reconnectPromise;
@@ -375,6 +391,7 @@ export const useHyphaStore = create<HyphaState>((set, get) => ({
 
     set({ isConnecting: true, error: null });
 
+    const began = signOuts;
     pendingConnectPromise = (async () => {
       try {
         const latestState = get();
@@ -398,6 +415,11 @@ export const useHyphaStore = create<HyphaState>((set, get) => ({
 
         const artifactManager = await server.getService('public/artifact-manager');
 
+        if (signOuts !== began) {
+          detachDisconnectHandler(server);
+          void Promise.resolve(server.disconnect?.()).catch(() => undefined);
+          throw new Error('Signed out while connecting.');
+        }
         const isAuthenticated = !!config.token;
 
         activeConnectKey = connectKey;
@@ -444,6 +466,8 @@ export const useHyphaStore = create<HyphaState>((set, get) => ({
 
         return server;
       } catch (error) {
+        // The state belongs to what came after the logout.
+        if (signOuts !== began) throw error;
         console.error('Failed to connect to Hypha:', error);
         activeConnectKey = null;
         if (opts?.keepSession) {
@@ -476,7 +500,7 @@ export const useHyphaStore = create<HyphaState>((set, get) => ({
         }
         throw error;
       } finally {
-        pendingConnectPromise = null;
+        if (signOuts === began) pendingConnectPromise = null;
       }
     })();
 
@@ -790,17 +814,10 @@ export const useHyphaStore = create<HyphaState>((set, get) => ({
   setPendingReviewCount: (n) => set({ pendingReviewCount: n }),
   logout: async () => {
     const currentServer = get().server;
-    if (currentServer && typeof currentServer.disconnect === 'function') {
-      // Detach first so this deliberate teardown doesn't trip the
-      // on_disconnected handler into a spurious reconnect.
-      detachDisconnectHandler(currentServer);
-      try {
-        await currentServer.disconnect();
-      } catch (disconnectError) {
-        console.warn('Failed to disconnect from Hypha during logout:', disconnectError);
-      }
-    }
-
+    // Signed out from here on. Closing the connection can take a while, and a
+    // login made meanwhile must not be undone by it.
+    signOuts += 1;
+    reconnectPromise = null;
     pendingConnectPromise = null;
     activeConnectKey = null;
     set({
@@ -816,6 +833,16 @@ export const useHyphaStore = create<HyphaState>((set, get) => ({
       isConnecting: false,
       error: null
     });
+    if (currentServer && typeof currentServer.disconnect === 'function') {
+      // Detach first so this deliberate teardown doesn't trip the
+      // on_disconnected handler into a spurious reconnect.
+      detachDisconnectHandler(currentServer);
+      try {
+        await currentServer.disconnect();
+      } catch (disconnectError) {
+        console.warn('Failed to disconnect from Hypha during logout:', disconnectError);
+      }
+    }
   },
 }));
 

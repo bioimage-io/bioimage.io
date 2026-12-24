@@ -16,6 +16,7 @@
 // `callBroker`, which detects connection-shaped errors, drops the cache,
 // reconnects the shared Hypha store, and retries once before giving up.
 
+import { isConnectionShapedError } from '../../utils/liveServer';
 import { useHyphaStore } from '../../store/hyphaStore';
 import type { ImageSourceRef } from './imageSource';
 import type { PixelRegion } from './ngffLayout';
@@ -468,20 +469,6 @@ export async function resolveBrokerService(server: any): Promise<any> {
  * re-await a handle that's already known to be dead. */
 export function resetBrokerServiceCache(): void {
   brokerServicePromise = null;
-}
-
-/**
- * A failed RPC whose *shape* points at a dead transport (closed socket,
- * timeout, "service not found" right after a reconnect) rather than at the
- * call's own arguments or the callee's own logic. These are exactly the
- * failures a reconnect+retry can plausibly fix; anything else (a real
- * permission/validation error from the broker) should surface immediately.
- */
-function isConnectionShapedError(err: unknown): boolean {
-  const message = String((err as Error)?.message ?? err ?? '');
-  return /connection is closed|websocket|not connected|timed?\s?out|timeout|service not found|not available/i.test(
-    message,
-  );
 }
 
 const AUTH_EXPIRED_MESSAGE = 'Your session has expired. Please log in again.';

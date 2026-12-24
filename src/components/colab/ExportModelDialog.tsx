@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { askUntilAnswered } from '../../utils/liveServer';
+import { useHyphaStore } from '../../store/hyphaStore';
 import { resolvePinnedTrainingService } from '../../utils/trainingServicePin';
 import { exportFailureMessage } from './exportFailureMessage';
 import { buildReviewerPermissions } from '../../utils/roles';
@@ -135,9 +137,15 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
   const [artifactId, setArtifactId] = useState<string | null>(null);
 
   const abortRef = useRef<{ aborted: boolean }>({ aborted: false });
+  // A build outlives a connection, so what it uses is read when it is used.
+  const live = useRef({ server, artifactManager });
+  live.current = { server, artifactManager };
+  /** The service that has the export: only that one knows its id. */
+  const exportService = (id: string | undefined) => (from: any) =>
+    id && typeof from?.getService === 'function' ? from.getService(id) : resolvePinnedTrainingService(from);
   // A package that is built and not yet published: Download stops here, and
   // Publish from this state goes on without building it again.
-  const builtRef = useRef<{ svc: any; exportId: string; finalStatus: ExportStatus } | null>(null);
+  const builtRef = useRef<{ serviceId?: string; exportId: string; finalStatus: ExportStatus } | null>(null);
   // Set before the first await, so a second press before the re-render
   // cannot create a second draft.
   const publishingRef = useRef(false);
@@ -175,7 +183,7 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
     try {
       setPhase('building');
       setStatusMessage('Requesting export...');
-      const svc = await resolvePinnedTrainingService(server);
+      const svc = await resolvePinnedTrainingService(live.current.server);
       const { export_id } = await svc.export_model({
         session_id: session.session_id,
         name,
@@ -204,7 +212,14 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
       setStatusMessage('Building the package. This can take several minutes for a large model.');
       let finalStatus: ExportStatus | null = null;
       while (!localAbort.aborted) {
-        const status: ExportStatus = await svc.get_export_status({ export_id, _rkwargs: true });
+        const status = await askUntilAnswered<ExportStatus>(
+          async (from) => (await exportService(svc.id)(from)).get_export_status({ export_id, _rkwargs: true }),
+          {
+            server: () => live.current.server,
+            isDown: () => useHyphaStore.getState().connectionStatus === 'reconnecting',
+            aborted: () => localAbort.aborted,
+          },
+        );
         if (localAbort.aborted) return;
         setExportStatus(status);
         if (status.status === 'READY') {
@@ -229,7 +244,7 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
       // `exportStatus.download_url`, and the live run caught an export that
       // finished with nothing to download.
       setExportStatus({ ...finalStatus, message: undefined });
-      builtRef.current = { svc, exportId: export_id, finalStatus };
+      builtRef.current = { serviceId: svc.id, exportId: export_id, finalStatus };
       if (!publish) {
         setPhase('built');
         return;
@@ -278,13 +293,13 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
   };
 
   const publishBuiltOnce = async (
-    built: { svc: any; exportId: string; finalStatus: ExportStatus },
+    built: { serviceId?: string; exportId: string; finalStatus: ExportStatus },
     localAbort: { aborted: boolean },
   ) => {
-    const { svc, exportId: export_id, finalStatus } = built;
+    const { serviceId, exportId: export_id, finalStatus } = built;
     setPhase('creating');
     setStatusMessage('Creating the model artifact...');
-    const collection = await artifactManager.read({ artifact_id: 'bioimage-io/bioimage.io', _rkwargs: true });
+    const collection = await live.current.artifactManager.read({ artifact_id: 'bioimage-io/bioimage.io', _rkwargs: true });
     const reviewerPermissions = buildReviewerPermissions(collection?.config, undefined);
 
     const manifest = {
@@ -315,7 +330,7 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
       };
     }
 
-    const artifact = await artifactManager.create({
+    const artifact = await live.current.artifactManager.create({
       parent_id: 'bioimage-io/bioimage.io',
       alias: '{animal_adjective}-{animal}',
       type: 'model',
@@ -330,7 +345,7 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
     const noun = extractNounFromId(shortId);
     const emoji = findEmoji(collection.config, 'model', noun);
     const updatedManifest = { ...manifest, id: shortId, id_emoji: emoji, status: 'draft' };
-    await artifactManager.edit({ artifact_id: artifact.id, manifest: updatedManifest, stage: true, _rkwargs: true });
+    await live.current.artifactManager.edit({ artifact_id: artifact.id, manifest: updatedManifest, stage: true, _rkwargs: true });
     setArtifactId(artifact.id);
 
     if (localAbort.aborted) return;
@@ -347,9 +362,10 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
     );
     const filesMap: Record<string, string> = {};
     for (const f of finalStatus.files || []) {
-      const putUrl = await artifactManager.put_file({ artifact_id: artifact.id, file_path: f.name, _rkwargs: true });
+      const putUrl = await live.current.artifactManager.put_file({ artifact_id: artifact.id, file_path: f.name, _rkwargs: true });
       filesMap[f.name] = putUrl;
     }
+    const svc = await exportService(serviceId)(live.current.server);
     await svc.push_export({ export_id, files: filesMap, _rkwargs: true });
 
     if (localAbort.aborted) return;
