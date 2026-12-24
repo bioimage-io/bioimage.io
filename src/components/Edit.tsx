@@ -10,6 +10,8 @@ import ModelTester, { TestResult } from './ModelTester';
 import ModelValidator from './ModelValidator';
 import AdvancedOptions from './AdvancedOptions';
 import HintTooltip from './HintTooltip';
+import FileNotice from './FileNotice';
+import { describeLoadFailure, requireFile, sizeFromFirstBytes } from '../utils/fileLoad';
 import { useModelRunnerConnection } from '../hooks/useModelRunnerConnection';
 import ReviewPublishArtifact from './ReviewPublishArtifact';
 import { useReviewChecklist } from '../hooks/useReviewChecklist';
@@ -155,6 +157,10 @@ const Edit: React.FC = () => {
     progress?: number;
   } | null>(null);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
+  // Files whose last load failed, by path, with the reason. Without this a failure looks like a load
+  // that is still going on.
+  const [loadFailures, setLoadFailures] = useState<Record<string, string>>({});
+  const loadsRunning = useRef(new Map<string, ReturnType<typeof loadFileContent>>());
   const [unsavedChanges, setUnsavedChanges] = useState<{[key: string]: string}>({});
   const [showComments, setShowComments] = useState(false);
   const [activeTab, setActiveTab] = useState<'files' | 'review'>(() => {
@@ -782,8 +788,9 @@ const Edit: React.FC = () => {
     }
   };
 
-  const fetchFileContent = async (file: FileNode) => {
+  const loadFileContent = async (file: FileNode) => {
     if (!artifactManager || file.isDirectory) return;
+    setLoadFailures(({ [file.path]: _earlier, ...others }) => others);
 
     try {
       setUploadStatus({
@@ -800,7 +807,7 @@ const Edit: React.FC = () => {
       
       // For text or image files, download the full content
       if (isTextFile(file.name) || isImageFile(file.name)) {
-        const response = await fetch(url);
+        const response = requireFile(await fetch(url));
         const content = isTextFile(file.name) ? 
           await response.text() : 
           await response.arrayBuffer();
@@ -821,22 +828,8 @@ const Edit: React.FC = () => {
             Range: 'bytes=0-1' // Just get the first byte to determine file existence and size
           }
         });
-        
-        // Get content-range header which contains the file size
-        const contentRange = rangeResponse.headers.get('content-range');
-        let size = 0;
-        
-        if (contentRange) {
-          // content-range format is like "bytes 0-1/12345" where 12345 is the total size
-          const match = contentRange.match(/bytes \d+-\d+\/(\d+)/);
-          if (match) {
-            size = parseInt(match[1], 10);
-          }
-        } else if (rangeResponse.headers.get('content-length')) {
-          // If there's no content-range but there is content-length
-          size = parseInt(rangeResponse.headers.get('content-length')!, 10);
-        }
-        
+        const size = sizeFromFirstBytes(rangeResponse);
+
         setUploadStatus({
           message: 'File info loaded successfully',
           severity: 'success'
@@ -850,18 +843,28 @@ const Edit: React.FC = () => {
       }
     } catch (error) {
       console.error('Error fetching file content:', error);
-      const errorMessage = error instanceof Error ? error.message : String(error);
-      const isNotFound = errorMessage.includes('FileNotFoundError') || 
-                         errorMessage.includes('does not exist') ||
-                         errorMessage.includes('Not Found') ||
-                         errorMessage.includes('404');
+      const reason = describeLoadFailure(error);
+      setLoadFailures(prev => ({ ...prev, [file.path]: reason }));
       setUploadStatus({
-        message: isNotFound 
-          ? `File '${file.name}' not found in this version. It may not have been uploaded yet.`
-          : 'Error loading file content',
+        message: `${file.name} could not be loaded`,
         severity: 'error'
       });
     }
+  };
+
+  /**
+   * The content of a file, loaded once however many ask for it at the same time.
+   *
+   * Choosing a file asks twice: the choice goes into the address, and the effect that follows the
+   * address chooses it again. As two loads, one that failed could hide the one that worked.
+   */
+  const fetchFileContent = (file: FileNode): ReturnType<typeof loadFileContent> => {
+    const key = `${artifactId}/${editVersion}/${file.path}`;
+    const running = loadsRunning.current.get(key);
+    if (running) return running;
+    const load = loadFileContent(file).finally(() => loadsRunning.current.delete(key));
+    loadsRunning.current.set(key, load);
+    return load;
   };
 
   /**
@@ -893,15 +896,15 @@ const Edit: React.FC = () => {
     setSelectedFile(file);
     setImageUrl(null);
     
-    // Only fetch content if it hasn't been loaded yet
-    if (!file.content) {
+    // Only fetch content if it hasn't been loaded yet. An empty file HAS been loaded, as ''.
+    if (file.content == null) {
       const content = await fetchFileContent(file);
-      if (content) {
+      if (content != null) {
         // Create updated file with content
         const updatedFile = { ...file, content };
         
-        // Update selected file
-        setSelectedFile(updatedFile);
+        // Update selected file, unless another one was chosen while this was loading
+        setSelectedFile(prev => prev?.path === file.path ? updatedFile : prev);
         
         // Update file in files array while preserving other files
         setFiles(prevFiles => 
@@ -917,6 +920,7 @@ const Edit: React.FC = () => {
             setImageUrl(url);
           } catch (error) {
             console.error('Error generating image URL:', error);
+            setLoadFailures(prev => ({ ...prev, [file.path]: 'It is not an image this page can show.' }));
           }
         }
       }
@@ -927,6 +931,7 @@ const Edit: React.FC = () => {
         setImageUrl(url);
       } catch (error) {
         console.error('Error generating image URL:', error);
+        setLoadFailures(prev => ({ ...prev, [file.path]: 'It is not an image this page can show.' }));
       }
     }
   };
@@ -1585,7 +1590,29 @@ const Edit: React.FC = () => {
       );
     }
 
-    if (!selectedFile.content) {
+    if (selectedFile.isDirectory) {
+      return (
+        <FileNotice
+          key={selectedFile.path}
+          title={`${selectedFile.name} is a folder`}
+          text="The files inside a folder cannot be opened on this page."
+        />
+      );
+    }
+
+    const failure = loadFailures[selectedFile.path];
+    if (failure) {
+      return (
+        <FileNotice
+          key={selectedFile.path}
+          title={`${selectedFile.name} could not be loaded`}
+          text={failure}
+          onRetry={() => handleFileSelect({ ...selectedFile, content: undefined })}
+        />
+      );
+    }
+
+    if (selectedFile.content == null) {
       return (
         <div className="h-[calc(100vh-145px)] flex flex-col items-center justify-center">
           <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mb-4"></div>
