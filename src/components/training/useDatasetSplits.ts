@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { listSplits, SplitSummary } from '../colab/brokerApi';
 import { hyphaErrorText } from '../colab/hyphaErrorText';
 
@@ -13,20 +13,24 @@ export interface DatasetSplits {
 }
 
 const same = (a: SplitSummary, b: SplitSummary) => a.label === b.label && a.name === b.name;
+const withSplit = (list: SplitSummary[], split: SplitSummary) => [...list.filter((s) => !same(s, split)), split];
 
 /** The saved data splits of a dataset, over all its labels. Reads nothing while `enabled` is false. */
 export function useDatasetSplits(server: any, artifactId: string, enabled: boolean): DatasetSplits {
   const [splits, setSplits] = useState<SplitSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
+  // Saved here since the list was asked for, so its answer may not have them.
+  const saved = useRef<SplitSummary[]>([]);
 
   useEffect(() => {
     if (!enabled || !server) return undefined;
     let active = true;
     setError(null);
+    saved.current = [];
     listSplits(server, artifactId)
       .then((found) => {
-        if (active) setSplits(found);
+        if (active) setSplits(saved.current.reduce(withSplit, found));
       })
       .catch((err) => {
         console.warn('[useDatasetSplits] Could not list the splits:', err);
@@ -39,7 +43,10 @@ export function useDatasetSplits(server: any, artifactId: string, enabled: boole
 
   const reload = useCallback(() => setTick((n) => n + 1), []);
   const put = useCallback(
-    (split: SplitSummary) => setSplits((prev) => [...(prev ?? []).filter((s) => !same(s, split)), split]),
+    (split: SplitSummary) => {
+      saved.current = withSplit(saved.current, split);
+      setSplits((prev) => withSplit(prev ?? [], split));
+    },
     [],
   );
   return { splits, error, reload, put };

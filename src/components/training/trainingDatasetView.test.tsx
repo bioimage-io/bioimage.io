@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import DatasetOverview from '../colab/DatasetOverview';
@@ -46,6 +46,8 @@ const mockCreateSplit = jest.fn();
 const mockStart = jest.fn();
 const mockSetCheckpoint = jest.fn();
 const mockDiscoverLabels = jest.fn();
+const mockLabelsListed = { value: true };
+beforeEach(() => { mockLabelsListed.value = true; });
 const mockListImages = jest.fn();
 const mockLabelTotals = jest.fn();
 const mockAnnotatedStems = jest.fn();
@@ -72,7 +74,7 @@ jest.mock('../colab/DeleteArtifactModal', () => ({
 jest.mock('../colab/datasetApi', () => ({
   ...jest.requireActual('../colab/datasetApi'),
   discoverLabels: (...a: unknown[]) => mockDiscoverLabels(...a),
-  discoverLabelsWithStatus: async (...a: unknown[]) => ({ labels: await mockDiscoverLabels(...a), listed: true }),
+  discoverLabelsWithStatus: async (...a: unknown[]) => ({ labels: await mockDiscoverLabels(...a), listed: mockLabelsListed.value }),
   listImages: (...a: unknown[]) => mockListImages(...a),
   getLabelTotals: (...a: unknown[]) => mockLabelTotals(...a),
   getAnnotatedStems: (...a: unknown[]) => mockAnnotatedStems(...a),
@@ -891,5 +893,410 @@ describe('which trainers the page offers', () => {
       expect(start).toHaveAttribute('title', 'Asking the training service which models it can train.');
       expect(screen.queryByText(REFUSAL)).toBeNull();
     });
+  });
+});
+
+describe('small gaps between the page, its address and what is still loading', () => {
+  const later = <T,>() => {
+    let arrive: (v: T) => void = () => {};
+    return { answer: new Promise<T>((r) => { arrive = r; }), arrive: (v: T) => act(async () => { arrive(v); }) };
+  };
+  const cpsam = { model_type: 'cpsam', backend: 'cellpose', family: 'cellpose', size: 'base', trainable: true };
+  const RUN = { session_id: '2026-01-01-000000-aaaaaaaa', model_type: 'cpsam', backend: 'cellpose', status: 'COMPLETED', checkpoint_available: true };
+  const trainReady = () => {
+    mockCapabilities.value = { models: [cpsam, { ...cpsam, model_type: 'vit_b_lm', backend: 'microsam', family: 'lm' }], parameters: [] };
+    mockSessions.value = { a: RUN };
+    mockListSplits.mockResolvedValue([summary(), summary('second')]);
+    mockGetDatasetIndex.mockResolvedValue({ images: [], labels: [{ name: LABEL }] });
+    mockGetTrainingUrls.mockResolvedValue({ train: [{ stem: 'a' }], test: [] });
+  };
+  const address = () => Object.fromEntries(new URLSearchParams(where()!.split('?')[1]));
+  const pickSecond = async () =>
+    userEvent.selectOptions(await screen.findByLabelText('Data split'), await screen.findByRole('option', { name: 'cells: second' }));
+  const pressed = (name: string) => screen.getByRole('button', { name }).className.includes('bg-purple-50');
+
+  it('names the base model in the address again when another split ends the choice of a run', async () => {
+    trainReady();
+    trainPage(`?label=${LABEL}&split=saved`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Cellpose-SAM' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Previous run' })).toBeEnabled());
+    await userEvent.click(screen.getByRole('button', { name: 'Previous run' }));
+    expect(address()).toMatchObject({ resume: RUN.session_id });
+    await pickSecond();
+    await waitFor(() => expect(pressed('Base model')).toBe(true));
+    expect(address()).toEqual({ label: LABEL, split: 'second', model: 'cpsam' });
+  });
+
+  /**
+   * What a run would start from here, and what it would after a reload: the
+   * page is opened fresh at the address it wrote. A page and an address that
+   * each say something else are then two different calls.
+   */
+  const startsFrom = async () => {
+    const call = async () => {
+      const start = await screen.findByRole('button', { name: 'Start training' });
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Previous run' })).toBeEnabled());
+      await waitFor(() => expect(start).toBeEnabled());
+      mockStart.mockReset();
+      mockStart.mockRejectedValue(new Error('not today'));
+      await userEvent.click(start);
+      await waitFor(() => expect(mockStart).toHaveBeenCalled());
+      const { model_type, resume_session_id, label } = mockStart.mock.calls[0][0];
+      return { model_type, resume_session_id, label };
+    };
+    const here = await call();
+    const again = where()!;
+    cleanup();
+    app(again);
+    return { here, reloaded: await call() };
+  };
+  const pick = async (name: string) =>
+    userEvent.selectOptions(await screen.findByLabelText('Data split'), await screen.findByRole('option', { name: new RegExp(`cells: ${name}`) }));
+  const OWN = { checkpoint: { session_id: RUN.session_id, model_type: 'cpsam' } };
+  const RUN2 = { ...RUN, session_id: '2026-01-02-000000-bbbbbbbb' };
+  const startable = (second: object = {}) => {
+    trainReady();
+    mockListSplits.mockResolvedValue([summary('saved', OWN), summary('second', second)]);
+    mockGetTrainingUrls.mockResolvedValue({
+      train: [{ stem: 'a', image_url: 'https://x/a.png', geojson_url: '' }],
+      test: [{ stem: 'b', image_url: 'https://x/b.png', geojson_url: '' }],
+    });
+    setTrainingServiceOverride('x/y:model-finetune');
+  };
+  afterEach(() => setTrainingServiceOverride(null));
+
+  it.each<[string, string, string[], object?]>([
+    ['a run of a link, an untrained split, and back', '&split=saved&model=cpsam&resume=RUN', ['second', 'saved']],
+    ['a base model of a link, and back', '&split=saved&model=cpsam', ['second', 'saved']],
+    ['a link whose split is gone', '&split=gone&model=cpsam&resume=RUN', ['second']],
+    ['a link that names no split', '&model=cpsam&resume=RUN', ['second']],
+    ['no choice at all, and another trained split', '&split=saved', ['second'], { checkpoint: { session_id: RUN2.session_id } }],
+  ])('starts the same after a reload: %s', async (_what, search, picks, second = {}) => {
+    startable(second);
+    mockSessions.value = { a: RUN, b: RUN2 };
+    trainPage(`?label=${LABEL}${search.replace('RUN', RUN.session_id)}`);
+    for (const name of picks) await pick(name);
+    // The preset model is not one of this service, so pick one where nothing else says it.
+    if (pressed('Base model') && !/model=/.test(where()!)) await userEvent.click(screen.getByRole('button', { name: 'Cellpose-SAM' }));
+    const { here, reloaded } = await startsFrom();
+    expect(reloaded).toEqual(here);
+  });
+
+  it('the same after a base model, a previous run, an untrained split, and back', async () => {
+    startable();
+    trainPage(`?label=${LABEL}&split=saved`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Cellpose-SAM' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Previous run' })).toBeEnabled());
+    await userEvent.click(screen.getByRole('button', { name: 'Previous run' }));
+    await pick('second');
+    await pick('saved');
+    const { here, reloaded } = await startsFrom();
+    expect(reloaded).toEqual(here);
+  });
+
+  it('the same when the runs are listed only after the split was changed', async () => {
+    startable({ checkpoint: { session_id: RUN2.session_id } });
+    const runs = later<unknown>();
+    mockSessions.value = runs.answer as unknown as Record<string, unknown>;
+    trainPage(`?label=${LABEL}&split=saved&model=cpsam&resume=${RUN.session_id}`);
+    await pick('second');
+    await runs.arrive({ a: RUN, b: RUN2 });
+    const { here, reloaded } = await startsFrom();
+    expect(here.resume_session_id).toBe(RUN2.session_id);
+    expect(reloaded).toEqual(here);
+  });
+
+  it.each(['&split=gone', ''])('drops the run of a link ("%s") when a split is picked, on the page and in the address', async (split) => {
+    startable();
+    trainPage(`?label=${LABEL}${split}&model=cpsam&resume=${RUN.session_id}`);
+    await pick('second');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Previous run' })).toBeEnabled());
+    expect(pressed('Base model')).toBe(true);
+    expect(address()).toEqual({ label: LABEL, split: 'second' });
+  });
+
+  it('keeps a split that was saved before the list of all splits arrived', async () => {
+    const all = later<unknown>();
+    mockListSplits.mockImplementation((_s: unknown, _a: unknown, label?: string) => (label ? Promise.resolve([]) : all.answer));
+    mockCreateSplit.mockImplementation(async (_s, _a, label, name, train, test) => doc(name, { label, train, test }));
+    mockGetSplit.mockImplementation(async (_s, _a, _label, name) => doc(name));
+    splitView();
+    await userEvent.click(await screen.findByRole('button', { name: /^a is unused/i }));
+    await userEvent.click(screen.getByRole('button', { name: 'Create data split' }));
+    await waitFor(() => expect(mockCreateSplit).toHaveBeenCalled());
+    await all.arrive([]);
+    await userEvent.click(screen.getByRole('button', { name: /back/i }));
+    expect(await screen.findByTestId('data-split')).toHaveTextContent('Data splits (1)');
+  });
+
+  it('says it is loading, and not that there is nothing, until labels and annotations are read', async () => {
+    const labels = later<unknown>();
+    mockDiscoverLabels.mockReturnValue(labels.answer);
+    app(`/colab/${ALIAS}`);
+    expect(await screen.findByText('Loading labels...')).toBeInTheDocument();
+    expect(screen.queryByText(/No labels yet/)).toBeNull();
+    // The hint names this button, so it can be used.
+    expect(screen.getByTestId('data-split')).toBeEnabled();
+    await labels.arrive([{ name: LABEL, description: '' }]);
+    await waitFor(() => expect(screen.queryByText('Loading labels...')).toBeNull());
+  });
+
+  it('says so when the labels could not be read, instead of "no labels"', async () => {
+    mockDiscoverLabels.mockResolvedValue([]);
+    mockLabelsListed.value = false;
+    app(`/colab/${ALIAS}`);
+    expect(await screen.findByText('Could not read the labels. Refresh the list to try again.')).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/[Nn]o labels/);
+    expect(screen.queryByTestId('dataset-next-step-define-task')).toBeNull();
+  });
+
+  it('the same in the split view, and "none" only once that is known', async () => {
+    const stems = later<Set<string>>();
+    mockAnnotatedStems.mockReturnValue(stems.answer);
+    splitView();
+    const panel = await screen.findByTestId('images-panel');
+    await waitFor(() => expect(panel).toHaveTextContent('Loading annotations...'));
+    expect(panel).not.toHaveTextContent(/0 annotated|No annotated images yet/);
+    await stems.arrive(new Set());
+    await waitFor(() => expect(panel).toHaveTextContent('No annotated images yet for this label.'));
+    expect(panel).toHaveTextContent('0 annotated');
+  });
+
+  it('claims no number while the images themselves are still being listed', async () => {
+    const images = later<unknown>();
+    mockListImages.mockReturnValue(images.answer);
+    splitView();
+    const panel = await screen.findByTestId('images-panel');
+    await waitFor(() => expect(mockAnnotatedStems).toHaveBeenCalled());
+    await act(async () => {});
+    expect(panel).not.toHaveTextContent(/0 annotated|0 total/);
+    await images.arrive([{ stem: 'a', format: 'tif' }]);
+    await waitFor(() => expect(panel).toHaveTextContent('1 annotated'));
+  });
+
+  it('says so when the annotations could not be read, and keeps the last list when that happens later', async () => {
+    // The real reader, over files that cannot be listed.
+    const { getAnnotatedStems } = jest.requireActual('../colab/datasetApi');
+    const broken = { list_files: async () => { throw new Error('connection lost'); } };
+    const unreadable = (_m: unknown, ...rest: unknown[]) => getAnnotatedStems(broken, ...rest);
+    mockAnnotatedStems.mockImplementation(unreadable);
+    splitView();
+    const panel = await screen.findByTestId('images-panel');
+    await waitFor(() => expect(panel).toHaveTextContent('Could not read the annotations. Refresh the list to try again.'), { timeout: 20000 });
+    const refresh = async () => {
+      await waitFor(() => expect(screen.getByTitle('Refresh image list')).toBeEnabled(), { timeout: 20000 });
+      await userEvent.click(screen.getByTitle('Refresh image list'));
+    };
+    mockAnnotatedStems.mockImplementation(async () => new Set(['a']));
+    await refresh();
+    await waitFor(() => expect(panel).toHaveTextContent('1 annotated'));
+    mockAnnotatedStems.mockImplementation(unreadable);
+    await refresh();
+    await waitFor(() => expect(panel).toHaveTextContent('Could not refresh the annotations. This list may be out of date.'), { timeout: 20000 });
+    expect(panel).toHaveTextContent('1 annotated');
+    mockAnnotatedStems.mockImplementation(async () => new Set(['a']));
+    await refresh();
+    await waitFor(() => expect(panel).not.toHaveTextContent('Could not refresh'));
+  }, 60000);
+
+  it('offers no way to delete an image while a split is made', async () => {
+    splitView();
+    await screen.findByRole('button', { name: /^a is unused/i });
+    expect(screen.queryByRole('button', { name: /Delete image/ })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: /back/i }));
+    expect((await screen.findAllByRole('button', { name: /Delete image/ })).length).toBeGreaterThan(0);
+  });
+
+  it('keeps a choice when its image leaves the list for a moment', async () => {
+    splitView();
+    await userEvent.click(await screen.findByRole('button', { name: /^a is unused/i }));
+    expect(await screen.findByRole('button', { name: /^a is train/i })).toBeInTheDocument();
+    // An older answer, from before the annotation was there.
+    mockAnnotatedStems.mockResolvedValue(new Set());
+    await userEvent.click(screen.getByTitle('Refresh image list'));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^a is /i })).toBeNull());
+    expect(screen.getByRole('button', { name: 'Create data split' })).toBeDisabled();
+    mockAnnotatedStems.mockResolvedValue(new Set(['a']));
+    await waitFor(() => expect(screen.getByTitle('Refresh image list')).toBeEnabled());
+    await userEvent.click(screen.getByTitle('Refresh image list'));
+    expect(await screen.findByRole('button', { name: /^a is train/i })).toBeInTheDocument();
+  });
+
+  describe('the steps on a training page opened by its link', () => {
+    const ticked = (step: string) => screen.getByTestId(`flow-step-${step}`).textContent;
+    beforeEach(() => sessionStorage.clear());
+
+    it('are ticked when the dataset has a split, which needs all three', async () => {
+      trainReady();
+      trainPage();
+      for (const step of ['data', 'labels', 'annotate']) await waitFor(() => expect(ticked(step)).toContain('(done)'));
+    });
+
+    it('are ticked as far as is known without one', async () => {
+      mockGetDatasetIndex.mockResolvedValue({ images: [{ stem: 'a' }], labels: [{ name: LABEL }] });
+      trainPage();
+      await waitFor(() => expect(ticked('labels')).toContain('(done)'));
+      expect(ticked('data')).toContain('(done)');
+      expect(ticked('annotate')).not.toContain('(done)');
+    });
+
+    it('stay plain when nothing could be read', async () => {
+      mockGetDatasetIndex.mockRejectedValue(new Error('no'));
+      mockListSplits.mockRejectedValue(new Error('no'));
+      trainPage();
+      await screen.findByText(/Could not read the data splits/);
+      for (const step of ['data', 'labels', 'annotate']) expect(ticked(step)).not.toContain('(done)');
+    });
+  });
+});
+
+/**
+ * A saved split can be extended and never corrected. One was saved with 1 of 10
+ * images: the page still had the annotated images of the label opened before,
+ * and Auto-distribute worked on those.
+ */
+describe('a split is only ever made from the whole list of its own label', () => {
+  const TEN = Array.from({ length: 10 }, (_, i) => `n${i}`);
+  const later = <T,>() => {
+    let arrive: (v: T) => void = () => {};
+    let refuse: (e: Error) => void = () => {};
+    return { answer: new Promise<T>((r, x) => { arrive = r; refuse = x; }), arrive: (v: T) => act(async () => { arrive(v); }), refuse: (e: Error) => act(async () => { refuse(e); }) };
+  };
+  const auto = () => screen.getByRole('button', { name: 'Auto-distribute' });
+  const save = () => screen.getByRole('button', { name: 'Create data split' });
+  const list = () => screen.getByTestId('images-panel');
+  beforeEach(() => {
+    mockDiscoverLabels.mockResolvedValue([{ name: LABEL, description: '' }, { name: 'dividing', description: '' }]);
+    mockListImages.mockResolvedValue(TEN.map((stem) => ({ stem, format: 'tif' })));
+    mockCreateSplit.mockImplementation(async (_s, _a, label, name, train, test) => doc(name, { label, train, test }));
+    mockGetSplit.mockImplementation(async (_s, _a, _label, name) => doc(name));
+  });
+  const saved = () => { const [, , , , train, test] = mockCreateSplit.mock.calls[0]; return train.length + test.length; };
+
+  it('nothing can be chosen or saved until the annotated images are read, and the page says so', async () => {
+    const stems = later<Set<string>>();
+    mockAnnotatedStems.mockReturnValue(stems.answer);
+    splitView();
+    await screen.findByRole('button', { name: 'Auto-distribute' });
+    await waitFor(() => expect(screen.getByTestId('split-pending')).toHaveTextContent('Loading annotations...'));
+    expect(auto()).toBeDisabled();
+    expect(save()).toBeDisabled();
+    await stems.arrive(new Set(TEN));
+    await waitFor(() => expect(auto()).toBeEnabled());
+  });
+
+  it('nor when they could not be read, though a saved split can still be trained on', async () => {
+    mockAnnotatedStems.mockRejectedValue(new Error('connection lost'));
+    mockListSplits.mockResolvedValue([summary()]);
+    mockGetSplit.mockResolvedValue(doc());
+    splitView();
+    await waitFor(() => expect(screen.getByTestId('split-pending')).toHaveTextContent(/Could not read the annotations/));
+    expect(auto()).toBeDisabled();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Continue to training' })).toHaveAttribute('aria-disabled', 'false'));
+  });
+
+  it('after a change of label nothing works on the images of the label before', async () => {
+    const nuclei = later<Set<string>>();
+    mockAnnotatedStems.mockImplementation((_m: unknown, _a: unknown, label: string) =>
+      label === 'dividing' ? Promise.resolve(new Set(['n0'])) : nuclei.answer);
+    app(`/colab/${ALIAS}?view=split&label=dividing`, <Link to={`/colab/${ALIAS}?view=split&label=${LABEL}`}>other label</Link>);
+    await waitFor(() => expect(auto()).toBeEnabled());
+    await userEvent.click(screen.getByText('other label'));
+    await waitFor(() => expect(auto()).toBeDisabled());
+    expect(screen.queryByRole('button', { name: /^n0 is/ })).toBeNull();
+    await nuclei.arrive(new Set(TEN));
+    await waitFor(() => expect(auto()).toBeEnabled());
+    await userEvent.click(auto());
+    await userEvent.click(save());
+    await waitFor(() => expect(mockCreateSplit).toHaveBeenCalledTimes(1));
+    // All but the two that stay out to score the model on.
+    expect(saved()).toBe(8);
+  });
+
+  it('a late answer for the label before is not taken for the one that is open', async () => {
+    const old = later<Set<string>>();
+    mockAnnotatedStems.mockImplementation((_m: unknown, _a: unknown, label: string) =>
+      label === 'dividing' ? old.answer : Promise.resolve(new Set(TEN)));
+    app(`/colab/${ALIAS}?view=split&label=dividing`, <Link to={`/colab/${ALIAS}?view=split&label=${LABEL}`}>other label</Link>);
+    await waitFor(() => expect(mockAnnotatedStems).toHaveBeenCalled());
+    await userEvent.click(screen.getByText('other label'));
+    await waitFor(() => expect(list()).toHaveTextContent('10 annotated'));
+    await old.arrive(new Set(['n0']));
+    expect(list()).toHaveTextContent('10 annotated');
+    expect(auto()).toBeEnabled();
+  });
+
+  it('a late list of the labels does not take the page back to the label before', async () => {
+    mockAnnotatedStems.mockImplementation((_m: unknown, _a: unknown, label: string) =>
+      Promise.resolve(new Set(label === 'dividing' ? ['n0'] : TEN)));
+    const labels = later<unknown>();
+    mockDiscoverLabels.mockReturnValueOnce(labels.answer);
+    app(`/colab/${ALIAS}?view=split&label=dividing`, <Link to={`/colab/${ALIAS}?view=split&label=${LABEL}`}>other label</Link>);
+    await waitFor(() => expect(mockDiscoverLabels).toHaveBeenCalled());
+    await userEvent.click(screen.getByText('other label'));
+    await waitFor(() => expect(list()).toHaveTextContent('10 annotated'));
+    await labels.arrive([{ name: LABEL, description: '' }, { name: 'dividing', description: '' }]);
+    expect(screen.getByRole('heading', { name: `Data split: ${LABEL}` })).toBeInTheDocument();
+    expect(list()).toHaveTextContent('10 annotated');
+  });
+
+  it('a split saved for one label is not opened under another one', async () => {
+    mockAnnotatedStems.mockResolvedValue(new Set(TEN));
+    const answer = later<unknown>();
+    mockCreateSplit.mockReturnValue(answer.answer);
+    app(`/colab/${ALIAS}?view=split&label=dividing`, <Link to={`/colab/${ALIAS}?view=split&label=${LABEL}`}>other label</Link>);
+    await waitFor(() => expect(auto()).toBeEnabled());
+    await userEvent.click(auto());
+    await userEvent.click(save());
+    await waitFor(() => expect(mockCreateSplit).toHaveBeenCalled());
+    await userEvent.click(screen.getByText('other label'));
+    await answer.arrive(doc('default', { label: 'dividing', train: ['n0'] }));
+    await waitFor(() => expect(auto()).toBeEnabled());
+    expect(screen.queryByRole('option', { name: /^default/ })).toBeNull();
+    expect(save()).toBeInTheDocument();
+    // It is saved, and the dataset page counts it.
+    await userEvent.click(screen.getByRole('button', { name: /back/i }));
+    expect(await screen.findByTestId('data-split')).toHaveTextContent('Data splits (1)');
+  });
+
+  it('does not save when more images are annotated than the user chose from, and says how many', async () => {
+    mockAnnotatedStems.mockResolvedValue(new Set(['n0']));
+    splitView();
+    await waitFor(() => expect(auto()).toBeEnabled());
+    await userEvent.click(await screen.findByRole('button', { name: /^n0 is unused/ }));
+    mockAnnotatedStems.mockResolvedValue(new Set(TEN));
+    await userEvent.click(save());
+    expect(await screen.findByText('Not saved: 9 images are new in the list. Check the split and save it again.')).toBeInTheDocument();
+    expect(mockCreateSplit).not.toHaveBeenCalled();
+    expect(list()).toHaveTextContent('10 annotated');
+    // What was chosen is still chosen.
+    expect(screen.getByRole('button', { name: /^n0 is train/ })).toBeInTheDocument();
+    await userEvent.click(auto());
+    await userEvent.click(save());
+    await waitFor(() => expect(mockCreateSplit).toHaveBeenCalledTimes(1));
+    expect(saved()).toBe(8);
+    expect(screen.queryByText(/Not saved/)).toBeNull();
+  });
+
+  it('does not save when an image is gone', async () => {
+    mockAnnotatedStems.mockResolvedValue(new Set(TEN));
+    splitView();
+    await waitFor(() => expect(auto()).toBeEnabled());
+    await userEvent.click(auto());
+    mockAnnotatedStems.mockResolvedValue(new Set(TEN.slice(1)));
+    await userEvent.click(save());
+    expect(await screen.findByText('Not saved: 1 image is gone from the list. Check the split and save it again.')).toBeInTheDocument();
+    expect(mockCreateSplit).not.toHaveBeenCalled();
+  });
+
+  it('does not save when the list could not be checked, and says so', async () => {
+    mockAnnotatedStems.mockResolvedValue(new Set(TEN));
+    splitView();
+    await waitFor(() => expect(auto()).toBeEnabled());
+    await userEvent.click(auto());
+    mockAnnotatedStems.mockRejectedValue(new Error('connection lost'));
+    await userEvent.click(save());
+    expect(await screen.findByText('Not saved: the annotated images could not be read. Try again.')).toBeInTheDocument();
+    expect(mockCreateSplit).not.toHaveBeenCalled();
   });
 });

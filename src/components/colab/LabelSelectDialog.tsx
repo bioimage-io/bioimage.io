@@ -63,7 +63,7 @@ const LabelSelectDialog: React.FC<LabelSelectDialogProps> = ({
           found.map((label) =>
             limit(async () => {
               try {
-                const stems = await getAnnotatedStems(artifactManager, artifactId, label.name);
+                const stems = await getAnnotatedStems(artifactManager, artifactId, label.name, true);
                 if (active) {
                   setCounts((prev) => ({ ...prev, [label.name]: stems.size }));
                 }

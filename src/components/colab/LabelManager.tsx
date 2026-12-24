@@ -17,6 +17,10 @@ export interface LabelManagerProps {
   role: 'owner' | 'manager';
   /** Already sorted by the parent (percentage annotated desc, then total desc). */
   labels: DatasetLabelRef[];
+  /** The labels are not read yet, so an empty list says nothing. */
+  loading?: boolean;
+  /** They could not be read. */
+  failed?: boolean;
   labelTotals: Record<string, LabelTotals>;
   totalImages: number;
   /** The label the per-label panels (progress view, annotation browser) follow. */
@@ -68,6 +72,8 @@ const LabelManager: React.FC<LabelManagerProps> = ({
   artifactId,
   role,
   labels,
+  loading = false,
+  failed = false,
   labelTotals,
   totalImages,
   selectedLabel,
@@ -259,7 +265,13 @@ const LabelManager: React.FC<LabelManagerProps> = ({
       )}
 
       {labels.length === 0 ? (
-        <p className="text-sm text-gray-400">No labels yet. Create one to start annotating.</p>
+        <p className="text-sm text-gray-400">
+          {failed
+            ? 'Could not read the labels. Refresh the list to try again.'
+            : loading
+            ? 'Loading labels...'
+            : 'No labels yet. Create one to start annotating.'}
+        </p>
       ) : (
         <div className="space-y-1.5 flex-1 min-h-0 overflow-y-auto -mx-1 px-1">
           {labels.map((label) => {

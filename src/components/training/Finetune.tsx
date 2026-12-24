@@ -55,6 +55,10 @@ export interface FinetuneProps {
   artifactManager: any;
 }
 
+/** Shown before anybody picks one. */
+const PRESET_MODEL = 'vit_t_lm';
+const NO_START = { model: null, resume: null, initArtifact: null, initFile: null, initStaged: null };
+
 interface TrainFormProps extends FinetuneProps {
   /** The page's address, and the only way this page changes it. */
   address: URLSearchParams;
@@ -242,14 +246,15 @@ const TrainForm: React.FC<TrainFormProps> = ({
   const putInAddress = (parts: Record<string, string | null | undefined>) => {
     const next = new URLSearchParams(address);
     Object.entries(parts).forEach(([k, v]) => (v ? next.set(k, v) : next.delete(k)));
-    writeAddress(next);
+    if (next.toString() !== address.toString()) writeAddress(next);
   };
-  const NO_START = { model: null, resume: null, initArtifact: null, initFile: null, initStaged: null };
 
   // --- What it starts from ---
-  // Read once: from then on this form's own state decides, and writes the
-  // address. An address that comes from outside gives a new form, see below. An exported model is the artifact holding it, the package member
-  // with the weights, and whether it is still an unpublished draft.
+  // The address is read once. From then on this form's own state decides, and
+  // the address is written from it, below. An address that comes from outside
+  // gives a new form, see `Finetune`. An exported model is the artifact holding
+  // it, the package member with the weights, and whether it is still an
+  // unpublished draft.
   const [asked] = useState(() => {
     const model = address.get('model');
     const resume = address.get('resume');
@@ -267,15 +272,15 @@ const TrainForm: React.FC<TrainFormProps> = ({
         : null;
     const source: CheckpointSource = resume ? 'session' : exported ? 'exported' : 'base';
     return {
-      model,
-      run: model && resume ? { session_id: resume, model_type: model } : null,
+      // With a run or an exported model, `model` only says what that one is.
+      baseModel: source === 'base' ? model : null,
+      run: resume ? { session_id: resume, model_type: model ?? undefined } : null,
       exported,
       // A link that names a model means that start, not the split's last run.
-      start: model ? { source, runId: resume } : null,
+      start: model || resume ? { source, runId: resume } : null,
     };
   });
-  const [baseModel, setBaseModel] = useState(asked.model ?? 'vit_t_lm');
-  const [baseModelPicked, setBaseModelPicked] = useState(asked.model !== null);
+  const [baseModel, setBaseModel] = useState(asked.baseModel ?? PRESET_MODEL);
   const [exportedId, setExportedId] = useState<string | null>(asked.exported?.artifactId ?? null);
 
   const {
@@ -298,12 +303,10 @@ const TrainForm: React.FC<TrainFormProps> = ({
     linkedRun: asked.run,
     linkedExport: asked.exported,
   });
-  const splitKey = chosen ? `${chosen.label}/${chosen.name}` : '';
-  const { source, runId, pickSource, pickRun } = useStartFrom({
+  const { picked, source, runId, pickSource, pickRun, endRun } = useStartFrom({
     splitRun: chosen?.checkpoint?.session_id ?? null,
-    split: splitKey,
     runs,
-    scope: splitKey,
+    hasBase: baseModel !== PRESET_MODEL,
     asked: asked.start,
   });
   const run = source === 'session' ? runs.find((r) => r.session_id === runId) ?? null : null;
@@ -313,28 +316,35 @@ const TrainForm: React.FC<TrainFormProps> = ({
   const pendingModelType = run?.model_type ?? exported?.modelType ?? baseModel;
   const checkpointChosen = source === 'base' || !!run || !!exported;
 
-  const trainerOffers = (model: string) => isModelOffered(buildTrainingModelOptions(trainingCapabilities), model);
-  const putStart = (next: CheckpointSource, run_: typeof run, exported_: typeof exported) =>
-    putInAddress({
-      label: pendingLabel,
-      split: pendingSplit,
-      ...NO_START,
-      ...(next === 'session' && run_ ? { model: run_.model_type, resume: run_.session_id } : {}),
-      ...(next === 'exported' && exported_
-        ? {
-            model: exported_.modelType,
-            initArtifact: exported_.artifactId,
-            initFile: exported_.checkpointFile,
-            initStaged: exported_.staged ? '1' : null,
-          }
-        : {}),
-      ...(next === 'base' ? { model: baseModelPicked || trainerOffers(baseModel) ? baseModel : null } : {}),
-    });
+  // THE ADDRESS IS WRITTEN HERE AND NOWHERE ELSE, from what the page starts
+  // from. Only a choice is written: the default follows from the split, and
+  // comes out the same after a reload.
+  const start = !picked
+    ? NO_START
+    : source === 'base'
+    ? { ...NO_START, model: baseModel }
+    : source === 'session'
+    ? { ...NO_START, model: run?.model_type ?? null, resume: runId }
+    : exported
+    ? {
+        ...NO_START,
+        model: exported.modelType,
+        initArtifact: exported.artifactId,
+        initFile: exported.checkpointFile,
+        initStaged: exported.staged ? '1' : null,
+      }
+    : null;
+  const inAddress = start && JSON.stringify({ ...(picked && chosen ? { label: pendingLabel, split: pendingSplit } : {}), ...start });
+  useEffect(() => {
+    if (inAddress) putInAddress(JSON.parse(inAddress));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inAddress]);
+
   const handlePickSource = (next: CheckpointSource) => {
     pickSource(next);
-    const first = exports.find((c) => c.artifactId === exportedId) ?? exports[0] ?? null;
-    if (next === 'exported') setExportedId(first?.artifactId ?? null);
-    putStart(next, runs.find((r) => r.session_id === runId) ?? runs[0] ?? null, first);
+    if (next === 'exported' && !exports.some((c) => c.artifactId === exportedId)) {
+      setExportedId(exports[0]?.artifactId ?? null);
+    }
   };
 
   // Whether the split named in the query string holds anything trainable.
@@ -476,7 +486,8 @@ const TrainForm: React.FC<TrainFormProps> = ({
     !!trainingCapabilities &&
     isModelOffered(buildTrainingModelOptions(trainingCapabilities), pendingModelType);
   // The preset base model nobody picked is a choice still to make, not a refusal.
-  const modelMissing = source === 'base' && !baseModelPicked && !!trainingCapabilities && !trainerOffered;
+  const modelMissing =
+    source === 'base' && baseModel === PRESET_MODEL && !!trainingCapabilities && !trainerOffered;
   const trainerRefused = !!trainingCapabilities && !trainerOffered && !modelMissing;
 
   // `haveTrainingTarget` is derived just above, from the live worker list.
@@ -745,6 +756,8 @@ const TrainForm: React.FC<TrainFormProps> = ({
         datasetName={datasetName}
         here={TRAINING_PAGE}
         step="train"
+        server={server}
+        hasSplit={splits && splits.length > 0}
       />
       <div className="mb-6">
         <div className="flex items-center gap-2">
@@ -805,9 +818,9 @@ const TrainForm: React.FC<TrainFormProps> = ({
             value={chosen ? String(splits.indexOf(chosen)) : ''}
             onChange={(e) => {
               const next = splits[Number(e.target.value)];
-              // A base model or an exported model picked by hand stays. A run
-              // belongs to the split it was picked for.
-              putInAddress({ ...(source === 'session' ? NO_START : {}), label: next.label, split: next.name });
+              // A run belongs to the split it was picked for.
+              endRun();
+              putInAddress({ label: next.label, split: next.name });
             }}
             disabled={starting}
             className="mb-3 w-full rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm focus:border-purple-500 focus:ring-2 focus:ring-purple-500"
@@ -857,9 +870,7 @@ const TrainForm: React.FC<TrainFormProps> = ({
               modelType={baseModel}
               onModelTypeChange={(value) => {
                 setBaseModel(value);
-                setBaseModelPicked(true);
                 pickSource('base');
-                putInAddress({ label: pendingLabel, split: pendingSplit, ...NO_START, model: value });
               }}
               trainingCapabilities={trainingCapabilities}
               trainingCapabilitiesLoading={capabilitiesLoading}
@@ -868,17 +879,11 @@ const TrainForm: React.FC<TrainFormProps> = ({
               resumableSessions={runs}
               resumableSessionsLoading={runsLoading}
               resumeSessionId={runId}
-              onResumeSessionIdChange={(id) => {
-                pickRun(id);
-                putStart('session', runs.find((r) => r.session_id === id) ?? null, null);
-              }}
+              onResumeSessionIdChange={pickRun}
               exportedCheckpoints={exports}
               exportedCheckpointsLoading={exportsLoading}
               exportedCheckpointId={exportedId}
-              onExportedCheckpointIdChange={(id) => {
-                setExportedId(id);
-                putStart('exported', null, exports.find((c) => c.artifactId === id) ?? null);
-              }}
+              onExportedCheckpointIdChange={setExportedId}
               initCheckpointSupported={supportsInitCheckpoint(trainingCapabilities)}
             />
           )}

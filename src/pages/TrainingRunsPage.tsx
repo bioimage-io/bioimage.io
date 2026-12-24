@@ -44,7 +44,7 @@ const TrainingRunsPage: React.FC = () => {
   return (
     <div className="min-h-screen bg-gradient-to-br from-gray-50 via-purple-50/30 to-blue-50/30">
       <div className="max-w-[1100px] mx-auto px-6 py-8">
-        <TrainingBreadcrumb alias={alias} datasetName={datasetName} here={RUNS_PAGE} step="evaluate" />
+        <TrainingBreadcrumb alias={alias} datasetName={datasetName} here={RUNS_PAGE} step="evaluate" server={server} />
 
         {/* WHAT JUST HAPPENED, said once. Arriving here used to be silent: the
             configuration page navigated after a successful start and the reader

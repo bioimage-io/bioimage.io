@@ -32,7 +32,9 @@ export interface SplitBuilderProps {
   // train/test membership isn't known yet, so staging changes or starting
   // training during this window would race against stale (empty) state.
   activeSplitLoading: boolean;
-  /** False until the selected saved split's own contents have been read. */
+  /** The selected saved split's own contents have been read. */
+  splitRead: boolean;
+  /** That, and the images to choose from. Nothing can be chosen or saved before. */
   splitKnown: boolean;
   /** Shown in place of the counts while the split's contents are not known. */
   splitPending: string | null;
@@ -72,6 +74,7 @@ const SplitBuilder: React.FC<SplitBuilderProps> = ({
   activeSplitName,
   activeSplit,
   activeSplitLoading,
+  splitRead,
   splitKnown,
   splitPending,
   heldOutOnly,
@@ -122,7 +125,7 @@ const SplitBuilder: React.FC<SplitBuilderProps> = ({
     ? SPLIT_FIRST
     : hasStagedChanges
     ? 'Save your changes to the split first'
-    : activeSplitLoading || !splitKnown
+    : activeSplitLoading || !splitRead
     ? 'Loading the split...'
     : lockedTrainCount === 0
     ? 'This split has no training images yet'

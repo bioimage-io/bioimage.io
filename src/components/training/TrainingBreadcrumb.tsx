@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import FlowStepBar from '../colab/FlowStepBar';
-import { FlowStepId, flowStepPath, flowSteps, recallDoneCounts } from '../colab/datasetFlow';
+import { FlowCounts, FlowStepId, flowStepPath, flowSteps, recallDoneCounts } from '../colab/datasetFlow';
+import { getDatasetIndex, listSplits } from '../colab/brokerApi';
 import { buildAnnotateQuery, toArtifactId } from '../colab/datasetApi';
 
 /**
@@ -25,12 +26,56 @@ export interface TrainingBreadcrumbProps {
   datasetName?: string | null;
   /** Where the reader is, the last crumb, not a link. */
   here: string;
-  /**
-   * This page's step in the five-step flow, to show the step bar under the
-   * trail. The training pages do not load the dataset's counts, so earlier
-   * steps show as open rather than done; none is ever shown locked.
-   */
+  /** This page's step in the five-step flow, to show the step bar under the trail. */
   step?: FlowStepId;
+  /** To read which steps are done, when the dataset page has not measured it in this tab. */
+  server?: any;
+  /** Whether the dataset has a data split: null while that is being read. Left out, it is read here. */
+  hasSplit?: boolean | null;
+}
+
+const complete = (c: FlowCounts) => c.imageCount !== null && c.labelCount !== null && c.annotatedCount !== null;
+
+/**
+ * Which steps before training are done, for a page opened by its link.
+ *
+ * A data split answers all three: it holds annotated images of a label.
+ * Without one, the dataset's index tells images and labels; whether anything
+ * is annotated stays unknown, and is drawn so.
+ */
+function useDoneCounts(alias: string, server: any, hasSplit: boolean | null | undefined): FlowCounts {
+  const kept = recallDoneCounts(alias);
+  const known = complete(kept);
+  const [read, setRead] = useState<FlowCounts | null>(null);
+  useEffect(() => {
+    setRead(null);
+    if (known || !server || hasSplit === null) return undefined;
+    let active = true;
+    const id = toArtifactId(alias);
+    (async () => {
+      try {
+        const split = hasSplit ?? (await listSplits(server, id)).length > 0;
+        if (split) {
+          if (active) setRead({ imageCount: 1, labelCount: 1, annotatedCount: 1 });
+          return;
+        }
+        const index = await getDatasetIndex(server, id);
+        if (active) {
+          setRead({ imageCount: index.images.length || null, labelCount: index.labels.length || null, annotatedCount: null });
+        }
+      } catch {
+        // Not read: the steps stay plain, which claims nothing.
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [alias, server, hasSplit, known]);
+  return {
+    imageCount: kept.imageCount ?? read?.imageCount ?? null,
+    labelCount: kept.labelCount ?? read?.labelCount ?? null,
+    annotatedCount: kept.annotatedCount ?? read?.annotatedCount ?? null,
+  };
 }
 
 const Crumbs: React.FC<TrainingBreadcrumbProps> = ({ alias, datasetName, here }) => (
@@ -52,11 +97,10 @@ const Crumbs: React.FC<TrainingBreadcrumbProps> = ({ alias, datasetName, here })
 
 const TrainingBreadcrumb: React.FC<TrainingBreadcrumbProps> = (props) => {
   const navigate = useNavigate();
-  const { alias, step } = props;
+  const { alias, step, server, hasSplit } = props;
+  const counts = useDoneCounts(alias, step ? server : null, hasSplit);
   if (!step) return <Crumbs {...props} />;
-  // What the dataset page last measured in this tab, positive counts only
-  // (see recallDoneCounts); unknown otherwise.
-  const steps = flowSteps({ here: step, ...recallDoneCounts(alias), hasFinishedRun: null });
+  const steps = flowSteps({ here: step, ...counts, hasFinishedRun: null });
   const artifactId = toArtifactId(alias);
   const ids = { artifactId, alias, annotateQuery: (l: string) => buildAnnotateQuery(artifactId, l) };
   return (

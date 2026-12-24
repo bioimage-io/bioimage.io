@@ -148,6 +148,9 @@ interface ImageRow {
   height?: number;
 }
 
+// One object, so that lists depending on it do not change on every render.
+const NO_ROWS: ImageRow[] = [];
+
 // Shared by the action-bar "Annotate" button and LabelManager's inline
 // per-row action (colab-rework-plan.md F4a's provisional owner/manager
 // entry point) so relocating where annotation starts stays a one-line
@@ -313,6 +316,8 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   // Whether `labels` came from a file listing that was really read. A refused
   // listing gives no labels, and must not count as the dataset having none.
   const [labelsListed, setLabelsListed] = useState(false);
+  /** They could not be listed. The labels stay as they were: unknown, or the last ones read. */
+  const [labelsFailed, setLabelsFailed] = useState(false);
   const [selectedLabel, setSelectedLabel] = useState('');
   // Round 35: lets the images-loading effect below read the current label
   // without depending on it directly, so a label switch alone doesn't
@@ -359,6 +364,10 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   }, [dataset, labels, labelsListed]);
   const [labelTotals, setLabelTotals] = useState<Record<string, LabelTotals>>({});
   const [annotatedStems, setAnnotatedStems] = useState<Set<string>>(new Set());
+  /** The label `annotatedStems` was read for, or could not be. Before that, an empty set says nothing. */
+  const [stemsRead, setStemsRead] = useState<{ label: string; ok: boolean } | null>(null);
+  /** The last refresh failed, so the list shown is the one before. */
+  const [stemsStale, setStemsStale] = useState(false);
   const [labelStats, setLabelStats] = useState<Record<string, number>>({});
   const [statsLoading, setStatsLoading] = useState(false);
 
@@ -412,8 +421,11 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   const splitAsked = searchParams.get('view') === 'split';
   const splitLabel = splitAsked ? searchParams.get('label') : null;
   const splitViewOpen = !!splitLabel;
-  /** Set when the address asks for a label this dataset does not have. */
-  const [labelMissing, setLabelMissing] = useState(false);
+  // Read when an answer arrives, which can be after the address has moved on.
+  const splitLabelRef = useRef(splitLabel);
+  splitLabelRef.current = splitLabel;
+  /** The address asks for a label this dataset does not have. */
+  const labelMissing = !!splitLabel && labels !== null && !labels.some((l) => l.name === splitLabel);
   const openSplitView = (label: string) => setSearchParams({ view: 'split', label });
   const closeSplitView = () => setSearchParams({});
 
@@ -460,6 +472,7 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   useEffect(() => {
     setAssignment({});
     newSplitNamedRef.current = false;
+    setSplitSaveError(null);
   }, [selectedLabel]);
   const [isSavingSplit, setIsSavingSplit] = useState(false);
   const [splitSaveError, setSplitSaveError] = useState<string | null>(null);
@@ -540,7 +553,7 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
     setImagesLoading(true);
     (async () => {
       try {
-        const imgs = await listImages(artifactManager, artifactId);
+        const imgs = await listImages(artifactManager, artifactId, true);
         if (!active) return;
         setImages(imgs);
         setLinkedUnlisted(null);
@@ -551,12 +564,21 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
           setStatsLoading(true);
           try {
             const [stems, totals] = await Promise.all([
-              getAnnotatedStems(artifactManager, artifactId, label),
+              getAnnotatedStems(artifactManager, artifactId, label, true),
               getLabelTotals(artifactManager, artifactId, label),
             ]);
-            if (active) {
+            // Not an answer for a label the user has left meanwhile.
+            if (active && selectedLabelRef.current === label) {
               setAnnotatedStems(stems);
+              setStemsRead({ label, ok: true });
+              setStemsStale(false);
               setLabelStats(totals.perStemCounts);
+            }
+          } catch {
+            // The list keeps what it had, and the page says so.
+            if (active && selectedLabelRef.current === label) {
+              setStemsRead((prev) => (prev?.label === label ? prev : { label, ok: false }));
+              setStemsStale(true);
             }
           } finally {
             if (active) setStatsLoading(false);
@@ -664,17 +686,21 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   const reloadLabels = useCallback(async () => {
     try {
       const { labels: found, listed } = await discoverLabelsWithStatus(artifactManager, artifactId);
+      // An incomplete answer that holds labels is still used.
+      const failed = !listed && found.length === 0;
+      setLabelsFailed(failed);
+      if (failed) return;
       setLabels(found);
       setLabelsListed(listed);
       // THE SPLIT VIEW HAS NO FALLBACK. The dataset page may drop to the first
       // label when the selected one disappears, because the user is browsing.
       // The split view is addressed BY label, so falling back would edit the
       // splits of another label than the one in the address.
+      const asked = splitLabelRef.current;
       setSelectedLabel((prev) => {
-        if (splitLabel) return splitLabel;
+        if (asked) return asked;
         return prev && found.some((l) => l.name === prev) ? prev : found[0]?.name ?? '';
       });
-      setLabelMissing(!!splitLabel && !found.some((l) => l.name === splitLabel));
       // Drop shown labels that no longer exist, and on the first load show the
       // label the page opened on, so the preview starts with an overlay.
       // Decided OUTSIDE the updater: an updater must be pure (React may call it
@@ -682,8 +708,8 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
       // label the first one had just shown.
       const initialise = !shownInitialised.current && found.length > 0;
       if (initialise) shownInitialised.current = true;
-      const first = splitLabel
-        ? splitLabel
+      const first = asked
+        ? asked
         : found.some((l) => l.name === selectedLabelRef.current)
           ? selectedLabelRef.current
           : found[0]?.name;
@@ -708,7 +734,7 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
     } catch (err) {
       setError((err as Error).message || 'Failed to load labels.');
     }
-  }, [artifactManager, artifactId, splitLabel]);
+  }, [artifactManager, artifactId]);
 
   // A label created or deleted here changes the broker's label order, which
   // is what every label's colour is derived from, so the record is re-read
@@ -840,15 +866,18 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
     (async () => {
       try {
         const [stems, totals] = await Promise.all([
-          getAnnotatedStems(artifactManager, artifactId, selectedLabel),
+          getAnnotatedStems(artifactManager, artifactId, selectedLabel, true),
           getLabelTotals(artifactManager, artifactId, selectedLabel),
         ]);
         if (active) {
           setAnnotatedStems(stems);
+          setStemsRead({ label: selectedLabel, ok: true });
+          setStemsStale(false);
           setLabelStats(totals.perStemCounts);
         }
       } catch {
-        // best-effort
+        // best-effort, and the split view says so
+        if (active) setStemsRead((prev) => (prev?.label === selectedLabel ? prev : { label: selectedLabel, ok: false }));
       } finally {
         if (active) setStatsLoading(false);
       }
@@ -911,7 +940,7 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
       // annotation-availability check, same as the images effect above.
       setImagesLoading(true);
       try {
-        const imgs = await listImages(artifactManager, artifactId);
+        const imgs = await listImages(artifactManager, artifactId, true);
         setImages((prev) => {
           // Keyed on state too, not just the stem: materialising a remote
           // image keeps its stem and only flips its state, and that has to
@@ -926,9 +955,12 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
           setStatsLoading(true);
           try {
             const [stems, totals] = await Promise.all([
-              getAnnotatedStems(artifactManager, artifactId, selectedLabel),
+              getAnnotatedStems(artifactManager, artifactId, selectedLabel, true),
               getLabelTotals(artifactManager, artifactId, selectedLabel),
             ]);
+            if (selectedLabelRef.current !== selectedLabel) return;
+            setStemsStale(false);
+            setStemsRead((prev) => (prev?.label === selectedLabel && prev.ok ? prev : { label: selectedLabel, ok: true }));
             setAnnotatedStems((prev) => {
               const prevKey = [...prev].sort().join(',');
               const nextKey = [...stems].sort().join(',');
@@ -1349,7 +1381,7 @@ print("Service registered successfully", end='')
       // listing round trip, just before they appear. A failed read here is
       // not an upload failure: the refresh below lists again.
       try {
-        const imgs = await listImages(artifactManager, artifactId);
+        const imgs = await listImages(artifactManager, artifactId, true);
         // Another dataset may be open by now.
         if (openArtifactRef.current === artifactId) {
           setImages(imgs);
@@ -1602,12 +1634,25 @@ print("Service registered successfully", end='')
   // Remote images drop out here too. The broker refuses them in a split
   // anyway (there is no file for training to read), so offering one would
   // only produce a rejection at save time, which is a worse way to learn it.
+  // Until the images and the annotations of THIS label are read, there are none
+  // to choose from. What is still held then is the label opened before: a split
+  // was once made from that one's single image and could not be corrected.
+  const stemsPending =
+    images === null
+      ? 'Loading images...'
+      : stemsRead?.label !== selectedLabel
+      ? 'Loading annotations...'
+      : stemsRead.ok
+      ? null
+      : 'Could not read the annotations. Refresh the list to try again.';
   const displayedImageRows = useMemo(
     () =>
       splitViewOpen
-        ? cloudImageRows.filter((r) => r.state !== 'remote' && annotatedStems.has(r.stem))
+        ? stemsPending
+          ? NO_ROWS
+          : cloudImageRows.filter((r) => r.state !== 'remote' && annotatedStems.has(r.stem))
         : imageRows,
-    [splitViewOpen, cloudImageRows, annotatedStems, imageRows],
+    [splitViewOpen, stemsPending, cloudImageRows, annotatedStems, imageRows],
   );
 
   // Only counted for the note below: annotated work that the split view is
@@ -1621,11 +1666,11 @@ print("Service registered successfully", end='')
   // Drop the selection if it falls outside the split-filtered list, e.g.
   // right after entering the view with an unannotated image selected.
   useEffect(() => {
-    if (!splitViewOpen) return;
+    if (!splitViewOpen || stemsPending) return;
     if (selectedStem && !displayedImageRows.some((r) => r.stem === selectedStem)) {
       setSelectedStem(null);
     }
-  }, [splitViewOpen, displayedImageRows, selectedStem]);
+  }, [splitViewOpen, stemsPending, displayedImageRows, selectedStem]);
 
   // §23.4 item 3 (revised, message HaWNeJ1HaN): the split-view image list
   // groups rows into Train / Test / Unused sections with headers, mirroring
@@ -1659,10 +1704,13 @@ print("Service registered successfully", end='')
       const lockedTrain = new Set(activeSplit?.train ?? []);
       const lockedTest = new Set(activeSplit?.test ?? []);
       const next: Record<string, 'train' | 'test' | 'unused'> = {};
-      for (const row of displayedImageRows) {
-        if (lockedTrain.has(row.stem) || lockedTest.has(row.stem)) continue;
-        next[row.stem] = prev[row.stem] ?? 'unused';
-      }
+      // A choice stays when its image leaves the list: that can be an older
+      // answer, and the image is back with the next one. Only what is listed
+      // is saved.
+      const stems = new Set([...Object.keys(prev), ...displayedImageRows.map((r) => r.stem)]);
+      stems.forEach((stem) => {
+        if (!lockedTrain.has(stem) && !lockedTest.has(stem)) next[stem] = prev[stem] ?? 'unused';
+      });
       return next;
     });
   }, [activeSplit, displayedImageRows]);
@@ -1670,7 +1718,9 @@ print("Service registered successfully", end='')
   // Click-to-cycle assignment badge (§23.4 item 3, replacing the old §20
   // drag-and-drop interaction). No-op on a stem that's already a locked
   // member of the active split — add-only splits can't un-assign a member.
-  const splitKnown = splitContentsKnown(activeSplitName, selectedLabel, activeSplit);
+  const splitRead = splitContentsKnown(activeSplitName, selectedLabel, activeSplit);
+  /** Both sides of a choice are known: what the split holds, and what there is to choose from. */
+  const splitKnown = splitRead && !stemsPending && !isSavingSplit;
   const cycleAssignment = useCallback((stem: string) => {
     if (!splitKnown) return;
     if (activeSplit?.train.includes(stem) || activeSplit?.test.includes(stem)) return;
@@ -1704,23 +1754,57 @@ print("Service registered successfully", end='')
       ),
     );
   }, [distributePool, alreadyHeldOut, trainPercent, annotatedStems, splitKnown]);
-  const splitPending = splitPendingText(splitKnown, activeSplitLoading);
+  const splitPending = stemsPending ?? splitPendingText(splitRead, activeSplitLoading);
 
   const handleSaveSplit = async () => {
     setIsSavingSplit(true);
     setSplitSaveError(null);
+    const label = selectedLabel;
     try {
-      const train = Object.entries(assignment).filter(([, v]) => v === 'train').map(([stem]) => stem);
-      const test = Object.entries(assignment).filter(([, v]) => v === 'test').map(([stem]) => stem);
-      let result: SplitDoc;
-      if (activeSplitName === null) {
-        const name = newSplitName.trim();
-        result = await createSplit(server, artifactId, selectedLabel, name, train, test, trainPercent / 100);
+      // A saved split can be extended and never corrected, so the list the user
+      // chose from is read once more. If it changed, they decide again.
+      let nowImages: DatasetImage[];
+      let nowStems: Set<string>;
+      try {
+        [nowImages, nowStems] = await Promise.all([
+          listImages(artifactManager, artifactId, true),
+          getAnnotatedStems(artifactManager, artifactId, label, true),
+        ]);
+      } catch (err) {
+        console.warn('[DatasetOverview] could not check the list before saving a split:', err);
+        if (selectedLabelRef.current === label) {
+          setSplitSaveError('Not saved: the annotated images could not be read. Try again.');
+        }
+        return;
+      }
+      if (selectedLabelRef.current !== label) return;
+      const before = new Set(displayedImageRows.map((r) => r.stem));
+      const after = nowImages.filter((i) => i.state !== 'remote' && nowStems.has(i.stem)).map((i) => i.stem);
+      const added = after.filter((stem) => !before.has(stem)).length;
+      const gone = before.size + added - after.length;
+      if (added > 0 || gone > 0) {
+        setImages(nowImages);
+        setAnnotatedStems(nowStems);
+        const count = (n: number) => (n === 1 ? '1 image is' : `${n} images are`);
+        const what = [added > 0 && `${count(added)} new in`, gone > 0 && `${count(gone)} gone from`].filter(Boolean).join(' and ');
+        setSplitSaveError(`Not saved: ${what} the list. Check the split and save it again.`);
+        return;
+      }
+      const chosen = (value: 'train' | 'test') => after.filter((stem) => assignment[stem] === value);
+      const train = chosen('train');
+      const test = chosen('test');
+      const isNew = activeSplitName === null;
+      const result: SplitDoc = isNew
+        ? await createSplit(server, artifactId, label, newSplitName.trim(), train, test, trainPercent / 100)
+        : await updateSplit(server, artifactId, label, activeSplitName, train, test);
+      putSplit(splitDocToSummary(result));
+      // Saved, but the page shows another label by now.
+      if (selectedLabelRef.current !== label) return;
+      if (isNew) {
         setExistingSplits((prev) => [...prev, splitDocToSummary(result)]);
-        setActiveSplitName(name);
+        setActiveSplitName(result.name);
         newSplitNamedRef.current = false;
       } else {
-        result = await updateSplit(server, artifactId, selectedLabel, activeSplitName, train, test);
         setExistingSplits((prev) => prev.map((s) => (s.name === result.name ? splitDocToSummary(result) : s)));
       }
       // `create_split`/`update_split` already return the full doc, so set it
@@ -1728,9 +1812,8 @@ print("Service registered successfully", end='')
       // (which still fires for the create case, since the name just changed).
       setActiveSplit(result);
       setAssignment({});
-      putSplit(splitDocToSummary(result));
     } catch (err) {
-      setSplitSaveError(hyphaErrorText(err, 'Failed to save the split.'));
+      if (selectedLabelRef.current === label) setSplitSaveError(hyphaErrorText(err, 'Failed to save the split.'));
     } finally {
       setIsSavingSplit(false);
     }
@@ -1757,7 +1840,8 @@ print("Service registered successfully", end='')
     : null;
   const [hintShown, setHintShown] = useState(false);
   const pointAtSplit = hintShown && continueBlocked === SPLIT_FIRST;
-  const canSplit = !!labels && labels.length > 0;
+  // Usable while the labels load: the dialog it opens reads them itself.
+  const canSplit = labels === null || labels.length > 0;
   // The Train page's button for a dataset without a split names no label, so it
   // is asked for here, or taken when there is only one.
   useEffect(() => {
@@ -2033,7 +2117,8 @@ print("Service registered successfully", end='')
             </span>
           )}
         </div>
-        {row.isCloud && (
+        {/* Not while a split is made: it would lie over the badge. */}
+        {row.isCloud && !splitViewOpen && (
           <button
             onClick={(e) => handleDeleteCloudImage(row.stem, row.state, e)}
             title={row.state === 'remote' ? 'Remove this source from the dataset' : 'Delete image from the dataset'}
@@ -2491,8 +2576,10 @@ print("Service registered successfully", end='')
             <div>
               <h3 className="text-sm font-semibold text-gray-900">Images</h3>
               <p className="text-xs text-gray-400">
-                {splitViewOpen
-                  ? `${displayedImageRows.length} annotated`
+                {images === null
+                  ? ''
+                  : splitViewOpen
+                  ? stemsPending ? '' : `${displayedImageRows.length} annotated`
                   : `${imageRows.length} total${localImages.length > 0 ? ` · ${localImages.length} not uploaded` : ''}`}
               </p>
             </div>
@@ -2534,6 +2621,11 @@ print("Service registered successfully", end='')
               onUploadAll={() => void handleUploadAll()}
             />
           )}
+          {stemsStale && !stemsPending && (
+            <p role="status" className="px-4 py-2 text-xs text-amber-700 bg-amber-50 border-b border-amber-100">
+              Could not refresh the annotations. This list may be out of date.
+            </p>
+          )}
           {splitViewOpen && hiddenRemoteAnnotatedCount > 0 && (
             <p className="px-4 py-2 text-xs text-indigo-700 bg-indigo-50 border-b border-indigo-100">
               {hiddenRemoteAnnotatedCount} annotated image{hiddenRemoteAnnotatedCount === 1 ? ' is' : 's are'} not
@@ -2550,7 +2642,11 @@ print("Service registered successfully", end='')
                 <Spinner className="w-6 h-6 text-purple-600" />
               </div>
             ) : splitViewOpen ? (
-              displayedImageRows.length === 0 ? (
+              stemsPending ? (
+                <p role="status" className="text-sm text-gray-400 text-center py-8 px-4">
+                  {stemsPending}
+                </p>
+              ) : displayedImageRows.length === 0 ? (
                 <p className="text-sm text-gray-400 text-center py-8 px-4">
                   No annotated images yet for this label.
                 </p>
@@ -2853,6 +2949,7 @@ print("Service registered successfully", end='')
                 activeSplitName={activeSplitName}
                 activeSplit={activeSplit}
                 activeSplitLoading={activeSplitLoading}
+                splitRead={splitRead}
                 splitKnown={splitKnown}
                 splitPending={splitPending}
                 heldOutOnly={heldOutOnly}
@@ -2882,6 +2979,8 @@ print("Service registered successfully", end='')
                 artifactId={artifactId}
                 role={role as 'owner' | 'manager'}
                 labels={sortedLabels}
+                loading={labels === null}
+                failed={labelsFailed}
                 labelTotals={labelTotals}
                 totalImages={totalImages}
                 examples={labelExamples}

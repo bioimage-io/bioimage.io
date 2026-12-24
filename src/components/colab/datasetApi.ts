@@ -347,11 +347,17 @@ async function readImageManifest(
  * share a stem collapse to the alphabetically last, again matching the broker,
  * because every stem is one image everywhere else in the app.
  */
-export async function listImages(artifactManager: any, artifactId: string): Promise<DatasetImage[]> {
-  const [entries, manifest] = await Promise.all([
-    listFilesSafe(artifactManager, artifactId, 'images'),
+export async function listImages(
+  artifactManager: any,
+  artifactId: string,
+  /** Throw when the files cannot be listed, rather than answer "no images". */
+  strict = false,
+): Promise<DatasetImage[]> {
+  const [{ files: entries, listed }, manifest] = await Promise.all([
+    listFilesChecked(artifactManager, artifactId, 'images'),
     readImageManifest(artifactManager, artifactId),
   ]);
+  if (strict && !listed) throw new Error('Could not list the images of this dataset.');
 
   const byStem = new Map<string, DatasetImage>();
   for (const [stem, entry] of Object.entries(manifest)) {
