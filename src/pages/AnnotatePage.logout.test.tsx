@@ -33,9 +33,11 @@ jest.mock('../components/annotate/hooks/useMicroSamDecoder', () => ({ useMicroSa
 jest.mock('../components/annotate/exportAnnotation', () => ({
   ...jest.requireActual('../components/annotate/exportAnnotation'), renderInstanceSegmentationPNG: () => new Blob([]),
 }));
+const mockPairsRead = jest.fn();
 jest.mock('../components/colab/datasetApi', () => ({
   ...jest.requireActual('../components/colab/datasetApi'),
   discoverLabelsWithStatus: async () => ({ labels: [{ name: 'cells', description: '' }], listed: true }),
+  listAnnotationPairs: async () => { mockPairsRead(); return []; },
 }));
 jest.mock('../components/colab/imageSource', () => ({
   openImageSource: async (ref: string) => {
@@ -69,6 +71,8 @@ let shutOut = false;
 let mayAskAboutIt = true;
 let examples: any[] = [];
 let annotated = {};
+/** Keeps the service from answering with an address to save to. */
+let holdAddress: Promise<void> | null = null;
 /** Who asked for addresses to save to, and got them. */
 const saved: string[] = [];
 /** Tokens that start with 'other' are those of a second person. */
@@ -90,6 +94,7 @@ const serverFor = ({ token }: { token?: string } = {}) => {
     get_save_urls: async () => {
       if (!token) refuse('annotator');
       saved.push(token!);
+      if (holdAddress) await holdAddress;
       return { timestamp: '1', geojson_put_url: 'g', png_put_url: 'p' };
     },
     get_label_example_urls: async () => examples,
@@ -119,8 +124,8 @@ const open = (image = '&image=a') => render(
     <AnnotatePage />
   </MemoryRouter>,
 );
-const openAndDraw = async () => {
-  open();
+const openAndDraw = async (image?: string) => {
+  open(image);
   await waitFor(() => expect(screen.getByTestId('viewer')).toHaveTextContent('blob:a'), { timeout: 5000 });
   // Opening an image ends with its saved masks on an empty canvas.
   await waitFor(() => expect(screen.queryByText('Loading image...')).toBeNull(), { timeout: 5000 });
@@ -153,6 +158,8 @@ beforeEach(async () => {
   mockImage.is = 'fine';
   mockImage.wait = null;
   shutOut = false;
+  holdAddress = null;
+  mockPairsRead.mockClear();
   mockConnect.mockImplementation(async (config: any) => serverFor(config));
   global.fetch = (async () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '' })) as any;
   await act(async () => { await useHyphaStore.getState().connect({ server_url: 'https://x', token: 't' }); });
@@ -333,6 +340,7 @@ it('a visitor without a role on a public dataset is not told that it is private'
 });
 
 describe('another person logs in on the same open page', () => {
+  const mask = (label: string) => new Feature({ geometry: new Polygon([[[20, 20], [29, 20], [29, 29], [20, 20]]]), label });
   /** The canvas of the page as it is now, not of the one that was there before. */
   const drawn = () => canvas!.getFeatures().length;
   const imageIsOpen = async () => {
@@ -376,6 +384,108 @@ describe('another person logs in on the same open page', () => {
     await waitFor(() => expect(canvas).not.toBe(first), { timeout: 5000 });
     await imageIsOpen();
     expect(drawn()).toBe(0);
+    // And what they draw is saved as theirs, not over the connection of the first one.
+    act(() => { canvas!.addFeature(mask('cells')); });
+    await waitFor(() => expect(saveButton()).toBeEnabled());
+    await userEvent.click(saveButton()!);
+    await waitFor(() => expect(saved).toEqual(['other']), { timeout: 5000 });
+  });
+
+  describe('while a save of the first person is still running', () => {
+    /** Uploads so far. The one with this number waits until `answer` is called. */
+    let uploads = 0;
+    let answer: (status: number) => Promise<void>;
+    const holdUpload = (number: number) => {
+      uploads = 0;
+      let go: (status: number) => void = () => {};
+      const held = new Promise<number>((r) => { go = r; });
+      global.fetch = (async (_url: string, init: any) => {
+        const status = init?.method === 'PUT' && ++uploads === number ? await held : 200;
+        return { ok: status === 200, status, json: async () => ({}), text: async () => '' };
+      }) as any;
+      answer = async (status) => { await act(async () => { go(status); }); await wait(1500); };
+    };
+    const become = async (token: string) => {
+      const before = canvas;
+      await logOut();
+      await logIn(token);
+      if (token !== 'other') return;
+      await waitFor(() => expect(canvas).not.toBe(before), { timeout: 5000 });
+      await imageIsOpen();
+    };
+
+    it('the next label is not saved as the second person', async () => {
+      await openAndDraw();
+      act(() => { canvas!.addFeature(mask('nuclei')); });
+      holdUpload(1);
+      await userEvent.click(saveButton()!);
+      await waitFor(() => expect(uploads).toBe(1));
+      await become('other');
+      await answer(200);
+      expect(saved).toEqual(['t']);
+      // The label that had its address is stored in full: outline and mask image.
+      expect(uploads).toBe(2);
+    });
+
+    it('all labels are saved when the same person is back', async () => {
+      await openAndDraw();
+      act(() => { canvas!.addFeature(mask('nuclei')); });
+      holdUpload(1);
+      await userEvent.click(saveButton()!);
+      await waitFor(() => expect(uploads).toBe(1));
+      await become('t2');
+      await answer(200);
+      expect(saved).toHaveLength(2);
+      expect(uploads).toBe(4);
+    });
+
+    it('nothing is uploaded to an address that comes after the change', async () => {
+      await openAndDraw();
+      let go = () => {};
+      holdAddress = new Promise<void>((r) => { go = r; });
+      holdUpload(0);
+      await userEvent.click(saveButton()!);
+      await waitFor(() => expect(saved).toHaveLength(1));
+      await become('other');
+      await act(async () => { go(); });
+      await wait(1500);
+      expect(uploads).toBe(0);
+    });
+
+    it('goes on when its person has only logged out and nobody else is there', async () => {
+      await openAndDraw();
+      let go = () => {};
+      holdAddress = new Promise<void>((r) => { go = r; });
+      holdUpload(0);
+      await userEvent.click(saveButton()!);
+      await waitFor(() => expect(saved).toHaveLength(1));
+      await logOut();
+      await act(async () => { go(); });
+      await wait(1500);
+      expect(uploads).toBe(2);
+    });
+
+    it.each([200, 500])('its end (%s) changes nothing on the page of the second person', async (status) => {
+      await openAndDraw();
+      holdUpload(1);
+      await userEvent.click(saveButton()!);
+      await waitFor(() => expect(uploads).toBe(1));
+      await become('other');
+      const step = { geojson: '{"type":"FeatureCollection","features":[]}' };
+      act(() => { useAnnotationStore.getState().pushUndo(step); });
+      await answer(status);
+      expect(useAnnotationStore.getState()).toMatchObject({ undoStack: [step], canUndo: true, error: null });
+    });
+
+    it.each([['other', 0], ['t2', 1]])('an example is marked only for the person who saved it (%s)', async (token, times) => {
+      await openAndDraw('&image=a&example=1');
+      holdUpload(2);
+      await userEvent.click(saveButton()!);
+      await waitFor(() => expect(uploads).toBe(2));
+      await become(token as string);
+      await answer(200);
+      expect(mockPairsRead).toHaveBeenCalledTimes(times as number);
+    });
   });
 
   it('shows no image to a person who may not see the dataset', async () => {

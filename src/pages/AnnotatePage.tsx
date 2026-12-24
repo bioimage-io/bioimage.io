@@ -118,6 +118,10 @@ async function throwIfUploadFailed(res: Response, what: string): Promise<void> {
   );
 }
 
+/** Who is logged in, or null. */
+const idOf = (state: { user: any }): string | null => (state.user?.email ? state.user.id : null);
+const signedInId = () => idOf(useHyphaStore.getState());
+
 /** A record without a label list. One object, so it does not look like a new list on every render. */
 const NO_LABELS: DatasetIndex['labels'] = [];
 
@@ -588,7 +592,13 @@ print('CLAHE packages ready')
   const setImageInfo = useAnnotationStore((s) => s.setImageInfo);
   const setIsLoading = useAnnotationStore((s) => s.setIsLoading);
   const error = useAnnotationStore((s) => s.error);
-  const setError = useAnnotationStore((s) => s.setError);
+  // The store outlives this page. What is still running when the page is left
+  // must not write into the next one, which may be another person's.
+  const onPageRef = useRef(true);
+  useEffect(() => { onPageRef.current = true; return () => { onPageRef.current = false; }; }, []);
+  const setError = useCallback((message: string | null) => {
+    if (onPageRef.current) useAnnotationStore.getState().setError(message);
+  }, []);
   const pushUndo = useAnnotationStore((s) => s.pushUndo);
   const activeLabel = useAnnotationStore((s) => s.activeLabel);
   // The owner's examples of the label being annotated, refetched on a switch.
@@ -1990,8 +2000,6 @@ print('CLAHE packages ready')
   }, [activeLabelId]);
 
   const unmarkedRef = useRef<{ stem: string; timestamp: string } | null>(null);
-  const onPageRef = useRef(true);
-  useEffect(() => { onPageRef.current = true; return () => { onPageRef.current = false; }; }, []);
   const handleSave = useCallback(async (agreed: string[] = []) => {
     const vs = getVectorSource?.();
     if (!vs) return;
@@ -2027,13 +2035,21 @@ print('CLAHE packages ready')
     console.log('[AnnotatePage] Saving', Array.from(plan.entries()).map(([l, f]) => `${l}:${f.length}`).join(', '));
     setIsSaving(true);
     const saveBannerId = addBanner('Saving annotation...', 'loading', 0);
+    // A save belongs to the person who pressed it. The service files it under
+    // whoever is logged in when an address is asked for, and that may be
+    // somebody else by then. A call can also be repeated over a new connection,
+    // so the answer is no proof either: this is asked before AND after.
+    const pressedBy = signedInId();
+    const isAnotherPerson = () => pressedBy !== null && signedInId() !== null && signedInId() !== pressedBy;
     try {
       if (!(await mayWrite(currentImageStem, Array.from(plan.keys()), agreed))) {
         removeBanner(saveBannerId);
         return;
       }
       for (const [label, features] of Array.from(plan)) {
+        if (isAnotherPerson()) return;
         const saveUrls = await service.getSaveUrls(currentImageStem, label);
+        if (isAnotherPerson()) return;
         console.log('[AnnotatePage] Got save URLs for', label, 'timestamp:', saveUrls.timestamp);
         const record = labels.find((l) => l.id === label);
         const labelSource = sourceOf(features, record && datasetColour(record));
@@ -2068,9 +2084,12 @@ print('CLAHE packages ready')
 
       // The masks stay until the next image has opened. If none does, they are
       // still what is on this image, and they are saved.
-      savedMasksSaved();
-      hasUnsavedRef.current = false;
-      useAnnotationStore.setState({ undoStack: [], canUndo: false });
+      if (onPageRef.current) {
+        savedMasksSaved();
+        hasUnsavedRef.current = false;
+        useAnnotationStore.setState({ undoStack: [], canUndo: false });
+      }
+      if (isAnotherPerson()) return;
       if (drawsExample && serviceConfig) {
         const example = unmarkedRef.current;
         if (example?.stem !== currentImageStem) { askForDrawing(); return; }
@@ -3073,7 +3092,7 @@ print("CLAHE_RESULT:" + result_b64)
  * what they drew before.
  */
 const AnnotatePageOfOnePerson: React.FC<AnnotatePageProps> = (props) => {
-  const personId = useHyphaStore((state) => (state.user?.email ? state.user.id : null));
+  const personId = useHyphaStore(idOf);
   const lastPersonRef = useRef<string | null>(null);
   const [pageNumber, setPageNumber] = useState(0);
   // Before the browser paints: the next person does not see the old page at all.

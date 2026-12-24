@@ -46,3 +46,13 @@ it.each(cases)('has the tool %s (%s) on the next image of the same size', (tool,
   expect(attached(getMap()!)).toEqual(onFirst);
   expect(attached(first)).toEqual(without);
 });
+
+it('gives no canvas any more once it is gone', () => {
+  let canvas: () => unknown = () => null;
+  const { unmount } = render(
+    <AnnotationViewer imageUrl="blob:one" imageWidth={SIZE} imageHeight={SIZE} onVectorSourceReady={(fn) => { canvas = fn; }} />,
+  );
+  expect(canvas()).not.toBeNull();
+  unmount();
+  expect(canvas()).toBeNull();
+});

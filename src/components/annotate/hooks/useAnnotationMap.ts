@@ -116,6 +116,9 @@ export function useAnnotationMap(
     return () => {
       map.setTarget(undefined);
       mapRef.current = null;
+      // A result that arrives later finds no canvas to go on, nor to take an
+      // undo step from.
+      vectorSourceRef.current = null;
     };
   }, [containerRef, imageUrl, imageWidth, imageHeight]);
 
