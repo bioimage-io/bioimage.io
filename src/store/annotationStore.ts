@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { normaliseHex } from '../components/colab/labelColours';
 import { MICRO_SAM_MODEL_TYPE, MICRO_SAM_MODEL_OPTIONS } from '../utils/microSamService';
 
 export type AnnotationTool = 'move' | 'select' | 'polygon' | 'cutter' | 'eraser' | 'expander' | 'sambox';
@@ -6,7 +7,10 @@ export type AnnotationTool = 'move' | 'select' | 'polygon' | 'cutter' | 'eraser'
 export interface Label {
   id: string;
   name: string;
+  /** The colour shown: the user's own if there is one, else the default. */
   color: string;
+  /** The dataset's colour, kept by the store while the user's own is shown. */
+  defaultColor?: string;
   /**
    * The label's "what to annotate" note, shown on demand and never as
    * permanent prose. Empty when the label has none. Optional because the
@@ -51,6 +55,7 @@ const sameLabel = (a: Label | null, b: Label | null): boolean =>
     a.id === b.id &&
     a.name === b.name &&
     a.color === b.color &&
+    a.defaultColor === b.defaultColor &&
     a.guide === b.guide &&
     a.guideState === b.guideState);
 
@@ -61,6 +66,29 @@ const sameLabelList = (a: Label[], b: Label[]): boolean =>
 export interface UndoSnapshot {
   geojson: string;
 }
+
+/** The colours a person chose for one dataset's labels, kept in this browser. */
+const ownColoursKey = (scope: string) => `bioimage-annotate-label-colours:${scope}`;
+
+function readOwnColours(scope: string): Record<string, string> {
+  try {
+    const stored = JSON.parse(window.localStorage.getItem(ownColoursKey(scope)) ?? '{}');
+    return Object.fromEntries(
+      Object.entries(stored ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string' && !!normaliseHex(e[1])),
+    );
+  } catch {
+    return {};
+  }
+}
+
+/** The same label object when the user has no colour of their own for it. */
+const withOwnColour = (label: Label, own: Record<string, string>): Label => {
+  const { defaultColor, ...rest } = label;
+  const theirs = defaultColor ?? label.color;
+  const mine = own[label.id];
+  if (mine && mine !== theirs) return { ...rest, color: mine, defaultColor: theirs };
+  return defaultColor === undefined ? label : { ...rest, color: theirs };
+};
 
 const MAX_UNDO = 10;
 
@@ -199,6 +227,10 @@ export interface AnnotationState {
    * everything they then draw, which is the defect this setter exists to end.
    */
   setLabels: (labels: Label[], active: Label | null) => void;
+  /** The user's own colours, by label id, laid over the dataset's. */
+  ownColours: Record<string, string>;
+  /** Give a label a colour of the user's own, or with null the default again. */
+  setOwnColour: (labelId: string, colour: string | null) => void;
 
   imageUrl: string | null;
   imageWidth: number;
@@ -240,12 +272,12 @@ export interface AnnotationState {
   hiddenLabels: string[];
   toggleLabelHidden: (labelId: string) => void;
   /**
-   * The dataset `hiddenLabels` belongs to. Label ids are names, so the same
+   * The dataset `hiddenLabels` and `ownColours` belong to. Label ids are names, so the same
    * id exists in many datasets, and hiding "cells" in one must not hide it in
    * the next one opened in the same tab.
    */
   hiddenLabelsScope: string | null;
-  /** Point the hidden set at a dataset, emptying it when the dataset changes. */
+  /** Point both at a dataset. Nothing is hidden in a dataset just opened. */
   scopeHiddenLabels: (scope: string) => void;
   /** Fill opacity of the masks, 0 to 1, one slider for every label. */
   maskOpacity: number;
@@ -278,14 +310,40 @@ export const useAnnotationStore = create<AnnotationState>((set, get) => ({
   // fetched a second random image. A review caught it.
   //
   // So an update that says the same thing is not an update.
+  //
+  // The labels come in with the dataset's colours. The user's own go over them.
   setLabels: (labels, active) =>
     set((state) => {
-      const nextLabels = labels.length ? labels : state.labels;
-      const nextActive = active ?? state.activeLabel;
+      const shown = (label: Label) => {
+        // A label taken from the store and coloured again still holds an old default.
+        const { defaultColor, ...rest } = label;
+        return withOwnColour(defaultColor === undefined ? label : rest, state.ownColours);
+      };
+      const nextLabels = labels.length ? labels.map(shown) : state.labels;
+      const nextActive = active ? shown(active) : state.activeLabel;
       return {
         labels: sameLabelList(state.labels, nextLabels) ? state.labels : nextLabels,
         activeLabel: sameLabel(state.activeLabel, nextActive) ? state.activeLabel : nextActive,
       };
+    }),
+
+  ownColours: {},
+  setOwnColour: (labelId, colour) =>
+    set((state) => {
+      const { [labelId]: _previous, ...others } = state.ownColours;
+      const hex = colour === null ? null : normaliseHex(colour);
+      const label = state.labels.find((l) => l.id === labelId);
+      const isDefault = hex === null || hex === (label?.defaultColor ?? label?.color);
+      const ownColours = isDefault ? others : { ...others, [labelId]: hex };
+      if (state.hiddenLabelsScope) {
+        try {
+          window.localStorage.setItem(ownColoursKey(state.hiddenLabelsScope), JSON.stringify(ownColours));
+        } catch {
+          // No storage (private mode): the colour lasts as long as the page.
+        }
+      }
+      const shown = (l: Label) => (l.id === labelId ? withOwnColour(l, ownColours) : l);
+      return { ownColours, labels: state.labels.map(shown), activeLabel: state.activeLabel && shown(state.activeLabel) };
     }),
 
   imageUrl: null,
@@ -365,7 +423,17 @@ export const useAnnotationStore = create<AnnotationState>((set, get) => ({
     })),
   hiddenLabelsScope: null,
   scopeHiddenLabels: (scope) =>
-    set((state) => (state.hiddenLabelsScope === scope ? state : { hiddenLabelsScope: scope, hiddenLabels: [] })),
+    set((state) => {
+      if (state.hiddenLabelsScope === scope) return state;
+      const ownColours = readOwnColours(scope);
+      return {
+        hiddenLabelsScope: scope,
+        hiddenLabels: [],
+        ownColours,
+        labels: state.labels.map((l) => withOwnColour(l, ownColours)),
+        activeLabel: state.activeLabel && withOwnColour(state.activeLabel, ownColours),
+      };
+    }),
   maskOpacity: DEFAULT_MASK_OPACITY,
   setMaskOpacity: (opacity) => set({ maskOpacity: Math.min(1, Math.max(0, opacity)) }),
 

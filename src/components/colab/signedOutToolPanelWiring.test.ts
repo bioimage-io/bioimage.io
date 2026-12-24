@@ -55,15 +55,15 @@ function indexCatch(source: string): string {
 
 describe('the tool panels are gated on the dataset READ, not on any refusal', () => {
   it('the gate reads indexRefused', () => {
-    // The literal gate, immediately before the ToolBar element. If someone
+    // The literal gate, immediately before the layout that holds every box. If someone
     // widens this back to `permissionDenied` the save-path regression returns.
-    expect(PAGE).toMatch(/\{!indexRefused && \(\s*<>\s*<ToolBar/);
+    expect(PAGE).toMatch(/\{!indexRefused && \(\s*<AnnotateLayout\s+tools=\{\(\s*<ToolBar/);
   });
 
   it('and NOT permissionDenied', () => {
     // Stated separately so the failure says which half broke. A gate reading
     // the shared flag is the defect this file exists for.
-    expect(PAGE).not.toMatch(/\{!permissionDenied && \(\s*<>\s*<ToolBar/);
+    expect(PAGE).not.toMatch(/\{!permissionDenied && \(\s*<AnnotateLayout/);
   });
 
   it('indexRefused is raised in exactly one place', () => {
@@ -89,7 +89,7 @@ describe('the tool panels are gated on the dataset READ, not on any refusal', ()
     expect(saveCatch).not.toMatch(/setIndexRefused\(true\)/);
   });
 
-  it('both panels still take disabled from permissionDenied', () => {
+  it('every panel still takes disabled from permissionDenied', () => {
     // The other half of the distinction, and the half a review had to measure
     // because this file did not. Narrowing the GATE to `indexRefused` is only
     // correct if the panels still DIM on the two permissionDenied states where
@@ -99,14 +99,17 @@ describe('the tool panels are gated on the dataset READ, not on any refusal', ()
     // telling assistive tech they are live while the overlay makes them inert,
     // and it is strictly worse than what main rendered.
     //
-    // Both call sites, named one at a time so a failure says which panel.
+    // Every call site, named one at a time so a failure says which panel.
     expect(PAGE).toMatch(/<ToolBar\s+disabled=\{!!permissionDenied\}/);
     expect(PAGE).toMatch(/<ActionPanel\s+disabled=\{!!permissionDenied\}/);
+    expect(PAGE).toMatch(/<LabelBar\s+disabled=\{!!permissionDenied\}/);
+    expect(PAGE).toMatch(/<ImageInfoBox disabled=\{!!permissionDenied\}/);
+    expect(PAGE).toMatch(/<SaveButton disabled=\{!!permissionDenied\}/);
 
-    // And exactly two, so the prop cannot be satisfied by some third element
+    // And exactly five, so the prop cannot be satisfied by some third element
     // while one of the panels above is quietly changed to a literal.
     const props = PAGE.match(/disabled=\{!!permissionDenied\}/g) ?? [];
-    expect(props).toHaveLength(2);
+    expect(props).toHaveLength(5);
   });
 
   it('the panels are dimmed INSIDE the withholding gate, not instead of it', () => {
@@ -116,7 +119,7 @@ describe('the tool panels are gated on the dataset READ, not on any refusal', ()
     // leaves a version that only dims and never withholds, which is what the
     // row this change belongs to was filed about.
     expect(PAGE).toMatch(
-      /\{!indexRefused && \(\s*<>\s*<ToolBar\s+disabled=\{!!permissionDenied\}/,
+      /\{!indexRefused && \(\s*<AnnotateLayout\s+tools=\{\(\s*<ToolBar\s+disabled=\{!!permissionDenied\}/,
     );
   });
 

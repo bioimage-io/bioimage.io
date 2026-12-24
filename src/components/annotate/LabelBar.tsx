@@ -1,16 +1,18 @@
 import React from 'react';
 import { Box, Typography } from '@mui/material';
 import { Label } from '../../store/annotationStore';
+import { FloatingBox, StripButton } from './FloatingBox';
+import LabelColourButton from './LabelColourButton';
 import { needsOutline } from '../colab/labelColours';
 import { LIGHT_MASK_OUTLINE } from './maskStyle';
-import { floatingPanelSx } from './floatingPanelStyles';
+import { usePanelExpansion } from './hooks/usePanelExpansion';
 import type { LabelExamplesState } from './hooks/useLabelExamples';
 
 /**
  * Every label of the dataset, on the image at once.
  *
- * One row per label: its number key, its colour, its name and an eye that
- * hides its masks. Pressing a row (or its number key) makes it the label being
+ * One row per label: its colour, which the user can change, its number key, its
+ * name and an eye that hides its masks. Pressing a row (or its number key) makes it the label being
  * drawn. Below the rows, one opacity slider for every mask, and the active
  * label's guide: its description and the examples the dataset owner marked,
  * kept in view while drawing because an annotator decides by comparing.
@@ -24,11 +26,14 @@ export interface LabelBarProps {
   opacity: number;
   onOpacityChange: (opacity: number) => void;
   examples?: LabelExamplesState;
+  /** A colour of the user's own, or null for the default. */
+  onColourChange: (labelId: string, colour: string | null) => void;
+  disabled?: boolean;
 }
 
 const swatchSx = (color: string) => ({
-  width: 12,
-  height: 12,
+  width: 16,
+  height: 16,
   borderRadius: '50%',
   bgcolor: color,
   flexShrink: 0,
@@ -52,28 +57,48 @@ const LabelBar: React.FC<LabelBarProps> = ({
   opacity,
   onOpacityChange,
   examples,
+  onColourChange,
+  disabled = false,
 }) => {
+  const helpTexts = usePanelExpansion((s) => s.helpTexts);
   // The owner's short description of the active label, from the label itself
   // (`guide`), so it follows every switch, by row or by number key. Nothing is
   // shown when there is none, or while it has not been read.
-  const description = activeLabel.guide?.trim() || '';
+  const description = helpTexts ? activeLabel.guide?.trim() || '' : '';
   const exampleViews =
     examples?.status === 'ready' && (examples.label === undefined || examples.label === activeLabel.id)
       ? examples.examples.slice(0, 3)
       : [];
 
   return (
-    <Box
-      sx={{ ...floatingPanelSx, p: 1, width: 216, display: 'flex', flexDirection: 'column', gap: 0.25 }}
-      data-testid="label-bar"
+    <FloatingBox
+      box="labels"
+      title="Labels"
+      noun="labels"
+      side="left"
       role="group"
       aria-label="Labels"
+      data-testid="label-bar"
+      disabled={disabled}
+      strip={labels.map((label, i) => (
+        <StripButton
+          key={label.id}
+          name={label.name}
+          tooltip={i < 8 ? `${label.name} (${i + 1})` : label.name}
+          side="left"
+          pressed={label.id === activeLabel.id}
+          onClick={() => onSelectLabel(label.id)}
+          icon={<Box sx={swatchSx(label.color)} />}
+          sx={label.id === activeLabel.id ? { bgcolor: 'rgba(15,23,42,0.1)' } : undefined}
+        />
+      ))}
     >
       {labels.map((label, i) => {
         const active = label.id === activeLabel.id;
         const hidden = !active && hiddenLabels.includes(label.id);
         return (
-          <Box key={label.id} sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+          <Box key={label.id} sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}>
+            <LabelColourButton label={label} onChange={(colour) => onColourChange(label.id, colour)} />
             <Box
               component="button"
               type="button"
@@ -122,7 +147,6 @@ const LabelBar: React.FC<LabelBarProps> = ({
                   {i + 1}
                 </Box>
               )}
-              <Box sx={swatchSx(label.color)} aria-hidden="true" data-testid={`label-bar-swatch-${label.id}`} />
               <Typography
                 component="span"
                 title={label.name}
@@ -220,7 +244,7 @@ const LabelBar: React.FC<LabelBarProps> = ({
           )}
         </Box>
       )}
-    </Box>
+    </FloatingBox>
   );
 };
 

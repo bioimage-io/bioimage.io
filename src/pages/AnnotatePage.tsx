@@ -31,6 +31,8 @@ import { useMicroSamDecoder } from '../components/annotate/hooks/useMicroSamDeco
 import { MICRO_SAM_MODEL_TYPE } from '../utils/microSamService';
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
 import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
+import ShortTextIcon from '@mui/icons-material/ShortText';
+import SubjectIcon from '@mui/icons-material/Subject';
 import { exportGeoJSON, renderInstanceSegmentationPNG } from '../components/annotate/exportAnnotation';
 import { importAnnotationFile } from '../components/annotate/importAnnotationFile';
 import { useAnnotationStore, Label } from '../store/annotationStore';
@@ -38,7 +40,10 @@ import { useHyphaStore } from '../store/hyphaStore';
 import LabelChip from '../components/annotate/LabelChip';
 import LabelBar from '../components/annotate/LabelBar';
 import { useLabelNumberKeys } from '../components/annotate/hooks/useLabelNumberKeys';
-import { useRightEdgeOf } from '../components/annotate/hooks/useRightEdgeOf';
+import AnnotateLayout from '../components/annotate/AnnotateLayout';
+import ImageInfoBox from '../components/annotate/ImageInfoBox';
+import SaveButton from '../components/annotate/SaveButton';
+import { usePanelExpansion } from '../components/annotate/hooks/usePanelExpansion';
 
 import { useLabelExamples } from '../components/annotate/hooks/useLabelExamples';
 import { toAnnotationLabels } from '../components/annotate/datasetLabels';
@@ -51,8 +56,6 @@ import OlMap from 'ol/Map';
 import Static from 'ol/source/ImageStatic';
 import Feature from 'ol/Feature';
 import { Polygon as OlPolygon } from 'ol/geom';
-/** Above the canvas, at the level of the floating tool panels. */
-const LABEL_BAR_Z = 1000;
 
 interface AnnotatePageProps {
   backTo?: string;
@@ -1021,7 +1024,9 @@ print('CLAHE packages ready')
     };
   }, [getVectorSource]);
 
-  const toolBarRight = useRightEdgeOf('[role="toolbar"][aria-label="Annotation tools"]', 248, indexRefused);
+  const helpTexts = usePanelExpansion((st) => st.helpTexts);
+  const toggleHelpTexts = usePanelExpansion((st) => st.toggleHelpTexts);
+  const setOwnColour = useAnnotationStore((st) => st.setOwnColour);
   const hiddenLabels = useAnnotationStore((st) => st.hiddenLabels);
   const toggleLabelHidden = useAnnotationStore((st) => st.toggleLabelHidden);
   const maskOpacity = useAnnotationStore((st) => st.maskOpacity);
@@ -2477,12 +2482,19 @@ print("CLAHE_RESULT:" + result_b64)
           )}
         </div>
 
-        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center gap-2">
+        {/* Centred on the page where there is room. On a phone it takes what the
+            two sides leave, without the logo, so nothing lies on the label. */}
+        <div
+          className={isMobile
+            ? 'flex flex-1 min-w-0 items-center justify-center gap-2 px-2'
+            : 'absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center gap-2'}
+          data-testid="annotate-header-middle"
+        >
           {/* An in-app hash navigation, so `beforeunload` never fires for it:
               this exit has to ask for itself like the back button does. */}
           <Link
             to="/"
-            className="flex items-center group flex-shrink-0"
+            className={isMobile ? 'hidden' : 'flex items-center group flex-shrink-0'}
             onClick={(e) => { if (!confirmLeaveWithUnsavedWork()) e.preventDefault(); }}
           >
             <img
@@ -2532,6 +2544,21 @@ print("CLAHE_RESULT:" + result_b64)
               </svg>
             </button>
           )}
+          <Tooltip title={helpTexts ? 'Hide help texts' : 'Show help texts'}>
+            <MuiIconButton
+              size="small"
+              onClick={toggleHelpTexts}
+              aria-label="Help texts"
+              aria-pressed={helpTexts}
+              sx={{
+                color: helpTexts ? '#1976d2' : 'rgba(15,23,42,0.55)',
+                transition: 'transform 160ms ease-out',
+                '&:active': { transform: 'scale(0.93)' },
+              }}
+            >
+              {helpTexts ? <SubjectIcon fontSize="small" /> : <ShortTextIcon fontSize="small" />}
+            </MuiIconButton>
+          </Tooltip>
           <Tooltip title="Guide">
             <span>
               <MuiIconButton
@@ -2553,8 +2580,7 @@ print("CLAHE_RESULT:" + result_b64)
       </div>
 
       {/* Fullscreen annotation area — the viewer fills the entire route;
-          tools and actions float on top as separate edge-anchored panels
-          (left/right in landscape, top/bottom in portrait). */}
+          the boxes float on top of it (see AnnotateLayout). */}
       <Box sx={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>
       {/* `indexRefused`: this visitor cannot read the dataset at all, so there
           is nothing for a tool to act on and the panels are WITHHELD. Dimming
@@ -2566,62 +2592,52 @@ print("CLAHE_RESULT:" + result_b64)
           disabled under the access card, so assistive tech is not told that
           they are live. */}
       {!indexRefused && (
-        <>
-          <ToolBar
-            disabled={!!permissionDenied}
-            onOpenCellposeConfig={openCellposeConfig}
-            cellposeConfigOpen={cellposeConfigOpen}
-            cellposeAvailable={cellposeAvailable}
-            microSamAvailable={microSamAvailable}
-            aiBoxReady={aiBoxReady}
-            isRunningCellpose={isRunningCellpose}
-            onOpenSamBoxConfig={() => setSamBoxConfigOpen(true)}
-            onExpanderClick={handleExpanderClick}
-          />
-          <ActionPanel
-            disabled={!!permissionDenied}
-            onSave={() => handleSave()}
-            onUndo={handleUndo}
-            onResetView={() => resetView?.()}
-            onZoomIn={handleZoomIn}
-            onZoomOut={handleZoomOut}
-            onClearAll={handleClearAll}
-            onToggleCLAHE={handleToggleCLAHE}
-            onOpenMaskFilter={() => setMaskFilterOpen(true)}
-            onUploadAnnotation={handleUploadAnnotation}
-            imageName={currentImageStem || undefined}
-            isSaving={isSaving}
-            isCLAHEActive={isCLAHEActive}
-            isLowContrast={isLowContrast}
-          />
-          {/* Every label of the dataset, beside the tool bar: pick the one to draw,
-              hide others, set the mask opacity, and keep the active label's guide
-              in view. Landscape only: in portrait the header chip switches labels. */}
-          {serviceConfig?.label && !isMobile && labels.length > 0 && (
-            <Box
-              sx={{
-                position: 'absolute',
-                top: 'calc(var(--annotate-header-h) + 12px)',
-                // Beside the tool bar, whose width depends on its content.
-                left: toolBarRight + 12,
-                zIndex: LABEL_BAR_Z,
-                maxHeight: 'calc(100% - var(--annotate-header-h) - 24px)',
-                overflowY: 'auto',
-              }}
-            >
-              <LabelBar
-                labels={labels}
-                activeLabel={activeLabel}
-                onSelectLabel={selectLabelById}
-                hiddenLabels={hiddenLabels}
-                onToggleHidden={toggleLabelHidden}
-                opacity={maskOpacity}
-                onOpacityChange={setMaskOpacity}
-                examples={labelExamples}
-              />
-            </Box>
+        <AnnotateLayout
+          tools={(
+            <ToolBar
+              disabled={!!permissionDenied}
+              onOpenCellposeConfig={openCellposeConfig}
+              cellposeConfigOpen={cellposeConfigOpen}
+              cellposeAvailable={cellposeAvailable}
+              microSamAvailable={microSamAvailable}
+              aiBoxReady={aiBoxReady}
+              isRunningCellpose={isRunningCellpose}
+              onOpenSamBoxConfig={() => setSamBoxConfigOpen(true)}
+              onExpanderClick={handleExpanderClick}
+            />
           )}
-        </>
+          labels={serviceConfig?.label && labels.length > 0 && (
+            <LabelBar
+              disabled={!!permissionDenied}
+              labels={labels}
+              activeLabel={activeLabel}
+              onSelectLabel={selectLabelById}
+              hiddenLabels={hiddenLabels}
+              onToggleHidden={toggleLabelHidden}
+              opacity={maskOpacity}
+              onOpacityChange={setMaskOpacity}
+              examples={labelExamples}
+              onColourChange={setOwnColour}
+            />
+          )}
+          actions={(
+            <ActionPanel
+              disabled={!!permissionDenied}
+              onUndo={handleUndo}
+              onResetView={() => resetView?.()}
+              onZoomIn={handleZoomIn}
+              onZoomOut={handleZoomOut}
+              onClearAll={handleClearAll}
+              onToggleCLAHE={handleToggleCLAHE}
+              onOpenMaskFilter={() => setMaskFilterOpen(true)}
+              onUploadAnnotation={handleUploadAnnotation}
+              isCLAHEActive={isCLAHEActive}
+              isLowContrast={isLowContrast}
+            />
+          )}
+          info={<ImageInfoBox disabled={!!permissionDenied} imageName={currentImageStem || undefined} />}
+          save={<SaveButton disabled={!!permissionDenied} onSave={() => handleSave()} isSaving={isSaving} />}
+        />
       )}
       {/* Bounded to the area below the floating header bar (not the full page
           height), so the map's own fit-to-image centering matches what is

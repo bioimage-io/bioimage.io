@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { imageSourceRefFor, ImageUrl, LabelExampleWithUrls } from '../../colab/brokerApi';
 import { openImageSource } from '../../colab/imageSource';
 import { tintInstanceMask } from '../../colab/LabelOverlayPreview';
@@ -18,6 +18,10 @@ export type LabelExamplesState =
   | { status: 'loading' }
   | { status: 'unavailable'; label?: string }
   | { status: 'ready'; examples: ExampleView[]; label?: string };
+
+/** What was read for an example, before its masks get a colour. */
+type ReadExample = Omit<ExampleView, 'maskUrl'> & { mask: HTMLImageElement | null };
+type ReadState = Exclude<LabelExamplesState, { status: 'ready' }> | { status: 'ready'; examples: ReadExample[]; label?: string };
 
 /** Long axis of an example thumbnail, in pixels. The panel is 320 px wide. */
 const THUMB_PX = 256;
@@ -52,7 +56,7 @@ export function useLabelExamples(
   labelName: string | null | undefined,
   colour: string,
 ): LabelExamplesState {
-  const [state, setState] = useState<LabelExamplesState>({ status: 'idle' });
+  const [state, setState] = useState<ReadState>({ status: 'idle' });
 
   useEffect(() => {
     if (!service || !labelName) {
@@ -71,9 +75,9 @@ export function useLabelExamples(
         return;
       }
       const views = await Promise.all(
-        (list ?? []).map(async (e): Promise<ExampleView> => {
+        (list ?? []).map(async (e): Promise<ReadExample> => {
           let imageUrl: string | null = null;
-          let maskUrl: string | null = null;
+          let mask: HTMLImageElement | null = null;
           try {
             const opened = await openImageSource(imageSourceRefFor(await service.getImageUrl(e.stem)));
             // Cleanup may already have run while this was opening: close it
@@ -88,11 +92,11 @@ export function useLabelExamples(
             imageUrl = null;
           }
           try {
-            maskUrl = tintInstanceMask(await loadImg(e.png_read_url), colour);
+            mask = await loadImg(e.png_read_url);
           } catch {
-            maskUrl = null;
+            mask = null;
           }
-          return { key: `${e.user_folder ?? ''}/${e.stem}/${e.timestamp}`, stem: e.stem, imageUrl, maskUrl };
+          return { key: `${e.user_folder ?? ''}/${e.stem}/${e.timestamp}`, stem: e.stem, imageUrl, mask };
         }),
       );
       if (active) setState({ status: 'ready', examples: views, label: labelName });
@@ -101,7 +105,25 @@ export function useLabelExamples(
       active = false;
       closers.forEach((c) => c());
     };
-  }, [service, labelName, colour]);
+  }, [service, labelName]);
 
-  return state;
+  // Apart from the reading, so that a colour picked by the user repaints the
+  // masks without fetching anything again. Deferred, since a colour picker
+  // sends many values while it is dragged.
+  const shownColour = useDeferredValue(colour);
+  return useMemo<LabelExamplesState>(() => {
+    if (state.status !== 'ready') return state;
+    return {
+      ...state,
+      examples: state.examples.map(({ mask, ...example }) => {
+        let maskUrl: string | null = null;
+        try {
+          if (mask) maskUrl = tintInstanceMask(mask, shownColour);
+        } catch {
+          // The example shows without its masks.
+        }
+        return { ...example, maskUrl };
+      }),
+    };
+  }, [state, shownColour]);
 }

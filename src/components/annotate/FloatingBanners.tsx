@@ -6,6 +6,8 @@ import {
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
+import { BOX_WIDTH } from './FloatingBox';
+import { useResponsiveLayout } from './hooks/useResponsiveLayout';
 import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
 
 /** One thing the user can do about the message. */
@@ -87,6 +89,7 @@ interface FloatingBannersProps {
 }
 
 const FloatingBanners: React.FC<FloatingBannersProps> = ({ banners }) => {
+  const { isTight } = useResponsiveLayout();
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [detailsContent, setDetailsContent] = useState({ title: '', body: '' });
 
@@ -104,7 +107,9 @@ const FloatingBanners: React.FC<FloatingBannersProps> = ({ banners }) => {
         sx={{
           position: 'absolute',
           top: 'calc(var(--annotate-header-h, 0px) + 8px)',
-          right: 8,
+          // Beside the boxes on the right where there is room, so a message that
+          // stays does not lie on the actions.
+          right: isTight ? 8 : BOX_WIDTH + 24,
           zIndex: 1200,
           display: 'flex',
           flexDirection: 'column',

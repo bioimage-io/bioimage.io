@@ -2,6 +2,7 @@ import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import LabelBar from './LabelBar';
+import { usePanelExpansion } from './hooks/usePanelExpansion';
 
 const labels = [
   { id: 'er', name: 'er', color: '#e69f00', guide: 'Endoplasmic reticulum' },
@@ -18,11 +19,14 @@ const mount = (over: Partial<React.ComponentProps<typeof LabelBar>> = {}) => {
     onToggleHidden: jest.fn(),
     opacity: 0.25,
     onOpacityChange: jest.fn(),
+    onColourChange: jest.fn(),
     ...over,
   };
   render(<LabelBar {...props} />);
   return props;
 };
+
+beforeEach(() => usePanelExpansion.setState({ open: { tools: true, labels: true, actions: true, info: true }, helpTexts: true }));
 
 describe('the label bar on the annotate page', () => {
   it('lists every label with its number key, and marks the active one', () => {
@@ -74,18 +78,18 @@ describe('the label bar on the annotate page', () => {
   it("shows the active label's description, and follows a switch to another label", () => {
     const { rerender } = render(
       <LabelBar labels={labels} activeLabel={labels[0]} onSelectLabel={jest.fn()} hiddenLabels={[]}
-        onToggleHidden={jest.fn()} opacity={0.25} onOpacityChange={jest.fn()} />,
+        onToggleHidden={jest.fn()} opacity={0.25} onOpacityChange={jest.fn()} onColourChange={jest.fn()} />,
     );
     expect(screen.getByTestId('label-guide-description')).toHaveTextContent('Endoplasmic reticulum');
     const withGuide = { ...labels[1], guide: 'Mitochondria, the whole organelle' };
     rerender(
       <LabelBar labels={[labels[0], withGuide, labels[2]]} activeLabel={withGuide} onSelectLabel={jest.fn()}
-        hiddenLabels={[]} onToggleHidden={jest.fn()} opacity={0.25} onOpacityChange={jest.fn()} />,
+        hiddenLabels={[]} onToggleHidden={jest.fn()} opacity={0.25} onOpacityChange={jest.fn()} onColourChange={jest.fn()} />,
     );
     expect(screen.getByTestId('label-guide-description')).toHaveTextContent('Mitochondria, the whole organelle');
     rerender(
       <LabelBar labels={labels} activeLabel={labels[2]} onSelectLabel={jest.fn()} hiddenLabels={[]}
-        onToggleHidden={jest.fn()} opacity={0.25} onOpacityChange={jest.fn()} />,
+        onToggleHidden={jest.fn()} opacity={0.25} onOpacityChange={jest.fn()} onColourChange={jest.fn()} />,
     );
     expect(screen.queryByTestId('label-guide-description')).toBeNull();
   });
@@ -94,5 +98,38 @@ describe('the label bar on the annotate page', () => {
     mount();
     expect(screen.getByTestId('label-bar-swatch-nucleus')).toHaveStyle('box-shadow: inset 0 0 0 1.5px #1f2937');
     expect(screen.getByTestId('label-bar-swatch-er')).toHaveStyle('box-shadow: none');
+  });
+
+  it('changes the colour of a label from a palette or freely, and resets it only when it is changed', async () => {
+    const mine = { ...labels[1], color: '#123456', defaultColor: '#56b4e9' };
+    const p = mount({ labels: [labels[0], mine] });
+    await userEvent.click(screen.getByRole('button', { name: 'Colour of mito' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Use #009e73' }));
+    fireEvent.change(screen.getByLabelText('Other colour'), { target: { value: '#abcdef' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Reset to default' }));
+    expect((p.onColourChange as jest.Mock).mock.calls).toEqual([['mito', '#009e73'], ['mito', '#abcdef'], ['mito', null]]);
+    expect(p.onSelectLabel).not.toHaveBeenCalled();
+  });
+
+  it('offers no reset for a label in its default colour', async () => {
+    mount();
+    await userEvent.click(screen.getByRole('button', { name: 'Colour of er' }));
+    expect(screen.getByRole('button', { name: 'Reset to default' })).toBeDisabled();
+  });
+
+  it('closed, still switches labels, and says which one is drawn', async () => {
+    const p = mount();
+    await userEvent.click(screen.getByRole('button', { name: 'Collapse labels' }));
+    expect(screen.getByRole('button', { name: 'er' })).toHaveAttribute('aria-pressed', 'true');
+    await userEvent.click(screen.getByRole('button', { name: 'mito' }));
+    expect(p.onSelectLabel).toHaveBeenCalledWith('mito');
+  });
+
+  it('hides the description, not the example pictures, with the help texts', () => {
+    usePanelExpansion.setState({ helpTexts: false });
+    const ex = { key: 'a', stem: 'a', imageUrl: 'blob:a', maskUrl: null };
+    mount({ examples: { status: 'ready', label: 'er', examples: [ex] } });
+    expect(screen.queryByTestId('label-guide-description')).toBeNull();
+    expect(screen.getAllByTestId('label-guide-example')).toHaveLength(1);
   });
 });

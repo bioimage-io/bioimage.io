@@ -1,7 +1,16 @@
 import { create } from 'zustand';
 
-const TOOLS_KEY = 'bioimage-toolbar-expanded';
-const ACTIONS_KEY = 'bioimage-actionpanel-expanded';
+/** The four boxes of the annotate page. */
+export type PanelBoxId = 'tools' | 'labels' | 'actions' | 'info';
+
+const KEYS: Record<PanelBoxId, string> = {
+  tools: 'bioimage-toolbar-expanded',
+  labels: 'bioimage-labels-expanded',
+  actions: 'bioimage-actionpanel-expanded',
+  info: 'bioimage-imageinfo-expanded',
+};
+const BOXES = Object.keys(KEYS) as PanelBoxId[];
+const HELP_TEXTS_KEY = 'bioimage-annotate-help-texts';
 
 function readStored(key: string, fallback: boolean): boolean {
   try {
@@ -10,39 +19,40 @@ function readStored(key: string, fallback: boolean): boolean {
   } catch {}
   return fallback;
 }
-
-const defaultExpanded = typeof window !== 'undefined' && window.innerWidth >= 900;
-
-interface PanelExpansionState {
-  toolsExpanded: boolean;
-  actionsExpanded: boolean;
-  setToolsExpanded: (expanded: boolean, exclusive: boolean) => void;
-  setActionsExpanded: (expanded: boolean, exclusive: boolean) => void;
+function store(key: string, value: boolean) {
+  try { localStorage.setItem(key, String(value)); } catch {}
 }
 
-/**
- * Shared expand state for the floating tools + actions panels. In portrait
- * they stack top/bottom, and each panel's expanded content can run past
- * half the viewport height, so both expanded at once visually overlap.
- * `exclusive` (passed as the current isPortrait value by the caller)
- * collapses the other panel when one expands; landscape callers pass
- * `false` since the two panels sit on opposite edges with no overlap risk.
- */
+const roomy = typeof window !== 'undefined' && window.innerWidth >= 900;
+
+interface PanelExpansionState {
+  open: Record<PanelBoxId, boolean>;
+  /**
+   * Open or close one box. `exclusive` closes the others when it opens, for a
+   * page too small to hold several open boxes and the image.
+   */
+  setOpen: (box: PanelBoxId, open: boolean, exclusive: boolean) => void;
+  closeAll: () => void;
+  /** Whether the boxes show their help texts, or only icon, name and key. */
+  helpTexts: boolean;
+  toggleHelpTexts: () => void;
+}
+
 export const usePanelExpansion = create<PanelExpansionState>((set) => ({
-  toolsExpanded: readStored(TOOLS_KEY, defaultExpanded),
-  actionsExpanded: readStored(ACTIONS_KEY, defaultExpanded),
-  setToolsExpanded: (expanded, exclusive) => {
-    try { localStorage.setItem(TOOLS_KEY, String(expanded)); } catch {}
+  open: Object.fromEntries(BOXES.map((box) => [box, readStored(KEYS[box], roomy)])) as Record<PanelBoxId, boolean>,
+  setOpen: (box, open, exclusive) => {
+    store(KEYS[box], open);
     set((state) => ({
-      toolsExpanded: expanded,
-      actionsExpanded: exclusive && expanded ? false : state.actionsExpanded,
+      open: exclusive && open
+        ? { tools: false, labels: false, actions: false, info: false, [box]: true }
+        : { ...state.open, [box]: open },
     }));
   },
-  setActionsExpanded: (expanded, exclusive) => {
-    try { localStorage.setItem(ACTIONS_KEY, String(expanded)); } catch {}
-    set((state) => ({
-      actionsExpanded: expanded,
-      toolsExpanded: exclusive && expanded ? false : state.toolsExpanded,
-    }));
-  },
+  // Not stored: this is the page's size talking, not the user.
+  closeAll: () => set({ open: { tools: false, labels: false, actions: false, info: false } }),
+  helpTexts: readStored(HELP_TEXTS_KEY, true),
+  toggleHelpTexts: () => set((state) => {
+    store(HELP_TEXTS_KEY, !state.helpTexts);
+    return { helpTexts: !state.helpTexts };
+  }),
 }));

@@ -23,7 +23,7 @@ interface TutorialStep {
 }
 
 const STEPS: TutorialStep[] = [
-  { text: 'Welcome to the BioImage.IO Annotation Tool. The Tools and Actions sidebars already label what each button does, so this guide only covers gestures, shortcuts, and gotchas that aren\'t shown there. Click Next to go through it, or Skip Guide to jump straight in.' },
+  { text: 'Welcome to the BioImage.IO Annotation Tool. The boxes around the image already say what each button does, so this guide only covers gestures, shortcuts, and gotchas that aren\'t shown there. The button next to the question mark at the top right hides their help texts. Click Next to go through it, or Skip Guide to jump straight in.' },
   { text: 'Move (M): scroll to zoom in and out, click and drag to pan.', highlightSelector: '[data-tool="move"]' },
   { text: 'Select (S): dragging from an already-selected mask edits its shape instead of starting a new selection box. Select two or more masks and press Expand Mask (A) to merge them into one.', highlightSelector: '[data-tool="select"]' },
   { text: 'Draw Mask (D): a stroke that starts inside a mask expands that mask, and one that starts outside draws a new mask. The cursor shows which: blue draws, green expands. Hold Alt to draw a new mask even inside one, or pick Expand Mask (A) to always expand.', highlightSelector: '[data-tool="polygon"]' },
