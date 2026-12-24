@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { hyphaToken } from './hyphaToken';
 
 // Regression check for the ImageJ.JS keep-alive cache (warm window reused across
 // reopens). It verifies two things at once:
@@ -6,7 +7,7 @@ import { test, expect } from '@playwright/test';
 //      visibility-toggle change (the runner no longer unmounts on close).
 //   2. The warm path pays the CheerpJ boot only ONCE: after the first open,
 //      close -> reopen brings the runner back WITHOUT the multi-minute
-//      "Initializing ImageJ.JS..." wait, and a second inference run succeeds.
+//      wait for the image viewer, and a second inference run succeeds.
 //
 // Flow mirrors a real user on the model detail page:
 //   detail page -> "Test Run Model" -> Pyodide model init (cold, first open) ->
@@ -26,12 +27,16 @@ const MODEL_URL_ID = 'affable-shark';
 const injectToken = (token: string) => ({ tok: token, expiry: new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString() });
 
 test.describe('ImageJ.JS keep-alive cache', () => {
-  test('inference works cold, then reopens warm and runs again', async ({ page }) => {
-    const token = process.env.HYPHA_TOKEN;
-    if (!token) {
-      test.skip();
-      return;
-    }
+  // The title says "the warm reopen", not "inference works", because the inference half only
+  // runs under RUN_GPU=1 and the title is what a dot reporter prints. It used to claim
+  // "inference works cold, then reopens warm and runs again", which a default run does not
+  // check: the body already announces that in the report, and the name should not contradict it.
+  test('reopens warm without paying the boot again', async ({ page }, testInfo) => {
+    // hyphaToken() THROWS, naming the remedy, when no token is reachable. That FAILS the case.
+    // The previous gate read process.env.HYPHA_TOKEN and called test.skip() when it was unset,
+    // so a run with the token in the file named by BIOENGINE_ENV_FILE exited 0 reporting
+    // "1 skipped": a case that tested nothing looked exactly like a case that passed.
+    const token = hyphaToken();
     // Cold Pyodide + CheerpJ init, two full inference runs, plus the warm reopen.
     test.setTimeout(600000);
 
@@ -60,7 +65,7 @@ test.describe('ImageJ.JS keep-alive cache', () => {
     await expect(testRun).toBeEnabled({ timeout: 120000 });
     await testRun.click();
 
-    // "Initializing ImageJ.JS..." is expected on this first, cold open.
+    // A wait for the image viewer is expected on this first, cold open.
     const loadSample = page.getByRole('button', { name: 'Load Sample Image' });
     await expect(loadSample).toBeEnabled({ timeout: 240000 });
     await loadSample.click();
@@ -75,6 +80,22 @@ test.describe('ImageJ.JS keep-alive cache', () => {
     // change touches, the ImageJ boot, sample load, and warm close->reopen, is
     // GPU-free and always runs.
     const runGpu = process.env.RUN_GPU === '1';
+
+    if (!runGpu) {
+      // Say so in the REPORT, not only in this comment. Without it the case ends "1 passed" with
+      // nothing recording that no inference ran, so a reader cannot tell a keep-alive pass that
+      // covered the GPU predict from one that never clicked Run Model. The keep-alive assertions
+      // below are real and do run; it is the inference half that is absent, and an absence has to
+      // be announced to be readable. Same shape as the skip-reason annotation in
+      // cancel-button-inference.spec.ts.
+      testInfo.annotations.push({
+        type: 'inference-not-run',
+        description:
+          'RUN_GPU unset: the keep-alive assertions ran, the GPU predict did not. ' +
+          'This case says nothing about whether inference succeeds.',
+      });
+      console.log('[spec] RUN_GPU unset: keep-alive assertions only, no inference was run.');
+    }
 
     if (runGpu) {
       await runModel.click();
@@ -101,8 +122,8 @@ test.describe('ImageJ.JS keep-alive cache', () => {
     const runModelWarm = page.getByRole('button', { name: 'Run Model' });
     await expect(runModelWarm).toBeEnabled({ timeout: 45000 });
 
-    // And "Initializing ImageJ.JS..." must NOT be showing on the warm reopen.
-    await expect(page.getByText('Initializing ImageJ.JS...')).toHaveCount(0);
+    // And the page must NOT be waiting for the viewer on the warm reopen.
+    await expect(page.getByText(/loading the image viewer/i)).toHaveCount(0);
     await page.screenshot({ path: 'outputs/pw/keepalive-reopen-warm.png', fullPage: false });
 
     if (runGpu) {

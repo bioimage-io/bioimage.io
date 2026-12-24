@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { hyphaToken } from './hyphaToken';
 
 // Integration test for the Cancel button in the inference progress dialog
 // (InferenceProgressDialog), wired to the model-runner `cancel_request` API that
@@ -37,11 +38,11 @@ const injectToken = (token: string) => ({ tok: token, expiry: new Date(Date.now(
 
 test.describe('Cancel button (inference progress dialog)', () => {
   test('Detail page: cancel an in-flight model inference', async ({ page }, testInfo) => {
-    const token = process.env.HYPHA_TOKEN;
-    if (!token) {
-      test.skip();
-      return;
-    }
+    // hyphaToken() THROWS, naming the remedy, when no token is reachable. That FAILS the case.
+    // The previous gate read process.env.HYPHA_TOKEN and called test.skip() when it was unset,
+    // so a run with the token in the file named by BIOENGINE_ENV_FILE exited 0 reporting
+    // "1 skipped": a case that tested nothing looked exactly like a case that passed.
+    const token = hyphaToken();
 
     // Generous: Pyodide model init + sample load + submit + cancel. The runner
     // boots the in-browser Python kernel and connects to a BioEngine worker that

@@ -14,7 +14,13 @@ import { HYPHA_SERVER_URL } from '../config/hypha';
 import { useModelRunnerConnection } from '../hooks/useModelRunnerConnection';
 import AdvancedOptions from './AdvancedOptions';
 import InferenceProgressDialog, { InferenceProgress } from './InferenceProgressDialog';
-import { isRuntimeStartingError, RUNTIME_STARTING_MESSAGE } from '../utils/runnerErrors';
+import {
+  bannerForRunFailure,
+  isRuntimeStartingError,
+  RUNTIME_STARTING_MESSAGE,
+} from '../utils/runnerErrors';
+import { IMAGEJ_VIEWER_URL } from '../utils/imagejPrefetch';
+import { runnerStartupStatus } from '../utils/runnerStatusText';
 import { RunnerStages } from '../types/runStatus';
 import { saveRunId, loadRunId, clearRunId } from '../utils/runPersistence';
 
@@ -124,16 +130,23 @@ interface ModelRunnerProps {
   isDisabled?: boolean;
   className?: string;
   onRunStateChange?: (isRunning: boolean) => void;
+  /**
+   * Called once the image viewer window exists. The record page uses it to stand its prefetch
+   * frame down at the right moment: at the click there is still work in flight, and dropping the
+   * frame then throws away whatever it has not finished fetching.
+   */
+  onViewerReady?: () => void;
   createContainerCallback?: (containerId: string) => string;
   modelUrl?: string;
 }
 
-const ModelRunner: React.FC<ModelRunnerProps> = ({ 
-  artifactId, 
+const ModelRunner: React.FC<ModelRunnerProps> = ({
+  artifactId,
   isStaged = false,
-  isDisabled = false, 
+  isDisabled = false,
   className = '',
   onRunStateChange,
+  onViewerReady,
   createContainerCallback,
   modelUrl
 }) => {
@@ -202,7 +215,35 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
   const [buttonEnabledInput, setButtonEnabledInput] = useState<boolean>(false);
   const [buttonEnabledOutput, setButtonEnabledOutput] = useState<boolean>(false);
   const [modelInitialized, setModelInitialized] = useState<boolean>(false);
+  // The model half of the setup is done while the viewer half is still going.
+  // modelInitialized means BOTH are ready, which is what the action buttons
+  // need; modelReady means the model alone, which is what the status line
+  // needs so it can stop implying that nothing has happened yet.
+  const [modelReady, setModelReady] = useState<boolean>(false);
+  // When the wait for the viewer began, so the panel can show how long it has
+  // been going. The row asks for progress where progress is available, and the
+  // third-party viewer page reports none, so elapsed time is what there is.
+  const [viewerWaitStartedAt, setViewerWaitStartedAt] = useState<number | null>(null);
+  const [viewerWaitSeconds, setViewerWaitSeconds] = useState<number>(0);
   const initializingRef = useRef<boolean>(false);
+
+  const viewerStatusText = runnerStartupStatus({
+    modelReady,
+    viewerWaitSeconds: viewerWaitSeconds,
+  });
+
+  // Tick once a second while the viewer is still loading, and only then.
+  useEffect(() => {
+    if (viewerWaitStartedAt === null) {
+      setViewerWaitSeconds(0);
+      return;
+    }
+    setViewerWaitSeconds(0);
+    const id = setInterval(() => {
+      setViewerWaitSeconds(Math.round((Date.now() - viewerWaitStartedAt) / 1000));
+    }, 1000);
+    return () => clearInterval(id);
+  }, [viewerWaitStartedAt]);
 
   // Auto-initialize when component mounts. We also wait until the runner
   // probe has settled so the FIRST init uses the toggle's resolved
@@ -447,14 +488,13 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
       setInferDialogOpen(false);
       setInferProgress(null);
       setInferCompleted(false);
-      // The GPU runtime not being ready yet is a transient, expected condition
-      // (e.g. right after the model runner app is updated) — show a friendly
-      // amber notice instead of the raw traceback.
-      if (isRuntimeStartingError(error)) {
-        setInfoPanel(RUNTIME_STARTING_MESSAGE, false, false, true);
-      } else {
-        setInfoPanel("Failed to run the model. See console for details.", false, true);
-      }
+      // Which banner a failure deserves is decided by bannerForRunFailure, in runnerErrors,
+      // so that it can be tested without rendering this component. It covers the transient
+      // runtime-still-starting case (a friendly amber notice rather than a raw traceback),
+      // the run that SUCCEEDED but answered with something this page cannot decode, and the
+      // generic fallback for everything else.
+      const banner = bannerForRunFailure(error);
+      setInfoPanel(banner.message, banner.waiting, banner.error, banner.notice);
     } finally {
       setInferRunning(false);
       setIsCancellingInfer(false);
@@ -565,7 +605,7 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
       // Start both ImageJ and model initialization in parallel
       const imageJPromise = hyphaCoreAPI.createWindow({
         name: `Run Model: ${modelId}`,
-        src: "https://ij.imjoy.io/",
+        src: IMAGEJ_VIEWER_URL,
         window_id: containerId
       });
 
@@ -583,14 +623,42 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
         return modelRunner;
       })();
 
-      // Wait for both ImageJ and the loaded model runner to be ready
-      const [imagej, modelRunner] = await Promise.all([imageJPromise, modelRunnerPromise]);
+      // AWAIT THE TWO HALVES SEPARATELY, so the panel can say which one it is
+      // still waiting for. A single Promise.all here reported one state,
+      // "Initializing ImageJ.JS...", from the first moment to the last, even
+      // after the model itself was ready. Measured at 1.5 Mbit/s: the Run
+      // control unlocked 93.5 s after Open on a cold cache, and the model half
+      // is not what takes that long.
+      //
+      // The ImageJ rejection is caught up front and re-thrown below. Awaiting
+      // the model first would otherwise leave an ImageJ failure unhandled
+      // whenever the model fails too, which Chrome reports as an unhandled
+      // rejection with no connection to the panel the user is looking at.
+      let imageJError: unknown = null;
+      const imageJSettled = imageJPromise.catch((err: unknown) => {
+        imageJError = err;
+        return null;
+      });
+
+      const modelRunner = await modelRunnerPromise;
+      // The mark the boot measurement reads. Between loadModel resolving and
+      // the viewer arriving the component used to log nothing at all, so model
+      // readiness could not be timed from outside.
+      console.log(`Loaded model ${modelId}; waiting for the image viewer`);
+      setRunner(modelRunner);
+      setModelReady(true);
+      setViewerWaitStartedAt(Date.now());
+
+      const imagej = await imageJSettled;
+      setViewerWaitStartedAt(null);
+      if (imageJError) throw imageJError;
 
       // The viewer depends on the ImageJ window, so wire it up only once that
       // window exists. Model + viewer are both ready here, so it's safe to
       // enable the action buttons (none should activate before the viewer).
       const viewer = new ImagejJsController(imagej);
       setViewerControl(viewer);
+      if (onViewerReady) onViewerReady();
       setRunner(modelRunner);
       setModelInitialized(true);
       updateButtonStates(true, modelRunner);
@@ -609,6 +677,10 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
 
     } catch (error) {
       console.error('Failed to setup runner:', error);
+      // Stop the viewer countdown: the setup is over, successfully or not, and
+      // a timer still counting up under an error message says the opposite.
+      setViewerWaitStartedAt(null);
+      setModelReady(false);
       const errMsg = error instanceof Error ? error.message : String(error);
       // Runtime still spinning up (expected right after a model-runner update):
       // show the friendly amber notice rather than a setup error.
@@ -811,7 +883,7 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
       // Create a new window
       await hyphaCoreAPI.createWindow({
         name: `Run Model: ${modelId}`,
-        src: "https://ij.imjoy.io/",
+        src: IMAGEJ_VIEWER_URL,
         window_id: containerId
       });
       
@@ -1014,12 +1086,12 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
               {/* Plain status text. The step timeline (run start / queue / prep /
                   running) now lives in the Model Inference dialog, opened via the
                   buttons on the right. */}
-              <div className="text-base font-medium min-w-0">
+              <div className="text-base font-medium min-w-0" data-testid="runner-status">
                 {inferCompleted
                   ? "Model execution completed successfully!"
                   : (infoMessage ||
                       (!modelInitialized && artifactId && hyphaCoreAPI && isHyphaCoreReady && isLoggedIn
-                        ? "Initializing ImageJ.JS..."
+                        ? viewerStatusText
                         : !isLoggedIn
                           ? "Please log in to use the model runner"
                           : !hyphaCoreAPI || !isHyphaCoreReady

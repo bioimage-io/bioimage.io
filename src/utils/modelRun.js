@@ -14,6 +14,7 @@ import {
 } from "./imgProcess";
 import { BIOIMAGEIO_MODEL_RUNNER_SERVICE_ID } from "./bioengineService";
 import { resolveResultMember } from "./npyResult";
+import { describeUnusableOutput } from "./runnerErrors";
 import { HYPHA_SERVER_URL } from "../config/hypha";
 import { BIOIMAGEIO_YAML, RDF_YAML } from "./rdfFile";
 
@@ -677,9 +678,26 @@ export class ModelRunnerEngine {
     const resp = await this.bioengineExecutor.execute(modelId, reshapedImg, progressCallback ?? null);
     // get output tensor name with fallback
     const outputTensorName = getTensorIdentifier(this.rdf.outputs[0], 0);
-    if (!resp || resp[outputTensorName] == null) {
-      const keys = resp && typeof resp === "object" ? Object.keys(resp).join(", ") : String(resp);
-      throw new Error(`Model returned no output named "${outputTensorName}" (got: ${keys || "nothing"}).`);
+    // Check the answer here, where `resp` is still in scope, so the message can name what
+    // actually came back. One line further on the value is alone and a decoder can only
+    // report that it is unreadable, not what it was. That is how a runner answering with a
+    // link to the output surfaced as a TypeError out of imjoyToTfjs.
+    //
+    // It judges everything EXCEPT a string. A result too large to inline arrives as a
+    // download URL, and the next line follows it, so a string is decided by trying it rather
+    // than by inspecting it. An object needs no such care: `resolveResultMember` passes one
+    // through untouched, so checking its fields here is the same as checking them after.
+    const unusable = describeUnusableOutput(resp, outputTensorName);
+    if (unusable) {
+      // The response shape, for whoever reads the console after the banner. Keys only:
+      // a value may be a megabyte of pixels.
+      console.error(
+        'Runner answered with keys:',
+        resp && typeof resp === 'object' ? Object.keys(resp) : typeof resp,
+        '| wanted:',
+        outputTensorName
+      );
+      throw new Error(unusable);
     }
     // A large output arrives as a download URL instead of an inline array.
     return await resolveResultMember(resp[outputTensorName]);

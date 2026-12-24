@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { hyphaToken } from './hyphaToken';
 import { spawn, ChildProcess } from 'child_process';
 import path from 'path';
 
@@ -33,11 +34,11 @@ test.describe('inference #N pill', () => {
   });
 
   test('inference run step shows an amber #N pill while queued', async ({ page }) => {
-    const token = process.env.HYPHA_TOKEN;
-    if (!token) {
-      test.skip();
-      return;
-    }
+    // hyphaToken() THROWS, naming the remedy, when no token is reachable. That FAILS the case.
+    // The previous gate read process.env.HYPHA_TOKEN and called test.skip() when it was unset,
+    // so a run with the token in the file named by BIOENGINE_ENV_FILE exited 0 reporting
+    // "1 skipped": a case that tested nothing looked exactly like a case that passed.
+    const token = hyphaToken();
     // Generous: Pyodide model init + sample load + queue wait + inference.
     test.setTimeout(480000);
 

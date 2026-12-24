@@ -28,6 +28,8 @@ import DevicesIcon from '@mui/icons-material/Devices';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import WarningIcon from '@mui/icons-material/Warning';
 import ModelRunner from './ModelRunner';
+import ImageJPrefetch from './ImageJPrefetch';
+import { RUNNER_MIN_WIDTH_PX, RunnerSide, runnerHostOffset, viewerIsOutOfView } from '../utils/runnerLayout';
 import HintTooltip from './HintTooltip';
 import { resolveHyphaUrl, resolveTestReportUrl, extractFilePath, resolveArtifactRouteId } from '../utils/urlHelpers';
 import { BIOIMAGEIO_YAML, RDF_YAML } from '../utils/rdfFile';
@@ -69,10 +71,19 @@ const ArtifactDetails = () => {
   const [isRdfDialogOpen, setIsRdfDialogOpen] = useState(false);
   const [showCopied, setShowCopied] = useState(false);
   const [showModelRunner, setShowModelRunner] = useState(false);
+  // On a phone the image viewer is wider than its box. File is at the left.
+  const [runnerSide, setRunnerSide] = useState<RunnerSide>('left');
+  const runnerPanelRef = useRef<HTMLDivElement>(null);
+  const runnerCardRef = useRef<HTMLDivElement>(null);
   // Once the runner is first opened it stays mounted for the rest of this
   // model's page, even while hidden. This is what keeps the ImageJ.JS/CheerpJ
   // window warm across close/reopen. `showModelRunner` only toggles visibility.
   const [runnerMounted, setRunnerMounted] = useState(false);
+  // The image viewer window exists, which is later than the panel opening. The prefetch frame
+  // stands down on THIS and not on the click: measured at 1.5 Mbit/s, the window arrives about
+  // 90 s after the click on a cold cache, and a frame dropped at the click loses whatever it had
+  // not finished fetching by then.
+  const [viewerWindowReady, setViewerWindowReady] = useState(false);
   const [currentContainerId, setCurrentContainerId] = useState<string | null>(null);
   const [containerHeight, setContainerHeight] = useState('400px');
   const [showDownloadInfo, setShowDownloadInfo] = useState(false);
@@ -198,7 +209,24 @@ const ArtifactDetails = () => {
     setRunnerMounted(false);
     setCurrentContainerId(null);
     setContainerHeight('400px');
+    // The previous record's viewer window is gone with the runner above, so the prefetch must
+    // stop believing one is open. Left set, the next record would never prefetch at all.
+    setViewerWindowReady(false);
+    setRunnerSide('left');
   }, [id]);
+
+  // Bring the viewer into the window when the runner is opened for the first time. It only starts
+  // while it can be seen, see runnerLayout.ts. The controls go to the top and not the viewer, so
+  // that the line about the loading and the buttons to press next are in view as well.
+  useEffect(() => {
+    const card = runnerCardRef.current;
+    if (!showModelRunner || viewerWindowReady || !card) return;
+    if (viewerIsOutOfView(card.getBoundingClientRect().top, window.innerHeight)) {
+      runnerPanelRef.current?.scrollIntoView?.({ block: 'start' });
+    }
+    // Only on opening: later the page is the visitor's to scroll.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showModelRunner]);
 
   useEffect(() => {
     const fetchDocumentation = async () => {
@@ -1226,17 +1254,36 @@ const ArtifactDetails = () => {
             </Box>
           )}
 
+          {/* Start fetching the runner's image viewer while the record is being read, so the
+              first Open does not pay the whole cold boot. Measured at 1.5 Mbit/s: Run unlocks
+              93.5 s after Open on a cold cache and 13.7 s on a warm one. Unmounts itself once
+              the real runner window exists. */}
+          <ImageJPrefetch
+            isModel={selectedResource?.manifest?.type === 'model'}
+            canRun={canTestRun}
+            isLoggedIn={isLoggedIn}
+            runnerAlreadyOpen={viewerWindowReady}
+          />
+
           {/* Model Runner Controls Row (only show when active) */}
           {/* Mounted once opened (runnerMounted) and hidden via display when
               closed, so the ImageJ window stays warm. Only its visibility
               tracks showModelRunner. */}
           {selectedResource?.manifest?.type === 'model' && runnerMounted && (
-            <Box sx={{ mt: isFullscreen ? 0 : { xs: 1, sm: 2, md: 3 }, display: showModelRunner ? undefined : 'none' }}>
+            <Box
+              ref={runnerPanelRef}
+              sx={{
+                mt: isFullscreen ? 0 : { xs: 1, sm: 2, md: 3 },
+                display: showModelRunner ? undefined : 'none',
+                scrollMarginTop: '76px', // the site header, and a little air
+              }}
+            >
               <ModelRunner
                 artifactId={selectedResource.id}
                 isStaged={isStaged}
                 isDisabled={false}
                 onRunStateChange={setShowModelRunner}
+                onViewerReady={() => setViewerWindowReady(true)}
                 createContainerCallback={createModelRunnerContainer}
                 className="w-full"
                 modelUrl={`${HYPHA_SERVER_URL}/bioimage-io/artifacts/${selectedResource.id.split("/").pop()}/create-zip-file${version && version !== 'latest' ? `?version=${version}` : ''}`}
@@ -1247,6 +1294,7 @@ const ArtifactDetails = () => {
           {/* Cover Image Section or Model Runner Container */}
         {selectedResource.manifest.covers && selectedResource.manifest.covers.length > 0 && (
           <Box 
+            ref={runnerCardRef}
             sx={{ 
               position: 'relative',
               width: '100%',
@@ -1260,13 +1308,37 @@ const ArtifactDetails = () => {
               transition: 'all 0.3s ease-in-out',
             }}
             data-cover-container="true"
+            className="runner-card"
           >
+            {/* Outside the frame, because a touch on the frame never reaches this page. */}
+            {showModelRunner && (
+              <div className="runner-sides" role="group" aria-label="Side of the image viewer that is shown">
+                {(['left', 'right'] as const).map((side) => (
+                  <button
+                    key={side}
+                    type="button"
+                    aria-pressed={runnerSide === side}
+                    onClick={() => setRunnerSide(side)}
+                    className={`flex-1 py-2 text-sm font-medium ${
+                      runnerSide === side ? 'bg-blue-600 text-white' : 'bg-white text-gray-700'
+                    }`}
+                  >
+                    {side === 'left' ? 'Left side' : 'Right side'}
+                  </button>
+                ))}
+              </div>
+            )}
             {/* Image/Model Runner Section */}
             <Box
               sx={{
                 position: 'relative',
                 width: '100%',
                 height: isFullscreen ? 'calc(100vh - 300px)' : containerHeight,
+                // The runner's menu bar lives in a cross-origin frame and cannot be reflowed from
+                // here, so on a narrow phone the host is given a minimum width (below) and the
+                // buttons above choose which side of it is shown. Clipped and not scrolled: the
+                // frame scrolled this box by itself. See runnerLayout.ts for the measurements.
+                overflow: 'clip',
               }}
             >
               {/* Keep the runner container mounted once opened (runnerMounted)
@@ -1280,6 +1352,11 @@ const ArtifactDetails = () => {
                   id={currentContainerId || "model-container"}
                   style={{
                     width: '100%',
+                    // A floor, not a width: above it the host still fills the card, so a desktop
+                    // is unchanged. Below it the buttons above move it.
+                    minWidth: `${RUNNER_MIN_WIDTH_PX}px`,
+                    position: 'relative',
+                    left: runnerHostOffset(runnerSide),
                     height: '100%',
                     display: showModelRunner ? 'block' : 'none'
                   }}

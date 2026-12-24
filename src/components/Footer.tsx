@@ -1,4 +1,4 @@
-import React, { useCallback, useRef } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 
 const footerLinks = [
@@ -87,15 +87,43 @@ const Footer: React.FC = () => {
     if (!tip) return;
     tip.style.transform = "translateX(-50%)";      // start from centred
     const margin = 8;
+    // Not `window.innerWidth`: on a phone that grows with whatever sticks out of the page, so a
+    // tooltip measured against it was allowed to go on sticking out.
+    const viewport = document.documentElement.clientWidth;
     const box = tip.getBoundingClientRect();
     let shift = 0;
     if (box.left < margin) {
       shift = margin - box.left;
-    } else if (box.right > window.innerWidth - margin) {
-      shift = (window.innerWidth - margin) - box.right;
+    } else if (box.right > viewport - margin) {
+      shift = (viewport - margin) - box.right;
     }
     tip.style.transform = `translateX(calc(-50% + ${Math.round(shift)}px))`;
   }, []);
+
+  // Clamp every tooltip on mount and whenever the viewport changes, not only when one opens.
+  //
+  // A CLOSED tooltip is `opacity-0` and `pointer-events-none`, but it is still laid out, so it
+  // still contributes to the document's scroll width. Clamping only on hover left every closed
+  // tooltip sitting at its unclamped, centred position, and on a narrow screen that reaches past
+  // the right edge of the page. Measured on a model page at a 390px viewport: the de.NBI
+  // tooltip's box ended at x=439 while closed, and the document's scrollWidth was 439 against a
+  // 390 viewport, so the whole site scrolled sideways by 49px on every page that renders this
+  // footer. Nobody could see what was dragging the page across, because the thing doing it is
+  // invisible until hovered.
+  //
+  // Clamping on mount fixes that at the source: a closed tooltip is already inside the viewport,
+  // so it widens nothing, and the hover handlers still re-clamp in case the layout moved since.
+  useEffect(() => {
+    const clampAll = () => {
+      // Iterate the LINK list, not `tipRefs.current`: that array is filled by callback refs and
+      // `forEach` skips holes, so a tooltip whose ref had not been assigned yet would be left
+      // unclamped and would go on widening the page.
+      footerLinks.forEach((_, index) => clampTip(index));
+    };
+    clampAll();
+    window.addEventListener('resize', clampAll);
+    return () => window.removeEventListener('resize', clampAll);
+  }, [clampTip]);
 
   const handleLinkClick = (link: typeof footerLinks[0], event: React.MouseEvent) => {
     if (link.isDialog) {

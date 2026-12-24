@@ -172,10 +172,15 @@ describe('ModelRunnerEngine.submitTensor with a URL result', () => {
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
+  // The WORDING of this failure changed, the behaviour did not. It used to read
+  // `Model returned no output named "output0" (got: something_else).`, which was written for a
+  // console. The same message is now shown to the visitor in the info panel, so it is phrased
+  // for one, and the assertion checks the two things that carry meaning: that the output this
+  // model declares is named, and that whatever came back instead is named too. Both are what
+  // make the message actionable, and neither depends on the sentence around them.
   test('a result without the declared output names what it did get', async () => {
     const engine = engineReturning({ something_else: 'x' });
-    await expect(engine.submitTensor(tf.zeros([1, 1, 2, 3]))).rejects.toThrow(
-      /no output named "output0" \(got: something_else\)/
-    );
+    await expect(engine.submitTensor(tf.zeros([1, 1, 2, 3]))).rejects.toThrow(/"output0"/);
+    await expect(engine.submitTensor(tf.zeros([1, 1, 2, 3]))).rejects.toThrow(/"something_else"/);
   });
 });

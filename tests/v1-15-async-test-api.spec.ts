@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { hyphaToken } from './hyphaToken';
 
 // Integration test for the v1.15.2 async model-runner API against the KTH
 // worker (the site that runs the new async API).
@@ -39,11 +40,11 @@ test.describe('v1.15.2 async model test API (KTH)', () => {
   test.describe.configure({ mode: 'serial' });
 
   test('Edit page: select KTH, timeline shows start times and final result', async ({ page }) => {
-    const token = process.env.HYPHA_TOKEN;
-    if (!token) {
-      test.skip();
-      return;
-    }
+    // hyphaToken() THROWS, naming the remedy, when no token is reachable. That FAILS the case.
+    // The previous gate read process.env.HYPHA_TOKEN and called test.skip() when it was unset,
+    // so a run with the token in the file named by BIOENGINE_ENV_FILE exited 0 reporting
+    // "1 skipped": a case that tested nothing looked exactly like a case that passed.
+    const token = hyphaToken();
 
     // 5 minutes total: Hypha WS connect + artifact load + queue wait + test run
     test.setTimeout(600000);

@@ -90,3 +90,20 @@ code {
 .animate-scaleIn {
   animation: scaleIn 0.18s cubic-bezier(0.23, 1, 0.32, 1);
 }
+
+/*
+ * The buttons for the left and right side of the image viewer, shown only where the viewer is wider
+ * than the card it is in. The width is RUNNER_MIN_WIDTH_PX in src/utils/runnerLayout.ts.
+ */
+.runner-card {
+  container: runner-card / inline-size;
+}
+.runner-sides {
+  display: none;
+}
+@container runner-card (max-width: 519px) {
+  .runner-sides {
+    display: flex;
+    border-bottom: 1px solid #e5e7eb;
+  }
+}
