@@ -475,6 +475,14 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
     setSplitSaveError(null);
   }, [selectedLabel]);
   const [isSavingSplit, setIsSavingSplit] = useState(false);
+  /** False once the user has left the page, which a save can outlive. */
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const [splitSaveError, setSplitSaveError] = useState<string | null>(null);
   // A cloud image that's a member of some split, blocking delete (§23.4
   // supersedes §20 item 4's "remove from split and delete": splits are
@@ -1760,9 +1768,11 @@ print("Service registered successfully", end='')
     setIsSavingSplit(true);
     setSplitSaveError(null);
     const label = selectedLabel;
-    // The page's own ways out are off while this runs. The browser's are not,
-    // and then the answer is said where the user is by then.
-    const here = () => splitLabelRef.current === label;
+    // Back, the choice of split, its name and "Annotate this image" are off
+    // while this runs. The rest of the site, the browser's back button and a
+    // typed address still leave the page, and then the answer is said where the
+    // user is by then.
+    const here = () => mountedRef.current && splitLabelRef.current === label;
     const tell = (message: string) => {
       if (here()) setSplitSaveError(message);
       else showToast(`Split for "${label}": ${message}`, 'info', 8000);
@@ -2782,7 +2792,8 @@ print("Service registered successfully", end='')
               <button
                 onClick={() => navigateToAnnotate(navigate, artifactId, selectedLabel, selectedStem)}
                 data-testid="annotate-image"
-                className="shrink-0 px-3.5 py-1.5 bg-purple-600 text-white rounded-lg hover:bg-purple-700 active:scale-[0.97] text-sm font-medium transition-[background-color,transform] duration-150"
+                disabled={isSavingSplit}
+                className="disabled:opacity-50 disabled:cursor-not-allowed shrink-0 px-3.5 py-1.5 bg-purple-600 text-white rounded-lg hover:bg-purple-700 active:scale-[0.97] text-sm font-medium transition-[background-color,transform] duration-150"
               >
                 Annotate this image
               </button>

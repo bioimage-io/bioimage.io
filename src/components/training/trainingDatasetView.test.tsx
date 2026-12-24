@@ -1307,7 +1307,12 @@ describe('while a split is saved, and when the labels cannot be read', () => {
   const TEN = Array.from({ length: 10 }, (_, i) => `n${i}`);
   const later = <T,>() => {
     let arrive: (v: T) => void = () => {};
-    return { answer: new Promise<T>((r) => { arrive = r; }), arrive: (v: T) => act(async () => { arrive(v); }) };
+    let refuse: (e: Error) => void = () => {};
+    return {
+      answer: new Promise<T>((yes, no) => { arrive = yes; refuse = no; }),
+      arrive: (v: T) => act(async () => { arrive(v); }),
+      refuse: (e: Error) => act(async () => { refuse(e); }),
+    };
   };
   const auto = () => screen.getByRole('button', { name: 'Auto-distribute' });
   const save = () => screen.getByRole('button', { name: 'Create data split' });
@@ -1323,7 +1328,7 @@ describe('while a split is saved, and when the labels cannot be read', () => {
   });
   /** Ready to save, with the check before the save still on its way. */
   const saving = async () => {
-    app(`/colab/${ALIAS}?view=split&label=${LABEL}`, <Link to={`/colab/${ALIAS}?view=split&label=other`}>other label</Link>);
+    app(`/colab/${ALIAS}?view=split&label=${LABEL}`, <><Link to={`/colab/${ALIAS}?view=split&label=other`}>other label</Link><Link to="/training">leave the page</Link></>);
     await waitFor(() => expect(auto()).toBeEnabled());
     await userEvent.click(auto());
     const check = later<Set<string>>();
@@ -1365,6 +1370,52 @@ describe('while a split is saved, and when the labels cannot be read', () => {
     await waitFor(() => expect(mockCreateSplit).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(picker()).toBeEnabled());
     expect(backButton()).toBeEnabled();
+  });
+
+  it('the image cannot be opened for annotation either, which leaves the page', async () => {
+    const check = await saving();
+    expect(screen.getByTestId('annotate-image')).toBeDisabled();
+    await check.arrive(new Set(TEN));
+    await waitFor(() => expect(screen.getByTestId('annotate-image')).toBeEnabled());
+  });
+
+  describe('says where the user is by then what happened, when the page itself was left', () => {
+    const leave = async () => {
+      const check = await saving();
+      await userEvent.click(screen.getByText('leave the page'));
+      await waitFor(() => expect(screen.queryByTestId('images-panel')).toBeNull());
+      return check;
+    };
+    const said = () => useToastStore.getState().message;
+
+    it('the list had changed', async () => {
+      const check = await leave();
+      await check.arrive(new Set(TEN.slice(1)));
+      await waitFor(() => expect(said()).toBe('Split for "cells": Not saved: 1 image is gone from the list. Check the split and save it again.'));
+      expect(mockCreateSplit).not.toHaveBeenCalled();
+    });
+
+    it('the list could not be read', async () => {
+      const check = await leave();
+      await check.refuse(new Error('connection lost'));
+      await waitFor(() => expect(said()).toBe('Split for "cells": Not saved: the annotated images could not be read. Try again.'));
+      expect(mockCreateSplit).not.toHaveBeenCalled();
+    });
+
+    it('the service refused it', async () => {
+      mockCreateSplit.mockRejectedValue(new Error('A split of this name exists.'));
+      const check = await leave();
+      await check.arrive(new Set(TEN));
+      await waitFor(() => expect(said()).toBe('Split for "cells": A split of this name exists.'));
+    });
+
+    it('control: nothing is wrong, so it is saved and nothing is said', async () => {
+      const check = await leave();
+      await check.arrive(new Set(TEN));
+      await waitFor(() => expect(mockCreateSplit).toHaveBeenCalledTimes(1));
+      await act(async () => {});
+      expect(said()).toBe('');
+    });
   });
 
   it('says so when the browser leaves the label all the same, before the split was saved', async () => {
