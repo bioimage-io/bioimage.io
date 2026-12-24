@@ -1,5 +1,7 @@
 import VectorSource from 'ol/source/Vector';
 import UPNG from 'upng-js';
+import { Polygon } from 'ol/geom';
+import * as exporter from './exportAnnotation';
 import { importAnnotationFile } from './importAnnotationFile';
 
 /** jsdom's File cannot be read, so these carry the three things the importer uses. */
@@ -54,4 +56,52 @@ it('still loads GeoJSON', async () => {
   const { said, source } = await load(file('a.geojson', JSON.stringify(geo)));
   expect(said).toBe('GeoJSON loaded successfully');
   expect(source.getFeatures()).toHaveLength(1);
+});
+
+describe('a GeoJSON file that is refused', () => {
+  const square = (x: number) => [[x, 0], [x + 4, 0], [x + 4, 4], [x, 4], [x, 0]];
+  const geojson = (...rings: number[][][]) => file('a.geojson', JSON.stringify({
+    type: 'FeatureCollection',
+    features: rings.map((ring) => ({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [ring] } })),
+  }));
+  const shapes = (source: VectorSource) => source.getFeatures().map((f) => (f.getGeometry() as Polygon).getCoordinates());
+  /** A canvas with one mask, and what a file with a good shape over it and then this ring does to it. */
+  const importOver = async (ring: number[][]) => {
+    const { source } = await load(geojson(square(0)));
+    const mask = source.getFeatures()[0];
+    const before = shapes(source);
+    const result = await load(geojson(square(2), ring), source);
+    return { ...result, mask, before };
+  };
+
+  it.each([
+    ['has too few points', [[0, 0], [2, 0], [0, 0]], 'its outline has too few points.'],
+    ['is not closed', [[0, 0], [2, 0], [2, 2], [0, 2]], 'its outline is not closed.'],
+  ])('leaves the masks as they were when an outline %s', async (_what, ring, why) => {
+    const t = await importOver(ring);
+    expect(t.said).toBe(`REFUSED Shape 2 of 2 in the file is broken: ${why}`);
+    expect(t.undos).toBe(0);
+    expect(t.source.getFeatures()).toEqual([t.mask]);
+    expect(shapes(t.source)).toEqual(t.before);
+  });
+
+  it('leaves them as they were when the import fails half way for another reason', async () => {
+    const real = exporter.importGeoJSON;
+    jest.spyOn(exporter, 'importGeoJSON').mockImplementation((...args) => { real(...args); throw new Error('half way'); });
+    const { source } = await (async () => { const s = new VectorSource(); real(s, JSON.parse(await geojson(square(0)).text()), 4, cells); return { source: s }; })();
+    const before = shapes(source);
+    const { said, undos } = await load(geojson(square(2)), source);
+    expect([said, undos]).toEqual(['REFUSED half way', 0]);
+    expect(shapes(source)).toEqual(before);
+    jest.restoreAllMocks();
+  });
+
+  it('keeps the masks a good file does not touch, as the same objects', async () => {
+    const { source } = await load(geojson(square(0), square(20)));
+    const [, far] = source.getFeatures().sort((a, b) => a.getGeometry()!.getExtent()[0] - b.getGeometry()!.getExtent()[0]);
+    const { undos } = await load(geojson(square(2)), source);
+    expect(undos).toBe(1);
+    expect(source.getFeatures()).toHaveLength(3);
+    expect(source.getFeatures()).toContain(far);
+  });
 });
