@@ -5,7 +5,9 @@ import { MemoryRouter } from 'react-router-dom';
 import Feature from 'ol/Feature';
 import { Polygon } from 'ol/geom';
 import VectorSource from 'ol/source/Vector';
+import { useAnnotationStore } from '../store/annotationStore';
 import { useHyphaStore } from '../store/hyphaStore';
+import { strokeGate } from '../components/annotate/strokeGate';
 import { resetBrokerServiceCache } from '../components/colab/brokerApi';
 import AnnotatePage from './AnnotatePage';
 
@@ -38,13 +40,14 @@ jest.mock('../components/colab/datasetApi', () => ({
 jest.mock('../components/colab/imageSource', () => ({
   openImageSource: async (ref: string) => {
     if (mockImage.is === 'broken') throw new Error('This file is no image.');
+    if (mockImage.wait) await mockImage.wait;
     return {
       width: 100, height: 100, close: () => {}, displayUrl: async () => `blob:${ref}`,
       getDrawable: async () => { throw new Error('no pixels'); }, levelForLongAxis: () => 0,
     };
   },
 }));
-const mockImage: { is: 'fine' | 'broken' } = { is: 'fine' };
+const mockImage: { is: 'fine' | 'broken'; wait: Promise<void> | null } = { is: 'fine', wait: null };
 let canvas: VectorSource | null = null;
 const mockSetCanvas = (vs: VectorSource) => { canvas = vs; };
 jest.mock('../components/annotate/AnnotationViewer', () => ({
@@ -60,24 +63,29 @@ jest.mock('../components/annotate/AnnotationViewer', () => ({
 }));
 
 let isPublic = false;
+/** The second person may not see the dataset. */
+let shutOut = false;
 /** What the service tells the signed-in user about the dataset itself, if anything. */
 let mayAskAboutIt = true;
 let examples: any[] = [];
 let annotated = {};
 /** Who asked for addresses to save to, and got them. */
 const saved: string[] = [];
+/** Tokens that start with 'other' are those of a second person. */
+const personOf = (token: string) => (token.startsWith('other') ? { id: 'v', email: 'v@x' } : { id: 'u', email: 'u@x' });
 /** A connection acts as the user whose token it was made with, else as nobody. */
 const serverFor = ({ token }: { token?: string } = {}) => {
   let closed = false;
   const refuse = (needs: string) => {
     throw new Error(`PermissionError: User 'anonymous' has role 'public' on 'x'; '${needs}' or higher is required`);
   };
+  const mayRead = () => !!token && !(shutOut && token.startsWith('other'));
   const calls: Record<string, () => Promise<unknown>> = {
     get_dataset: async () => (token && mayAskAboutIt ? { role: 'owner', public: isPublic, labels: [{ name: 'cells' }] } : refuse('annotator')),
-    get_dataset_index: async () => (token || isPublic
+    get_dataset_index: async () => (mayRead() || isPublic
       ? { images: [{ stem: 'a' }], embeddings: {}, labels: [{ name: 'cells' }], my_annotations: annotated, role: !token ? 'public' : mayAskAboutIt ? 'owner' : 'annotator' }
       : refuse('public')),
-    get_image_url: async () => ({ stem: 'a', kind: 'file', read_url: 'a' }),
+    get_image_url: async () => (mayRead() || isPublic ? { stem: 'a', kind: 'file', read_url: 'a' } : refuse('public')),
     get_my_annotation_url: async () => ({ exists: false }),
     get_save_urls: async () => {
       if (!token) refuse('annotator');
@@ -94,7 +102,7 @@ const serverFor = ({ token }: { token?: string } = {}) => {
     async () => { if (closed) throw new Error('Connection is closed'); return call(); },
   ]));
   return {
-    config: { user: token ? { id: 'u', email: 'u@x' } : { id: 'anonymous' }, workspace: 'ws' },
+    config: { user: token ? personOf(token) : { id: 'anonymous' }, workspace: 'ws' },
     disconnect: async () => { closed = true; },
     getService: async (id: string) => {
       if (closed) throw new Error('Connection is closed');
@@ -143,6 +151,8 @@ beforeEach(async () => {
   examples = [];
   annotated = {};
   mockImage.is = 'fine';
+  mockImage.wait = null;
+  shutOut = false;
   mockConnect.mockImplementation(async (config: any) => serverFor(config));
   global.fetch = (async () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '' })) as any;
   await act(async () => { await useHyphaStore.getState().connect({ server_url: 'https://x', token: 't' }); });
@@ -320,4 +330,94 @@ it('a visitor without a role on a public dataset is not told that it is private'
   expect(await screen.findByText(/Saving needs a login/, {}, { timeout: 5000 })).toBeInTheDocument();
   expect(document.body).not.toHaveTextContent(/private/i);
   expect(saved).toEqual([]);
+});
+
+describe('another person logs in on the same open page', () => {
+  /** The canvas of the page as it is now, not of the one that was there before. */
+  const drawn = () => canvas!.getFeatures().length;
+  const imageIsOpen = async () => {
+    await waitFor(() => expect(screen.getByTestId('viewer')).toHaveTextContent('blob:a'), { timeout: 5000 });
+    await waitFor(() => expect(screen.queryByText('Loading image...')).toBeNull(), { timeout: 5000 });
+    await wait(500);
+  };
+
+  it.each([['private', false], ['public', true]])('%s dataset: the drawing is neither shown to them nor saved by them', async (_, isOpen) => {
+    isPublic = isOpen;
+    await openAndDraw();
+    const first = canvas;
+    await logOut();
+    await wait(1000);
+    canvas = null;
+    await logIn('other');
+    await imageIsOpen();
+    expect(canvas).not.toBeNull();
+    expect(canvas).not.toBe(first);
+    expect(drawn()).toBe(0);
+    expect(screen.getByTestId('viewer')).toBeVisible();
+    // Nor by undo.
+    expect(useAnnotationStore.getState().undoStack).toEqual([]);
+    // What they draw themselves is theirs, and all that is saved.
+    act(() => { canvas!.addFeature(new Feature({ geometry: new Polygon([[[1, 1], [5, 1], [5, 5], [1, 1]]]), label: 'cells' })); });
+    await waitFor(() => expect(saveButton()).toBeEnabled());
+    const bodies: Blob[] = [];
+    global.fetch = (async (_url: string, init: any) => { if (init?.body) bodies.push(init.body); return { ok: true, status: 200, json: async () => ({}), text: async () => '' }; }) as any;
+    await userEvent.click(saveButton()!);
+    await waitFor(() => expect(saved).toEqual(['other']), { timeout: 5000 });
+    await waitFor(() => expect(bodies.length).toBeGreaterThan(0));
+    const text = await new Promise<string>((done) => { const r = new FileReader(); r.onload = () => done(String(r.result)); r.readAsText(bodies[0]); });
+    expect(JSON.parse(text).features).toHaveLength(1);
+  });
+
+  it('without a logout in between: the same', async () => {
+    isPublic = false;
+    await openAndDraw();
+    const first = canvas;
+    await logIn('other');
+    await waitFor(() => expect(canvas).not.toBe(first), { timeout: 5000 });
+    await imageIsOpen();
+    expect(drawn()).toBe(0);
+  });
+
+  it('shows no image to a person who may not see the dataset', async () => {
+    isPublic = false;
+    shutOut = true;
+    await openAndDraw();
+    act(() => { useAnnotationStore.setState({ undoStack: [{} as any], canUndo: true }); strokeGate.begin(); });
+    await logOut();
+    await logIn('other');
+    // What is kept outside the page goes too: the undo steps and an open stroke.
+    expect(useAnnotationStore.getState()).toMatchObject({ undoStack: [], canUndo: false, imageUrl: null });
+    expect(strokeGate.open).toBe(false);
+    const visible = () => { const v = screen.queryByTestId('viewer'); return !!v && /blob/.test(v.textContent ?? '') && getComputedStyle(v).visibility !== 'hidden'; };
+    expect(visible()).toBe(false);
+    expect(await screen.findByText(/This dataset is private/, {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(visible()).toBe(false);
+  });
+
+  it('a visitor who logs in for the first time keeps the drawing', async () => {
+    isPublic = true;
+    await logOut();
+    await openAndDraw();
+    await logIn('t');
+    await wait(3000);
+    expect(drawn()).toBe(1);
+    expect(screen.getByTestId('viewer')).toBeVisible();
+    expect(saveButton()).toBeEnabled();
+  });
+
+  it('an image of the first person that arrives late is not shown', async () => {
+    isPublic = false;
+    let arrive = () => {};
+    mockImage.wait = new Promise<void>((r) => { arrive = r; });
+    open();
+    await wait(1500);
+    mockImage.wait = null;
+    shutOut = true;
+    await logOut();
+    await logIn('other');
+    await screen.findByText(/This dataset is private/, {}, { timeout: 5000 });
+    await act(async () => { arrive(); });
+    await wait(500);
+    expect(useAnnotationStore.getState().imageUrl).toBeNull();
+  });
 });

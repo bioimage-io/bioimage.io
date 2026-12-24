@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useLocation, Link, useNavigate } from 'react-router-dom';
 import { Box, CircularProgress, Typography, Alert, Button as MuiButton, IconButton as MuiIconButton, Tooltip, useMediaQuery, useTheme, Dialog, DialogTitle, DialogContent, DialogActions, List, ListItemButton, ListItemText, ListItemIcon } from '@mui/material';
 import LoginButton from '../components/LoginButton';
@@ -51,6 +51,7 @@ import { usePanelExpansion } from '../components/annotate/hooks/usePanelExpansio
 
 import { useLabelExamples } from '../components/annotate/hooks/useLabelExamples';
 import { masksToClear, groupByLabel, labelSnapshot, planPerLabelSave, sourceOf } from '../components/annotate/perLabelSave';
+import { strokeGate } from '../components/annotate/strokeGate';
 import { snapshotMaskPolygons, excludeAgainstMaskPolygons, inLabel } from '../components/annotate/hooks/useDrawInteraction';
 import VectorSource from 'ol/source/Vector';
 import ImageLayer from 'ol/layer/Image';
@@ -541,6 +542,13 @@ const AnnotatePage: React.FC<AnnotatePageProps> = ({ backTo }) => {
   // saved annotation for it, so a fast switch between two images must not let
   // the slower restore paint the wrong image's masks onto the canvas.
   const imageLoadSeqRef = useRef(0);
+  // An image that arrives after the page was left belongs to nobody. The store
+  // it would go into is the one the next page shows its image from. NaN equals
+  // no number, so every load is out of date from then on.
+  useEffect(() => {
+    imageLoadSeqRef.current = 0;
+    return () => { imageLoadSeqRef.current = NaN; };
+  }, []);
   /**
    * The banner explaining why the current image could not be opened.
    *
@@ -3055,4 +3063,33 @@ print("CLAHE_RESULT:" + result_b64)
   );
 };
 
-export default AnnotatePage;
+/**
+ * The page of one person.
+ *
+ * A drawing that is not saved lives on the open page and outlasts a logout, so
+ * that the same person finds it again after a login. For a DIFFERENT person the
+ * page starts anew: nothing of the first one is shown, and nothing can be saved
+ * in the name of the second. A visitor who logs in for the first time keeps
+ * what they drew before.
+ */
+const AnnotatePageOfOnePerson: React.FC<AnnotatePageProps> = (props) => {
+  const personId = useHyphaStore((state) => (state.user?.email ? state.user.id : null));
+  const lastPersonRef = useRef<string | null>(null);
+  const [pageNumber, setPageNumber] = useState(0);
+  // Before the browser paints: the next person does not see the old page at all.
+  useLayoutEffect(() => {
+    if (!personId) return;
+    const another = lastPersonRef.current !== null && lastPersonRef.current !== personId;
+    lastPersonRef.current = personId;
+    if (!another) return;
+    // The image and the undo steps are kept outside the page.
+    useAnnotationStore.setState({
+      imageUrl: null, imageWidth: 0, imageHeight: 0, undoStack: [], canUndo: false, error: null, segmentationPending: false,
+    });
+    strokeGate.end();
+    setPageNumber((n) => n + 1);
+  }, [personId]);
+  return <AnnotatePage key={pageNumber} {...props} />;
+};
+
+export default AnnotatePageOfOnePerson;
