@@ -73,6 +73,8 @@ let examples: any[] = [];
 let annotated = {};
 /** Keeps the service from answering with an address to save to. */
 let holdAddress: Promise<void> | null = null;
+/** A call of somebody without a login is not answered until this ends, and then the connection is gone. */
+let connectionEnds: Promise<void> | null = null;
 /** Who asked for addresses to save to, and got them. */
 const saved: string[] = [];
 /** Tokens that start with 'other' are those of a second person. */
@@ -92,6 +94,7 @@ const serverFor = ({ token }: { token?: string } = {}) => {
     get_image_url: async () => (mayRead() || isPublic ? { stem: 'a', kind: 'file', read_url: 'a' } : refuse('public')),
     get_my_annotation_url: async () => ({ exists: false }),
     get_save_urls: async () => {
+      if (!token && connectionEnds) { await connectionEnds; throw new Error('Connection is closed'); }
       if (!token) refuse('annotator');
       saved.push(token!);
       if (holdAddress) await holdAddress;
@@ -159,6 +162,7 @@ beforeEach(async () => {
   mockImage.wait = null;
   shutOut = false;
   holdAddress = null;
+  connectionEnds = null;
   mockPairsRead.mockClear();
   mockConnect.mockImplementation(async (config: any) => serverFor(config));
   global.fetch = (async () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '' })) as any;
@@ -463,6 +467,25 @@ describe('another person logs in on the same open page', () => {
       await act(async () => { go(); });
       await wait(1500);
       expect(uploads).toBe(2);
+    });
+
+    it.each([['other', []], ['t2', ['t2']]])('pressed when nobody was logged in, it is repeated only for the person of the page (%s)', async (token, savedAs) => {
+      isPublic = true;
+      await openAndDraw();
+      await logOut();
+      await wait(1500);
+      let end = () => {};
+      connectionEnds = new Promise<void>((r) => { end = r; });
+      holdUpload(0);
+      await userEvent.click(saveButton()!);
+      await wait(500);
+      const before = canvas;
+      await logIn(token as string);
+      if (token === 'other') await waitFor(() => expect(canvas).not.toBe(before), { timeout: 5000 });
+      await act(async () => { end(); });
+      await wait(3000);
+      expect(uploads).toBe(savedAs.length * 2);
+      if (token === 't2') expect(saved).toEqual(savedAs);
     });
 
     it.each([200, 500])('its end (%s) changes nothing on the page of the second person', async (status) => {

@@ -743,9 +743,13 @@ print('CLAHE packages ready')
   // without the login is refused, and with the network down it never is, so
   // this does not wait for that: only a dataset known to be public stays.
   const [wasSignedIn, setWasSignedIn] = useState(false);
+  /** Whose page this is: the last one who was logged in on it. */
+  const personRef = useRef<string | null>(null);
   useEffect(() => {
-    if (user?.email) setWasSignedIn(true);
-  }, [user?.email]);
+    if (!user?.email) return;
+    setWasSignedIn(true);
+    personRef.current = user.id;
+  }, [user?.email, user?.id]);
   const loggedOut = wasSignedIn && !user?.email;
   /** Nothing of the dataset may be seen. The drawing is hidden, not lost: it is there after a login. */
   const withheld = indexRefused || (loggedOut && !openToAll);
@@ -2035,12 +2039,13 @@ print('CLAHE packages ready')
     console.log('[AnnotatePage] Saving', Array.from(plan.entries()).map(([l, f]) => `${l}:${f.length}`).join(', '));
     setIsSaving(true);
     const saveBannerId = addBanner('Saving annotation...', 'loading', 0);
-    // A save belongs to the person who pressed it. The service files it under
-    // whoever is logged in when an address is asked for, and that may be
-    // somebody else by then. A call can also be repeated over a new connection,
-    // so the answer is no proof either: this is asked before AND after.
-    const pressedBy = signedInId();
-    const isAnotherPerson = () => pressedBy !== null && signedInId() !== null && signedInId() !== pressedBy;
+    // A save belongs to the person of the page, also when they had logged out
+    // before they pressed it. The service files it under whoever is logged in
+    // when an address is asked for, and that may be somebody else by then. A
+    // call can also be repeated over a new connection, so the answer is no proof
+    // either: this is asked before AND after.
+    const person = personRef.current;
+    const isAnotherPerson = () => person !== null && signedInId() !== null && signedInId() !== person;
     try {
       if (!(await mayWrite(currentImageStem, Array.from(plan.keys()), agreed))) {
         removeBanner(saveBannerId);

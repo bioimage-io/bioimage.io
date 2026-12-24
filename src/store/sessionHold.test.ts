@@ -73,32 +73,30 @@ it('releases only once however often it is asked', () => {
   expect(isSessionHeld()).toBe(false);
 });
 
-it.each([['a visitor without a login', false], ['somebody whose login has run out', true]])(
-  'repairs a dropped connection after a login, also when %s lost it before',
-  async (_, wasSignedIn) => {
-    const server = { getService: async () => ({}), config: { user: { id: 'me' } }, disconnect: async () => {} };
-    localStorage.clear();
-    useHyphaStore.setState({ isLoggedIn: wasSignedIn, server: wasSignedIn ? server : null } as any);
-    await expect(useHyphaStore.getState().attemptReconnect()).resolves.toBe(false);
-    await run(60000);
+// The same after a login that has run out: see reconnectAfterExpiry.test.ts.
+it('repairs a dropped connection after a login, also when it was lost before that by a visitor without one', async () => {
+  const server = { getService: async () => ({}), config: { user: { id: 'me' } }, disconnect: async () => {} };
+  localStorage.clear();
+  useHyphaStore.setState({ isLoggedIn: false, user: null });
+  await expect(useHyphaStore.getState().attemptReconnect()).resolves.toBe(false);
+  await run(60000);
 
-    signIn();
-    mockConnect.mockResolvedValue(server);
-    const login = useHyphaStore.getState().connect({ server_url: 'https://x', token: 't' });
-    await run(1000);
-    await login;
-    await run(60000);
-    mockConnect.mockClear();
+  signIn();
+  mockConnect.mockResolvedValue(server);
+  const login = useHyphaStore.getState().connect({ server_url: 'https://x', token: 't' });
+  await run(1000);
+  await login;
+  await run(60000);
+  mockConnect.mockClear();
 
-    useHyphaStore.setState({ isConnected: false, server: null });
-    // Two callers at once share one attempt.
-    const { attemptReconnect } = useHyphaStore.getState();
-    const both = Promise.all([attemptReconnect(), attemptReconnect()]);
-    await run(5000);
-    await expect(both).resolves.toEqual([true, true]);
-    expect(mockConnect).toHaveBeenCalledTimes(1);
-  },
-);
+  useHyphaStore.setState({ isConnected: false, server: null });
+  // Two callers at once share one attempt.
+  const { attemptReconnect } = useHyphaStore.getState();
+  const both = Promise.all([attemptReconnect(), attemptReconnect()]);
+  await run(5000);
+  await expect(both).resolves.toEqual([true, true]);
+  expect(mockConnect).toHaveBeenCalledTimes(1);
+});
 
 it('an attempt from before a logout does not make the next login connect twice', async () => {
   const release = holdSession();
