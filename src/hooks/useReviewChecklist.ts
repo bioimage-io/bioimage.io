@@ -32,8 +32,8 @@ export interface ReviewChecklistState {
 export function useReviewChecklist(
   /**
    * The artifact these marks belong to. Passing it clears them when the page moves to a
-   * different model, which it can do without unmounting: the edit route keeps one component
-   * across a change of its artifact id. Leaving them would carry one model's conclusions onto
+   * different model without being unmounted. The edit page of today is made anew for every
+   * model, so there it changes nothing. Leaving them would carry one model's conclusions onto
    * another's review, which is the very thing the paragraph above refuses to do across a reload.
    */
   artifactId?: string,

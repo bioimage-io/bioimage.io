@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Editor from '@monaco-editor/react';
+import { CommentsHeldContext, useCommentsHeld } from './Comments';
 import { useHyphaStore } from '../store/hyphaStore';
 import { LinearProgress, Dialog as MuiDialog, TextField, FormControlLabel, Checkbox, Tooltip } from '@mui/material';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
@@ -119,7 +120,17 @@ const Edit: React.FC = () => {
   // get edit version from url
   const { version } = useParams<{ version: string }>();
   const { artifactId } = useParams<{ artifactId: string }>();
-  const navigate = useNavigate();
+  const routerNavigate = useNavigate();
+  // A publish or a load can end after somebody has left. The page is gone then, and what it still wants to
+  // do to the address would take them away from where they are now, with all they have typed there.
+  const isHere = useRef(true);
+  useEffect(() => {
+    isHere.current = true;
+    return () => { isHere.current = false; };
+  }, []);
+  const navigate = useCallback<typeof routerNavigate>((...to: [any, any?]) => {
+    if (isHere.current) routerNavigate(...to);
+  }, [routerNavigate]);
   const [searchParams, setSearchParams] = useSearchParams();
   
   // Determine where to navigate back to
@@ -179,8 +190,7 @@ const Edit: React.FC = () => {
   // read the documentation and look at the weights, which is exactly when they have most to
   // mark. Held one level down, every tick made before that trip is gone on the way back.
   // Keyed to the artifact, so a move from one model's edit page to another's starts a clean
-  // checklist rather than carrying the previous model's marks over. The route does not remount
-  // this component when only the id changes.
+  // checklist rather than carrying the previous model's marks over.
   const reviewChecklist = useReviewChecklist(artifactId);
   const [showPublishDialog, setShowPublishDialog] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState<string | null>(null);
@@ -1891,6 +1901,7 @@ const Edit: React.FC = () => {
   // Update URL when tab changes
   const handleTabChange = (tab: 'files' | 'review', filePath?: string) => {
     setActiveTab(tab);
+    if (!isHere.current) return;
     const newParams = new URLSearchParams(searchParams);
     
     if (tab === 'files' && filePath) {
@@ -3780,4 +3791,19 @@ const Edit: React.FC = () => {
   );
 };
 
-export default Edit; 
+/**
+ * Every model gets a page of its own. The route is the same for all of them, so without the key React would
+ * keep the page when only the model in the address changes, with the open file, the changes held in the
+ * browser and every load that is still running. They would then be shown, and could be published, as the
+ * ones of the other model.
+ */
+const EditPage: React.FC = () => {
+  const { artifactId } = useParams<{ artifactId: string }>();
+  // The comments of the review tab hold what is under way for each model on their own.
+  const commentsHeld = useCommentsHeld();
+  // Made once per model: every letter of a comment renders this component again.
+  const page = useMemo(() => <Edit key={artifactId} />, [artifactId]);
+  return <CommentsHeldContext.Provider value={commentsHeld}>{page}</CommentsHeldContext.Provider>;
+};
+
+export default EditPage; 

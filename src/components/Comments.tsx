@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { Comment, CommentsData } from '../types/comments';
 import { useHyphaStore } from '../store/hyphaStore';
 import { v4 as uuidv4 } from 'uuid';
@@ -392,16 +392,45 @@ interface Underway {
 
 const NOTHING_UNDERWAY: Underway = { draft: '', texts: {}, replyTo: null, isSubmitting: false, saveError: null };
 
+/**
+ * All that the comments hold: the thread, what is under way about each model, and which load counts.
+ *
+ * A page that shows one model after the other has to own it, see `CommentsHeldContext`. A text whose save
+ * failed is then still there when somebody comes back. And a save that ends late is in the thread they see:
+ * the next comment replaces the whole file, and would take the late one away.
+ */
+export function useCommentsHeld() {
+  const [comments, setComments] = useState<Comment[]>([]);
+  const [underway, setUnderway] = useState<Record<string, Underway>>({});
+  const [isLoading, setIsLoading] = useState(true);
+  // A reason the thread is not here, shown instead of spinning for ever. Separate from
+  // `isLoading` because "still connecting" and "it did not work" need different words.
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const loadedFor = useRef<string | null>(null);
+  const latestLoad = useRef(0);
+  const shownArtifact = useRef<string | null>(null);
+  return {
+    comments, setComments, underway, setUnderway, isLoading, setIsLoading, loadError, setLoadError,
+    loadedFor, latestLoad, shownArtifact,
+  };
+}
+
+/** Given by a page that stays while the comments under it come and go. Without it they hold their own. */
+export const CommentsHeldContext = createContext<ReturnType<typeof useCommentsHeld> | null>(null);
+
 const Comments: React.FC<CommentsProps> = ({
   artifactId,
   checklist,
   reviewWriterOpen,
   onReviewWriterOpenChange,
 }) => {
-  const [comments, setComments] = useState<Comment[]>([]);
-  // Kept for each model, because this component stays when the page moves on to another one. A save
+  const ownHeld = useCommentsHeld();
+  const {
+    comments, setComments, underway, setUnderway, isLoading, setIsLoading, loadError, setLoadError,
+    loadedFor, latestLoad, shownArtifact,
+  } = useContext(CommentsHeldContext) ?? ownHeld;
+  // Kept for each model, because the page can move on to another one. A save
   // that comes back late then ends what was under way for its own model, and no text is lost.
-  const [underway, setUnderway] = useState<Record<string, Underway>>({});
   const { draft, texts, replyTo, isSubmitting, saveError } = underway[artifactId] ?? NOTHING_UNDERWAY;
   const update = (change: Partial<Underway> | ((now: Underway) => Partial<Underway>)) =>
     setUnderway((all) => {
@@ -418,18 +447,14 @@ const Comments: React.FC<CommentsProps> = ({
     return text === saved ? { texts: others } : {};
   });
   const { artifactManager, user } = useHyphaStore();
-  const [isLoading, setIsLoading] = useState(true);
   // Controlled when the page passes the pair in, so the panel beside the model can open this
   // dialog, and uncontrolled otherwise, so the comment box's own button still works wherever
   // the panel is not rendered.
   const [ownShowReviewWriter, setOwnShowReviewWriter] = useState(false);
   const showReviewWriter = reviewWriterOpen ?? ownShowReviewWriter;
   const setShowReviewWriter = onReviewWriterOpenChange ?? setOwnShowReviewWriter;
-  // A reason the thread is not here, shown instead of spinning for ever. Separate from
-  // `isLoading` because "still connecting" and "it did not work" need different words.
-  const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Which artifact's thread is actually in hand: read and parsed, or known not to exist yet. Not
+  // `loadedFor`: which artifact's thread is actually in hand: read and parsed, or known not to exist yet. Not
   // state: nothing renders from it, and it must be readable by the load that sets it without
   // adding a render pass. Nothing is saved unless it names the current artifact, because a save
   // replaces the whole file.
@@ -439,15 +464,23 @@ const Comments: React.FC<CommentsProps> = ({
   // object, so showing the loading state on every load unmounted a thread that was already on
   // screen. Whoever was writing lost the box from under the cursor, on the dropped-connection
   // path where the save-failure message promises that the text is still in it.
-  const loadedFor = useRef<string | null>(null);
-
-  // Loads overlap: a reconnect starts one while another is still out, and so does moving to another
+  //
+  // `latestLoad`: loads overlap. A reconnect starts one while another is still out, and so does moving to another
   // model. Only the latest may say what the page shows. A comment that was saved outdates every load
   // that is still out as well, because that one may have looked before the save.
-  const latestLoad = useRef(0);
-  // The model on the page now, for a save that comes back after somebody has moved on.
-  const shownArtifact = useRef(artifactId);
+  //
+  // `shownArtifact`: the model on the page now, for a save that comes back after somebody has moved on.
   shownArtifact.current = artifactId;
+
+  // Shown anew, after a look at the files for example, what is in hand may be old: others write as well,
+  // and a post replaces the whole file. So nothing counts as in hand until it has been read again. What is
+  // under way stays. Before the first paint, so that the old thread is never offered.
+  useLayoutEffect(() => {
+    loadedFor.current = null;
+    setIsLoading(true);
+    setLoadError(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // artifactManager IS A DEPENDENCY, and leaving it out was the bug. The store connects
   // asynchronously, so on a direct load or a reload this effect ran once with the manager still

@@ -178,7 +178,7 @@ async function connectStore(page: Page, mode: Mode) {
           };
         },
         list: async () => ({ items: [] }),
-        list_files: async () => [],
+        list_files: async () => [{ name: 'notes.txt', type: 'file', size: 5 }],
       };
       const server = {
         config: { user: reviewer, workspace: 'stub-workspace' },
@@ -615,4 +615,58 @@ test('21. what is typed on while an edit is being saved stays in the editor', as
   await page.getByRole('button', { name: 'Save', exact: true }).last().click();
   await expect(field).toBeHidden({ timeout: 10000 });
   expect(held.uploads[1]).toEqual(['SAVED AND MORE']);
+});
+
+// The comments are gone while somebody looks at the files, and are shown anew after it. Colleagues write
+// meanwhile, and a post replaces the whole file.
+const openTab = (page: Page, id: string, tab: string) => page.evaluate(
+  (hash) => { window.location.hash = hash; }, `/edit/${encodeURIComponent(id)}/stage?tab=${tab}`);
+
+/** To the files of a model and back to the comments of the first. Says how many reads there are then. */
+async function lookAtFiles(page: Page, of: string, before: number) {
+  await openTab(page, of, '@notes.txt');
+  await expect(commentBox(page)).toBeHidden();
+  await page.waitForTimeout(500);
+  await openTab(page, TOY_ID, 'review');
+  return readsAfter(page, before);
+}
+
+for (const [name, of] of [['22. of the model', TOY_ID], ['23. of another one', OTHER_ID]] as const) {
+  test(`${name}, a look at the files: the next post keeps what a colleague wrote meanwhile`, async ({ page }) => {
+    const colleague = { ...EXISTING_COMMENT, id: 'stub-colleague', content: 'WRITTEN MEANWHILE' };
+    const { held, first } = await openHeldThread(page);
+    await answer(page, 0, first, [EXISTING_COMMENT]);
+    await commentBox(page).fill('MINE');
+    const second = await lookAtFiles(page, of, first);
+    // Nothing can be posted over a thread that has not been read again.
+    await expect(loadingLine(page)).toBeVisible();
+    await expect(commentBox(page)).toBeHidden();
+    await answer(page, first, second, [EXISTING_COMMENT, colleague]);
+    await expect(commentBox(page), 'what was half written is still there').toHaveValue('MINE');
+    await post(page, held, 'MINE');
+    expect(held.uploads[0]).toEqual([EXISTING_COMMENT.content, colleague.content, 'MINE']);
+  });
+}
+
+test('24. after a look at the files the thread cannot be read, and nothing can be posted over it', async ({ page }) => {
+  const { first } = await openHeldThread(page);
+  await answer(page, 0, first, [EXISTING_COMMENT]);
+  const second = await lookAtFiles(page, TOY_ID, first);
+  await answer(page, first, second, 'failure');
+  await expect(failureNotice(page)).toBeVisible();
+  await expect(commentBox(page)).toBeHidden();
+});
+
+test('25. a save that ends after a look at the files is kept by the next post', async ({ page }) => {
+  const { held, first } = await openHeldThread(page, true);
+  await answer(page, 0, first, 'absent');
+  await post(page, held, 'SAVED SLOWLY');
+  const second = await lookAtFiles(page, TOY_ID, first);
+  held.releaseUploads();
+  await page.waitForTimeout(700);
+  // This load looked before the save.
+  await answer(page, first, second, 'absent');
+  await expect(page.getByText('SAVED SLOWLY', { exact: true })).toBeVisible();
+  await post(page, held, 'NEXT');
+  expect(held.uploads[1]).toEqual(['SAVED SLOWLY', 'NEXT']);
 });
