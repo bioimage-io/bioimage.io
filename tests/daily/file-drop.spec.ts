@@ -8,9 +8,10 @@
  * "Really added" is asked of the ARTIFACT STORE for the edit page, never of the page alone: a name
  * in the file list proves only that the page drew it.
  *
- * SIDE EFFECTS: writes to the one reusable draft in `bioimage-io/edit-tests`, including one file
- * over 1 GB under a fixed name, so repeated runs replace it rather than add another. The upload
- * page is never submitted, because it can only create models in the main collection. For that page
+ * SIDE EFFECTS: writes small files to the one reusable draft in `bioimage-io/edit-tests`. The case
+ * with a file over 1 GB runs only when `E2E_LARGE_UPLOAD=1` is set. The files of that collection pass
+ * through the memory of the server everybody uses, and a large one can take it down. Ask its
+ * maintainers before you set it. The upload page is never submitted, because it can only create models in the main collection. For that page
  * these checks therefore end at the page holding the file, with its size.
  */
 import { test, expect, Page } from '@playwright/test';
@@ -129,6 +130,7 @@ test('the edit page adds a file dropped anywhere on it, and one chosen with the 
 });
 
 test.describe('a large file, sent in parts as for a published model', () => {
+  test.skip(process.env.E2E_LARGE_UPLOAD !== '1', 'sends more than 1 GB through the shared server, see the top of this file');
   // Models live on a storage that lets a page read ETag, which sending in parts needs. The storage
   // of the test collection does not, and it cuts off one request of this size after about 75
   // seconds. So the header is made readable here, and the file takes the path a real one takes,
