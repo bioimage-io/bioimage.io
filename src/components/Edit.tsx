@@ -28,6 +28,7 @@ import { UploadHttpError } from '../utils/uploadRetry';
 import { previewContent, storedFileProblem, waitingMessage, wholePercent } from '../utils/editPageUpload';
 import { calculateSHA256, calculateFileSHA256 } from '../utils/sha256';
 import { getArtifactRights, getIsReviewer, buildContributorPermissions } from '../utils/roles';
+import { canRemoveFile } from '../utils/preparedVersion';
 import { isInternalArtifactFile } from '../utils/internalFiles';
 import { BIOIMAGEIO_YAML, RDF_YAML, isRdfFileName, endsWithRdfFileName, detectRdfFileName } from '../utils/rdfFile';
 import { HYPHA_SERVER_URL } from '../config/hypha';
@@ -1808,6 +1809,9 @@ const Edit: React.FC = () => {
     return renderFileContent();
   };
 
+  // Until then a new version would be prepared without the files of the published one.
+  const knowsPublished = !!artifactInfo && artifactInfo.id.split('/').pop() === artifactId?.split('/').pop();
+
   // Update the navigation button
   const renderSidebarNav = () => (
     <>
@@ -1816,7 +1820,8 @@ const Edit: React.FC = () => {
         <div className="p-4 border-b bg-white space-y-2">
           <button
             onClick={() => setShowNewVersionDialog(true)}
-            className="w-full flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg transition-colors bg-white text-gray-700 border hover:bg-gray-50"
+            disabled={!knowsPublished}
+            className="w-full flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg transition-colors bg-white text-gray-700 border hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
@@ -2442,7 +2447,19 @@ const Edit: React.FC = () => {
     noKeyboard: true
   });
 
+  // The files that are being deleted right now.
+  const deletingRef = useRef(new Set<string>());
   const handleDeleteFile = async (file: FileNode) => {
+    if (!artifactManager || !artifactId || deletingRef.current.has(file.path)) return;
+    deletingRef.current.add(file.path);
+    try {
+      await deleteFile(file);
+    } finally {
+      deletingRef.current.delete(file.path);
+    }
+  };
+
+  const deleteFile = async (file: FileNode) => {
     if (!artifactManager || !artifactId) return;
 
     // Deleting files requires staging mode. Use "Stage for Editing" first.
@@ -2474,11 +2491,20 @@ const Edit: React.FC = () => {
 
       // For directories, remove the .keep placeholder file that represents the folder
       const filePath = file.isDirectory ? `${file.path}/.keep` : file.path;
-      await artifactManager.remove_file({
+      // Asked again every time. The list on this page may be older than what the server has.
+      const { staging } = (await artifactManager.read({
         artifact_id: artifactId,
-        file_path: filePath,
+        version: 'stage',
         _rkwargs: true
-      });
+      })) ?? {};
+      const isThere = canRemoveFile(staging, filePath);
+      if (isThere) {
+        await artifactManager.remove_file({
+          artifact_id: artifactId,
+          file_path: filePath,
+          _rkwargs: true
+        });
+      }
 
       // Remove the file from file_sha256 map in the manifest
       try {
@@ -2532,9 +2558,12 @@ const Edit: React.FC = () => {
       // Refresh the file list from the server
       await loadArtifactFiles();
 
-      setUploadStatus({
+      setUploadStatus(isThere ? {
         message: `${file.name} deleted successfully`,
         severity: 'success'
+      } : {
+        message: `${file.name} is not in the new version you are preparing, so nothing was deleted.`,
+        severity: 'info'
       });
     } catch (error) {
       console.error('Error deleting file:', error);
@@ -2974,6 +3003,8 @@ const Edit: React.FC = () => {
             <button
               onClick={() => {
                 const file = files.find(f => f.path === showDeleteConfirm);
+                // Closed at once, so that a second click has nothing to hit.
+                setShowDeleteConfirm(null);
                 if (file) handleDeleteFile(file);
               }}
               className="px-4 py-2 rounded-md bg-red-600 text-white hover:bg-red-700"
@@ -3317,7 +3348,7 @@ const Edit: React.FC = () => {
           </button>
           <button
             onClick={handleCreateNewVersion}
-            disabled={isCreatingVersion}
+            disabled={isCreatingVersion || !knowsPublished}
             className="px-4 py-2 text-sm font-medium text-white bg-blue-600 border border-transparent rounded-md hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
           >
             {isCreatingVersion ? (

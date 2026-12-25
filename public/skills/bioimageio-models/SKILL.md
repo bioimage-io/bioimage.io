@@ -1945,6 +1945,12 @@ is not destroyed, but the model people now download has lost it. For a real mode
 documentation, the covers, the sample images or a second weight format quietly disappearing from
 the release that becomes latest.
 
+⚠ **Never call `remove_file` for a file you did not upload into the new release.** To drop a file,
+leave it out. Asked to remove one that is not in the staged release, the server says yes and, with
+the next `commit`, deletes it from the PUBLISHED release. A second `remove_file` for the same file
+does this too, for example a retry after a lost answer. Measured on a throwaway artifact: the file
+was gone from `v0`.
+
 So before you commit a new release, list what the previous one holds (the `files/` request above)
 and make sure every entry is either re-uploaded or deliberately dropped. Weights are the painful
 part: carrying a 100 MB file means downloading and re-uploading it, because there is no server-side
