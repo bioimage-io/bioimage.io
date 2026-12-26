@@ -172,7 +172,7 @@ Read the **last line** of a remote error. The head is truncated transport noise.
 
 For any other error, grep [troubleshooting.md](troubleshooting.md) for its text.
 
-If the public queue is the problem: for a few images, run the model locally with `pip install "bioimageio.core==0.11.0" "pydantic<2.14"` (the version the runner uses), plus the model's own framework, for example `torch`. For many repeated jobs, deploy your own Model Runner. Your own Model Runner is an app like any other: `bioengine apps run bioimage-io/model-runner --app-id model-runner --hypha-token same` on your worker ([worker-setup.md](worker-setup.md)).
+If the public queue is the problem: for a few images, run the model locally with `pip install "bioimageio.core==0.11.0" "pydantic<2.14"` (the version the runner uses), plus the model's own framework, for example `torch`. For many repeated jobs, deploy your own Model Runner. Your own Model Runner is an app like any other: `bioengine apps run bioimage-io/model-runner --app-id model-runner --hypha-token same` (CLI 0.16.204 or newer) on your worker ([worker-setup.md](worker-setup.md)).
 
 ## 7. Read the output, then check it
 

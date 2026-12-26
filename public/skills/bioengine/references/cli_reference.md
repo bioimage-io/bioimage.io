@@ -194,13 +194,14 @@ Options:
   --env KEY=VALUE      Environment variable (repeat for multiple; prefix with _ for secrets)
   --hypha-token TOKEN  Token injected as HYPHA_TOKEN inside the Ray actor.
                        Required for apps that connect back to Hypha.
-                       Default: none for a new app; an updated app keeps its own.
+                       Default: none for a new app; an updated app keeps the
+                       stored one, which a restart of the worker removes.
                        same = the token of this command. '' = clear it.
   --worker SERVICE     Worker service ID (or BIOENGINE_WORKER_SERVICE_ID)
   --token TOKEN        Auth token (or HYPHA_TOKEN)
 ```
 
-> **Important**: an app that calls Hypha itself needs `--hypha-token same` or `--hypha-token TOKEN` at its first deploy. CLIs before 0.16.204 gave the app the token of the command by default and do not know `same`. Do not use `--env HYPHA_TOKEN=...`: `--hypha-token` overwrites it. See [build-app.md § 6](build-app.md#6-upload-deploy-call).
+> **Important**: an app that calls Hypha itself needs `--hypha-token same` or `--hypha-token TOKEN` at every deploy and update. A CLI before 0.16.204 gives the app the token of the command by default, and passes the word `same` on as if it were the token, without an error. Do not use `--env HYPHA_TOKEN=...`: `--hypha-token` overwrites it, and without that option it is lost when the worker restarts. See [build-app.md § 6](build-app.md#6-upload-deploy-call).
 
 ```bash
 bioengine apps deploy ./my-app/
@@ -245,11 +246,12 @@ Options:
   --env KEY=VALUE      Environment variable (repeat for multiple)
   --hypha-token TOKEN  Token injected as HYPHA_TOKEN inside the Ray actor.
                        Required for apps that connect back to Hypha.
-                       Default: none for a new app; an updated app keeps its own.
+                       Default: none for a new app; an updated app keeps the
+                       stored one, which a restart of the worker removes.
                        same = the token of this command. '' = clear it.
 ```
 
-> **Important**: an app that calls Hypha itself needs `--hypha-token same` or `--hypha-token TOKEN` at its first deploy. CLIs before 0.16.204 gave the app the token of the command by default and do not know `same`. Do not use `--env HYPHA_TOKEN=...`: `--hypha-token` overwrites it. See [build-app.md § 6](build-app.md#6-upload-deploy-call).
+> **Important**: an app that calls Hypha itself needs `--hypha-token same` or `--hypha-token TOKEN` at every deploy and update. A CLI before 0.16.204 gives the app the token of the command by default, and passes the word `same` on as if it were the token, without an error. Do not use `--env HYPHA_TOKEN=...`: `--hypha-token` overwrites it, and without that option it is lost when the worker restarts. See [build-app.md § 6](build-app.md#6-upload-deploy-call).
 
 ```bash
 bioengine apps run bioimage-io/my-app
@@ -698,7 +700,7 @@ docker run --rm ghcr.io/aicell-lab/bioengine-worker:<version> python -m bioengin
 |---|---|
 | `--server-url URL` | Hypha server. Default `https://hypha.aicell.io`. |
 | `--workspace NAME` | Workspace to register in. Default: workspace encoded in the JWT (auto-detected). |
-| `--token-file PATH` | Path to a file holding the Hypha token. In `single-machine` and `slurm` mode use the `HYPHA_TOKEN` env var instead: from 0.16.204 the worker warns about this option there. **Preferred over `--token` for any unattended deployment**: the value never reaches the process table, and it pairs directly with a mounted Kubernetes Secret. Caveat for K8s — a secret file is root-owned mode 0400, so a pod running `runAsNonRoot` with no `fsGroup` cannot read it, and an unreadable `--token-file` is a hard startup error rather than a fall-through. |
+| `--token-file PATH` | Path to a file holding the Hypha token. In `single-machine` and `slurm` mode use the `HYPHA_TOKEN` env var instead: from 0.16.204 the worker warns about this option there. In `external-cluster` mode it is **preferred over `--token`**: the value never reaches the process table, and it pairs directly with a mounted Kubernetes Secret. Caveat for K8s — a secret file is root-owned mode 0400, so a pod running `runAsNonRoot` with no `fsGroup` cannot read it, and an unreadable `--token-file` is a hard startup error rather than a fall-through. |
 | `--token TOKEN` | Hypha token. Must be an **admin** token (the worker makes a token for each startup application that has none). **SECURITY: the value is world-readable in `/proc/<pid>/cmdline` for the lifetime of the process** — prefer the `HYPHA_TOKEN` env var, or `--token-file` in `external-cluster` mode. On Kubernetes this is worse than it looks: `$(VAR)` is expanded at render time, so the Deployment spec still shows the placeholder while the live process carries the secret. Token sources in precedence order: `--token-file`, `--token`, `HYPHA_TOKEN`, interactive login. An **empty** value is not "unset" — on the `bioengine` CLI an empty `--hypha-token` *clears* a stored token rather than reusing it. |
 | `--client-id ID` | Stable Hypha client_id. **Strongly recommended for any persistent deployment** — without it, the service ID changes every restart and dashboards / saved URLs break. |
 

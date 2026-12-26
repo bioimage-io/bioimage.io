@@ -366,7 +366,7 @@ The `hypha_token` parameter sets `HYPHA_TOKEN` in the Ray actor environment. Sto
 
 ### Updating an existing deployment — ALWAYS use `--app-id`
 
-> **CRITICAL**: `bioengine apps run` without `--app-id` creates a **brand-new** deployment with **no env vars** — `HYPHA_TOKEN` will be missing and the app will fail to start (UNHEALTHY). You MUST pass `--app-id <existing-app-id>` to update in-place and inherit credentials.
+> **CRITICAL**: `bioengine apps run` without `--app-id` creates a **brand-new** deployment with **no env vars** — `HYPHA_TOKEN` will be missing and the app will fail to start (UNHEALTHY). You MUST pass `--app-id <existing-app-id>` to update in-place.
 
 > **CRITICAL — `--app-id` is necessary but not sufficient.** When `--app-id` matches an existing running instance, `deploy_app` silently reuses the previously stored `hypha_token` if you omit `--hypha-token`. So a redeploy on a worker that *already has cellpose-finetuning running* will "succeed" without the token — while the same redeploy on a worker *without a prior instance* fails at `__init__`. Always pass `--hypha-token same` (or `hypha_token=token` in Python). Don't rely on the fallback; this is the failure mode that bites cross-worker deploys.
 
@@ -380,15 +380,15 @@ bioengine apps status
 # → Application: cellpose-finetuning   Status: RUNNING
 
 # Step 3: Update in-place — --app-id is NOT optional
-bioengine apps run bioimage-io/cellpose-finetuning --app-id cellpose-finetuning
-# HYPHA_TOKEN and all other env vars are carried over automatically from the running app
+bioengine apps run bioimage-io/cellpose-finetuning --app-id cellpose-finetuning --hypha-token same
+# all other env vars are carried over automatically from the running app
 ```
 
 If you accidentally run without `--app-id` and get a new DEPLOY_FAILED app:
 ```bash
 # Stop the broken new app, then retry with --app-id
 echo "y" | bioengine apps stop <failed-app-id>
-bioengine apps run bioimage-io/cellpose-finetuning --app-id cellpose-finetuning
+bioengine apps run bioimage-io/cellpose-finetuning --app-id cellpose-finetuning --hypha-token same
 ```
 
 ## Authentication

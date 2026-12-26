@@ -2265,8 +2265,8 @@ bioengine apps deploy ./apps/model-runner/ \
 
 ```bash
 bioengine apps upload ./apps/model-runner/
-bioengine apps run bioimage-io/model-runner --app-id model-runner
-# HYPHA_TOKEN and all other env vars are carried over automatically
+bioengine apps run bioimage-io/model-runner --app-id model-runner --hypha-token same
+# all other env vars are carried over automatically
 ```
 
 ## References

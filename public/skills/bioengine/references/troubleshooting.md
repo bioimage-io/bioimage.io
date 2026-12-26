@@ -68,7 +68,7 @@ Add the package to `pip=[...]` on `@bioengine.app` and import third-party packag
 The real error (pip, runtime_env, import) is in `deployments[<name>].message` of `bioengine apps status <id> --json`. For a crashed replica use `bioengine apps logs <id>` and read `death_cause`.
 
 ### `RuntimeError: HYPHA_TOKEN environment variable is not set.` (in `deployments[<name>].message`)
-The app calls back into Hypha and was deployed without a token. Deploy with `--hypha-token same` (CLI, gives it the token of the command) or `hypha_token=` (Python). The CLI gives a new app no token by itself since 0.16.204. Always pass it: a redeploy over a running instance silently reuses the previous token, so the same command fails on a worker without a prior instance.
+The app calls back into Hypha and was deployed without a token. Deploy with `--hypha-token same` (CLI 0.16.204 or newer, gives it the token of the command) or `hypha_token=` (Python). The CLI gives a new app no token by itself since 0.16.204. Always pass it: a redeploy over a running instance silently reuses the previous token, so the same command fails on a worker without a prior instance.
 
 ### The app ignores `--env HYPHA_TOKEN=...`
 The `hypha_token` parameter overwrites an env-supplied `HYPHA_TOKEN`. Use `--hypha-token`.

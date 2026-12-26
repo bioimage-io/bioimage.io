@@ -113,16 +113,16 @@ bioengine call <websocket_service_id> count --json --args '{"image": [[0, 1], [1
 
 - Poll for a non-empty `websocket_service_id`, not for `status == RUNNING`: the status can read RUNNING while the id is still null. If the entry reads `STATUS_UNAVAILABLE`, ask again; it is not a state of your app.
 - `bioengine apps deploy` takes no `--version`; it deploys what it uploads.
-- A new app gets no token. An app that calls Hypha itself reads `HYPHA_TOKEN`, so deploy it with `--hypha-token`:
+- A new app gets no token. An app that calls Hypha itself reads `HYPHA_TOKEN`, so pass `--hypha-token` at **every** deploy and update:
 
   | `--hypha-token` | new app | app that is updated |
   |---|---|---|
-  | not given | no token | keeps the token it has |
+  | not given | no token | keeps the token that the worker has stored for it; after a restart of the worker there is none |
   | `same` | the token of this command | the token of this command |
   | `TOKEN` | this token | this token |
   | `''` | no token | its token is cleared |
 
-  This is the CLI from 0.16.204 (`bioengine --version`). An older one gives the app the token of the command when the option is missing, and does not know `same`: update it. Do not use `--env HYPHA_TOKEN=...` instead.
+  This is the CLI from 0.16.204 (`bioengine --version`). An older one gives the app the token of the command when the option is missing, and passes the word `same` on as if it were the token, without an error: update it. Do not use `--env HYPHA_TOKEN=...` instead.
 - From Python, the same calls are `deploy_app`, `get_app_status` and `stop_app` on the worker service; `bioengine <command> --help` lists every flag of the installed CLI.
 
 ## 7. The live test loop
@@ -136,6 +136,7 @@ There is no useful local emulation of Ray Serve plus Hypha registration, so ever
    bioengine apps deploy ./my-app/ --app-id my-app
    bioengine apps run my-app --app-id my-app --version 1.0.3
    ```
+   Add `--hypha-token same` to both if the app needs a token.
    Omitting `--app-id` starts a second, randomly named instance instead of updating the first.
 4. Confirm the update by behaviour: call the method and look for the thing you changed. For about 15 s after `apps run` the replica is being replaced and calls can fail, so retry until a deadline instead of treating the first error as failure. `status`, `running_version` and `version_verified` can all read correctly while the replica still runs the old code. A change to `frontend/` only does not advance `running_version`, so a readiness loop that waits for `running_version` to equal the manifest version never ends; compare the served page instead.
 5. Measure the deployed app against the goal:
