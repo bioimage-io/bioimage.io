@@ -338,7 +338,7 @@ class FineTuningDeployment:
             train_labels=[np.array(m, dtype=np.int32) for m in masks],
             n_epochs=n_epochs,
             min_train_masks=1,          # the default leaves out images with fewer than 5 masks
-            save_path=tempfile.mkdtemp(),   # copy the file at `path` elsewhere to keep it
+            save_path=tempfile.mkdtemp(),   # 1.2 GB per run: copy the file at `path` elsewhere, or delete it
         )
         return models.CellposeModel(pretrained_model=str(path), gpu=True), [float(x) for x in losses]
 ```

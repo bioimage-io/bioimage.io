@@ -270,7 +270,7 @@ with a message naming the nearest valid sizes, and no job is created (see
 | when | what happens to an off-grid array |
 |---|---|
 | you passed `default_blocksize_parameter` | queued and **tiled** — off-grid is fine here, and refusing it would be the bug |
-| the model is Cellpose | same: these route through blocked prediction, which builds its own on-grid blocks |
+| the model is Cellpose 4 (Cellpose-SAM, Cellpose-DINO) | same: these route through blocked prediction, which builds its own on-grid blocks |
 | the pre-check's RDF read failed (both attempts) | queued **unchecked** — this is the `checks_skipped` case, and the off-grid size then fails *inside the runtime* as a `failed` job you see only by polling |
 
 So "it raised" and "it was accepted" are both possible for the same array, and which you get
@@ -282,9 +282,9 @@ input cannot be tiled up, so the required size is named explicitly — but it is
 check: it is the same pre-check, with the same three skip conditions.
 
 There is an older refusal for this case down in the runtime, and it backs the pre-check up in
-**one** of those three cases only: the RDF read failed, the model is not Cellpose, and you passed
+**one** of those three cases only: the RDF read failed, the model is not Cellpose 4, and you passed
 no `default_blocksize_parameter`. On the other two paths nothing checks the size — with
-`default_blocksize_parameter`, or on a Cellpose model, a too-small fixed input goes straight to
+`default_blocksize_parameter`, or on a Cellpose 4 model, a too-small fixed input goes straight to
 blocked prediction and fails inside the prediction library with no message about the size. Do not
 count on being told.
 
@@ -732,7 +732,7 @@ out that it did.
 **What its ABSENCE means, stated narrowly: the RDF was READ.** It does *not* mean both checks ran.
 Each pre-check also declines by design on shapes it cannot judge — the input-fit check is not run
 when the request routes through blocked prediction (an explicit `default_blocksize_parameter`, or a
-Cellpose model), and the output-extent check passes any model that does not have exactly one input.
+Cellpose 4 model), and the output-extent check passes any model that does not have exactly one input.
 Those deliberate skips are **not** reported by this field.
 
 ---

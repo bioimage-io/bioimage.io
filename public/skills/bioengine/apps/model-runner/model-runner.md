@@ -2064,10 +2064,10 @@ SERVER log line and is not in your exception**, so do not grep your error for it
 `0.0` before and `0.0` after, and no `request_id` came back. So this is cheap to provoke deliberately
 while you work out a model's admissible sizes.
 
-**Which refusal you get depends on the path.** For a non-Cellpose model the input-FIT check runs
-first, so a 1024 input to a fixed-input model gets the fit refusal instead; the output refusal is
-reached on the blocked path, meaning a Cellpose RDF or a call that sets
-`default_blocksize_parameter`. The measurement above set it to `1` for exactly that reason.
+**Which refusal you get depends on the size.** On a model with a fixed size, a SMALLER input gets the
+input-fit message (`the model declares a fixed 565`), and a LARGER one passes that check and gets the
+output message above. The input-fit check is skipped for a Cellpose 4 model and for a call that sets
+`default_blocksize_parameter`. Measured 2026-12-26 on `famous-fish` with 512x512 and with 600x850.
 
 **Do what the message says**: tile to the model's declared input size and assemble client-side,
 rather than sending the whole image and trusting the output.
@@ -2084,7 +2084,7 @@ rather than sending the whole image and trusting the output.
 > **An ABSENT `checks_skipped` means the RDF was READ. It does not mean both checks ran.** Each
 > pre-check also declines, quietly and by design, on shapes it cannot judge: the input-fit check
 > is not run when the request routes through blocked prediction (an explicit
-> `default_blocksize_parameter`, or a Cellpose model), and the output-extent check passes any
+> `default_blocksize_parameter`, or a Cellpose 4 model), and the output-extent check passes any
 > model that does not have exactly one input. So the rule above still stands: whenever a model's
 > output extent is fixed, tile to the declared input size **regardless of whether a refusal
 > arrives**. The Cellpose 4 models are the exception, because their output axes refer to the input:
