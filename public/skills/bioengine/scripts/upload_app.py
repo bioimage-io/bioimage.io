@@ -19,6 +19,7 @@ Workflow
 --------
   # iterate — each call uploads <version>-dev<N+1> and deploys <app>-dev
   python upload_app.py ./my-app --worker <worker_service_id> --dev
+  # an app that calls Hypha itself needs a token: add --hypha-token same
   # ... test the -dev deployment, fix, repeat ...
 
   # publish — upload the SAME folder as the clean release <version>, then stop
@@ -30,6 +31,8 @@ Workflow
 """
 import argparse
 import asyncio
+import contextlib
+import io
 import os
 import re
 import sys
@@ -352,17 +355,42 @@ def _abort_if_elsewhere(returned, derived, did_what):
         )
 
 
+def _app_token(option, own_token) -> dict:
+    """What --hypha-token means for the deploy call, as with `bioengine apps run`.
+
+    Without the option nothing is sent, so the worker decides: no token for a new
+    app, and the stored one for an app that is updated.
+    """
+    if option is None:
+        print("Note: no --hypha-token was given. A new app gets no token, a running one "
+              "keeps the token that the worker has stored. If the app needs one: "
+              "--hypha-token same", file=sys.stderr)
+        return {}
+    if option == "same":
+        if not own_token:
+            sys.exit("ERROR: --hypha-token same needs --token or HYPHA_TOKEN.")
+        return {"hypha_token": own_token}
+    return {"hypha_token": option}
+
+
 async def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("directory")
     ap.add_argument("--worker", required=True, help="worker service id (…:bioengine-worker)")
     ap.add_argument("--token", default=os.environ.get("HYPHA_TOKEN"))
+    ap.add_argument("--hypha-token", metavar="TOKEN",
+                    help="with --dev: the token for the app. 'same' gives it the token of this command, "
+                         "'' clears a stored one. Default: none for a new app")
     ap.add_argument("--app-id", help="application_id (defaults to the manifest id)")
     ap.add_argument("--disable-gpu", action="store_true", help="deploy the -dev instance CPU-only")
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dev", action="store_true", help="upload next <version>-devN + deploy <app>-dev")
     mode.add_argument("--release", action="store_true", help="upload clean <version> + stop <app>-dev")
     args = ap.parse_args()
+    if args.release and args.hypha_token is not None:
+        ap.error("--hypha-token goes with --dev: --release deploys nothing")
+    # Before the upload, so a wrong option does not leave a version behind.
+    app_token = _app_token(args.hypha_token, args.token) if args.dev else {}
 
     if _MISSING:
         # Named one per line with the real ImportError, because "pip install
@@ -420,7 +448,7 @@ async def main() -> None:
             server, artifact_id, version, files,
             "Nothing was deployed. Run --dev again: it uploads the next number.")
         await worker.deploy_app(artifact_id=artifact_id, application_id=f"{app_id}-dev",
-                                version=version, disable_gpu=args.disable_gpu, hypha_token=args.token)
+                                version=version, disable_gpu=args.disable_gpu, **app_token)
         print(f"uploaded + deployed {artifact_id}@{version} as application_id={app_id}-dev")
         print(f"  test it, then when good:  python {sys.argv[0]} {args.directory} --worker {args.worker} --release")
     else:  # --release
@@ -447,7 +475,8 @@ async def main() -> None:
                 print(f"  {dev_app_id} was not running")
             else:
                 print(f"  WARNING: {dev_app_id} could not be stopped and may still run: {e!r}")
-        print(f"deploy the release:  worker.deploy_app('{artifact_id}', application_id='{app_id}', version='{base}')")
+        print(f"deploy the release:  worker.deploy_app('{artifact_id}', application_id='{app_id}', version='{base}')"
+              "   # plus hypha_token=... if the app needs a token")
 
 
 def _self_test():
@@ -472,6 +501,19 @@ def _self_test():
 
     def check(label, got, expected):
         cases.append((label, got, expected))
+
+    # --- the token for the app: only when asked for
+    def token(option, own):
+        with contextlib.redirect_stderr(io.StringIO()):
+            try:
+                return _app_token(option, own)
+            except SystemExit:
+                return "refused"
+    check("no option sends no token", token(None, "mine"), {})
+    check("same sends the token of the command", token("same", "mine"), {"hypha_token": "mine"})
+    check("same without a token is refused", token("same", None), "refused")
+    check("another token is sent as it is", token("other", "mine"), {"hypha_token": "other"})
+    check("an empty one is sent, so that it clears", token("", "mine"), {"hypha_token": ""})
 
     # --- the rule, name by name
     for rel in (".env", ".env.local", ".env.production", ".envrc", "nested/.env",

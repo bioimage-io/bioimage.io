@@ -123,6 +123,7 @@ bioengine call <websocket_service_id> count --json --args '{"image": [[0, 1], [1
   | `''` | no token | its token is cleared |
 
   This is the CLI from 0.16.204 (`bioengine --version`). An older one gives the app the token of the command when the option is missing, and passes the word `same` on as if it were the token, without an error: update it. Do not use `--env HYPHA_TOKEN=...` instead.
+- Before an app that somebody else wrote gets the user's token, ask the user: such an app can act as them.
 - From Python, the same calls are `deploy_app`, `get_app_status` and `stop_app` on the worker service; `bioengine <command> --help` lists every flag of the installed CLI.
 
 ## 7. The live test loop
@@ -147,7 +148,7 @@ There is no useful local emulation of Ray Serve plus Hypha registration, so ever
    [`scripts/verify_app.py`](../scripts/verify_app.py) calls `health()` with no arguments, then your method once per check image, scores the results with [`scripts/score.py`](../scripts/score.py) and prints the lines the [check before reporting success](../SKILL.md#4-verify-before-reporting-success) needs. It exits 1 when the goal is not met. Add `--beat` when the goal is a baseline score to beat. For a job-style app (create a job, upload frames, start, poll, fetch a Cell Tracking Challenge zip), add `--job` instead of `--method`: it drives those calls and scores TRA against `--truth <CTC ground-truth folder>`. The method names default to `create_job`, `upload_frames`, `start_tracking`, `get_job_status` and `get_ctc_zip`, and each has a flag (`--create`, `--upload`, `--start`, `--status`, `--result`); see `python scripts/verify_app.py --help`. Do not write your own client for this. The exported CTC result must pass the official TRAMeasure: one gap inside a track makes it refuse the whole result, which verify_app.py reports as not met. Write no gaps: end the track and continue it as a new id with the old one as parent ([cell-tracker.md § Check the result](cell-tracker.md#check-the-result)).
 6. Goal met: report by that check. Not met: fix and repeat, or stop and report why, without weakening the goal.
 
-Pre-release versions (`1.2.0-dev1`, `-dev2`, ...) for iterating, then one clean release: `python scripts/upload_app.py ./my-app --worker <worker_service_id> --dev`, then `--release`. A committed version is immutable; never delete and recreate one to change its code. `upload_app.py --release` uploads the release and then stops the `-dev` app. The pre-releases stay: delete no version of an artifact, because that changes the files of other versions.
+Pre-release versions (`1.2.0-dev1`, `-dev2`, ...) for iterating, then one clean release: `python scripts/upload_app.py ./my-app --worker <worker_service_id> --dev` (plus `--hypha-token same` if the app needs a token), then `--release`. A committed version is immutable; never delete and recreate one to change its code. `upload_app.py --release` uploads the release and then stops the `-dev` app. The pre-releases stay: delete no version of an artifact, because that changes the files of other versions.
 
 ## 8. Only if your app needs it
 

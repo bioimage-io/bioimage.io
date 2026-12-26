@@ -494,7 +494,7 @@ class MyDeployment:
 
 ### GPU apps
 
-`gpu_memory_mb` is one number and getting it wrong is the most expensive mistake in this document, because on the cluster where it matters most too high does not fail — it hangs. Of the four sizing outcomes, one refuses an over-request up front, one hangs on it, one pends until a worker joins **and then behaves exactly like the hanging one** — same `VRAM_MB` request, so an over-request still hangs, now forever — and one ignores the number entirely and reserves a whole GPU; see [App status](#app-status) for which cluster gives you which. Read this section before your first GPU deploy.
+`gpu_memory_mb` is one number and getting it wrong is the most expensive mistake in this document, because on the cluster where it matters most too high does not fail — it hangs. Of the four sizing outcomes, one refuses an over-request up front, one hangs on it, one pends until a worker joins **and then behaves exactly like the hanging one** — same `VRAM_MB` request, so an over-request still hangs, now forever — and one ignores the number entirely and reserves a whole GPU; see [App status](cli_reference.md#bioengine-apps-status) for which cluster gives you which. Read this section before your first GPU deploy.
 
 **Measure the number, do not guess it.** There is no sizing guidance in a model card and guessing overshoots badly: an app that guessed `8192` measured a **1180 MB** peak, 7× over. Reserving 8 GB on a 24 GB card when you need 1.2 GB costs six other replicas their slot. Measure it once, in the app itself, and read it out of the logs:
 
@@ -828,8 +828,8 @@ CLI: `--hypha-token`.
 > # WRONG — spawns a brand-new random instance, does NOT update cellpose-finetuning:
 > bioengine apps run bioimage-io/cellpose-finetuning
 >
-> # CORRECT — updates the running 'cellpose-finetuning' instance to the latest version:
-> bioengine apps run bioimage-io/cellpose-finetuning --app-id cellpose-finetuning
+> # CORRECT — updates the running 'cellpose-finetuning' instance to the latest version (this app needs a token):
+> bioengine apps run bioimage-io/cellpose-finetuning --app-id cellpose-finetuning --hypha-token same
 > ```
 
 ### App lifecycle
@@ -1309,8 +1309,8 @@ as local files, upload them instead, following Steps 1 to 3 of
 **Where this route rejoins that loop: Step 5.** Not Step 4. `create-dataset` has already done Step
 4 for you, calling `register_dataset` and then `create_label` for every label your index declares,
 so running Step 4 as well would add a `screening` label beside your own and the steps after it would
-read back the wrong one. Use your index's label names. Note too that Step 6 fetches each raw image
-from `images/<stem>.png`, which an indexed dataset does not have: images are linked, not copied. What
+read back the wrong one. Use your index's label names. Note too that Step 6 pairs each mask with
+the user's original file, which an indexed dataset does not have: images are linked, not copied. What
 it has instead is `images/manifest.json`, the broker's per-stem record of the store, planes and
 region, alongside `dataset-index.yaml` in the artifact. If you need the screening read-back exactly
 as written there, use the upload route.
