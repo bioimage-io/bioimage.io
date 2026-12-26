@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { SplitDoc, SplitSummary } from '../colab/brokerApi';
 import { splitValueFor } from './splitAssignment';
 import { splitNameProblem } from './splitName';
@@ -6,11 +6,9 @@ import {
   RUNS_PAGE,
   SPLIT_LABELS,
   SPLIT_ACTION,
-  SPLIT_FIRST,
   VALIDATION_FALLBACK_INFO,
 } from './trainingVocabulary';
 import InfoButton from './InfoButton';
-import ContinueToTraining from './ContinueToTraining';
 
 export interface SplitBuilderRow {
   stem: string;
@@ -51,7 +49,6 @@ export interface SplitBuilderProps {
   isSaving: boolean;
   saveError: string | null;
   onSaveSplit: () => void;
-  onContinueToTraining: () => void;
 }
 
 const badgeClass = (value: 'train' | 'test' | 'unused') =>
@@ -89,7 +86,6 @@ const SplitBuilder: React.FC<SplitBuilderProps> = ({
   isSaving,
   saveError,
   onSaveSplit,
-  onContinueToTraining,
 }) => {
   const isNewSplit = activeSplitName === null;
 
@@ -118,20 +114,6 @@ const SplitBuilder: React.FC<SplitBuilderProps> = ({
     !splitKnown ||
     (!isNewSplit && !hasStagedChanges) ||
     (isNewSplit && stagedTrainCount === 0);
-
-  // The Train page reads the SAVED split, so changes that are only on this
-  // page would silently be left out of the run.
-  const blocked = isNewSplit
-    ? SPLIT_FIRST
-    : hasStagedChanges
-    ? 'Save your changes to the split first'
-    : activeSplitLoading || !splitRead
-    ? 'Loading the split...'
-    : lockedTrainCount === 0
-    ? 'This split has no training images yet'
-    : null;
-  const [hintShown, setHintShown] = useState(false);
-  const pointAtSave = hintShown && (isNewSplit || hasStagedChanges);
 
   return (
     <div className="bg-white rounded-2xl border border-gray-200 p-4 h-full flex flex-col overflow-y-auto">
@@ -180,6 +162,7 @@ const SplitBuilder: React.FC<SplitBuilderProps> = ({
         </select>
         {isNewSplit && (
           <input
+            id="new-split-name"
             type="text"
             value={newSplitName}
             onChange={(e) => onNewSplitNameChange(e.target.value)}
@@ -264,17 +247,11 @@ const SplitBuilder: React.FC<SplitBuilderProps> = ({
         </p>
       )}
 
-      <div
-        data-testid="save-split-frame"
-        data-highlighted={pointAtSave || undefined}
-        className={`mb-2 shrink-0 rounded-lg transition-shadow duration-150 ${
-          pointAtSave ? 'ring-2 ring-purple-400 ring-offset-2' : ''
-        }`}
-      >
+      <div className="shrink-0">
         <button
           onClick={onSaveSplit}
           disabled={saveDisabled}
-          className="w-full px-3.5 py-2 bg-gradient-to-r from-purple-600 to-pink-600 text-white rounded-lg hover:from-purple-700 hover:to-pink-700 text-sm font-medium shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+          className="w-full px-3.5 py-2 bg-white border border-gray-200 rounded-lg hover:border-purple-300 hover:bg-purple-50 text-sm font-medium text-gray-700 transition-[background-color,border-color,transform] duration-150 active:scale-[0.97] disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
         >
           {isSaving && (
             <svg className="animate-spin w-4 h-4" viewBox="0 0 24 24" fill="none">
@@ -285,15 +262,6 @@ const SplitBuilder: React.FC<SplitBuilderProps> = ({
           {isNewSplit ? SPLIT_ACTION : 'Extend data split'}
         </button>
       </div>
-
-      <ContinueToTraining
-        blocked={blocked}
-        onContinue={onContinueToTraining}
-        onHint={setHintShown}
-        hintAbove
-        wrapperClassName="w-full shrink-0"
-        className="w-full px-3.5 py-2 bg-white border border-gray-200 rounded-lg hover:border-purple-300 hover:bg-purple-50 text-sm font-medium text-gray-700 transition-[background-color,border-color,transform] duration-150"
-      />
     </div>
   );
 };

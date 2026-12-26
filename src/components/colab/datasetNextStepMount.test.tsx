@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { folderOf, releaseFolder, setShared, uploadFromFolder } from '../../store/mountedFolder';
@@ -166,62 +166,56 @@ beforeEach(() => {
 });
 
 describe('the page asks the rule the right question', () => {
-  it('tells an owner with annotations to train', async () => {
+  const only = async (step: string, label: string) => {
+    const button = await screen.findByTestId(`dataset-next-step-${step}`);
+    expect(button).toHaveTextContent(label);
+    // One button, at the end of the step bar.
+    expect(screen.getByTestId('next-step')).toContainElement(button);
+    expect(screen.getAllByTestId(/^dataset-next-step-/)).toHaveLength(1);
+    return button;
+  };
+
+  it('tells an owner with annotations and no split to make one, and one with a split to train', async () => {
     mountIt();
-    // Its two buttons are the row of actions itself, so there is no strip.
-    await waitFor(() => expect(screen.getByTestId('data-split').className).toMatch(/bg-blue-600/));
-    expect(screen.getByRole('button', { name: 'Continue to training' })).toBeInTheDocument();
-    expect(screen.queryByTestId('dataset-next-step')).toBeNull();
+    await only('split', 'Next: create a data split');
+    cleanup();
+    mockListSplits.mockResolvedValue([{ name: 's', label: 'cells', n_train: 1, n_test: 0, ratio: 0.8, checkpoint: null }]);
+    mountIt();
+    await only('train', 'Next: train');
   });
 
-  it('tells an owner with no labels to define the task', async () => {
+  it('counts an annotation of any label, not only of the selected one', async () => {
+    world({ images: ['a', 'b'], labels: ['cells', 'nuclei'], collaborators: 0, annotated: [] });
+    mockLabelTotals.mockImplementation(async (_m: unknown, _a: unknown, label: string) => ({
+      annotatedStems: new Set(label === 'nuclei' ? ['a'] : []), totalAnnotations: 1, perStemCounts: {},
+    }));
+    mountIt();
+    await only('split', 'Next: create a data split');
+  });
+
+  it('tells an owner with no labels to add one', async () => {
     world({ images: ['a', 'b'], labels: [], collaborators: 1, annotated: [] });
     mountIt();
-    expect(await screen.findByTestId('dataset-next-step-define-task')).toBeInTheDocument();
+    await only('add-labels', 'Next: add labels');
   });
 
-  it('tells an owner with nobody else to invite', async () => {
-    world({ images: ['a', 'b'], labels: ['cells'], collaborators: 0, annotated: ['a'] });
+  it('tells an owner with no annotations to annotate, also one who works alone', async () => {
+    world({ images: ['a', 'b'], labels: ['cells'], collaborators: 0, annotated: [] });
     mountIt();
-    expect(await screen.findByTestId('dataset-next-step-invite')).toBeInTheDocument();
-  });
-
-  it('tells an owner with a team and no annotations to annotate', async () => {
-    world({ images: ['a', 'b'], labels: ['cells'], collaborators: 1, annotated: [] });
-    mountIt();
-    expect(await screen.findByTestId('dataset-next-step-annotate')).toBeInTheDocument();
-  });
-
-  it('shows the reason beside the button, not only the button', async () => {
-    // The reason is half of what makes this better than a row of eight. A
-    // strip that rendered the label and dropped the sentence would satisfy
-    // every case above.
-    world({ images: ['a', 'b'], labels: ['cells'], collaborators: 1, annotated: [] });
-    mountIt();
-    const strip = await screen.findByTestId('dataset-next-step');
-    expect(strip).toHaveTextContent(/nothing has been annotated yet/i);
+    await only('annotate', 'Next: annotate');
+    expect(screen.getByRole('button', { name: 'Share' })).toBeInTheDocument();
   });
 });
 
 describe('pressing it does what it says', () => {
-  it('opens the sharing dialog when the step is to invite', async () => {
-    world({ images: ['a', 'b'], labels: ['cells'], collaborators: 0, annotated: ['a'] });
-    mountIt();
-    await userEvent.click(await screen.findByTestId('dataset-next-step-invite'));
-    // Asked for by its heading rather than by a test id, so a handler wired
-    // to a DIFFERENT dialog cannot pass: every dialog on this page would
-    // render something, only one of them renders this.
-    expect(await screen.findByRole('heading', { name: /share/i })).toBeInTheDocument();
-  });
-
-  it('opens the new-label form when the step is to define the task', async () => {
+  it('opens the new-label form when the step is to add labels', async () => {
     world({ images: ['a', 'b'], labels: [], collaborators: 1, annotated: [] });
     mountIt();
     // The control first: the form is NOT open before the click, so what the
     // click produces is the form and not something that was always there.
-    await screen.findByTestId('dataset-next-step-define-task');
+    await screen.findByTestId('dataset-next-step-add-labels');
     expect(screen.queryByLabelText('Label name')).toBeNull();
-    await userEvent.click(screen.getByTestId('dataset-next-step-define-task'));
+    await userEvent.click(screen.getByTestId('dataset-next-step-add-labels'));
     expect(await screen.findByLabelText('Label name')).toBeInTheDocument();
   });
 });
@@ -240,7 +234,7 @@ describe('what the strip does NOT do', () => {
     // absence of a strip from an empty document, which would pass on a
     // component that renders nothing at all.
     await waitFor(() => expect(mockGetDataset).toHaveBeenCalled());
-    expect(screen.queryByTestId('dataset-next-step')).toBeNull();
+    expect(screen.queryByTestId('next-step')).toBeNull();
   });
 
   it('survives a label-totals payload with no annotatedStems', async () => {
@@ -258,7 +252,7 @@ describe('what the strip does NOT do', () => {
     // The page must still be standing: something only a rendered page has.
     expect(await screen.findByTestId('dataset-danger-zone')).toBeInTheDocument();
     // And the strip stays away, because the count genuinely is unknown.
-    expect(screen.queryByTestId('dataset-next-step')).toBeNull();
+    expect(screen.queryByTestId('next-step')).toBeNull();
   });
 
   it('keeps Delete out of the action row and puts it under its own heading', async () => {
@@ -447,7 +441,7 @@ describe('the step bar on the dataset page', () => {
     await waitFor(() => expect(screen.getByTestId('flow-step-data')).toHaveAttribute('data-state', 'done'));
     expect(labels).toHaveAttribute('aria-current', 'step');
     // Train is never locked here: whether a run finished is not known on this page.
-    expect(screen.getByTestId('flow-step-train')).not.toBeDisabled();
+    expect(screen.getByTestId('flow-step-train')).not.toHaveAttribute('aria-disabled');
   });
 
   it('a dataset with no images is on Data, with Labels locked behind it', async () => {
@@ -736,17 +730,17 @@ describe('while images are being added', () => {
     mockExecuteCode.mockReturnValue(new Promise(() => {}));
     try {
       mountIt();
-      const before = await screen.findByTestId('dataset-next-step');
+      const before = await screen.findByTestId('next-step');
       // The control: with nothing in flight an empty dataset still says so.
-      expect(before).toHaveTextContent('This dataset has no images yet.');
+      expect(before).toHaveTextContent('Next: add images');
 
       await userEvent.click(screen.getByTestId('dataset-next-step-add-images'));
       await userEvent.click(screen.getByRole('menuitem', { name: /Mount a folder/ }));
 
       await waitFor(() => expect(mockExecuteCode).toHaveBeenCalled());
-      const during = screen.getByTestId('dataset-next-step');
+      const during = screen.getByTestId('next-step');
       expect(during).not.toHaveTextContent('no images');
-      expect(during).toHaveTextContent('Your images are being added.');
+      expect(during).toHaveTextContent(/Adding images|Reading folder/);
       expect(screen.getByTestId('dataset-next-step-adding-images')).toBeDisabled();
       expect(screen.queryByTestId('dataset-next-step-add-images')).toBeNull();
       // The WHOLE page, not just the strip: the images panel beside it said
@@ -771,8 +765,8 @@ describe('while images are being added', () => {
     world({ images: [], labels: ['cells'], collaborators: 1, annotated: [] });
     mockUploadLocalImages.mockResolvedValue([{ filename: 'a.png', status: 'uploaded' }]);
     mountIt();
-    const before = await screen.findByTestId('dataset-next-step');
-    expect(before).toHaveTextContent('This dataset has no images yet.');
+    const before = await screen.findByTestId('next-step');
+    expect(before).toHaveTextContent('Next: add images');
 
     // Every listing from here on is held until the test releases it.
     let release: (v: unknown) => void = () => {};
@@ -789,7 +783,7 @@ describe('while images are being added', () => {
     await waitFor(() => expect(mockListImages.mock.calls.length).toBeGreaterThan(1));
     // Upload done, listing in flight: nothing may claim the dataset is empty.
     expect(document.body).not.toHaveTextContent(/no images/i);
-    expect(screen.getByTestId('dataset-next-step')).toHaveTextContent('Your images are being added.');
+    expect(screen.getByTestId('next-step')).toHaveTextContent(/Adding images|Reading folder/);
 
     await act(async () => {
       release([{ stem: 'a', format: 'png' }]);
@@ -810,8 +804,8 @@ describe('while images are being added', () => {
     mockKernelReady = false;
     try {
       mountIt();
-      const before = await screen.findByTestId('dataset-next-step');
-      expect(before).toHaveTextContent('This dataset has no images yet.');
+      const before = await screen.findByTestId('next-step');
+      expect(before).toHaveTextContent('Next: add images');
 
       await userEvent.click(screen.getByTestId('dataset-next-step-add-images'));
       await userEvent.click(screen.getByRole('menuitem', { name: /Mount a folder/ }));
@@ -820,7 +814,7 @@ describe('while images are being added', () => {
       expect(mockExecuteCode).not.toHaveBeenCalled();
 
       expect(screen.getByRole('button', { name: 'Reading folder...' })).toBeDisabled();
-      expect(screen.getByTestId('dataset-next-step')).toHaveTextContent('Your images are being added.');
+      expect(screen.getByTestId('next-step')).toHaveTextContent(/Adding images|Reading folder/);
       expect(screen.getByTestId('images-being-added')).toBeInTheDocument();
       expect(document.body).not.toHaveTextContent(/no images/i);
       expect(document.body).not.toHaveTextContent(/kernel/i);
@@ -851,7 +845,7 @@ describe('while images are being added', () => {
         }
         expect(await screen.findByText(sentence)).toBeInTheDocument();
         expect(screen.queryByTestId('images-being-added')).toBeNull();
-        expect(screen.getByTestId('dataset-next-step')).toHaveTextContent('This dataset has no images yet.');
+        expect(screen.getByTestId('next-step')).toHaveTextContent('Next: add images');
         expect(screen.getByTestId('dataset-next-step-add-images')).toBeEnabled();
       } finally {
         mockKernelReady = true;
@@ -866,7 +860,7 @@ describe('while images are being added', () => {
     // region, "This dataset has no images yet." and "Mount a folder".
     world({ images: [], labels: ['cells'], collaborators: 1, annotated: [] });
     mountIt();
-    expect(await screen.findByTestId('dataset-next-step')).toHaveTextContent('This dataset has no images yet.');
+    expect(await screen.findByTestId('next-step')).toHaveTextContent('Next: add images');
     let release: (v: unknown) => void = () => {};
     const held = new Promise((r) => { release = r; });
     mockListImages.mockReturnValue(held);
@@ -929,7 +923,7 @@ describe('a mounted folder as a source of images', () => {
       </MemoryRouter>,
     );
   const mountFolder = async () => {
-    await userEvent.click(await screen.findByRole('button', { name: 'Add images' }));
+    await userEvent.click(await screen.findByRole('button', { name: /^(Next: add|Add) images$/ }));
     await userEvent.click(screen.getByRole('menuitem', { name: /Mount a folder/ }));
     return screen.findByTestId('source-folder');
   };
@@ -1078,7 +1072,7 @@ describe('a mounted folder as a source of images', () => {
       await mountFolder();
       rerender(page(OTHER));
       (window as any).showDirectoryPicker = jest.fn().mockResolvedValue({ name: 'plate-B', values: async function* values() {} });
-      await userEvent.click(await screen.findByRole('button', { name: 'Add images' }));
+      await userEvent.click(await screen.findByRole('button', { name: 'Next: add images' }));
       await userEvent.click(screen.getByRole('menuitem', { name: /Mount a folder/ }));
       await waitFor(() => expect(mockMountDirectory).toHaveBeenCalledTimes(2));
       await act(async () => { await uploadFromFolder(ARTIFACT, inFolder[0]).catch(() => {}); });
@@ -1092,7 +1086,7 @@ describe('a mounted folder as a source of images', () => {
       const { service } = folderOf(ARTIFACT)!;
       rerender(page(OTHER));
       (window as any).showDirectoryPicker = jest.fn().mockResolvedValue({ name: 'plate-B', values: async function* values() {} });
-      await userEvent.click(await screen.findByRole('button', { name: 'Add images' }));
+      await userEvent.click(await screen.findByRole('button', { name: 'Next: add images' }));
       await userEvent.click(screen.getByRole('menuitem', { name: /Mount a folder/ }));
       await waitFor(() => expect(mockMountDirectory).toHaveBeenCalledTimes(2));
       // The call reaches the kernel only now.
@@ -1112,11 +1106,11 @@ describe('a mounted folder as a source of images', () => {
     });
     mockMountDirectory.mockImplementation(async (path: string) => { steps.push(`mount ${path}`); return worked || mockMountDirectory.mock.calls.length > 1; });
     const click = async () => {
-      await userEvent.click(await screen.findByRole('button', { name: 'Add images' }));
+      await userEvent.click(await screen.findByRole('button', { name: 'Next: add images' }));
       await userEvent.click(screen.getByRole('menuitem', { name: /Mount a folder/ }));
     };
     open();
-    await screen.findByRole('button', { name: 'Add images' });
+    await screen.findByRole('button', { name: 'Next: add images' });
     steps.length = 0;
     await click();
     if (worked) await userEvent.click(await screen.findByRole('button', { name: 'Unmount' }));

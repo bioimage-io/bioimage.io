@@ -25,6 +25,8 @@ import {
   getTrainingSitePreference,
 } from '../../utils/trainingServicePin';
 import TrainingBreadcrumb from './TrainingBreadcrumb';
+import NextStepButton, { NEXT_STEP_CLASS } from '../colab/NextStepButton';
+import { NEXT_STEP_LABEL } from '../colab/datasetNextStep';
 import RunStartPicker, { CheckpointSource } from './RunStartPicker';
 import { splitViewPath, useDatasetSplits } from './useDatasetSplits';
 import { useRunSources } from './useRunSources';
@@ -518,6 +520,7 @@ const TrainForm: React.FC<TrainFormProps> = ({
   // the way rather than refusing it.
   const advisories = trainingParamAdvisories(paramSpecs, params);
   const [starting, setStarting] = useState(false);
+  const startRef = useRef<HTMLButtonElement>(null);
   // WHAT IS HAPPENING WHILE THE BUTTON SPINS. A click-through measured at least
   // eight seconds of spinner with no text, then an unannounced move to another
   // page, which reads as the page having decided something on its own. These
@@ -747,6 +750,23 @@ const TrainForm: React.FC<TrainFormProps> = ({
     );
   }
 
+  // The page's one way forward. Without a split, that is what is missing.
+  // Nothing trained yet: the form's own button, which can be far down.
+  const next = !splits ? undefined : splits.length === 0 ? (
+    <NextStepButton label={NEXT_STEP_LABEL.split} onClick={() => navigate(splitViewPath(artifactAlias, askedLabel))} testId="next-split" />
+  ) : splits.some((s) => s.checkpoint) ? (
+    <NextStepButton label="Next: evaluate and export" onClick={() => navigate(`/training/${artifactAlias}/runs`)} testId="next-evaluate" />
+  ) : (
+    <NextStepButton
+      label="Next: start training"
+      onClick={() => {
+        startRef.current?.scrollIntoView({ block: 'center' });
+        startRef.current?.focus();
+      }}
+      testId="next-start"
+    />
+  );
+
   return (
     <div className="max-w-4xl mx-auto">
       {/* The SAME trail as the runs page. One had a breadcrumb and this one a
@@ -758,6 +778,7 @@ const TrainForm: React.FC<TrainFormProps> = ({
         step="train"
         server={server}
         hasSplit={splits && splits.length > 0}
+        next={next}
       />
       <div className="mb-6">
         <div className="flex items-center gap-2">
@@ -786,15 +807,9 @@ const TrainForm: React.FC<TrainFormProps> = ({
       {splits?.length === 0 && (
         <div
           data-testid="no-split"
-          className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gray-200 bg-white p-6 shadow-sm"
+          className="mb-6 rounded-2xl border border-gray-200 bg-white p-6 shadow-sm"
         >
           <p className="text-sm text-gray-600">Training needs a data split, and this dataset has none yet.</p>
-          <Link
-            to={splitViewPath(artifactAlias, askedLabel)}
-            className="shrink-0 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition-[transform,background-color] duration-150 hover:bg-blue-700 active:scale-[0.97]"
-          >
-            Create a data split
-          </Link>
         </div>
       )}
 
@@ -1053,6 +1068,7 @@ const TrainForm: React.FC<TrainFormProps> = ({
 
           <div className="flex items-center gap-2">
             <button
+              ref={startRef}
               onClick={() => handleStartTraining()}
               disabled={starting || !canStart}
               title={
@@ -1083,7 +1099,7 @@ const TrainForm: React.FC<TrainFormProps> = ({
                           : 'No site is accepting training runs at the moment.'
                         : undefined
               }
-              className="px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 text-white rounded-lg hover:from-emerald-700 hover:to-teal-700 text-sm font-medium shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+              className={NEXT_STEP_CLASS}
             >
               {starting && <Spinner className="w-4 h-4 text-white" />}
               Start training
@@ -1113,7 +1129,7 @@ const TrainForm: React.FC<TrainFormProps> = ({
         </p>
         <Link
           to={`/training/${artifactAlias}/runs`}
-          className="px-4 py-2 rounded-xl bg-purple-600 text-white text-sm font-medium shadow-sm hover:bg-purple-700 transition-colors active:scale-[0.98] shrink-0"
+          className="px-4 py-2 rounded-xl border border-gray-200 bg-white text-gray-700 text-sm font-medium hover:border-purple-300 hover:bg-purple-50 transition-[transform,background-color,border-color] duration-150 active:scale-[0.98] shrink-0"
         >
           {RUNS_PAGE}
         </Link>
@@ -1121,7 +1137,7 @@ const TrainForm: React.FC<TrainFormProps> = ({
 
       {showEmptyTestWarning && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 animate-fadeIn p-4">
-          <div className="bg-white rounded-2xl shadow-lg max-w-sm w-full border border-gray-100">
+          <div role="dialog" aria-modal="true" aria-label="No validation images" className="bg-white rounded-2xl shadow-lg max-w-sm w-full border border-gray-100">
             <div className="p-6">
               <h3 className="text-base font-semibold text-gray-900 mb-1">No validation images</h3>
               <p className="text-sm text-gray-500">
@@ -1138,7 +1154,7 @@ const TrainForm: React.FC<TrainFormProps> = ({
               </button>
               <button
                 onClick={() => handleStartTraining(true)}
-                className="px-3.5 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 text-white rounded-lg hover:from-emerald-700 hover:to-teal-700 text-sm font-medium shadow-sm transition-all"
+                className={NEXT_STEP_CLASS}
               >
                 Start anyway
               </button>

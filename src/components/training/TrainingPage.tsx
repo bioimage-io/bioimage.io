@@ -23,7 +23,7 @@ import TrainingRunsPage from '../../pages/TrainingRunsPage';
  * front door to training, and the user menu's single "Train a model" entry
  * opens it. A second landing page here listing the same datasets was a
  * second way in to the same workflow, which confused readers. Every page it
- * linked to is still reached by clicks from a dataset: "Continue to training"
+ * linked to is still reached by clicks from a dataset: "Next: train"
  * opens `:alias/finetune`, and the split view links to the dataset's runs.
  */
 const TrainingPage: React.FC = () => (

@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import TrainingBreadcrumb from './TrainingBreadcrumb';
@@ -7,7 +7,7 @@ import { rememberAnnotationSaved, rememberFlowCounts } from '../colab/datasetFlo
 
 const Where = () => {
   const l = useLocation();
-  return <span data-testid="where">{l.pathname}</span>;
+  return <span data-testid="where">{l.pathname + l.search}</span>;
 };
 
 const mount = (step?: 'train' | 'evaluate') =>
@@ -22,7 +22,7 @@ describe('the step bar on the training pages', () => {
   it('marks Train on the training page, and locks nothing', () => {
     mount('train');
     expect(screen.getByTestId('flow-step-train')).toHaveAttribute('aria-current', 'step');
-    expect(screen.queryAllByRole('button').filter((b) => (b as HTMLButtonElement).disabled)).toHaveLength(0);
+    expect(document.querySelectorAll('[aria-disabled], :disabled')).toHaveLength(0);
   });
 
   it('goes to the runs page from Evaluate & export', async () => {
@@ -31,10 +31,20 @@ describe('the step bar on the training pages', () => {
     expect(screen.getByTestId('where')).toHaveTextContent('/training/annotation-abc/runs');
   });
 
-  it('sends Annotate to the dataset page, where a label is picked', async () => {
+  it.each([['data', '1'], ['labels', '2'], ['annotate', '3']])('tells the dataset page that %s is meant, by click and by key', async (step, key) => {
     mount('evaluate');
-    await userEvent.click(screen.getByTestId('flow-step-annotate'));
-    expect(screen.getByTestId('where')).toHaveTextContent('/colab/annotation-abc');
+    await userEvent.click(screen.getByTestId(`flow-step-${step}`));
+    expect(screen.getByTestId('where').textContent).toBe(`/colab/annotation-abc?show=${step}`);
+    cleanup();
+    mount('evaluate');
+    fireEvent.keyDown(document.body, { key });
+    expect(screen.getByTestId('where').textContent).toBe(`/colab/annotation-abc?show=${step}`);
+  });
+
+  it('stays where it is for the step of the page', () => {
+    mount('train');
+    fireEvent.keyDown(document.body, { key: '4' });
+    expect(screen.getByTestId('where').textContent).toBe('/');
   });
 
   // These pages do not load the dataset, so they show what the dataset page
@@ -68,7 +78,7 @@ describe('the step bar on the training pages', () => {
     rememberAnnotationSaved('annotation-abc');
     mount('evaluate');
     expect(screen.getByTestId('flow-step-annotate')).toHaveAttribute('data-state', 'done');
-    expect(screen.getByTestId('flow-step-train')).not.toBeDisabled();
+    expect(screen.getByTestId('flow-step-train')).not.toHaveAttribute('aria-disabled');
   });
 
   it('reads a kept 0 as not measured, so it never locks a step', () => {
@@ -76,7 +86,7 @@ describe('the step bar on the training pages', () => {
     rememberFlowCounts('annotation-abc', { imageCount: 10, labelCount: 1, annotatedCount: 0 });
     mount('evaluate');
     expect(screen.getByTestId('flow-step-annotate')).toHaveAttribute('data-state', 'unknown');
-    expect(screen.getByTestId('flow-step-train')).not.toBeDisabled();
+    expect(screen.getByTestId('flow-step-train')).not.toHaveAttribute('aria-disabled');
     expect(screen.getByTestId('flow-step-train')).not.toHaveAttribute('data-state', 'locked');
   });
 

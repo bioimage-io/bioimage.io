@@ -10,7 +10,7 @@ const ColabGuide: React.FC<ColabGuideProps> = ({ supportedFileTypes, onClose }) 
 
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50">
-      <div className="bg-white rounded-2xl shadow-lg max-w-3xl w-full mx-4 max-h-[90vh] overflow-y-auto">
+      <div role="dialog" aria-modal="true" aria-label="Guide" className="bg-white rounded-2xl shadow-lg max-w-3xl w-full mx-4 max-h-[90vh] overflow-y-auto">
         {/* Header */}
         <div className="p-6 border-b border-gray-200 sticky top-0 bg-white z-10 rounded-t-2xl">
           <div className="flex items-center justify-between">
@@ -155,7 +155,7 @@ const ColabGuide: React.FC<ColabGuideProps> = ({ supportedFileTypes, onClose }) 
               <div>
                 <h5 className="font-semibold text-gray-800 mb-1">Create a Data Split</h5>
                 <p className="text-sm text-gray-600">
-                  Click <strong>Create data split</strong> on the dataset page. Click an image's badge to move it
+                  Click <strong>Next: create a data split</strong> on the dataset page. Click an image's badge to move it
                   between <strong>Train</strong>, <strong>Validation</strong> and <strong>Unused</strong>, or use{' '}
                   <strong>Auto-distribute</strong>. You can add images to a saved split later, but not move or remove
                   them.
@@ -171,7 +171,7 @@ const ColabGuide: React.FC<ColabGuideProps> = ({ supportedFileTypes, onClose }) 
               <div>
                 <h5 className="font-semibold text-gray-800 mb-1">Train and Use Your Model</h5>
                 <p className="text-sm text-gray-600">
-                  Click <strong>Continue to training</strong>, pick a data split and a base model, and click{' '}
+                  Click <strong>Next: train</strong>, pick a data split and a base model, and click{' '}
                   <strong>Start training</strong>. Every object in each training image should have a mask. Track
                   progress on the dataset's <strong>Training runs</strong> page, and once a run shows{' '}
                   <strong>Checkpoint ready</strong>, click <strong>Use for annotation</strong> to send you back to the

@@ -294,7 +294,7 @@ const ShareModal: React.FC<ShareModalProps> = ({
 
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 animate-fadeIn p-4">
-      <div className="bg-white/95 backdrop-blur-md rounded-2xl shadow-lg max-w-2xl w-full max-h-[90vh] border border-white/20 flex flex-col">
+      <div role="dialog" aria-modal="true" aria-label="Share this dataset" className="bg-white/95 backdrop-blur-md rounded-2xl shadow-lg max-w-2xl w-full max-h-[90vh] border border-white/20 flex flex-col">
         {/* Header */}
         <div className="p-6 border-b border-gray-200/50 flex-shrink-0">
           <div className="flex items-center justify-between">

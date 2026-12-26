@@ -89,7 +89,7 @@ const TrainingRunsPage: React.FC = () => {
           </div>
           <Link
             to={`/training/${alias}/finetune`}
-            className="px-4 py-2 rounded-xl bg-purple-600 text-white text-sm font-medium shadow-sm hover:bg-purple-700 transition-colors active:scale-[0.98]"
+            className="px-4 py-2 rounded-xl border border-gray-200 bg-white text-gray-700 text-sm font-medium hover:border-purple-300 hover:bg-purple-50 transition-[transform,background-color,border-color] duration-150 active:scale-[0.98]"
           >
             {TRAINING_PAGE}
           </Link>

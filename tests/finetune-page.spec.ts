@@ -47,7 +47,7 @@ test('the dataset page shows its data splits, with nothing about models', async 
   }
   await page.getByRole('button', { name: 'Back' }).click();
   await expect(page.getByTestId('data-split')).toContainText(/Data splits \(\d+\)/, { timeout: 30000 });
-  await page.getByRole('button', { name: 'Continue to training' }).click();
+  await page.getByRole('button', { name: 'Next: train' }).click();
   await expect(page).toHaveURL(new RegExp(`/training/${ALIAS}/finetune`));
   await expect(page.getByLabel('Data split')).toBeVisible({ timeout: 30000 });
 });

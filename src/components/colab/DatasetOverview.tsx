@@ -23,9 +23,10 @@ import {
   toAlias,
   withStageRetry,
 } from './datasetApi';
-import { describeNextStep, visibleImageCount } from './datasetNextStep';
+import { NEXT_STEP_LABEL, nextStepFor, visibleImageCount } from './datasetNextStep';
+import NextStepButton from './NextStepButton';
 import FlowStepBar from './FlowStepBar';
-import { flowStepPath, flowSteps, imagesAnnotatedForAnyLabel, rememberFlowCounts } from './datasetFlow';
+import { FlowStepId, flowStepPath, flowSteps, imagesAnnotatedForAnyLabel, rememberFlowCounts } from './datasetFlow';
 import {
   BrokerAccessError,
   BrokerErrorCode,
@@ -78,13 +79,12 @@ import {
   uploadFromFolder,
   useMountedFolder,
 } from '../../store/mountedFolder';
+import { splitNameProblem } from '../training/splitName';
 import SplitBuilder from '../training/SplitBuilder';
-import ContinueToTraining from '../training/ContinueToTraining';
 import { useDatasetSplits } from '../training/useDatasetSplits';
 import {
   SPLIT_ACTION,
   SPLIT_CYCLE_HINT,
-  SPLIT_FIRST,
   SPLIT_LABELS,
 } from '../training/trainingVocabulary';
 import {
@@ -777,39 +777,32 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
    * The rule itself is in `datasetNextStep.ts`, deliberately apart from this
    * file, so the ordering can be read and changed without touching a layout.
    */
-  const nextStep = useMemo(
-    () =>
-      describeNextStep({
-        role: role ?? 'none',
-        // Both lists, via the rule module, so the question this page asks can
-        // be read and tested without mounting a folder.
-        imageCount: visibleImageCount(images, localImages),
-        labelCount: labels === null ? null : labels.length,
-        collaboratorCount: dataset
-          ? (dataset.managers?.length ?? 0) + (dataset.annotators?.length ?? 0)
-          : null,
-        // Scoped to the selected label, like every other count on this page.
-        // Absent until that label's totals have arrived, which is a different
-        // state from "this label has nothing annotated".
-        annotatedCount: selectedLabel ? annotatedCountOf(labelTotals[selectedLabel]) : null,
-        // Without this the strip told an owner mid-mount that the dataset was empty.
-        addingImages,
-      }),
-    [role, images, localImages, labels, dataset, selectedLabel, labelTotals, addingImages],
-  );
+  const nextStep = nextStepFor({
+    role: role ?? 'none',
+    // Both lists, via the rule module, so the question this page asks can
+    // be read and tested without mounting a folder.
+    imageCount: visibleImageCount(images, localImages),
+    labelCount: labels === null ? null : labels.length,
+    annotatedCount: imagesAnnotatedForAnyLabel(labels, labelTotals),
+    // A list that cannot be read does not stand in the way: the Train page says what went wrong.
+    hasSplit: datasetSplits.error ? true : datasetSplits.splits && datasetSplits.splits.length > 0,
+    // Without this the page told an owner mid-mount that the dataset was empty.
+    addingImages,
+  });
 
   // The step bar. This page is Data until the dataset has images, then Labels.
+  // Making a data split is the beginning of Train.
   const flowStepsHere = useMemo(() => {
     const imageCount = visibleImageCount(images, localImages);
     return flowSteps({
-      here: imageCount === 0 ? 'data' : 'labels',
+      here: splitViewOpen ? 'train' : imageCount === 0 ? 'data' : 'labels',
       imageCount,
       labelCount: labels === null ? null : labels.length,
       annotatedCount: imagesAnnotatedForAnyLabel(labels, labelTotals),
       // Not known here without walking the training runs; null never locks.
       hasFinishedRun: null,
     });
-  }, [images, localImages, labels, labelTotals]);
+  }, [images, localImages, labels, labelTotals, splitViewOpen]);
   // Kept for the training pages of this dataset, which show the same bar but
   // do not load the counts (see rememberFlowCounts). Only measured values are
   // written, never a count still loading.
@@ -844,6 +837,24 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
     [artifactId],
   );
   const flowFirstLabel = selectedLabel || labels?.[0]?.name || null;
+  const goToStep = (step: FlowStepId) => {
+    // The split being saved belongs to this view.
+    if (isSavingSplit) return;
+    // Data and Labels are parts of THIS page.
+    if ((step === 'data' || step === 'labels') && !splitViewOpen) revealSection(step);
+    else navigate(flowStepPath(step, flowIds, flowFirstLabel));
+  };
+  // A link from another page names the step it is for (see flowStepPath).
+  const askedStep = searchParams.get('show');
+  useEffect(() => {
+    if (!askedStep || images === null || labels === null) return;
+    if (askedStep === 'annotate' && flowFirstLabel && labels.length > 0) {
+      navigate(flowStepPath('annotate', flowIds, flowFirstLabel), { replace: true });
+      return;
+    }
+    revealSection(askedStep === 'data' ? 'data' : 'labels');
+    setSearchParams({}, { replace: true });
+  }, [askedStep, images, labels, flowFirstLabel, flowIds, navigate, revealSection, setSearchParams]);
 
   // The label list is in the broker's stored order, the order the colours and
   // the annotate page's number keys follow, so a label's place in the list is
@@ -1844,20 +1855,7 @@ print("Service registered successfully", end='')
     navigate(`/training/${toAlias(artifactId)}/finetune${params}`);
   };
 
-  const {
-    splits: allSplits,
-    error: allSplitsError,
-  } = datasetSplits;
-  // Not read is not the same as none: the Train page then says what went wrong.
-  const continueBlocked = allSplitsError
-    ? null
-    : allSplits === null
-    ? 'Looking for data splits...'
-    : allSplits.length === 0
-    ? SPLIT_FIRST
-    : null;
-  const [hintShown, setHintShown] = useState(false);
-  const pointAtSplit = hintShown && continueBlocked === SPLIT_FIRST;
+  const { splits: allSplits } = datasetSplits;
   // Usable while the labels load: the dialog it opens reads them itself.
   const canSplit = labels === null || labels.length > 0;
   // The Train page's button for a dataset without a split names no label, so it
@@ -1872,37 +1870,77 @@ print("Service registered successfully", end='')
     if (labels?.length === 1) openSplitView(labels[0].name);
     else setShowSplitLabelDialog(true);
   };
-  // The two stay in the action bar whatever the next step is, so they do not
-  // move while the page loads. When training is the next step, the one to use
-  // is blue, and the strip above has nothing to add.
-  const trainIsNext = nextStep?.id === 'train';
-  const noSplit = continueBlocked === SPLIT_FIRST;
-  const quietStep =
-    'px-3.5 py-2 bg-white border border-gray-200 rounded-lg hover:border-purple-300 hover:bg-purple-50 text-sm font-medium text-gray-700 transition-[background-color,border-color,transform,box-shadow] duration-150';
-  const strongStep =
-    'px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-semibold shadow-sm transition-[background-color,transform,box-shadow] duration-150';
-  const splitSteps = (
-    <>
-      <button
-        onClick={startSplit}
-        disabled={!canSplit}
-        title={labels?.length === 0 ? 'Add a label first' : undefined}
-        data-testid="data-split"
-        data-highlighted={pointAtSplit || undefined}
-        className={`${trainIsNext && noSplit ? strongStep : quietStep} active:scale-[0.97] disabled:opacity-50 ${
-          pointAtSplit ? 'ring-2 ring-purple-400 ring-offset-2' : ''
-        }`}
-      >
-        {allSplits && allSplits.length > 0 ? `Data splits (${allSplits.length})` : SPLIT_ACTION}
-      </button>
-      <ContinueToTraining
-        blocked={continueBlocked}
-        onContinue={() => continueToTraining()}
-        onHint={setHintShown}
-        className={trainIsNext && continueBlocked === null ? strongStep : quietStep}
-      />
-    </>
+  const splitButton = (
+    <button
+      onClick={startSplit}
+      disabled={!canSplit}
+      title={labels?.length === 0 ? 'Add a label first' : undefined}
+      data-testid="data-split"
+      className="px-3.5 py-2 bg-white border border-gray-200 rounded-lg hover:border-purple-300 hover:bg-purple-50 text-sm font-medium text-gray-700 transition-[background-color,border-color,transform] duration-150 active:scale-[0.97] disabled:opacity-50"
+    >
+      {allSplits && allSplits.length > 0 ? `Data splits (${allSplits.length})` : SPLIT_ACTION}
+    </button>
   );
+
+  /** In the split view: what this split still needs, or the way on. */
+  const splitNext = () => {
+    if (isSavingSplit) return <NextStepButton label="Saving the split..." onClick={() => {}} busy testId="split-next" />;
+    const saved = activeSplitName !== null;
+    // What is saved can be trained on, also when the list beside it cannot be read.
+    const trainable = splitRead && saved && (activeSplit?.train.length ?? 0) > 0;
+    if (!splitKnown && !trainable) {
+      // Read, and it failed: the way on is to read it again.
+      return stemsRead?.label === selectedLabel && !stemsRead.ok
+        ? <NextStepButton label="Next: read the annotations again" onClick={() => void handleRefresh()} busy={imagesLoading} testId="split-next" />
+        : <NextStepButton label="Loading..." onClick={() => {}} busy testId="split-next" />;
+    }
+    const chosen = (value: 'train' | 'test') => displayedImageRows.some((r) => assignment[r.stem] === value);
+    if (splitKnown && (chosen('train') || (saved && chosen('test')))) {
+      const problem = saved ? null : splitNameProblem(newSplitName);
+      return (
+        <NextStepButton
+          label={saved ? 'Next: extend the split' : 'Next: save the split'}
+          onClick={() => {
+            if (problem) document.getElementById('new-split-name')?.focus();
+            else void handleSaveSplit();
+          }}
+          testId="split-next"
+        />
+      );
+    }
+    if (trainable) {
+      return (
+        <NextStepButton
+          label={NEXT_STEP_LABEL.train}
+          onClick={() => continueToTraining({ label: selectedLabel, name: activeSplitName as string })}
+          testId="split-next"
+        />
+      );
+    }
+    if (distributePool.length === 0 || heldOutOnly > 0) {
+      return (
+        <NextStepButton label={NEXT_STEP_LABEL.annotate} onClick={() => navigateToAnnotate(navigate, artifactId, selectedLabel)} testId="split-next" />
+      );
+    }
+    return <NextStepButton label="Next: distribute the images" onClick={() => autoDistribute()} testId="split-next" />;
+  };
+
+  /** The page's one way forward, at the right end of the step bar. */
+  const nextButton = () => {
+    if (splitViewOpen) return labelMissing ? undefined : splitNext();
+    if (nextStep === 'unknown') return undefined;
+    if (nextStep === 'add-images' || nextStep === 'adding-images') return addImagesMenu(true);
+    const go: Record<'add-labels' | 'annotate' | 'split' | 'train', () => void> = {
+      'add-labels': () => {
+        setNewLabelRequests((n) => n + 1);
+        revealSection('labels');
+      },
+      annotate: () => navigateToAnnotate(navigate, artifactId, flowFirstLabel ?? selectedLabel),
+      split: startSplit,
+      train: () => continueToTraining(),
+    };
+    return <NextStepButton label={NEXT_STEP_LABEL[nextStep]} onClick={go[nextStep]} testId={`dataset-next-step-${nextStep}`} />;
+  };
 
   // colab-rework-plan.md §23.4 item 3: split-assignment badge shown per row
   // while the split view is open, replacing the plain emerald checkmark.
@@ -1956,12 +1994,12 @@ print("Service registered successfully", end='')
     );
   };
 
-  const stepAddsImages = nextStep?.id === 'add-images' || nextStep?.id === 'adding-images';
+  const stepAddsImages = nextStep === 'add-images' || nextStep === 'adding-images';
   /** One place to add images: the next step while there are none, the action bar after that. */
   const addImagesMenu = (primary: boolean) => (
     <AddImagesMenu
       primary={primary}
-      testId={primary && nextStep ? `dataset-next-step-${nextStep.id}` : 'add-images'}
+      testId={primary ? `dataset-next-step-${nextStep}` : 'add-images'}
       canMount={canMountLocalFolder()}
       folderMounted={folderMounted}
       busyLabel={mounting || waitingForKernel ? 'Reading folder...' : addingImages ? 'Adding images...' : null}
@@ -2431,62 +2469,16 @@ print("Service registered successfully", end='')
       </div>
 
       {/* The five steps of the flow: where this dataset is, and what is next. */}
-      {!splitViewOpen && (
-        <div className="mb-3 px-3 py-2 bg-white border border-gray-200 rounded-xl">
-          <FlowStepBar
-            steps={flowStepsHere}
-            onGo={(step) => {
-              // Data and Labels live on THIS page, so their step shows the
-              // section rather than navigating to the page already open.
-              if (step === 'data' || step === 'labels') {
-                revealSection(step);
-                return;
-              }
-              const path = flowStepPath(step, flowIds, flowFirstLabel);
-              if (path) navigate(path);
-              else if (step === 'annotate') setNewLabelRequests((n) => n + 1);
-            }}
-          />
-        </div>
-      )}
-      {/*
-        The one next step, above the rest.
-
-        The review of the live page found eight buttons in one undifferentiated
-        row and nothing saying what to do, so the page read as a toolbox rather
-        than a task. This is the answer to "what now", and the row below it is
-        demoted to the things you may also do.
-
-        It is absent, not disabled, while the page is still loading or when
-        there is nothing to suggest. A disabled primary button is a promise the
-        page cannot keep yet.
-      */}
-      {!splitViewOpen && nextStep && !trainIsNext && (
-        <div
-          className="flex flex-wrap items-center gap-3 mb-3 px-4 py-3 bg-white border border-gray-200 rounded-xl"
-          data-testid="dataset-next-step"
-        >
-          <span className="text-sm text-gray-600 mr-auto">{nextStep.reason}</span>
-          {stepAddsImages ? (
-            addImagesMenu(true)
-          ) : (
-          <button
-            onClick={() => {
-              if (nextStep.id === 'define-task') setNewLabelRequests((n) => n + 1);
-              else if (nextStep.id === 'invite') setShowShareModal(true);
-              else if (nextStep.id === 'annotate') navigateToAnnotate(navigate, artifactId, selectedLabel);
-            }}
-            className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-semibold shadow-sm transition-[transform,background-color] duration-150 active:scale-[0.97] disabled:opacity-50 disabled:cursor-not-allowed"
-            data-testid={`dataset-next-step-${nextStep.id}`}
-          >
-            {nextStep.label}
-          </button>
-          )}
-        </div>
-      )}
+      <div className="mb-3 px-3 py-2 bg-white border border-gray-200 rounded-xl">
+        <FlowStepBar
+          steps={flowStepsHere}
+          onGo={goToStep}
+          next={nextButton()}
+        />
+      </div>
 
       {/* Action bar: everything else you may do, at a lower weight than the
-          step above. */}
+          button above. */}
       <div className="flex flex-wrap items-center gap-2 mb-4">
         {!splitViewOpen && (
           <>
@@ -2564,7 +2556,7 @@ print("Service registered successfully", end='')
               )}
             </button>
           )}
-          {!splitViewOpen && splitSteps}
+          {!splitViewOpen && splitButton}
           {!splitViewOpen && (
             <a
               href={downloadZipUrl}
@@ -2990,9 +2982,6 @@ print("Service registered successfully", end='')
                 isSaving={isSavingSplit}
                 saveError={splitSaveError}
                 onSaveSplit={handleSaveSplit}
-                onContinueToTraining={() => {
-                  if (activeSplitName) continueToTraining({ label: selectedLabel, name: activeSplitName });
-                }}
               />
             ) : (
               <LabelManager
@@ -3148,7 +3137,7 @@ print("Service registered successfully", end='')
 
       {blockedDeleteInfo && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 animate-fadeIn p-4">
-          <div className="bg-white rounded-2xl shadow-lg max-w-sm w-full border border-gray-100">
+          <div role="dialog" aria-modal="true" aria-label="Image is part of a split" className="bg-white rounded-2xl shadow-lg max-w-sm w-full border border-gray-100">
             <div className="p-6">
               <h3 className="text-base font-semibold text-gray-900 mb-1">Image is part of a split</h3>
               <p className="text-sm text-gray-500">
