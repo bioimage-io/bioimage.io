@@ -51,7 +51,8 @@ python3 index_dataset.py validate my-sample.yaml --check-remote
 
 # Create the dataset as the token's user. Run this WITHOUT python3 -I: hypha-rpc usually
 # lives in user site-packages, which -I hides.
-HYPHA_TOKEN=<user token> python3 index_dataset.py create-dataset my-sample.yaml
+set -a; source .env; set +a          # loads HYPHA_TOKEN
+python3 index_dataset.py create-dataset my-sample.yaml
 # prints: open it: https://bioimage.io/#/colab/annotation-...
 ```
 
@@ -84,7 +85,7 @@ Follow https://bioimage.io/skills/bioengine/references/annotation.md, section "I
 Use https://bioimage.io/datasets/index_dataset.py to write the index. If the images are a
 volume or a time series, choose a few 2D planes and tell me which ones you chose. Run validate
 with --check-remote. If a source is refused, tell me why in one sentence and stop. Then create
-the dataset with create-dataset, using my Hypha token (I will give it to you when you ask), and
+the dataset with create-dataset, using my Hypha token (from .env, or ask me for it), and
 give me the link it prints.
 ```
 

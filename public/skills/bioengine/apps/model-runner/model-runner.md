@@ -2243,7 +2243,7 @@ Or via the CLI:
 
 ```bash
 export BIOENGINE_WORKER_SERVICE_ID=<my-workspace>/<worker-client-id>:bioengine-worker   # the full id
-bioengine apps run bioimage-io/model-runner --app-id model-runner --hypha-token $HYPHA_TOKEN
+bioengine apps run bioimage-io/model-runner --app-id model-runner --hypha-token same
 ```
 
 The `application_id` **must** be passed for any kind of update — omitting it always spawns a brand-new random instance. See [history.md § 3. Deploy an existing app](../../references/history.md#3-deploy-an-existing-app) for the full rationale.
@@ -2258,7 +2258,7 @@ This is the path used by maintainers of the `bioimage-io/model-runner` artifact 
 export BIOENGINE_WORKER_SERVICE_ID=bioimage-io/bioengine-worker-<site>-<hash>:bioengine-worker   # the full id
 bioengine apps deploy ./apps/model-runner/ \
   --app-id model-runner \
-  --hypha-token $HYPHA_TOKEN
+  --hypha-token same
 ```
 
 `bioengine apps deploy` uploads the local directory as a new artifact version AND deploys it in one step. When updating an existing deployment, the new version automatically inherits all env vars and init args/kwargs from the previous app — do **not** pass `--env` again unless intentionally rotating a secret:

@@ -113,7 +113,16 @@ bioengine call <websocket_service_id> count --json --args '{"image": [[0, 1], [1
 
 - Poll for a non-empty `websocket_service_id`, not for `status == RUNNING`: the status can read RUNNING while the id is still null. If the entry reads `STATUS_UNAVAILABLE`, ask again; it is not a state of your app.
 - `bioengine apps deploy` takes no `--version`; it deploys what it uploads.
-- Pass `--hypha-token ''` unless the app needs to act as you. Apps that call back into Hypha get the token from `--hypha-token` (defaults to your token). Do not pass it as `--env HYPHA_TOKEN=...`: `--hypha-token` overwrites it.
+- A new app gets no token. An app that calls Hypha itself reads `HYPHA_TOKEN`, so deploy it with `--hypha-token`:
+
+  | `--hypha-token` | new app | app that is updated |
+  |---|---|---|
+  | not given | no token | keeps the token it has |
+  | `same` | the token of this command | the token of this command |
+  | `TOKEN` | this token | this token |
+  | `''` | no token | its token is cleared |
+
+  This is the CLI from 0.16.204 (`bioengine --version`). An older one gives the app the token of the command when the option is missing, and does not know `same`: update it. Do not use `--env HYPHA_TOKEN=...` instead.
 - From Python, the same calls are `deploy_app`, `get_app_status` and `stop_app` on the worker service; `bioengine <command> --help` lists every flag of the installed CLI.
 
 ## 7. The live test loop
