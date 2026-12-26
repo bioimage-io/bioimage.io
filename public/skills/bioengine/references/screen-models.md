@@ -22,7 +22,7 @@ Scoring needs one instance-label array per held-out image: `0` is background and
 - **None annotated, or fewer than 3:** for segmentation, the user annotates in the browser. Prepare the dataset with [annotation.md](annotation.md) (images already on a remote store) or [annotation_screening.md](annotation_screening.md) (local files: upload, annotate, read back). The browser tool gives instance masks only. For denoising, ask for clean target images instead.
 - **Masks read back from the annotation tool are RGB PNGs with the label packed as `(R << 8) | G`.** Converting them to grayscale silently corrupts the labels. Decode them as in [annotation_screening.md § Step 6](annotation_screening.md#step-6--read-the-ground-truth-pairs-back).
 - **The user does not want to annotate:** the visual gallery in section 6 needs no ground truth.
-- **Optional, to order the gallery's columns:** the unsupervised ranking in [model-runner.md § Unsupervised screening workflow (no ground truth)](../apps/model-runner/model-runner.md#unsupervised-screening-workflow-no-ground-truth) (fetch that section only; it is long, about 3,900 words). It needs 5 or more images and is unreliable on fewer, so offer it only when the gallery has at least 5. It only sorts the gallery (section 6); it never selects a model and is never a `basis` in the run record.
+- **Never rank or pre-select models without annotation**, also not as a first filter: not by agreement between models, object counts or sizes, and not by how stable the output is under noise. Such a ranking did not find the best model in our tests, and a good model that is dropped here cannot come back. Only the two checks in section 2, step 6, may drop a model.
 
 ## 2. Build the candidate list
 
@@ -39,6 +39,11 @@ Scoring needs one instance-label array per held-out image: `0` is background and
 
    Pair models by the weights named in the description and by `input_shape`, never by file hashes. Details: [model-runner.md § Three model pairs that are one model packaged twice](../apps/model-runner/model-runner.md#three-model-pairs-that-are-one-model-packaged-twice).
 5. **Smoke-call every candidate on one image** and drop the ones that fail. Passing the inference check does not mean a model runs on the live runner. Record each failure and its last error line.
+6. **Two checks that need no annotation** may drop a candidate, once it has run on at least 3 images that all contain objects:
+   - it finds nothing on at least half of them;
+   - it returns exactly the same masks for two different images.
+
+   `scripts/gallery.py` marks both. Record what you dropped and why. Nothing else about the outputs tells you which model is better: that takes annotated images (sections 3 to 5) or the user's eye (section 6).
 
 ## 3. Run every candidate on every held-out image
 
@@ -129,7 +134,7 @@ The user picks the model by eye. Nothing is scored.
    python scripts/gallery.py --images gallery/images --pred gallery/pred \
        --skipped gallery/skipped.json --out gallery/gallery.html
    ```
-   [`scripts/gallery.py`](../scripts/gallery.py) writes one self-contained HTML file: one row per image, one column per model. Each cell shows the input with every object outlined (touching objects show a line between them, so a merge shows as one outline around two cells) and the model id and object count. `--mode restore` shows the restored image beside the input instead. A missing run, a wrong output shape or an unreadable file is marked in its cell with the reason. `--order m1,m2,...` sets the column order, for example from the unsupervised ranking in section 1 (only with 5 or more images); by default the columns are alphabetical, which implies no ranking. `python scripts/gallery.py --self-test` checks it on known images.
+   [`scripts/gallery.py`](../scripts/gallery.py) writes one self-contained HTML file: one row per image, one column per model. Each cell shows the input with every object outlined (touching objects show a line between them, so a merge shows as one outline around two cells) and the model id and object count. `--mode restore` shows the restored image beside the input instead. A missing run, a wrong output shape or an unreadable file is marked in its cell with the reason. The columns are ordered by name, which implies no ranking. A model that fails one of the two checks of section 2, step 6, gets a note above its column. `python scripts/gallery.py --self-test` checks it on known images.
 4. **Show it to the user** and ask which model they pick. Do not pick for them and do not call any column best. **Unattended** (nobody to ask): build the gallery, stop there, and report "no model chosen: awaiting the user's pick" with its path. Do not fall back to a ranking.
 5. **Report** without a score and without "goal met":
    ```text

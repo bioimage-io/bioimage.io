@@ -229,7 +229,7 @@ After every analysis, write `run_record.json` beside the results and give its pa
 }
 ```
 
-`basis` is one of "named by user", "metadata only" (then also the outcome of the side-by-side check in section 2), "screened on N annotated images", or "visual inspection by the user (gallery)" (then also the gallery path and the model the user picked, or `null` while they have not). An unsupervised ranking is never a basis: it can only order a gallery. Set `model.provenance` to the `provenance` block of the job status when the runner returns one, and to `null` otherwise: the RDF `version` and the input sha256 then identify the run. Take `rdf_version` from `rdf.get("version")`.
+`basis` is one of "named by user", "metadata only" (then also the outcome of the side-by-side check in section 2), "screened on N annotated images", or "visual inspection by the user (gallery)" (then also the gallery path and the model the user picked, or `null` while they have not). A ranking without annotated images is never a basis. Set `model.provenance` to the `provenance` block of the job status when the runner returns one, and to `null` otherwise: the RDF `version` and the input sha256 then identify the run. Take `rdf_version` from `rdf.get("version")`.
 
 ---
 Read next only if: you are comparing several models ([screen-models.md](screen-models.md)); a model needs postprocessing ([model-runner.md § Output interpretation guide](../apps/model-runner/model-runner.md#output-interpretation-guide)); you hit an error not in the table ([troubleshooting.md](troubleshooting.md)).

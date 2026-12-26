@@ -494,7 +494,7 @@ class MyDeployment:
 
 ### GPU apps
 
-`gpu_memory_mb` is one number and getting it wrong is the most expensive mistake in this document, because on the cluster where it matters most too high does not fail — it hangs. Of the four sizing outcomes, one refuses an over-request up front, one hangs on it, one pends until a worker joins **and then behaves exactly like the hanging one** — same `VRAM_MB` request, so an over-request still hangs, now forever — and one ignores the number entirely and reserves a whole GPU; see [App status](cli_reference.md#bioengine-apps-status) for which cluster gives you which. Read this section before your first GPU deploy.
+`gpu_memory_mb` is one number and getting it wrong is the most expensive mistake in this document, because on the cluster where it matters most too high does not fail — it hangs. Of the four sizing outcomes, one refuses an over-request up front, one hangs on it, one pends until a worker joins **and then behaves exactly like the hanging one** — same `VRAM_MB` request, so an over-request still hangs, now forever — and one ignores the number entirely and reserves a whole GPU; see [App lifecycle](#app-lifecycle) for which cluster gives you which. Read this section before your first GPU deploy.
 
 **Measure the number, do not guess it.** There is no sizing guidance in a model card and guessing overshoots badly: an app that guessed `8192` measured a **1180 MB** peak, 7× over. Reserving 8 GB on a 24 GB card when you need 1.2 GB costs six other replicas their slot. Measure it once, in the app itself, and read it out of the logs:
 

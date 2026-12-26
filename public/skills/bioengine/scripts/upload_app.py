@@ -515,6 +515,45 @@ def _self_test():
     check("another token is sent as it is", token("other", "mine"), {"hypha_token": "other"})
     check("an empty one is sent, so that it clears", token("", "mine"), {"hypha_token": ""})
 
+    # --- and that the deploy call really uses it: the whole --dev path, with stand-ins
+    def deployed_with(*options):
+        sent = {}
+
+        class Worker:
+            async def upload_app(self, files):
+                return "ws/my-app"
+
+            async def deploy_app(self, **kwargs):
+                sent.update(kwargs)
+
+        class Server:
+            async def get_service(self, _):
+                return Worker()
+
+        async def connect(_):
+            return Server()
+
+        async def nothing(*_):
+            return []
+
+        stand_ins = dict(
+            _MISSING=[], connect_to_server=connect, create_file_list_from_directory=lambda directory_path: [],
+            artifact_workspace=lambda _: "ws", _read_manifest=lambda _: {"id": "my-app"},
+            _manifest_version=lambda _: "1.0.0", _set_files_version=lambda files, _: files,
+            _existing_versions=nothing, _exit_if_not_what_was_sent=nothing)
+        kept, argv = {k: globals().get(k) for k in stand_ins}, sys.argv
+        globals().update(stand_ins)
+        sys.argv = ["upload_app.py", "my-app", "--worker", "w", "--token", "mine", "--dev", *options]
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                asyncio.run(main())
+        finally:
+            globals().update(kept)
+            sys.argv = argv
+        return sent.get("application_id"), sent.get("hypha_token", "not sent")
+    check("--dev alone deploys without a token", deployed_with(), ("my-app-dev", "not sent"))
+    check("--dev --hypha-token same deploys with it", deployed_with("--hypha-token", "same"), ("my-app-dev", "mine"))
+
     # --- the rule, name by name
     for rel in (".env", ".env.local", ".env.production", ".envrc", "nested/.env",
                 "a/b/.env.test", "__pycache__/x.pyc", "a/__pycache__/x.pyc",
