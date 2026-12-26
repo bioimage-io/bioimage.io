@@ -4,6 +4,7 @@ import { askUntilAnswered } from '../../utils/liveServer';
 import { useHyphaStore } from '../../store/hyphaStore';
 import { resolvePinnedTrainingService } from '../../utils/trainingServicePin';
 import { exportFailureMessage } from './exportFailureMessage';
+import { descriptionFileOf, PackageAuthor, withAuthors } from './packageAuthors';
 import { buildReviewerPermissions } from '../../utils/roles';
 import { FINETUNE_RESUME_CONFIG_KEY } from '../../utils/finetuneCheckpoints';
 import { Spinner } from '../training/Finetune';
@@ -127,6 +128,9 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
   // A published model is public and credits someone, so Publish needs a name.
   // Downloading a package for oneself does not.
   const hasAuthor = authors.some((a) => a.name.trim().length > 0);
+  // The package on hand was built without a name in it, so the dialog asks for
+  // one after the build. It stays true while the name is typed.
+  const [builtWithoutAuthor, setBuiltWithoutAuthor] = useState(false);
 
   const [phase, setPhase] = useState<Phase>('form');
   const [statusMessage, setStatusMessage] = useState('');
@@ -145,7 +149,7 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
     id && typeof from?.getService === 'function' ? from.getService(id) : resolvePinnedTrainingService(from);
   // A package that is built and not yet published: Download stops here, and
   // Publish from this state goes on without building it again.
-  const builtRef = useRef<{ serviceId?: string; exportId: string; finalStatus: ExportStatus } | null>(null);
+  const builtRef = useRef<{ serviceId?: string; exportId: string; finalStatus: ExportStatus; authors: PackageAuthor[] } | null>(null);
   // Set before the first await, so a second press before the re-render
   // cannot create a second draft.
   const publishingRef = useRef(false);
@@ -183,12 +187,13 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
     try {
       setPhase('building');
       setStatusMessage('Requesting export...');
+      const credited = authors.filter((a) => a.name.trim().length > 0);
       const svc = await resolvePinnedTrainingService(live.current.server);
       const { export_id } = await svc.export_model({
         session_id: session.session_id,
         name,
         description,
-        authors: authors.filter((a) => a.name.trim().length > 0),
+        authors: credited,
         license,
         provenance: {
           dataset_artifact_id: datasetArtifactId,
@@ -244,7 +249,8 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
       // `exportStatus.download_url`, and the live run caught an export that
       // finished with nothing to download.
       setExportStatus({ ...finalStatus, message: undefined });
-      builtRef.current = { serviceId: svc.id, exportId: export_id, finalStatus };
+      builtRef.current = { serviceId: svc.id, exportId: export_id, finalStatus, authors: credited };
+      setBuiltWithoutAuthor(credited.length === 0);
       if (!publish) {
         setPhase('built');
         return;
@@ -292,11 +298,23 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
     }
   };
 
+  /** Write the authors into the description file that already lies in the draft. */
+  const creditInDraft = async (draftId: string, file: string, credited: PackageAuthor[]) => {
+    const url = await live.current.artifactManager.get_file({ artifact_id: draftId, file_path: file, stage: true, _rkwargs: true });
+    const read = await fetch(url, { cache: 'no-store' });
+    if (!read.ok) throw new Error(`Could not read ${file} of the draft (HTTP ${read.status}).`);
+    const text = withAuthors(await read.text(), credited);
+    const putUrl = await live.current.artifactManager.put_file({ artifact_id: draftId, file_path: file, _rkwargs: true });
+    const written = await fetch(putUrl, { method: 'PUT', body: text });
+    if (!written.ok) throw new Error(`Could not write ${file} of the draft (HTTP ${written.status}).`);
+  };
+
   const publishBuiltOnce = async (
-    built: { serviceId?: string; exportId: string; finalStatus: ExportStatus },
+    built: { serviceId?: string; exportId: string; finalStatus: ExportStatus; authors: PackageAuthor[] },
     localAbort: { aborted: boolean },
   ) => {
     const { serviceId, exportId: export_id, finalStatus } = built;
+    const credited = authors.filter((a) => a.name.trim().length > 0);
     setPhase('creating');
     setStatusMessage('Creating the model artifact...');
     const collection = await live.current.artifactManager.read({ artifact_id: 'bioimage-io/bioimage.io', _rkwargs: true });
@@ -306,7 +324,7 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
       type: 'model',
       name,
       description,
-      authors: authors.filter((a) => a.name.trim().length > 0),
+      authors: credited,
       license,
       tags: tagsForModel(session.model_type),
       uploader: { email: user?.email },
@@ -366,12 +384,71 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
       filesMap[f.name] = putUrl;
     }
     const svc = await exportService(serviceId)(live.current.server);
+    // Names given after the build go into the description, which is pushed on
+    // its own first: a problem with it then shows before a gigabyte is moved.
+    const described = descriptionFileOf(finalStatus.files);
+    if (described && JSON.stringify(credited) !== JSON.stringify(built.authors)) {
+      await svc.push_export({ export_id, files: { [described]: filesMap[described] }, _rkwargs: true });
+      delete filesMap[described];
+      await creditInDraft(artifact.id, described, credited);
+      // The file to download was packed before the names were known.
+      setExportStatus((status) => status && { ...status, download_url: undefined });
+    }
     await svc.push_export({ export_id, files: filesMap, _rkwargs: true });
 
     if (localAbort.aborted) return;
     onExported(artifact.id);
     setPhase('done');
   };
+
+  const authorFields = (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between">
+        <label className="block text-sm font-medium text-gray-700">Authors</label>
+        <button
+          type="button"
+          onClick={() => setAuthors((prev) => [...prev, { name: '', affiliation: '' }])}
+          className="px-2.5 py-1 text-xs font-medium text-purple-700 bg-purple-50 border border-purple-200 rounded-md hover:bg-purple-100 transition-colors active:scale-[0.97]"
+        >
+          Add author
+        </button>
+      </div>
+      {authors.map((author, index) => (
+        <div key={`author-${index}`} className="grid grid-cols-1 md:grid-cols-12 gap-2">
+          <input
+            type="text"
+            value={author.name}
+            onChange={(e) => {
+              const value = e.target.value;
+              setAuthors((prev) => prev.map((a, i) => (i === index ? { ...a, name: value } : a)));
+            }}
+            placeholder="Author name"
+            className="md:col-span-5 px-3 py-1.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-purple-500"
+          />
+          <input
+            type="text"
+            value={author.affiliation}
+            onChange={(e) => {
+              const value = e.target.value;
+              setAuthors((prev) => prev.map((a, i) => (i === index ? { ...a, affiliation: value } : a)));
+            }}
+            placeholder="Affiliation (optional)"
+            className="md:col-span-5 px-3 py-1.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-purple-500"
+          />
+          <button
+            type="button"
+            onClick={() =>
+              setAuthors((prev) => (prev.length === 1 ? [{ name: '', affiliation: '' }] : prev.filter((_, i) => i !== index)))
+            }
+            className="md:col-span-2 px-2 py-1.5 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 transition-colors"
+            aria-label={`Remove author ${index + 1}`}
+          >
+            Remove
+          </button>
+        </div>
+      ))}
+    </div>
+  );
 
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50" onClick={handleClose}>
@@ -453,52 +530,7 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
                 />
               </div>
 
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <label className="block text-sm font-medium text-gray-700">Authors</label>
-                  <button
-                    type="button"
-                    onClick={() => setAuthors((prev) => [...prev, { name: '', affiliation: '' }])}
-                    className="px-2.5 py-1 text-xs font-medium text-purple-700 bg-purple-50 border border-purple-200 rounded-md hover:bg-purple-100 transition-colors active:scale-[0.97]"
-                  >
-                    Add author
-                  </button>
-                </div>
-                {authors.map((author, index) => (
-                  <div key={`author-${index}`} className="grid grid-cols-1 md:grid-cols-12 gap-2">
-                    <input
-                      type="text"
-                      value={author.name}
-                      onChange={(e) => {
-                        const value = e.target.value;
-                        setAuthors((prev) => prev.map((a, i) => (i === index ? { ...a, name: value } : a)));
-                      }}
-                      placeholder="Author name"
-                      className="md:col-span-5 px-3 py-1.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-purple-500"
-                    />
-                    <input
-                      type="text"
-                      value={author.affiliation}
-                      onChange={(e) => {
-                        const value = e.target.value;
-                        setAuthors((prev) => prev.map((a, i) => (i === index ? { ...a, affiliation: value } : a)));
-                      }}
-                      placeholder="Affiliation (optional)"
-                      className="md:col-span-5 px-3 py-1.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-purple-500"
-                    />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setAuthors((prev) => (prev.length === 1 ? [{ name: '', affiliation: '' }] : prev.filter((_, i) => i !== index)))
-                      }
-                      className="md:col-span-2 px-2 py-1.5 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 transition-colors"
-                      aria-label={`Remove author ${index + 1}`}
-                    >
-                      Remove
-                    </button>
-                  </div>
-                ))}
-              </div>
+              {authorFields}
 
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1.5">License</label>
@@ -595,7 +627,9 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
               )}
               <button
                 type="button"
-                onClick={() => setPhase('form')}
+                // A package that is built is not built again for a failed upload,
+                // unless the service has removed it.
+                onClick={() => setPhase(builtRef.current && !/is gone/.test(`${errorMessage} ${errorDetails}`) ? 'built' : 'form')}
                 className="px-4 py-2 bg-white border border-gray-200 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors active:scale-[0.97]"
               >
                 Try again
@@ -629,6 +663,7 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
                   This training service gives no download link. Publish to get the package.
                 </p>
               )}
+              {builtWithoutAuthor && <div className="pt-2">{authorFields}</div>}
             </div>
           )}
 
@@ -672,18 +707,9 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
           {(phase === 'form' || phase === 'built') && !hasAuthor && (
             <p className="basis-full text-xs text-gray-500" data-testid="author-needed">
               {phase === 'form'
-                ? 'Name an author to publish.'
-                : 'To publish, go back and name an author. The package is then built again, with the name in it.'}
+                ? 'You can download without an author. To publish, name one now or after the build.'
+                : 'Name an author to publish. The package is not built again.'}
             </p>
-          )}
-          {phase === 'built' && !hasAuthor && (
-            <button
-              type="button"
-              onClick={() => setPhase('form')}
-              className="px-4 py-2 text-sm font-medium text-gray-600 hover:text-gray-800 transition-colors"
-            >
-              Back
-            </button>
           )}
           {phase === 'form' && (
             <>
@@ -727,7 +753,7 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
                 disabled={!hasAuthor}
                 className="px-4 py-2 bg-purple-600 text-white rounded-lg text-sm font-medium hover:bg-purple-700 transition-colors active:scale-[0.97] disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                Publish
+                {builtWithoutAuthor ? 'Add authors and publish' : 'Publish'}
               </button>
             </>
           )}

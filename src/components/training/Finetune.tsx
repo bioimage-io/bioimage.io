@@ -56,7 +56,7 @@ export interface FinetuneProps {
 }
 
 /** Shown before anybody picks one. */
-const PRESET_MODEL = 'vit_t_lm';
+const PRESET_MODEL = 'cpsam';
 const NO_START = { model: null, resume: null, initArtifact: null, initFile: null, initStaged: null };
 
 interface TrainFormProps extends FinetuneProps {

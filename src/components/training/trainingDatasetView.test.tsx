@@ -768,6 +768,7 @@ describe('which trainers the page offers', () => {
     expect(await screen.findByRole('button', { name: 'micro-SAM' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cellpose-SAM' })).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(/interactive/);
+    // One base model of each trainer is on the service, and only the chosen trainer's shows.
     expect(screen.getAllByRole('button', { name: 'Base' })).toHaveLength(1);
   });
 
@@ -821,7 +822,7 @@ describe('which trainers the page offers', () => {
   });
 
   it('asks for a base model when the preset one is not on this service', async () => {
-    mockCapabilities.value = { models: [both[1]] };
+    mockCapabilities.value = { models: [both[0]] };
     trainPage();
     const next = await screen.findByRole('button', { name: 'Start training' });
     await waitFor(() => expect(next).toHaveAttribute('title', 'Pick a base model.'));
@@ -880,13 +881,13 @@ describe('which trainers the page offers', () => {
       ['the service does not allow', 'vit_b_lm-interactive', [both[1], { ...interactive, allowlisted: false }]],
       ['the service does not know', 'vit_b_lm', [both[1]]],
       // One the page has in its own list, which is not asked here.
-      ['when the service lists none', 'cpsam', []],
+      ['when the service lists none', 'vit_t_lm', []],
     ])('refuses one %s', async (_why, type, models) => {
       mockCapabilities.value = { models, parameters: [] };
       expect(await openWith(type)).toBeDisabled();
       expect(screen.getByText(REFUSAL)).toBeInTheDocument();
       // Nor is a model named, which would read as the one that can be trained.
-      expect(page()).not.toMatch(/interactive|vit_b_lm|cpsam|base weights/);
+      expect(page()).not.toMatch(/interactive|vit_[bt]_lm|cpsam|base weights/);
     });
 
     it('waits for the list of the service, and does not call that a refusal', async () => {
@@ -920,13 +921,13 @@ describe('small gaps between the page, its address and what is still loading', (
   it('names the base model in the address again when another split ends the choice of a run', async () => {
     trainReady();
     trainPage(`?label=${LABEL}&split=saved`);
-    await userEvent.click(await screen.findByRole('button', { name: 'Cellpose-SAM' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'micro-SAM' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Previous run' })).toBeEnabled());
     await userEvent.click(screen.getByRole('button', { name: 'Previous run' }));
     expect(address()).toMatchObject({ resume: RUN.session_id });
     await pickSecond();
     await waitFor(() => expect(pressed('Base model')).toBe(true));
-    expect(address()).toEqual({ label: LABEL, split: 'second', model: 'cpsam' });
+    expect(address()).toEqual({ label: LABEL, split: 'second', model: 'vit_b_lm' });
   });
 
   /**
@@ -978,9 +979,19 @@ describe('small gaps between the page, its address and what is still loading', (
     mockSessions.value = { a: RUN, b: RUN2 };
     trainPage(`?label=${LABEL}${search.replace('RUN', RUN.session_id)}`);
     for (const name of picks) await pick(name);
-    // The preset model is not one of this service, so pick one where nothing else says it.
-    if (pressed('Base model') && !/model=/.test(where()!)) await userEvent.click(screen.getByRole('button', { name: 'Cellpose-SAM' }));
+    // Another model than the preset one, so that the address has to say it.
+    if (pressed('Base model') && !/model=/.test(where()!)) await userEvent.click(screen.getByRole('button', { name: 'micro-SAM' }));
     const { here, reloaded } = await startsFrom();
+    expect(reloaded).toEqual(here);
+  });
+
+  it('puts Cellpose-SAM first, and starts it when nothing else is picked', async () => {
+    startable();
+    trainPage(`?label=${LABEL}&split=second`);
+    const trainers = await screen.findAllByRole('button', { name: /^(Cellpose-SAM|micro-SAM)$/ });
+    expect(trainers.map((b) => b.textContent)).toEqual(['Cellpose-SAM', 'micro-SAM']);
+    const { here, reloaded } = await startsFrom();
+    expect(here).toMatchObject({ model_type: 'cpsam', resume_session_id: undefined });
     expect(reloaded).toEqual(here);
   });
 

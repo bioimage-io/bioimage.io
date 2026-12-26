@@ -33,7 +33,7 @@ it('never fills an e-mail address in as the author, and needs a name to publish 
   expect(document.body.innerHTML).not.toContain('someone@example.org');
   expect(publish()).toBeDisabled();
   expect(download()).toBeEnabled();
-  expect(screen.getByTestId('author-needed')).toHaveTextContent('Name an author to publish.');
+  expect(screen.getByTestId('author-needed')).toHaveTextContent('You can download without an author. To publish, name one now or after the build.');
   await userEvent.type(author(), 'Ada Lovelace');
   expect(publish()).toBeEnabled();
   expect(screen.queryByTestId('author-needed')).toBeNull();

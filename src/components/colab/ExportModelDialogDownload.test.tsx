@@ -120,13 +120,64 @@ describe('the export dialog, download without publishing', () => {
     expect(artifactManager.create).toHaveBeenCalledTimes(1);
   });
 
-  it('says a package built without an author is built again to publish, and leads back to name one', async () => {
-    renderDialog({ id: 'github|1', email: 'someone@example.org' });
-    await userEvent.click(screen.getByRole('button', { name: /^download package$/i }));
-    await screen.findByTestId('export-download-link', {}, { timeout: 5000 });
-    expect(screen.getByRole('button', { name: /^publish$/i })).toBeDisabled();
-    expect(screen.getByTestId('author-needed')).toHaveTextContent('The package is then built again');
-    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
-    expect(screen.getByPlaceholderText('Author name')).toBeInTheDocument();
+  describe('a package that was built without an author', () => {
+    const described = 'name: Nuclei\nauthors:\n- name: BioEngine user\nlicense: BSD-3-Clause\nscale: 1.0\n';
+    /** What lies in the draft, and every file pushed or written into it, in order. */
+    let draft: string;
+    let order: string[];
+    const realFetch = global.fetch;
+    beforeEach(() => {
+      draft = described;
+      order = [];
+      svc.get_export_status.mockResolvedValue({ ...READY, files: [{ name: 'model_weights.pth', size: 9 }, { name: 'rdf.yaml', size: 1 }] });
+      svc.push_export.mockImplementation(async ({ files }: any) => { order.push(`push ${Object.keys(files)}`); });
+      artifactManager.get_file = jest.fn().mockResolvedValue('https://example.invalid/get');
+      global.fetch = jest.fn(async (_url: string, init?: any) => {
+        if (init?.method === 'PUT') { draft = init.body; order.push('write rdf.yaml'); }
+        return { ok: true, status: 200, text: async () => draft };
+      }) as any;
+    });
+    afterEach(() => { global.fetch = realFetch; });
+    const publish = () => screen.getByRole('button', { name: 'Add authors and publish' });
+    const buildThenName = async () => {
+      renderDialog({ id: 'github|1', email: 'someone@example.org' });
+      expect(screen.getByRole('button', { name: /^publish$/i })).toBeDisabled();
+      await userEvent.click(screen.getByRole('button', { name: /^download package$/i }));
+      await screen.findByTestId('export-download-link', {}, { timeout: 5000 });
+      expect(publish()).toBeDisabled();
+      expect(screen.getByTestId('author-needed')).toHaveTextContent('The package is not built again.');
+      await userEvent.type(screen.getByPlaceholderText('Author name'), 'Ada Lovelace');
+      await userEvent.click(publish());
+    };
+
+    it('asks for one there and publishes without a second build', async () => {
+      await buildThenName();
+      expect(await screen.findByText(/staged for review/i, {}, { timeout: 5000 })).toBeInTheDocument();
+      expect(svc.export_model).toHaveBeenCalledTimes(1);
+      // The small file first, and the weights only once it names the author.
+      expect(order).toEqual(['push rdf.yaml', 'write rdf.yaml', 'push model_weights.pth']);
+      expect(draft).toBe('name: Nuclei\nauthors:\n  - name: Ada Lovelace\nlicense: BSD-3-Clause\nscale: 1.0\n');
+      expect(artifactManager.get_file).toHaveBeenCalledWith(expect.objectContaining({ artifact_id: 'bioimage-io/brave-otter', stage: true }));
+      expect(artifactManager.create.mock.calls[0][0].manifest.authors).toEqual([{ name: 'Ada Lovelace', affiliation: '' }]);
+      // The file built before does not name the author, so it is not offered any more.
+      expect(screen.queryByRole('link', { name: 'Download package' })).toBeNull();
+    });
+
+    it('moves no weights when the description cannot be read, and tries again from the built package', async () => {
+      global.fetch = jest.fn(async () => ({ ok: false, status: 403 })) as any;
+      await buildThenName();
+      await userEvent.click(await screen.findByRole('button', { name: 'Try again' }, { timeout: 5000 }));
+      expect(order).toEqual(['push rdf.yaml']);
+      expect(screen.getByTestId('export-built')).toBeInTheDocument();
+      expect(screen.getByPlaceholderText('Author name')).toHaveValue('Ada Lovelace');
+      expect(svc.export_model).toHaveBeenCalledTimes(1);
+    });
+
+    it('goes back to the form when the service has removed the package', async () => {
+      svc.push_export.mockRejectedValue(new Error("The package of export 'e1' is gone: old packages are removed."));
+      await buildThenName();
+      await userEvent.click(await screen.findByRole('button', { name: 'Try again' }, { timeout: 5000 }));
+      expect(screen.getByLabelText('Model name')).toBeInTheDocument();
+    });
   });
 });

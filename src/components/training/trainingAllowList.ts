@@ -72,18 +72,18 @@ export interface TrainerOption {
  */
 export const ALLOW_LISTED_TRAINERS: TrainerOption[] = [
   {
-    id: 'microsam',
-    name: 'micro-SAM',
-    about:
-      'Fine-tunes Segment Anything for microscopy. One run produces a model you can use automatically on a whole image and interactively with clicks and boxes. Good for cells, nuclei and EM organelles.',
-    backends: ['microsam'],
-  },
-  {
     id: 'cellpose',
     name: 'Cellpose-SAM',
     about:
       'Fine-tunes Cellpose, including the Cellpose-SAM and Cellpose-DINO backbones. Good for cell and nucleus outlines when you want a model that segments without prompts.',
     backends: ['cellpose'],
+  },
+  {
+    id: 'microsam',
+    name: 'micro-SAM',
+    about:
+      'Fine-tunes Segment Anything for microscopy. One run produces a model you can use automatically on a whole image and interactively with clicks and boxes. Good for cells, nuclei and EM organelles.',
+    backends: ['microsam'],
   },
 ];
 
