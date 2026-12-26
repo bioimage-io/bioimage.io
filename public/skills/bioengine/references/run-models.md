@@ -222,7 +222,7 @@ After every analysis, write `run_record.json` beside the results and give its pa
                 "excluded": {"chatty-frog": "brightfield model, fluorescence input"},
                 "chosen": "idealistic-eagle"},
   "model": {"id": "idealistic-eagle", "rdf_version": "0.2.0", "provenance": null},
-  "preprocessing": {"channels": "grayscale repeated to 3", "normalisation": "percentile 1 to 99.8",
+  "preprocessing": {"channels": "grayscale repeated to 3", "normalisation": "by the runner (RDF)",
                     "scale_factor": 4, "tiling": null, "boundary_check": "median shift 0.4 %, max 1.9 %"},
   "inputs": [{"file": "img_07.tif", "sha256": "..."}],
   "result": {"metric": 0.86, "runs": "3 run of 3 planned", "goal": "beat 0.72", "met": true}

@@ -32,7 +32,7 @@ adds a `screening` label beside the ones the index declared, and Steps 5 and 6 w
 and read back that extra label instead of the user's own. So go straight to Step 5 and use the
 index's own label names.
 
-Step 6 reads each raw image from `images/<stem>.png`, and **an indexed dataset has no such file**:
+Step 6 pairs each mask with the user's original file, and **an indexed dataset has no such file**:
 `create-dataset` links images with `import_ngff_image`, which records a remote manifest entry and
 writes no `images/<stem>.png`. The one thing it does write under `images/` is
 `images/manifest.json`, the broker's per-stem record of the store, planes and region, and it also
@@ -46,18 +46,26 @@ Size expectations: images of at least 256 px on both sides work best. The annota
 
 ```python
 from pathlib import Path
+import io
 import numpy as np
+import tifffile   # pip install tifffile imagecodecs. Pillow drops the low bits of 16-bit colour images
 from PIL import Image
 
 def to_png_bytes(path: Path) -> bytes:
-    import io
-    im = Image.open(path)
-    if im.mode in ("I", "F") or im.mode.startswith("I;16"):   # 16-bit or float: rescale, or it saturates to white
-        arr = np.asarray(im).astype(np.float32)
-        lo, hi = np.percentile(arr, (0.1, 99.9))
-        im = Image.fromarray((np.clip((arr - lo) / max(hi - lo, 1e-6), 0, 1) * 255).astype(np.uint8))
-    elif im.mode not in ("L", "RGB"):
-        im = im.convert("RGB")
+    tif = path.suffix.lower() in (".tif", ".tiff")
+    arr = tifffile.imread(path) if tif else np.asarray(Image.open(path))
+    if arr.dtype in (np.uint8, bool):
+        im = Image.open(path)
+        im = im if im.mode in ("L", "RGB") else im.convert("RGB")
+    else:                      # 16-bit or float: scale to 8 bit, or it is almost white or black
+        if arr.ndim == 3 and arr.shape[0] in (3, 4) and arr.shape[-1] not in (3, 4):
+            arr = np.moveaxis(arr, 0, -1)
+        if not (arr.ndim == 2 or (arr.ndim == 3 and arr.shape[-1] in (3, 4))):
+            raise ValueError(f"{path.name} has shape {arr.shape}: save one plane, 1 or 3 channels, first")
+        arr = arr[..., :3].astype(np.float32) if arr.ndim == 3 else arr.astype(np.float32)
+        lo, hi = np.nanpercentile(arr, (0.1, 99.9), axis=(0, 1))
+        arr = np.nan_to_num((arr - lo) / np.maximum(hi - lo, 1e-6))
+        im = Image.fromarray((np.clip(arr, 0, 1) * 255).astype(np.uint8))
     buf = io.BytesIO()
     im.save(buf, format="PNG")
     return buf.getvalue()
@@ -194,7 +202,7 @@ async def fetch_mask(artifact_id: str, file_path: str) -> np.ndarray:
 
 > **The mask PNG is not a grayscale label image.** It is an RGB PNG with the 16-bit instance id packed as `R = high byte, G = low byte`. Reading it naively (e.g. `Image.open(...).convert("L")`) silently mangles the labels. Use the decode above; the result is a standard instance label array (`0` = background, `1..N` = objects) ready for IoU/mAP scoring.
 
-The matching raw image for each stem is `images/<stem>.png` (fetch the same way with `am.get_file(..., stage=True)`). That holds for the UPLOAD route only. An indexed dataset has no raw image files under `images/` (only `images/manifest.json`, which names each stem's store, planes and region), and `dataset-index.yaml` in the artifact names the same thing for the index as a whole. See the note under Step 1.
+The image that belongs to each stem is **the user's original file** that you converted in Step 1. Do not use `images/<stem>.png` from the dataset for it: that is the 8-bit copy for drawing. This holds for the UPLOAD route only. An indexed dataset has no raw image files under `images/` (only `images/manifest.json`, which names each stem's store, planes and region), and `dataset-index.yaml` in the artifact names the same thing for the index as a whole. See the note under Step 1.
 
 ## Step 7 — screen models against the annotations
 
