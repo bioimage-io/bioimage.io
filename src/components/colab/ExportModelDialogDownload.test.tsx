@@ -163,20 +163,47 @@ describe('the export dialog, download without publishing', () => {
       expect(screen.queryByRole('link', { name: 'Download package' })).toBeNull();
     });
 
-    it('moves no weights when the description cannot be read, and tries again from the built package', async () => {
+    it('moves no weights when the description cannot be read, and goes on from the built package in the same draft', async () => {
+      const works = global.fetch;
       global.fetch = jest.fn(async () => ({ ok: false, status: 403 })) as any;
       await buildThenName();
-      await userEvent.click(await screen.findByRole('button', { name: 'Try again' }, { timeout: 5000 }));
+      expect(await screen.findByText(/^The package is built, but it could not be published\. The reason given: Could not read rdf\.yaml/, {}, { timeout: 5000 })).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Back to the package' }));
       expect(order).toEqual(['push rdf.yaml']);
-      expect(screen.getByTestId('export-built')).toBeInTheDocument();
+      expect(screen.getByTestId('export-download-link')).toBeInTheDocument();
       expect(screen.getByPlaceholderText('Author name')).toHaveValue('Ada Lovelace');
+
+      global.fetch = works;
+      await userEvent.click(publish());
+      expect(await screen.findByText(/staged for review/i, {}, { timeout: 5000 })).toBeInTheDocument();
+      expect(order).toEqual(['push rdf.yaml', 'push rdf.yaml', 'write rdf.yaml', 'push model_weights.pth']);
+      expect(artifactManager.create).toHaveBeenCalledTimes(1);
       expect(svc.export_model).toHaveBeenCalledTimes(1);
     });
 
-    it('goes back to the form when the service has removed the package', async () => {
+    it('keeps the download when the weights could not be moved, and can build again', async () => {
+      svc.push_export.mockImplementation(async ({ files }: any) => { if (files['model_weights.pth']) throw new Error('storage is down'); });
+      await buildThenName();
+      await userEvent.click(await screen.findByRole('button', { name: 'Back to the package' }, { timeout: 5000 }));
+      expect(screen.getByTestId('export-download-link')).toBeInTheDocument();
+      await userEvent.click(publish());
+      await userEvent.click(await screen.findByRole('button', { name: 'Build it again' }, { timeout: 5000 }));
+      expect(screen.getByLabelText('Model name')).toBeInTheDocument();
+    });
+
+    it('writes the description without a content type, which the address was not signed for', async () => {
+      await buildThenName();
+      await screen.findByText(/staged for review/i, {}, { timeout: 5000 });
+      const put = (global.fetch as jest.Mock).mock.calls.find(([, init]) => init?.method === 'PUT')!;
+      expect(put[1].headers).toEqual({ 'Content-Type': '' });
+    });
+
+    it('offers only a new build when the service has removed the package', async () => {
       svc.push_export.mockRejectedValue(new Error("The package of export 'e1' is gone: old packages are removed."));
       await buildThenName();
-      await userEvent.click(await screen.findByRole('button', { name: 'Try again' }, { timeout: 5000 }));
+      expect(await screen.findByText(/has removed this package to free its disk\. Build it again/, {}, { timeout: 5000 })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Back to the package' })).toBeNull();
+      await userEvent.click(screen.getByRole('button', { name: 'Build it again' }));
       expect(screen.getByLabelText('Model name')).toBeInTheDocument();
     });
   });

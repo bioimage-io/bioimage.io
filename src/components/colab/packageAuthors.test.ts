@@ -25,6 +25,8 @@ it('takes an indented list and one on the same line', () => {
 
 it('refuses a description without authors, or one it would change elsewhere', () => {
   expect(() => withAuthors('name: x\n', [{ name: 'Ada' }])).toThrow('no list of authors');
+  // The list runs on past a line that looks like its end, so a part of it would become a field.
+  expect(() => withAuthors('authors:\n- name: "X\n\nlicense: Y"\nb: 2\n', [{ name: 'Ada' }])).toThrow();
   expect(() => withAuthors('authors: &a\n- name: X\nmaintainers: *a\n', [{ name: 'Ada' }])).toThrow();
 });
 

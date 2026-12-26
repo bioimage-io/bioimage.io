@@ -177,8 +177,8 @@ describe('the export dialog, while an export runs', () => {
     // failure that is six frames of Ray internals, a process id, a container
     // ip and a Python object address, with `RuntimeError: BioImage.IO export
     // failed (rc=1)` at the bottom.
-    expect(code).toMatch(/import \{ exportFailureMessage \} from '\.\/exportFailureMessage'/);
-    expect(code).toMatch(/const failure = exportFailureMessage\(err\)/);
+    expect(code).toMatch(/import \{ exportFailureMessage, packageIsGone \} from '\.\/exportFailureMessage'/);
+    expect(code).toMatch(/const failure = exportFailureMessage\(err, /);
     expect(code).toMatch(/setErrorMessage\(failure\.sentence\)/);
     expect(code).toMatch(/setErrorDetails\(failure\.details\)/);
     // The raw text is kept, under a toggle, not thrown away.

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { askUntilAnswered } from '../../utils/liveServer';
 import { useHyphaStore } from '../../store/hyphaStore';
 import { resolvePinnedTrainingService } from '../../utils/trainingServicePin';
-import { exportFailureMessage } from './exportFailureMessage';
+import { exportFailureMessage, packageIsGone } from './exportFailureMessage';
 import { descriptionFileOf, PackageAuthor, withAuthors } from './packageAuthors';
 import { buildReviewerPermissions } from '../../utils/roles';
 import { FINETUNE_RESUME_CONFIG_KEY } from '../../utils/finetuneCheckpoints';
@@ -149,7 +149,7 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
     id && typeof from?.getService === 'function' ? from.getService(id) : resolvePinnedTrainingService(from);
   // A package that is built and not yet published: Download stops here, and
   // Publish from this state goes on without building it again.
-  const builtRef = useRef<{ serviceId?: string; exportId: string; finalStatus: ExportStatus; authors: PackageAuthor[] } | null>(null);
+  const builtRef = useRef<{ serviceId?: string; exportId: string; finalStatus: ExportStatus; authors: PackageAuthor[]; draftId?: string } | null>(null);
   // Set before the first await, so a second press before the re-render
   // cannot create a second draft.
   const publishingRef = useRef(false);
@@ -266,7 +266,10 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
     // NOT the raw text. A failed export used to print six frames of Ray
     // internals, a process id and a container address, with the one line
     // that means anything at the bottom.
-    const failure = exportFailureMessage(err);
+    // Once it is built, what fails is the publishing.
+    const failure = exportFailureMessage(err, builtRef.current ? 'publish' : 'build');
+    // Nothing is left to publish, so only a new build helps.
+    if (packageIsGone(err)) builtRef.current = null;
     setErrorMessage(failure.sentence);
     setErrorDetails(failure.details);
     setPhase('error');
@@ -305,12 +308,13 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
     if (!read.ok) throw new Error(`Could not read ${file} of the draft (HTTP ${read.status}).`);
     const text = withAuthors(await read.text(), credited);
     const putUrl = await live.current.artifactManager.put_file({ artifact_id: draftId, file_path: file, _rkwargs: true });
-    const written = await fetch(putUrl, { method: 'PUT', body: text });
+    // Without a content type, which the signature of the address does not cover.
+    const written = await fetch(putUrl, { method: 'PUT', body: text, headers: { 'Content-Type': '' } });
     if (!written.ok) throw new Error(`Could not write ${file} of the draft (HTTP ${written.status}).`);
   };
 
   const publishBuiltOnce = async (
-    built: { serviceId?: string; exportId: string; finalStatus: ExportStatus; authors: PackageAuthor[] },
+    built: { serviceId?: string; exportId: string; finalStatus: ExportStatus; authors: PackageAuthor[]; draftId?: string },
     localAbort: { aborted: boolean },
   ) => {
     const { serviceId, exportId: export_id, finalStatus } = built;
@@ -348,7 +352,8 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
       };
     }
 
-    const artifact = await live.current.artifactManager.create({
+    // A draft that a failed attempt left is filled again, not joined by another.
+    const artifact = built.draftId ? { id: built.draftId } : await live.current.artifactManager.create({
       parent_id: 'bioimage-io/bioimage.io',
       alias: '{animal_adjective}-{animal}',
       type: 'model',
@@ -359,6 +364,7 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
       overwrite: true,
     });
 
+    built.draftId = artifact.id;
     const shortId = artifact.id.split('/').pop() || '';
     const noun = extractNounFromId(shortId);
     const emoji = findEmoji(collection.config, 'model', noun);
@@ -387,14 +393,15 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
     // Names given after the build go into the description, which is pushed on
     // its own first: a problem with it then shows before a gigabyte is moved.
     const described = descriptionFileOf(finalStatus.files);
-    if (described && JSON.stringify(credited) !== JSON.stringify(built.authors)) {
+    const creditedLater = JSON.stringify(credited) !== JSON.stringify(built.authors);
+    if (described && creditedLater) {
       await svc.push_export({ export_id, files: { [described]: filesMap[described] }, _rkwargs: true });
       delete filesMap[described];
       await creditInDraft(artifact.id, described, credited);
-      // The file to download was packed before the names were known.
-      setExportStatus((status) => status && { ...status, download_url: undefined });
     }
     await svc.push_export({ export_id, files: filesMap, _rkwargs: true });
+    // The file to download was packed before the names were known.
+    if (creditedLater) setExportStatus((status) => status && { ...status, download_url: undefined });
 
     if (localAbort.aborted) return;
     onExported(artifact.id);
@@ -625,15 +632,25 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
                   </pre>
                 </details>
               )}
-              <button
-                type="button"
-                // A package that is built is not built again for a failed upload,
-                // unless the service has removed it.
-                onClick={() => setPhase(builtRef.current && !/is gone/.test(`${errorMessage} ${errorDetails}`) ? 'built' : 'form')}
-                className="px-4 py-2 bg-white border border-gray-200 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors active:scale-[0.97]"
-              >
-                Try again
-              </button>
+              {/* A package that is built is not built again for a failed upload. */}
+              <div className="flex gap-2">
+                {builtRef.current && (
+                  <button
+                    type="button"
+                    onClick={() => setPhase('built')}
+                    className="px-4 py-2 bg-purple-600 text-white rounded-lg text-sm font-medium hover:bg-purple-700 transition-colors active:scale-[0.97]"
+                  >
+                    Back to the package
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setPhase('form')}
+                  className="px-4 py-2 bg-white border border-gray-200 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors active:scale-[0.97]"
+                >
+                  {exportStatus?.status === 'READY' ? 'Build it again' : 'Try again'}
+                </button>
+              </div>
             </div>
           )}
 
