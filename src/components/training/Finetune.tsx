@@ -26,6 +26,7 @@ import {
 } from '../../utils/trainingServicePin';
 import TrainingBreadcrumb from './TrainingBreadcrumb';
 import NextStepButton, { NEXT_STEP_CLASS } from '../colab/NextStepButton';
+import { buildAnnotateQuery } from '../colab/datasetApi';
 import { NEXT_STEP_LABEL } from '../colab/datasetNextStep';
 import RunStartPicker, { CheckpointSource } from './RunStartPicker';
 import { splitViewPath, useDatasetSplits } from './useDatasetSplits';
@@ -357,6 +358,7 @@ const TrainForm: React.FC<TrainFormProps> = ({
   // call the start path makes, so the card cannot disagree with what pressing
   // the button would actually find.
   const [readiness, setReadiness] = useState<RunReadiness>({ state: 'idle' });
+  const [checks, setChecks] = useState(0);
 
   useEffect(() => {
     if (!hasPendingRun || !server || !pendingLabel || !pendingSplit) {
@@ -424,6 +426,7 @@ const TrainForm: React.FC<TrainFormProps> = ({
         console.error('[Finetune] readiness check failed unexpectedly', { label: pendingLabel, split: pendingSplit }, err);
         setReadiness({
           state: 'unusable',
+          help: 'again',
           reason:
             'Could not check whether this run can start. ' +
             readableServiceError(err, 'The dataset service did not answer.') +
@@ -433,7 +436,7 @@ const TrainForm: React.FC<TrainFormProps> = ({
     return () => {
       active = false;
     };
-  }, [hasPendingRun, server, artifactId, pendingLabel, pendingSplit]);
+  }, [hasPendingRun, server, artifactId, pendingLabel, pendingSplit, checks]);
 
   // Which site the run goes to, for the start message. Resolved by the same
   // function the picker uses, so the message cannot name a site the call will
@@ -785,10 +788,20 @@ const TrainForm: React.FC<TrainFormProps> = ({
     el?.focus();
   };
   const inPicker = (what: string) => () => show(pickerRef.current?.querySelector<HTMLElement>(what));
+  const pickSplit: [string, () => void] = ['Next: pick a data split', () => show(document.getElementById('data-split'))];
+  // An image that is in the split cannot be taken out, so what marks nothing is drawn on.
+  const unusableNext: Record<'annotate' | 'extend' | 'pick' | 'again', [string, () => void]> = {
+    annotate: [NEXT_STEP_LABEL.annotate, () => navigate(
+      `/colab/annotate?${buildAnnotateQuery(artifactId, pendingLabel ?? '', readiness.state === 'unusable' ? readiness.stem : undefined)}`,
+    )],
+    extend: ['Next: extend the data split', () => navigate(splitViewPath(artifactAlias, pendingLabel))],
+    pick: pickSplit,
+    again: ['Next: check the split again', () => setChecks((n) => n + 1)],
+  };
   const [nextLabel, goNext]: [string, () => void] = splits?.length === 0
     ? [NEXT_STEP_LABEL.split, () => navigate(splitViewPath(artifactAlias, askedLabel))]
     : !hasPendingRun
-    ? ['Next: pick a data split', () => show(document.getElementById('data-split'))]
+    ? pickSplit
     : chosen?.checkpoint
     ? ['Next: evaluate and export', () => navigate(`/training/${artifactAlias}/runs`)]
     : !checkpointChosen
@@ -798,7 +811,7 @@ const TrainForm: React.FC<TrainFormProps> = ({
     : modelMissing || trainerRefused
     ? ['Next: pick a base model', inPicker('[data-part="base-models"] button:not(:disabled)')]
     : readiness.state === 'unusable'
-    ? ['Next: change the data split', () => navigate(splitViewPath(artifactAlias, pendingLabel))]
+    ? unusableNext[readiness.help]
     : ['Next: start training', () => show(startRef.current)];
   const next = splits ? <NextStepButton label={nextLabel} onClick={goNext} testId="train-next" /> : undefined;
 

@@ -685,6 +685,8 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   useEffect(() => {
     if (!canManage || !splitViewOpen || !selectedLabel || !activeSplitName) {
       setActiveSplit(null);
+      // A read that was given up does not end by itself.
+      setActiveSplitLoading(false);
       return;
     }
     let active = true;
@@ -1958,10 +1960,10 @@ print("Service registered successfully", end='')
 
   /** The page's one way forward, at the right end of the step bar. */
   const nextButton = () => {
-    if (splitViewOpen) return labelMissing ? undefined : splitNext();
     if (images === null && error) {
       return <NextStepButton label="Next: load the images again" onClick={() => { setError(null); void handleRefresh(); }} busy={imagesLoading} testId="dataset-next-step-again" />;
     }
+    if (splitViewOpen) return labelMissing ? undefined : splitNext();
     if (nextStep === 'unknown') return undefined;
     if (nextStep === 'add-images' || nextStep === 'adding-images') return addImagesMenu(true);
     const go: Record<'add-labels' | 'annotate' | 'split' | 'train', () => void> = {

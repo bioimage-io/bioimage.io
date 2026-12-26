@@ -360,6 +360,7 @@ describe('the way from the dataset page to the Train page', () => {
 
   it('goes to no other step while the split is being saved', async () => {
     five();
+    const ask = jest.spyOn(window, 'confirm').mockReturnValue(true);
     mockCreateSplit.mockReturnValue(new Promise(() => {}));
     splitView();
     await userEvent.click(await next('Next: distribute the images'));
@@ -368,6 +369,8 @@ describe('the way from the dataset page to the Train page', () => {
     fireEvent.keyDown(document.body, { key: '1' });
     await userEvent.click(screen.getByTestId('flow-step-evaluate'));
     expect(where()).toMatch(/view=split/);
+    expect(ask).not.toHaveBeenCalled();
+    ask.mockRestore();
   });
 
   it('leads to the choice of a split on the Train page when there are several', async () => {
@@ -395,6 +398,40 @@ describe('the way from the dataset page to the Train page', () => {
     await screen.findByLabelText('Data split');
     await waitFor(() => expect(screen.getByTestId('next-step')).toHaveTextContent(/start training|base model/));
     expect(screen.queryByRole('button', { name: 'Next: evaluate and export' })).toBeNull();
+  });
+
+  describe('when the split cannot be trained on', () => {
+    const model = { model_type: 'vit_t_lm', backend: 'microsam', family: 'lm', size: 'tiny', trainable: true };
+    const realFetch = global.fetch;
+    beforeEach(() => {
+      mockCapabilities.value = { models: [model, { ...model, model_type: 'cpsam', backend: 'cellpose', family: 'cellpose' }], parameters: [] };
+      mockListSplits.mockResolvedValue([summary()]);
+      mockGetDatasetIndex.mockResolvedValue({ images: [], labels: [{ name: LABEL }] });
+    });
+    afterEach(() => { global.fetch = realFetch; });
+
+    it('leads to the image to draw on when its annotations mark nothing, and not in a circle', async () => {
+      mockGetTrainingUrls.mockResolvedValue({ train: [{ stem: 'a', geojson_url: 'https://x/a.json' }], test: [] });
+      global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ type: 'FeatureCollection', features: [] }) })) as any;
+      trainPage();
+      await userEvent.click(await next('Next: annotate'));
+      expect(where()).toMatch(/^\/colab\/annotate\?.*label=cells&image=a/);
+    });
+
+    it('asks again when the split could not be read', async () => {
+      mockGetTrainingUrls.mockRejectedValueOnce(new Error('connection lost'));
+      mockGetTrainingUrls.mockResolvedValue({ train: [{ stem: 'a' }], test: [] });
+      trainPage();
+      await userEvent.click(await next('Next: check the split again'));
+      await next('Next: start training');
+    });
+
+    it('leads to the split when that holds no training image', async () => {
+      mockGetTrainingUrls.mockResolvedValue({ train: [], test: [] });
+      trainPage();
+      await userEvent.click(await next('Next: extend the data split'));
+      expect(where()).toBe(`/colab/${ALIAS}?view=split&label=${LABEL}`);
+    });
   });
 
   it('leads from the runs page to training while there is no run, and nowhere after', async () => {
