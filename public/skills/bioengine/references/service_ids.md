@@ -1,12 +1,12 @@
 # Service IDs: how to discover them (read carefully)
 
-BioEngine service IDs follow `<workspace>/<client_id>:<service_name>`. There are two layers, and **they look superficially similar but resolve to different things**. Read this before Task 3 (deploy) or Task 4 (call) — calling `<workspace>/<app-id>` alone does not reach the app methods.
+BioEngine service IDs follow `<workspace>/<client_id>:<service_name>`. There are two layers, and **they look superficially similar but resolve to different things**. `<workspace>/<app-id>` alone also reaches the app's methods, as long as exactly one instance of the app is registered in the workspace. It works for the public apps (`bioimage-io/model-runner`, `bioimage-io/model-finetune`, `bioimage-io/cell-tracker`). Read on when it fails, or when you need the worker.
 
 - **Worker service** — addresses the worker's admin API (`get_status`, `deploy_app`, etc.). One per worker:
   ```
   <workspace>/<worker_client_id>:bioengine-worker
   ```
-  Concrete examples in the `bioimage-io` workspace today: `bioimage-io/bioengine-worker-kth-<hash>:bioengine-worker`, `bioimage-io/bioengine-worker-denbi-<hash>:bioengine-worker`, `bioimage-io/bioengine-worker-berzelius:bioengine-worker`.
+  Concrete examples in the `bioimage-io` workspace today: `bioimage-io/bioengine-worker-kth-<hash>:bioengine-worker`, `bioimage-io/bioengine-worker-denbi-<hash>:bioengine-worker`.
 
 - **App service** — addresses a specific running app on a specific worker. One per (worker, app):
   ```
@@ -29,7 +29,7 @@ hangs with no upper bound. Scripts resolve over HTTP (see below):
 | `bioengine-worker` | the worker itself | one entry per worker |
 | `bioengine-app` | the proxy deployment of each running app | one entry per running app (singular — `bioengine-apps` returns 0 results) |
 
-> **Who needs discovery, and who doesn't.** Everything below is for **external callers** — the CLI, a Python client, another service. An app's own frontend page (`frontend_entry`, served from the artifact's `static_site_url`) does **not** discover anything: BioEngine injects the fully-resolved `ws_service_id` and `webrtc_service_id` into the page URL as query params, so the frontend reads them off `window.location.search` and connects. See [app_templates.md § Frontend UI template](app_templates.md#frontend-ui-template).
+> **Who needs discovery, and who doesn't.** Everything below is for **external callers** — the CLI, a Python client, another service. An app's own frontend page (`frontend_entry`, served from the artifact's `static_site_url`) does **not** discover anything: BioEngine injects the fully-resolved `ws_service_id` and `webrtc_service_id` into the page URL as query params, so the frontend reads them off `window.location.search` and connects. See [frontend.md § 1. How the page is served](frontend.md#1-how-the-page-is-served).
 
 > **Do not pass `workspace` unless your token was minted for that workspace.** A token from
 > `/#/bioengine/token` with no `&workspace=` is bound to your OWN workspace, and asking to connect

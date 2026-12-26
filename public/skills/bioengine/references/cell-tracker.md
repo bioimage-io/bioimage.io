@@ -74,7 +74,7 @@ For a completed job:
 
 ## Check the result
 
-Unzip `get_results_zip` and score the CTC folder against the user's ground-truth tracks, also in CTC format (a CTC ground-truth folder):
+Unzip `get_results_zip`, `pip install py-ctcmetrics==1.3.5`, and score the CTC folder against the user's ground-truth tracks, also in CTC format (a CTC ground-truth folder):
 
 ```bash
 python scripts/score.py tracks --pred results/ctc --truth gt --goal <TRA goal> --planned <n sequences>

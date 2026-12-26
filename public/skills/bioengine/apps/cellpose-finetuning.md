@@ -372,7 +372,7 @@ The `hypha_token` parameter sets `HYPHA_TOKEN` in the Ray actor environment. Sto
 
 ```bash
 # Step 1: Upload the new code
-export BIOENGINE_WORKER_SERVICE_ID=bioimage-io/bioengine-worker
+export BIOENGINE_WORKER_SERVICE_ID=bioimage-io/bioengine-worker-<site>-<hash>:bioengine-worker   # the full id
 bioengine apps upload ./bioengine_apps/cellpose-finetuning/
 
 # Step 2: Find the existing app ID (look for the running cellpose-finetuning instance)

@@ -288,9 +288,6 @@ Unknown id, or its record expired (1 hour after an infer completes). Start a new
 ### A `bioengine call` job returned 0 but the work failed
 A submitted job reports failure as `result: {"error": "..."}` in the status poll. Always inspect the polled `result`.
 
-### `infer` times out on a large image (cellpose-finetuning)
-Resize so the longest side is at most 320 px before `infer`, and resize ground truth with nearest-neighbour (`order=0`) to the prediction's shape before scoring. See [cellpose-finetuning.md § Inference image size limit — resize large images before calling infer](../apps/cellpose-finetuning.md#inference-image-size-limit--resize-large-images-before-calling-infer) (that section only).
-
 ## Fine-tuning and tracking
 
 ### `[refusal:<code>]` in an exception from model-finetune

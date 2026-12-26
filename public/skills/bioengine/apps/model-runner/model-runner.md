@@ -2242,7 +2242,7 @@ app_id = result if isinstance(result, str) else result["application_id"]
 Or via the CLI:
 
 ```bash
-export BIOENGINE_WORKER_SERVICE_ID=<my-workspace>/bioengine-worker
+export BIOENGINE_WORKER_SERVICE_ID=<my-workspace>/<worker-client-id>:bioengine-worker   # the full id
 bioengine apps run bioimage-io/model-runner --app-id model-runner --hypha-token $HYPHA_TOKEN
 ```
 
@@ -2255,7 +2255,7 @@ The `application_id` **must** be passed for any kind of update — omitting it a
 This is the path used by maintainers of the `bioimage-io/model-runner` artifact itself — it requires a local clone of `aicell-lab/bioengine` and write access to the `bioimage-io` workspace:
 
 ```bash
-export BIOENGINE_WORKER_SERVICE_ID=bioimage-io/bioengine-worker
+export BIOENGINE_WORKER_SERVICE_ID=bioimage-io/bioengine-worker-<site>-<hash>:bioengine-worker   # the full id
 bioengine apps deploy ./apps/model-runner/ \
   --app-id model-runner \
   --hypha-token $HYPHA_TOKEN

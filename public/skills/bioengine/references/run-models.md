@@ -7,11 +7,17 @@ Settle the intake block from [SKILL.md](../SKILL.md) first: the output, what "do
 
 ## 1. Connect
 
+Install what the examples and `scripts/score.py` use. `imagecodecs` is needed to read LZW-compressed TIFFs, which many microscopes and Fiji write:
+
+```bash
+pip install "hypha-rpc>=0.21.40" numpy scipy scikit-image tifffile imagecodecs imageio
+```
+
 Every Model Runner call is **anonymous**. Pass no `token` key and no `workspace` key. A stale token is worse than none: an exported, expired `HYPHA_TOKEN` makes every call fail with `Authentication error: Signature verification failed`, so `unset HYPHA_TOKEN` if you see that.
 
 ```python
 import asyncio
-from hypha_rpc import connect_to_server        # pip install hypha-rpc
+from hypha_rpc import connect_to_server
 
 server = await connect_to_server({"server_url": "https://hypha.aicell.io"})
 mr = await server.get_service("bioimage-io/model-runner")
@@ -70,9 +76,9 @@ The runner does **not** reshape or resize anything. Read `rdf["inputs"][0]["axes
 - **Leading axes.** A bare `(H, W)` sent to a model declaring `(batch, channel, y, x)` is refused. Add them: `arr[None, None, ...]`. Multi-channel models take `(1, C, H, W)`.
 - **Channels.** A model that declares 3 channels (Cellpose-SAM, HPA, RGB models) refuses a single-channel array. Replicating a grayscale channel is your decision about the data, so state it: `np.repeat(arr, 3, axis=channel_axis)`.
 - **Size grid.** A parameterised axis accepts `min + n*step` only, not any size above `min`. The refusal names the nearest valid size: use it.
-- **Fixed size.** A model that declares a fixed size accepts only that size. Tile the image client-side to the declared size and assemble the result yourself. **Exception: the Cellpose 4 models (Cellpose-SAM, Cellpose-DINO) are tiled by the runner.** You recognise them by the `cellpose_flow_dynamics` step in the output's `postprocessing` in the RDF. Send the whole image as one request: a whole 700x1100 frame returned 700x1100 labels in 18 to 32 s. Tiling it yourself sends about 24 requests per frame for the same result. **The Cellpose 3 models are not tiled:** read their RDF like any other. `famous-fish` (cyto3) accepts exactly 565x807, and a smaller or a larger image is refused. Pad or tile to that size, or use Cellpose-SAM (`idealistic-eagle`).
+- **Fixed size.** A model that declares a fixed size accepts only that size. Pad a smaller image to it and crop the result back. Tile a larger one client-side and assemble the result yourself. **Exception: the Cellpose 4 models (Cellpose-SAM, Cellpose-DINO) are tiled by the runner.** You recognise them by the `cellpose_flow_dynamics` step in the output's `postprocessing` in the RDF. Send the whole image as one request: a whole 700x1100 frame returned 700x1100 labels in 18 to 32 s. Tiling it yourself sends about 24 requests per frame for the same result. **The Cellpose 3 models are not tiled:** read their RDF like any other. `famous-fish` (cyto3) accepts exactly 565x807, and a smaller or a larger image is refused. Pad or tile to that size, or use Cellpose-SAM (`idealistic-eagle`).
 - **Downsampling: segment coarse, measure fine.** Downsample only when the objects must be smaller in pixels for the model (Cellpose expects about 30 px diameters) or the image is too large to send. If only the image size is the problem, tile at native resolution on the size grid instead. When you do downsample, upsample the labels back nearest-neighbour, measure on the full-resolution image, record the factor, and report the boundary check in section 7 (against a native or finer reference).
-- **Normalisation.** Most models expect a float32 input. A percentile normalisation (1 to 99.8) is usually enough unless the RDF preprocessing says otherwise. **Dim objects:** if the score shows reference objects being missed, look at their intensity. When they are dim, clip the bright tail (normalise to a lower upper percentile) or log-compress the image before segmenting, and re-score. Choose the setting on the held-out images, and record it in `run_record.json`.
+- **Normalisation.** Send float32. The runner applies the `preprocessing` that the RDF declares, so do not repeat it. When the RDF declares none (`famous-fish`), a percentile normalisation (1 to 99.8) is usually enough. **Dim objects:** if the score shows reference objects being missed, look at their intensity. When they are dim, clip the bright tail (normalise to a lower upper percentile) or log-compress the image before segmenting, and re-score. Choose the setting on the held-out images, and record it in `run_record.json`.
 - **Check the output shape against the input.** A replica can return a single block of an oversized input with no warning. Compare `prob.shape[-2:]` with the input's spatial shape and raise if they differ.
 
 Full input table, multi-input dict form and the error strings: [model-runner.md § infer() input convention](../apps/model-runner/model-runner.md#infer-input-convention).
@@ -166,7 +172,7 @@ Read the **last line** of a remote error. The head is truncated transport noise.
 
 For any other error, grep [troubleshooting.md](troubleshooting.md) for its text.
 
-If the public queue is the problem: for a few images, run the model locally with `pip install "bioimageio.core" "pydantic<2.14"`. For many repeated jobs, deploy your own Model Runner. Your own Model Runner is an app like any other: `bioengine apps run bioimage-io/model-runner --app-id model-runner` on your worker ([worker-setup.md](worker-setup.md)).
+If the public queue is the problem: for a few images, run the model locally with `pip install "bioimageio.core==0.11.0" "pydantic<2.14"` (the version the runner uses), plus the model's own framework, for example `torch`. For many repeated jobs, deploy your own Model Runner. Your own Model Runner is an app like any other: `bioengine apps run bioimage-io/model-runner --app-id model-runner` on your worker ([worker-setup.md](worker-setup.md)).
 
 ## 7. Read the output, then check it
 

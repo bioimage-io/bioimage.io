@@ -55,7 +55,7 @@ The coordinator holds the round's starting checkpoint `init.pt`. Round 1 starts 
 
 ## 3. Score the average
 
-The app serves a model only from a training session, so score the averaged checkpoint where it is, with Cellpose (4.x, a GPU makes it minutes instead of hours):
+The app serves a model only from a training session, so score the averaged checkpoint where it is, with `pip install cellpose==4.2.1.1`, the version Model Fine-tune trains with. A GPU makes it minutes instead of hours:
 
 ```python
 from cellpose import models
@@ -65,7 +65,7 @@ for name, path in held_out.items():   # every site's held-out images; name = the
     np.save(f"pred/round3/{name}.npy", m.eval(tifffile.imread(path), normalize=True)[0].astype(np.int32))
 ```
 
-Predict the zero-shot base the same way (`pretrained_model="cpsam"`), then score both with the shipped script against the held-out masks:
+Predict the zero-shot base the same way, with round 1's `init.pt`, or with `pretrained_model="cpsam_v2"` if round 1 started from the stock model. Model Fine-tune calls these weights `cpsam`, but in the Cellpose package `cpsam` is an older set. Then score both with the shipped script against the held-out masks:
 
 ```bash
 python scripts/score.py masks --pred pred/base   --truth truth --iou 0.5

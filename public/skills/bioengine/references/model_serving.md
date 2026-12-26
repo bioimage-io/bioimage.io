@@ -206,7 +206,7 @@ Critical parameters for scaling to thousands of fields of view (FOV):
 autoscaling_config={
     "min_replicas": 1,           # Keep ≥1 warm — no cold start
     "max_replicas": 32,          # Scale up to 32 GPUs for a 9216-FOV HCS plate
-    "target_num_ongoing_requests_per_replica": 2,
+    "target_ongoing_requests": 2,
     "upscale_delay_s": 5,
     "downscale_delay_s": 120,    # Stay warm 2 min after load drops
     "initial_replicas": 1,
@@ -253,7 +253,7 @@ async def async_init(self) -> None:
 ```python
 async def async_init(self) -> None:
     import bioimageio.core
-    self._model = bioimageio.core.load_resource_description("fearless-crab")
+    self._model = bioimageio.core.load_model_description("affable-shark")   # needs torch installed
     self._predictor = bioimageio.core.create_prediction_pipeline(self._model)
 ```
 

@@ -13,7 +13,7 @@ This document covers both. Most agents only need the `bioengine` half; jump to t
 
 ```bash
 set -a; source .env; set +a   # HYPHA_TOKEN. No token? scripts/get_token.py (hypha_setup.md, section 1)
-export BIOENGINE_WORKER_SERVICE_ID=bioimage-io/bioengine-worker  # for apps + cluster
+export BIOENGINE_WORKER_SERVICE_ID=<workspace>/<worker-client-id>:bioengine-worker  # full id, see service_ids.md
 export BIOENGINE_SERVER_URL=https://hypha.aicell.io               # optional, this is the default
 ```
 
@@ -195,7 +195,7 @@ Options:
   --hypha-token TOKEN  Token injected as HYPHA_TOKEN inside the Ray actor.
                        Required for apps that connect back to Hypha.
                        Defaults to --token / HYPHA_TOKEN env var.
-                       Pass --hypha-token '' to deploy without a token.
+                       Pass --hypha-token '' unless the app needs to act as you.
   --worker SERVICE     Worker service ID (or BIOENGINE_WORKER_SERVICE_ID)
   --token TOKEN        Auth token (or HYPHA_TOKEN)
 ```
@@ -246,7 +246,7 @@ Options:
   --hypha-token TOKEN  Token injected as HYPHA_TOKEN inside the Ray actor.
                        Required for apps that connect back to Hypha.
                        Defaults to --token / HYPHA_TOKEN env var.
-                       Pass --hypha-token '' to deploy without a token.
+                       Pass --hypha-token '' unless the app needs to act as you.
 ```
 
 > **Important**: always use `--hypha-token` to inject the token. `--env HYPHA_TOKEN=...` is not ignored, it is **overwritten** by the `hypha_token` parameter, so it is not what the replica ends up using.

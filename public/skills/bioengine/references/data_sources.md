@@ -100,12 +100,13 @@ patch = level0[0, 0, 0, 512:1024, 512:1024]       # only these chunks transfer
 
 The axis order for that slice comes from `multiscales[0]["axes"]`. HCS plates follow the same rule one level up: `group.attrs["ome"]["plate"]["wells"][i]["path"]` gives each well's group path.
 
-For anything past reading pixels at a known level — physical scale (µm/px), picking a level by resolution, or **writing** OME-Zarr — add [`ngff-zarr`](https://pypi.org/project/ngff-zarr/) to `pip`. It takes any zarr store, handles NGFF v0.1–v0.6 uniformly, and hands back dask arrays:
+For anything past reading pixels at a known level — physical scale (µm/px), picking a level by resolution, or **writing** OME-Zarr — add [`ngff-zarr`](https://pypi.org/project/ngff-zarr/) to `pip`. It takes a local path or a URL, handles NGFF v0.1–v0.6 uniformly, and hands back dask arrays:
 
 ```python
+# pip install ngff-zarr obstore
 import ngff_zarr
 
-multiscales = ngff_zarr.from_ngff_zarr(store)
+multiscales = ngff_zarr.from_ngff_zarr(uri)   # the URL itself: it does not accept an HttpZarrStore
 image = multiscales.images[0]
 print(image.dims, image.scale)          # ('t','c','z','y','x'), {'x': 0.325, ...}
 patch = image.data[0, 0, 0].compute()   # dask → streams only the chunks it needs

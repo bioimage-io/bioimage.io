@@ -81,7 +81,7 @@ Metric:  instance F1 at IoU 0.5
 
 - **Server**: `https://hypha.aicell.io` unless the user names another.
 - **Python 3.11 or newer** for the CLI and for apps. If older, create one (`python3.11 -m venv .venv` if the user has no environment manager).
-- **Install**: `pip install "bioengine[cli] @ git+https://github.com/aicell-lab/bioengine.git"`. Trust the installed CLI's `--help` over any example here if they disagree.
+- **Install** in its own virtual environment, because it pins `numpy==1.26.4` and would change the user's: `pip install "bioengine[cli] @ git+https://github.com/aicell-lab/bioengine.git"`. Trust the installed CLI's `--help` over any example here if they disagree.
 - **Variables**: `HYPHA_TOKEN`, `BIOENGINE_SERVER_URL` (the CLI does not read `HYPHA_SERVER_URL`) and, for your own worker, `BIOENGINE_WORKER_SERVICE_ID`.
 - **Public apps**: `bioimage-io/model-runner`, `bioimage-io/model-finetune`, `bioimage-io/cell-tracker`, `bioimage-io/trackmate-tracker`. Others: `https://bioimage.io/#/bioengine/apps`.
 - **Service ids**: check what an id reaches with `bioengine call <id> --list-methods` before calling. Resolve per-worker ids at run time, never hardcode them: [service_ids.md](references/service_ids.md).
@@ -130,4 +130,4 @@ with out-of-GPU-memory). Goal: beat zero-shot cyto3 (0.72).
 
 ## 6. When something fails
 
-Grep [troubleshooting.md](references/troubleshooting.md) for the exact error text, then read the app's logs: `bioengine apps status <app-id> --logs 100`.
+Grep [troubleshooting.md](references/troubleshooting.md) for the exact error text, then read the app's logs: `bioengine apps logs <app-id>`. It includes a crashed replica's log, which `apps status` leaves out.

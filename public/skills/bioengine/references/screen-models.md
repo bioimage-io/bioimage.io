@@ -22,7 +22,7 @@ Scoring needs one instance-label array per held-out image: `0` is background and
 - **None annotated, or fewer than 3:** for segmentation, the user annotates in the browser. Prepare the dataset with [annotation.md](annotation.md) (images already on a remote store) or [annotation_screening.md](annotation_screening.md) (local files: upload, annotate, read back). The browser tool gives instance masks only. For denoising, ask for clean target images instead.
 - **Masks read back from the annotation tool are RGB PNGs with the label packed as `(R << 8) | G`.** Converting them to grayscale silently corrupts the labels. Decode them as in [annotation_screening.md § Step 6](annotation_screening.md#step-6--read-the-ground-truth-pairs-back).
 - **The user does not want to annotate:** the visual gallery in section 6 needs no ground truth.
-- **Optional, to order the gallery's columns:** the unsupervised ranking in [model-runner.md § Unsupervised screening workflow (no ground truth)](../apps/model-runner/model-runner.md#unsupervised-screening-workflow-no-ground-truth) (fetch that section only; it is about 10k tokens, the one long section this skill routes to). It needs 5 or more images and is unreliable on fewer, so offer it only when the gallery has at least 5. It only sorts the gallery (section 6); it never selects a model and is never a `basis` in the run record.
+- **Optional, to order the gallery's columns:** the unsupervised ranking in [model-runner.md § Unsupervised screening workflow (no ground truth)](../apps/model-runner/model-runner.md#unsupervised-screening-workflow-no-ground-truth) (fetch that section only; it is long, about 3,900 words). It needs 5 or more images and is unreliable on fewer, so offer it only when the gallery has at least 5. It only sorts the gallery (section 6); it never selects a model and is never a `basis` in the run record.
 
 ## 2. Build the candidate list
 
@@ -87,7 +87,7 @@ for m in screen/pred/*/; do
 done
 ```
 
-`--pred` and `--truth` are directories holding one label array per image with matching stems. The script prints the per-image F1 and the mean. Add `--goal <value> --planned <n held-out images>` to have it print the report lines and exit 1 when the goal is not met. `--planned` is per model. When the goal is to beat a baseline model, pass the baseline's score with `--beat`: a tie is then not met (interface: `python scripts/score.py --help`). For denoising, use `score.py restore --metric psnr` or `--metric ssim` against the clean targets.
+`--pred` and `--truth` are directories holding one label array per image with matching stems. The script prints the per-image F1 and the mean. Without `--goal` it judges nothing, which is what a baseline needs. Add `--goal <value> --planned <n held-out images>` to have it print the report lines and exit 1 when the goal is not met. `--planned` is per model. When the goal is to beat a baseline model, pass the baseline's score with `--beat`: a tie is then not met (interface: `python scripts/score.py --help`). For denoising, use `score.py restore --metric psnr` or `--metric ssim` against the clean targets.
 
 Rank models by the mean of the intake metric over the held-out images. If the user wants the stricter view as well, report mAP (the mean F1 over IoU thresholds 0.1 to 0.95 in steps of 0.05) as a second column. Do not replace the intake metric with it.
 

@@ -40,18 +40,23 @@ writes `dataset-index.yaml` into the artifact. Between them, those two files are
 dataset's raw pixels are described. Reading a plane out of an OME-Zarr store is not covered here, so
 if you need Steps 6 and 7 as written, use the upload route.
 
-Accept whatever the user has (png/jpg/tif). Convert each to PNG before upload — the annotation viewer serves `images/<stem>.png`. Keep stems unique and filesystem-safe.
+Accept whatever the user has (png/jpg/tif). Convert each to PNG before upload — the annotation viewer serves `images/<stem>.png`. The PNG is 8-bit and for drawing only: run and score models on the original image. Keep stems unique and filesystem-safe.
 
 Size expectations: images of at least 256 px on both sides work best. The annotation UI's Cellpose backend serves a model with a 256×256 minimum input — smaller images are upsampled to that minimum before inference, which degrades segmentation quality. Don't resize on upload; just prefer source images ≥ 256 px per side and warn the user if theirs are smaller.
 
 ```python
 from pathlib import Path
+import numpy as np
 from PIL import Image
 
 def to_png_bytes(path: Path) -> bytes:
     import io
     im = Image.open(path)
-    if im.mode not in ("L", "RGB"):
+    if im.mode in ("I", "F") or im.mode.startswith("I;16"):   # 16-bit or float: rescale, or it saturates to white
+        arr = np.asarray(im).astype(np.float32)
+        lo, hi = np.percentile(arr, (0.1, 99.9))
+        im = Image.fromarray((np.clip((arr - lo) / max(hi - lo, 1e-6), 0, 1) * 255).astype(np.uint8))
+    elif im.mode not in ("L", "RGB"):
         im = im.convert("RGB")
     buf = io.BytesIO()
     im.save(buf, format="PNG")

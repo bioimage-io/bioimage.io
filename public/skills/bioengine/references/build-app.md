@@ -80,7 +80,7 @@ Every field, multi-deployment apps and `authorized_users` per method: [manifest_
 3. **Return builtin types only** (`int`, `float`, `str`, `list`, `dict`, `bool`, `None`). Convert at the return statement: `float(x)`, `arr.tolist()`, `str(path)`. A numpy scalar, a `Path` or a `str` subclass from a third-party package can fail on the caller's side.
 4. **From `smoke_test`, `health_check` or another method, call the plain function in `core.py`**, not another `@bioengine.method`: `core` is what `test_core.py` tests on your machine. Give plain functions plain defaults (`threshold: float = 0.5`), not `Field(...)`, or an omitted argument stays a `FieldInfo` object.
 5. **Give the app a method that takes no arguments** (`health()` in the template). Callers and `scripts/verify_app.py` use it to check the service before anything else.
-6. **Write lines you need to read back with `print(..., file=sys.stderr, flush=True)`.** `bioengine.logger` lines below WARNING do not reach the app's logs unless you attach a handler. Read logs with `bioengine apps status <app-id> --logs 100`.
+6. **Write lines you need to read back with `print(..., file=sys.stderr, flush=True)`.** `bioengine.logger` lines below WARNING do not reach the app's logs unless you attach a handler. Read logs with `bioengine apps logs <app-id>`, which includes a crashed replica's log.
 7. **Model files and caches are the app's job**: download weights in `async_init`, keep them under the app's own folder, not in a framework cache.
 
 8. **Per-user data: key it on a stable identity.** With `@bioengine.method(context=True)`, `context["user"]["id"]` changes with every token the same person mints. Use `email`, then `parent`, then `id`, the first that is not empty. Changing the key later locks owners out of their records.
@@ -113,7 +113,7 @@ bioengine call <websocket_service_id> count --json --args '{"image": [[0, 1], [1
 
 - Poll for a non-empty `websocket_service_id`, not for `status == RUNNING`: the status can read RUNNING while the id is still null. If the entry reads `STATUS_UNAVAILABLE`, ask again; it is not a state of your app.
 - `bioengine apps deploy` takes no `--version`; it deploys what it uploads.
-- Apps that call back into Hypha get the token from `--hypha-token` (defaults to your token). Do not pass it as `--env HYPHA_TOKEN=...`: `--hypha-token` overwrites it.
+- Pass `--hypha-token ''` unless the app needs to act as you. Apps that call back into Hypha get the token from `--hypha-token` (defaults to your token). Do not pass it as `--env HYPHA_TOKEN=...`: `--hypha-token` overwrites it.
 - From Python, the same calls are `deploy_app`, `get_app_status` and `stop_app` on the worker service; `bioengine <command> --help` lists every flag of the installed CLI.
 
 ## 7. The live test loop

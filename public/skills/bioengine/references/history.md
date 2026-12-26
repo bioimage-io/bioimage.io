@@ -141,7 +141,7 @@ If your shell has a global `git config --global url."git@github.com:".insteadOf 
 ```bash
 export HYPHA_TOKEN=<your-token>                             # no token? see below, or send the user to /#/bioengine/token
 export BIOENGINE_SERVER_URL=<hypha-server>                  # CLI/skill env var — NOT the same name as below
-export BIOENGINE_WORKER_SERVICE_ID=<workspace>/bioengine-worker   # which worker to use — see defaults below
+export BIOENGINE_WORKER_SERVICE_ID=<workspace>/<worker-client-id>:bioengine-worker   # which worker to use — see defaults below
 ```
 
 > **No worker given? Use the public ones.** A user who hands you nothing but this skill link almost always wants the already-running public deployment, not to stand up their own. Do **not** ask them to set up a worker, and do **not** ask which service id to use. Default to:
@@ -774,7 +774,7 @@ await worker.deploy_app(
         "EntryDeployment": {
             "autoscaling_config": {
                 "min_replicas": 1, "max_replicas": 8,
-                "target_num_ongoing_requests_per_replica": 4,
+                "target_ongoing_requests": 4,
             },
         },
         "RuntimeDeployment": {"num_replicas": 1},
