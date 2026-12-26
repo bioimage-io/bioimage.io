@@ -66,6 +66,9 @@ describe('the step bar', () => {
     fireEvent.keyDown(document.body, { key: '1', ctrlKey: true });
     rerender(<><FlowStepBar steps={steps} onGo={onGo} /><div role="dialog" aria-modal="true" aria-label="open"><button>inside</button></div></>);
     fireEvent.keyDown(screen.getByText('inside'), { key: '1' });
+    rerender(<><FlowStepBar steps={steps} onGo={onGo} /><div role="menu"><button role="menuitem">item</button></div></>);
+    fireEvent.keyDown(screen.getByText('item'), { key: '1' });
+    rerender(<><FlowStepBar steps={steps} onGo={onGo} /><div role="dialog" aria-modal="true" aria-label="open" /></>);
     fireEvent.keyDown(document.body, { key: '1' });
     expect(onGo).not.toHaveBeenCalled();
   });

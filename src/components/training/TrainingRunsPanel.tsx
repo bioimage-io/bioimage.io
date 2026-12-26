@@ -30,6 +30,7 @@ export interface TrainingRunsPanelProps {
   server: any;
   user: any;
   artifactManager: any;
+  onRunCount?: (count: number) => void;
 }
 
 const TrainingRunsPanel: React.FC<TrainingRunsPanelProps> = ({
@@ -37,6 +38,7 @@ const TrainingRunsPanel: React.FC<TrainingRunsPanelProps> = ({
   server,
   user,
   artifactManager,
+  onRunCount,
 }) => {
   const navigate = useNavigate();
   const artifactId = toArtifactId(artifactAlias);
@@ -230,7 +232,7 @@ const TrainingRunsPanel: React.FC<TrainingRunsPanelProps> = ({
           {stopError}
         </p>
       )}
-      <TrainingRuns artifactAlias={artifactAlias} server={server} actionsFor={actionsFor} />
+      <TrainingRuns artifactAlias={artifactAlias} server={server} actionsFor={actionsFor} onRunCount={onRunCount} />
       {exportTarget && (
         <ExportModelDialog
           open

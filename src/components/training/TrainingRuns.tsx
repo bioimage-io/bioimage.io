@@ -34,9 +34,11 @@ export interface TrainingRunsProps {
   server: any;
   /** Serve, Export and Stop, supplied from above so this file imports no dialogs. */
   actionsFor?: (run: RunSummary) => React.ReactNode;
+  /** How many runs the dataset has, each time the list was read. */
+  onRunCount?: (count: number) => void;
 }
 
-const TrainingRuns: React.FC<TrainingRunsProps> = ({ artifactAlias, server, actionsFor }) => {
+const TrainingRuns: React.FC<TrainingRunsProps> = ({ artifactAlias, server, actionsFor, onRunCount }) => {
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -64,6 +66,8 @@ const TrainingRuns: React.FC<TrainingRunsProps> = ({ artifactAlias, server, acti
   // rather than being torn down every time `refresh` gets a new identity.
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
+  const countRef = useRef(onRunCount);
+  countRef.current = onRunCount;
 
   useEffect(() => {
     if (!server) return;
@@ -73,7 +77,8 @@ const TrainingRuns: React.FC<TrainingRunsProps> = ({ artifactAlias, server, acti
       // runs that polls for ever costs the service a request every few seconds
       // for a list that cannot move.
       hasRunning: (list) => list.some((run) => !isTerminalOutcome(run.outcome)),
-      onResult: () => {
+      onResult: (list) => {
+        countRef.current?.(list.length);
         setError(null);
         setLoading(false);
         setLoaded(true);

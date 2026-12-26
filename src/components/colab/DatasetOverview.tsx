@@ -426,6 +426,10 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   splitLabelRef.current = splitLabel;
   /** The address asks for a label this dataset does not have. */
   const labelMissing = !!splitLabel && labels !== null && !labels.some((l) => l.name === splitLabel);
+  // Its way forward is at the top.
+  useEffect(() => {
+    if (splitViewOpen) window.scrollTo(0, 0);
+  }, [splitViewOpen]);
   const openSplitView = (label: string) => setSearchParams({ view: 'split', label });
   const closeSplitView = () => setSearchParams({});
 
@@ -639,6 +643,13 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
     };
   }, [server, artifactId, canManage, refreshTick]);
 
+  // Which read of the splits failed, and a way to try it again.
+  const [splitFailed, setSplitFailed] = useState<'list' | 'split' | null>(null);
+  const [splitRetry, setSplitRetry] = useState(0);
+  const readSplitsAgain = () => {
+    setSplitSaveError(null);
+    setSplitRetry((n) => n + 1);
+  };
   // --- Splits for the split view's active label (broker v0.7.0) ---
   useEffect(() => {
     if (!canManage || !splitViewOpen || !selectedLabel) {
@@ -653,9 +664,12 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
         const found = await listSplits(server, artifactId, selectedLabel);
         if (!active) return;
         setExistingSplits(found);
+        setSplitFailed((which) => (which === 'list' ? null : which));
         setActiveSplitName((prev) => splitAfterListing(prev, found, assignmentRef.current, newSplitNamedRef.current));
       } catch (err) {
-        if (active) setSplitSaveError(hyphaErrorText(err, 'Failed to load splits.'));
+        if (!active) return;
+        setSplitSaveError(hyphaErrorText(err, 'Failed to load splits.'));
+        setSplitFailed('list');
       } finally {
         if (active) setSplitsLoading(false);
       }
@@ -663,7 +677,7 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
     return () => {
       active = false;
     };
-  }, [server, artifactId, canManage, splitViewOpen, selectedLabel]);
+  }, [server, artifactId, canManage, splitViewOpen, selectedLabel, splitRetry]);
 
   // Full doc for the active split, fetched separately from the compact
   // `existingSplits` summaries above (broker v0.7.0 `list_splits` never
@@ -678,9 +692,13 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
     (async () => {
       try {
         const doc = await getSplit(server, artifactId, selectedLabel, activeSplitName);
-        if (active) setActiveSplit(doc);
+        if (!active) return;
+        setActiveSplit(doc);
+        setSplitFailed((which) => (which === 'split' ? null : which));
       } catch (err) {
-        if (active) setSplitSaveError(hyphaErrorText(err, 'Failed to load split.'));
+        if (!active) return;
+        setSplitSaveError(hyphaErrorText(err, 'Failed to load split.'));
+        setSplitFailed('split');
       } finally {
         if (active) setActiveSplitLoading(false);
       }
@@ -688,7 +706,7 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
     return () => {
       active = false;
     };
-  }, [server, artifactId, canManage, splitViewOpen, selectedLabel, activeSplitName]);
+  }, [server, artifactId, canManage, splitViewOpen, selectedLabel, activeSplitName, splitRetry]);
 
   // --- Labels + per-label annotated counts ---
   const reloadLabels = useCallback(async () => {
@@ -824,7 +842,8 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
     const el = section === 'data' ? imagesPanelRef.current : labelsPanelRef.current;
     if (!el) return;
     const reduce = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+    // Only as far as needed, so that the step bar above stays in sight.
+    el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'nearest' });
     setFlashSection(section);
     if (flashTimer.current) window.clearTimeout(flashTimer.current);
     flashTimer.current = window.setTimeout(() => setFlashSection(null), 900);
@@ -840,6 +859,8 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   const goToStep = (step: FlowStepId) => {
     // The split being saved belongs to this view.
     if (isSavingSplit) return;
+    if (splitViewOpen && hasUnsavedChoices(assignment)
+      && !window.confirm('What you chose for this data split is not saved. Leave it anyway?')) return;
     // Data and Labels are parts of THIS page.
     if ((step === 'data' || step === 'labels') && !splitViewOpen) revealSection(step);
     else navigate(flowStepPath(step, flowIds, flowFirstLabel));
@@ -848,13 +869,14 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
   const askedStep = searchParams.get('show');
   useEffect(() => {
     if (!askedStep || images === null || labels === null) return;
-    if (askedStep === 'annotate' && flowFirstLabel && labels.length > 0) {
+    const hasImages = !!visibleImageCount(images, localImages);
+    if (askedStep === 'annotate' && hasImages && flowFirstLabel && labels.length > 0) {
       navigate(flowStepPath('annotate', flowIds, flowFirstLabel), { replace: true });
       return;
     }
-    revealSection(askedStep === 'data' ? 'data' : 'labels');
+    revealSection(askedStep === 'data' || !hasImages ? 'data' : 'labels');
     setSearchParams({}, { replace: true });
-  }, [askedStep, images, labels, flowFirstLabel, flowIds, navigate, revealSection, setSearchParams]);
+  }, [askedStep, images, localImages, labels, flowFirstLabel, flowIds, navigate, revealSection, setSearchParams]);
 
   // The label list is in the broker's stored order, the order the colours and
   // the annotate page's number keys follow, so a label's place in the list is
@@ -1765,14 +1787,17 @@ print("Service registered successfully", end='')
   // are kept out" is then no longer true.
   const heldOutOnly =
     splitKnown && !hasUnsavedChoices(assignment) ? onlyHeldOutLeft(distributePool, annotatedStems, alreadyHeldOut) : 0;
-  const autoDistribute = useCallback(() => {
-    if (!splitKnown) return;
-    setAssignment(
-      planAutoDistribute(distributePool, annotatedStems, alreadyHeldOut, trainPercent, (xs) =>
-        [...xs].sort(() => Math.random() - 0.5),
-      ),
-    );
-  }, [distributePool, alreadyHeldOut, trainPercent, annotatedStems, splitKnown]);
+  const distributed = () =>
+    planAutoDistribute(distributePool, annotatedStems, alreadyHeldOut, trainPercent, (xs) => [...xs].sort(() => Math.random() - 0.5));
+  const autoDistribute = () => { if (splitKnown) setAssignment(distributed()); };
+  /** `plan` with one image to train on, taken from the first of `from` that has one. Every other choice stays. */
+  const withOneToTrain = (plan: Record<string, 'train' | 'test' | 'unused'>, from: ('test' | 'unused')[]) => {
+    const having = (value: string) => distributePool.find((stem) => (plan[stem] ?? 'unused') === value);
+    if (having('train')) return plan;
+    const pick = having(from[0]) ?? having(from[1]);
+    return pick ? { ...plan, [pick]: 'train' as const } : plan;
+  };
+  const addOneToTrain = () => setAssignment((prev) => withOneToTrain(prev, ['unused', 'test']));
   const splitPending = stemsPending ?? splitPendingText(splitRead, activeSplitLoading);
 
   const handleSaveSplit = async () => {
@@ -1888,12 +1913,16 @@ print("Service registered successfully", end='')
     const saved = activeSplitName !== null;
     // What is saved can be trained on, also when the list beside it cannot be read.
     const trainable = splitRead && saved && (activeSplit?.train.length ?? 0) > 0;
-    if (!splitKnown && !trainable) {
-      // Read, and it failed: the way on is to read it again.
-      return stemsRead?.label === selectedLabel && !stemsRead.ok
-        ? <NextStepButton label="Next: read the annotations again" onClick={() => void handleRefresh()} busy={imagesLoading} testId="split-next" />
-        : <NextStepButton label="Loading..." onClick={() => {}} busy testId="split-next" />;
+    const again = (label: string, read: () => void, busy: boolean) => <NextStepButton label={label} onClick={read} busy={busy} testId="split-next" />;
+    // What could not be read is read again. Nothing is chosen for a split whose
+    // siblings are not known: its name may be taken.
+    if (splitFailed === 'list' || (splitFailed === 'split' && !splitRead)) {
+      return again('Next: read the splits again', readSplitsAgain, splitsLoading || activeSplitLoading);
     }
+    if (!splitKnown && !trainable && stemsRead?.label === selectedLabel && !stemsRead.ok) {
+      return again('Next: read the annotations again', () => void handleRefresh(), imagesLoading);
+    }
+    if (splitsLoading || (!splitKnown && !trainable)) return again('Loading...', () => {}, true);
     const chosen = (value: 'train' | 'test') => displayedImageRows.some((r) => assignment[r.stem] === value);
     if (splitKnown && (chosen('train') || (saved && chosen('test')))) {
       const problem = saved ? null : splitNameProblem(newSplitName);
@@ -1922,12 +1951,17 @@ print("Service registered successfully", end='')
         <NextStepButton label={NEXT_STEP_LABEL.annotate} onClick={() => navigateToAnnotate(navigate, artifactId, selectedLabel)} testId="split-next" />
       );
     }
-    return <NextStepButton label="Next: distribute the images" onClick={() => autoDistribute()} testId="split-next" />;
+    // Only validation images so far.
+    if (chosen('test')) return <NextStepButton label="Next: add a training image" onClick={addOneToTrain} testId="split-next" />;
+    return <NextStepButton label="Next: distribute the images" onClick={() => setAssignment(withOneToTrain(distributed(), ['test', 'unused']))} testId="split-next" />;
   };
 
   /** The page's one way forward, at the right end of the step bar. */
   const nextButton = () => {
     if (splitViewOpen) return labelMissing ? undefined : splitNext();
+    if (images === null && error) {
+      return <NextStepButton label="Next: load the images again" onClick={() => { setError(null); void handleRefresh(); }} busy={imagesLoading} testId="dataset-next-step-again" />;
+    }
     if (nextStep === 'unknown') return undefined;
     if (nextStep === 'add-images' || nextStep === 'adding-images') return addImagesMenu(true);
     const go: Record<'add-labels' | 'annotate' | 'split' | 'train', () => void> = {
@@ -2785,7 +2819,7 @@ print("Service registered successfully", end='')
                 onClick={() => navigateToAnnotate(navigate, artifactId, selectedLabel, selectedStem)}
                 data-testid="annotate-image"
                 disabled={isSavingSplit}
-                className="disabled:opacity-50 disabled:cursor-not-allowed shrink-0 px-3.5 py-1.5 bg-purple-600 text-white rounded-lg hover:bg-purple-700 active:scale-[0.97] text-sm font-medium transition-[background-color,transform] duration-150"
+                className="disabled:opacity-50 disabled:cursor-not-allowed shrink-0 px-3.5 py-1.5 border border-gray-200 bg-white text-gray-700 rounded-lg hover:border-purple-300 hover:bg-purple-50 active:scale-[0.97] text-sm font-medium transition-[background-color,border-color,transform] duration-150"
               >
                 Annotate this image
               </button>

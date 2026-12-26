@@ -50,7 +50,7 @@ const FlowStepBar: React.FC<FlowStepBarProps> = ({ steps, onGo, next }) => {
     setHint(step.id);
   };
 
-  // Keys 1 to 5, not while typing or in a dialog (see pageOwnsKey).
+  // Keys 1 to 5, not while typing, in a dialog (see pageOwnsKey) or in a menu.
   const pressRef = useRef(press);
   pressRef.current = press;
   const stepsRef = useRef(steps);
@@ -58,7 +58,7 @@ const FlowStepBar: React.FC<FlowStepBarProps> = ({ steps, onGo, next }) => {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const step = /^[1-5]$/.test(e.key) && !e.repeat ? stepsRef.current[Number(e.key) - 1] : undefined;
-      if (!step || !pageOwnsKey(e)) return;
+      if (!step || !pageOwnsKey(e) || document.querySelector('[role="menu"]')) return;
       e.preventDefault();
       pressRef.current(step);
     };
@@ -67,8 +67,9 @@ const FlowStepBar: React.FC<FlowStepBarProps> = ({ steps, onGo, next }) => {
   }, []);
 
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-      <nav aria-label="Steps" data-testid="flow-step-bar" className="min-w-0 flex-1 basis-80 overflow-x-auto py-0.5">
+    // The button goes to a line of its own before it covers a step.
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <nav aria-label="Steps" data-testid="flow-step-bar" className="min-w-0 max-w-full grow overflow-x-auto py-0.5">
         <ol className="flex items-center min-w-max">
           {steps.map((step, i) => {
             const locked = step.state === 'locked';
@@ -79,7 +80,7 @@ const FlowStepBar: React.FC<FlowStepBarProps> = ({ steps, onGo, next }) => {
                 {i > 0 && (
                   <span
                     aria-hidden="true"
-                    className={`mx-1.5 h-px w-4 sm:w-6 ${steps[i - 1].state === 'done' ? 'bg-purple-300' : 'bg-gray-200'}`}
+                    className={`mx-1 h-px w-3 ${steps[i - 1].state === 'done' ? 'bg-purple-300' : 'bg-gray-200'}`}
                   />
                 )}
                 <Tooltip
@@ -99,7 +100,7 @@ const FlowStepBar: React.FC<FlowStepBarProps> = ({ steps, onGo, next }) => {
                     data-testid={`flow-step-${step.id}`}
                     data-state={step.state}
                     className={[
-                      'flex items-center gap-2 rounded-lg border px-2 py-1.5 text-sm transition-[background-color,border-color,transform] duration-150 motion-reduce:transition-none',
+                      'flex items-center gap-1.5 rounded-lg border px-1.5 py-1.5 text-sm transition-[background-color,border-color,transform] duration-150 motion-reduce:transition-none',
                       'focus-visible:outline focus-visible:outline-2 focus-visible:outline-purple-600',
                       active ? 'border-purple-300 bg-purple-50 font-semibold text-purple-800' : 'border-transparent',
                       locked ? 'cursor-help text-gray-400' : 'cursor-pointer active:scale-[0.97]',

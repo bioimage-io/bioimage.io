@@ -301,6 +301,114 @@ describe('the way from the dataset page to the Train page', () => {
     expect(screen.queryByRole('button', { name: 'Next: train' })).toBeNull();
   });
 
+  it('reads a saved split again that could not be read, and does not pretend to load', async () => {
+    mockListSplits.mockResolvedValue([summary()]);
+    mockGetSplit.mockRejectedValueOnce(new Error('connection lost'));
+    splitView();
+    const again = await next('Next: read the splits again');
+    mockGetSplit.mockResolvedValue(doc());
+    await userEvent.click(again);
+    await next('Next: train');
+    expect(mockGetSplit).toHaveBeenCalledTimes(2);
+  });
+
+  it('offers no new split while the saved ones are not known', async () => {
+    mockListSplits.mockRejectedValue(new Error('connection lost'));
+    splitView();
+    const again = await next('Next: read the splits again');
+    expect(screen.queryByRole('button', { name: 'Next: distribute the images' })).toBeNull();
+    mockListSplits.mockResolvedValue([]);
+    await userEvent.click(again);
+    await next('Next: distribute the images');
+  });
+
+  it('distributes at least one image to train on, wherever the slider stands', async () => {
+    five();
+    splitView();
+    const button = await next('Next: distribute the images');
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '0' } });
+    await userEvent.click(button);
+    expect(screen.getByTestId('split-count-train')).toHaveTextContent('1');
+    expect(screen.getByTestId('split-count-unused')).toHaveTextContent('2');
+    await next('Next: save the split');
+  });
+
+  it('keeps the validation images that were chosen by hand, and adds one to train on', async () => {
+    five();
+    splitView();
+    await userEvent.click(await screen.findByRole('button', { name: /^a is unused/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^a is train/i }));
+    await userEvent.click(await next('Next: add a training image'));
+    expect(screen.getByRole('button', { name: /^a is validation/i })).toBeInTheDocument();
+    expect(screen.getByTestId('split-count-train')).toHaveTextContent('1');
+    await next('Next: save the split');
+  });
+
+  it('asks before a step or its key leaves choices that are not saved', async () => {
+    five();
+    const ask = jest.spyOn(window, 'confirm').mockReturnValue(false);
+    splitView();
+    await userEvent.click(await next('Next: distribute the images'));
+    fireEvent.keyDown(document.body, { key: '4' });
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(where()).toMatch(/view=split/);
+    ask.mockReturnValue(true);
+    fireEvent.keyDown(document.body, { key: '4' });
+    await waitFor(() => expect(where()).toMatch(/^\/training\//));
+    ask.mockRestore();
+  });
+
+  it('goes to no other step while the split is being saved', async () => {
+    five();
+    mockCreateSplit.mockReturnValue(new Promise(() => {}));
+    splitView();
+    await userEvent.click(await next('Next: distribute the images'));
+    await userEvent.click(await next('Next: save the split'));
+    await next('Saving the split...');
+    fireEvent.keyDown(document.body, { key: '1' });
+    await userEvent.click(screen.getByTestId('flow-step-evaluate'));
+    expect(where()).toMatch(/view=split/);
+  });
+
+  it('leads to the choice of a split on the Train page when there are several', async () => {
+    mockListSplits.mockResolvedValue([summary('one'), summary('two')]);
+    trainPage();
+    await userEvent.click(await next('Next: pick a data split'));
+    expect(screen.getByLabelText('Data split')).toHaveFocus();
+    // The reason is said to everybody, not only to a mouse.
+    expect(screen.getByRole('button', { name: 'Start training' })).toHaveAccessibleDescription('Pick a data split.');
+  });
+
+  it('leads to the base models when the preset one is not on this service', async () => {
+    mockCapabilities.value = { models: [{ model_type: 'other', backend: 'cellpose', family: 'cellpose', size: 'base', trainable: true }], parameters: [] };
+    mockListSplits.mockResolvedValue([summary()]);
+    trainPage();
+    await userEvent.click(await next('Next: pick a base model'));
+    expect(document.activeElement!.closest('[data-part="base-models"]')).not.toBeNull();
+  });
+
+  it('does not take the training of one split for that of another', async () => {
+    mockListSplits.mockResolvedValue([summary('old', { checkpoint: { session_id: 's1' } }), summary('fresh')]);
+    mockGetTrainingUrls.mockResolvedValue({ train: [{ stem: 'a' }], test: [] });
+    trainPage(`?label=${LABEL}&split=fresh`);
+    await screen.findByLabelText('Data split');
+    await waitFor(() => expect(screen.getByTestId('next-step')).toHaveTextContent(/start training|base model/));
+    expect(screen.queryByRole('button', { name: 'Next: evaluate and export' })).toBeNull();
+  });
+
+  it('leads from the runs page to training while there is no run, and nowhere after', async () => {
+    app(`/training/${ALIAS}/runs`);
+    await userEvent.click(await next('Next: train'));
+    expect(where()).toBe(`/training/${ALIAS}/finetune`);
+  });
+
+  it('shows the images when another page asks to annotate and there are none', async () => {
+    mockListImages.mockResolvedValue([]);
+    app(`/colab/${ALIAS}?show=annotate`);
+    await waitFor(() => expect(screen.getByTestId('images-panel')).toHaveAttribute('data-flash', 'true'));
+    expect(where()).toBe(`/colab/${ALIAS}`);
+  });
+
   it('leads to the name of the split when that is what is wrong', async () => {
     five();
     splitView();
@@ -820,7 +928,9 @@ describe('which trainers the page offers', () => {
   it('says so, and starts nothing, when the service has only such ones', async () => {
     mockCapabilities.value = { models: [interactive] };
     trainPage();
-    expect(await screen.findByText(/This service has no trainer that this page can start/)).toBeInTheDocument();
+    expect(await screen.findByText(/has no trainer that this page can start\. Pick another service under Advanced/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Next: pick another service' }));
+    expect(screen.getByRole('button', { name: 'Advanced' })).toHaveFocus();
     expect(screen.queryByRole('button', { name: 'Base' })).toBeNull();
     const next = screen.getByRole('button', { name: 'Start training' });
     await waitFor(() => expect(next).toHaveAttribute('title', 'This service has no trainer that this page can start.'));

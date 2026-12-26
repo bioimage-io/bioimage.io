@@ -44,7 +44,7 @@ describe('LabelManager, opening the new-label form from outside', () => {
     const { unmount, rerender } = render(<LabelManager {...base} openNewLabelForm={0} />);
     expect(formIsOpen()).toBe(false);
 
-    // "Define the task"
+    // "Next: add labels"
     rerender(<LabelManager {...base} openNewLabelForm={1} />);
     expect(formIsOpen()).toBe(true);
 
@@ -68,7 +68,7 @@ describe('LabelManager, opening the new-label form from outside', () => {
     unmount();
 
     // Back from training. The form stays shut at 1 (the case above), and then
-    // the user clicks "Define the task" again.
+    // the user clicks "Next: add labels" again.
     const back = render(<LabelManager {...base} openNewLabelForm={1} />);
     expect(formIsOpen()).toBe(false);
     back.rerender(<LabelManager {...base} openNewLabelForm={2} />);

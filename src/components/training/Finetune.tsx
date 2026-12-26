@@ -521,6 +521,7 @@ const TrainForm: React.FC<TrainFormProps> = ({
   const advisories = trainingParamAdvisories(paramSpecs, params);
   const [starting, setStarting] = useState(false);
   const startRef = useRef<HTMLButtonElement>(null);
+  const pickerRef = useRef<HTMLDivElement>(null);
   // WHAT IS HAPPENING WHILE THE BUTTON SPINS. A click-through measured at least
   // eight seconds of spinner with no text, then an unannounced move to another
   // page, which reads as the page having decided something on its own. These
@@ -750,22 +751,56 @@ const TrainForm: React.FC<TrainFormProps> = ({
     );
   }
 
-  // The page's one way forward. Without a split, that is what is missing.
-  // Nothing trained yet: the form's own button, which can be far down.
-  const next = !splits ? undefined : splits.length === 0 ? (
-    <NextStepButton label={NEXT_STEP_LABEL.split} onClick={() => navigate(splitViewPath(artifactAlias, askedLabel))} testId="next-split" />
-  ) : splits.some((s) => s.checkpoint) ? (
-    <NextStepButton label="Next: evaluate and export" onClick={() => navigate(`/training/${artifactAlias}/runs`)} testId="next-evaluate" />
-  ) : (
-    <NextStepButton
-      label="Next: start training"
-      onClick={() => {
-        startRef.current?.scrollIntoView({ block: 'center' });
-        startRef.current?.focus();
-      }}
-      testId="next-start"
-    />
-  );
+  const noTrainer = trainersFor(buildTrainingModelOptions(trainingCapabilities).map((o) => o.backend)).length === 0;
+  /** Why a run cannot be started now. The button says it to a mouse, the line below it to everybody. */
+  const startBlocked = !hasPendingRun
+    ? 'Pick a data split.'
+    : modelMissing
+    ? noTrainer
+      ? 'This service has no trainer that this page can start.'
+      : 'Pick a base model.'
+    : !checkpointChosen
+    ? 'Pick the checkpoint to start from.'
+    : trainerRefused
+    ? 'This page cannot start runs with this model.'
+    : trainerUnreachable
+    ? 'The training service did not answer.'
+    : !trainerOffered
+    ? 'Asking the training service which models it can train.'
+    : readiness.state === 'checking'
+    ? 'Checking what this split holds.'
+    : readiness.state === 'unusable'
+    ? readiness.reason
+    : !haveTrainingTarget
+    ? workersLoading
+      ? 'Looking for a site that accepts training runs.'
+      : 'No site is accepting training runs at the moment.'
+    : undefined;
+
+  // The page's one way forward: to what is still missing for a run, then to
+  // the form's own button, which can be far down, and after a run of THIS
+  // split to its result.
+  const show = (el: HTMLElement | null | undefined) => {
+    el?.scrollIntoView({ block: 'center' });
+    el?.focus();
+  };
+  const inPicker = (what: string) => () => show(pickerRef.current?.querySelector<HTMLElement>(what));
+  const [nextLabel, goNext]: [string, () => void] = splits?.length === 0
+    ? [NEXT_STEP_LABEL.split, () => navigate(splitViewPath(artifactAlias, askedLabel))]
+    : !hasPendingRun
+    ? ['Next: pick a data split', () => show(document.getElementById('data-split'))]
+    : chosen?.checkpoint
+    ? ['Next: evaluate and export', () => navigate(`/training/${artifactAlias}/runs`)]
+    : !checkpointChosen
+    ? ['Next: pick a checkpoint', inPicker('select')]
+    : (modelMissing || trainerRefused) && noTrainer
+    ? ['Next: pick another service', inPicker('[data-part="advanced"]')]
+    : modelMissing || trainerRefused
+    ? ['Next: pick a base model', inPicker('[data-part="base-models"] button:not(:disabled)')]
+    : readiness.state === 'unusable'
+    ? ['Next: change the data split', () => navigate(splitViewPath(artifactAlias, pendingLabel))]
+    : ['Next: start training', () => show(startRef.current)];
+  const next = splits ? <NextStepButton label={nextLabel} onClick={goNext} testId="train-next" /> : undefined;
 
   return (
     <div className="max-w-4xl mx-auto">
@@ -880,6 +915,7 @@ const TrainForm: React.FC<TrainFormProps> = ({
             </div>
           )}
           {hasPendingRun && (
+            <div ref={pickerRef}>
             <RunStartPicker
               alias={artifactAlias}
               modelType={baseModel}
@@ -901,6 +937,7 @@ const TrainForm: React.FC<TrainFormProps> = ({
               onExportedCheckpointIdChange={setExportedId}
               initCheckpointSupported={supportsInitCheckpoint(trainingCapabilities)}
             />
+            </div>
           )}
           {trainerRefused && (
             <div className="mb-3 px-3.5 py-2.5 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-800">
@@ -1071,34 +1108,8 @@ const TrainForm: React.FC<TrainFormProps> = ({
               ref={startRef}
               onClick={() => handleStartTraining()}
               disabled={starting || !canStart}
-              title={
-                !hasPendingRun
-                  ? 'Pick a data split.'
-                  : modelMissing
-                  ? trainersFor(buildTrainingModelOptions(trainingCapabilities).map((o) => o.backend)).length === 0
-                    ? 'This service has no trainer that this page can start.'
-                    : 'Pick a base model.'
-                  : !checkpointChosen
-                  ? 'Pick the checkpoint to start from.'
-                  : trainerRefused
-                  ? 'This page cannot start runs with this model.'
-                  : trainerUnreachable
-                  ? 'The training service did not answer.'
-                  : !trainerOffered
-                  ? 'Asking the training service which models it can train.'
-                  : readiness.state === 'checking'
-                    ? 'Checking what this split holds.'
-                    : readiness.state === 'unusable'
-                      ? readiness.reason
-                      : // A disabled button with no reason is the thing a
-                        // click-through complains about, so the new gate
-                        // explains itself in both of its states.
-                        !haveTrainingTarget
-                        ? workersLoading
-                          ? 'Looking for a site that accepts training runs.'
-                          : 'No site is accepting training runs at the moment.'
-                        : undefined
-              }
+              title={startBlocked}
+              aria-describedby={startBlocked ? 'start-blocked' : undefined}
               className={NEXT_STEP_CLASS}
             >
               {starting && <Spinner className="w-4 h-4 text-white" />}
@@ -1109,6 +1120,9 @@ const TrainForm: React.FC<TrainFormProps> = ({
               <span className="text-sm text-gray-600" role="status">
                 {startPhase}
               </span>
+            )}
+            {startBlocked && !starting && (
+              <span id="start-blocked" className="text-xs text-gray-500">{startBlocked}</span>
             )}
           </div>
         </div>
