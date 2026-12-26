@@ -26,7 +26,7 @@ const mount = (over: Partial<React.ComponentProps<typeof LabelBar>> = {}) => {
   return props;
 };
 
-beforeEach(() => usePanelExpansion.setState({ open: { tools: true, labels: true, actions: true, info: true }, helpTexts: true }));
+beforeEach(() => usePanelExpansion.setState({ open: { tools: true, labels: true, actions: true }, helpTexts: true }));
 
 describe('the label bar on the annotate page', () => {
   it('lists every label with its number key, and marks the active one', () => {
@@ -144,5 +144,26 @@ describe('the label bar on the annotate page', () => {
   it('does not speak of an order when there is one label', () => {
     mount({ labels: labels.slice(0, 1), orderUnknown: true });
     expect(screen.queryByTestId('label-bar-note')).toBeNull();
+  });
+
+  it('marks a label as not in this image, unless it has masks there', async () => {
+    const onToggleNone = jest.fn();
+    mount({ onToggleNone, markedEmpty: new Set(['er']) });
+    const box = screen.getByLabelText('No er in this image');
+    expect(box).toBeChecked();
+    await userEvent.click(box);
+    expect(onToggleNone).toHaveBeenCalledTimes(1);
+  });
+
+  it('cannot mark a label with masks as not in this image', () => {
+    mount({ onToggleNone: jest.fn(), activeHasMasks: true });
+    expect(screen.getByLabelText('No er in this image')).toBeDisabled();
+  });
+
+  it('gives the description of every label on hover, with the help texts off too', () => {
+    usePanelExpansion.setState({ helpTexts: false });
+    mount();
+    expect(screen.getByTitle('er: Endoplasmic reticulum')).toBeInTheDocument();
+    expect(screen.getByTitle('mito')).toBeInTheDocument();
   });
 });

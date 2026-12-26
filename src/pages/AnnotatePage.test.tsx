@@ -399,3 +399,42 @@ it('stores masks that were there before in the colour of the label', async () =>
   await userEvent.click(await button('Save Annotation'));
   await waitFor(() => expect(colours).toEqual([['#e69f00']]), { timeout: 5000 });
 });
+
+it('goes to the image before and after this one, and asks before new work is dropped', async () => {
+  index.images = [{ stem: 'a' }, { stem: 'b' }, { stem: 'c' }];
+  open('b');
+  await shown('b');
+  await notLoading();
+  await userEvent.click(await button('Next image'));
+  await shown('c');
+  await notLoading();
+  expect(await button('Next image')).toBeDisabled();
+  draw();
+  confirm.mockReturnValue(false);
+  await userEvent.click(await button('Previous image'));
+  expect(confirm).toHaveBeenCalledTimes(1);
+  await shown('c');
+  confirm.mockReturnValue(true);
+  await userEvent.click(await button('Previous image'));
+  await shown('b');
+  expect(screen.getByTestId('annotate-image-name')).toHaveTextContent('b');
+});
+
+it('takes the mark of a label that is not in the image, and stores it', async () => {
+  written = [];
+  global.fetch = (async (url: string, init?: any) => {
+    if (init?.method === 'PUT' && url === 'g') written.push(JSON.parse(await textOf(init.body)).features.length);
+    return { ok: true, status: 200, json: async () => ({}), text: async () => '' };
+  }) as any;
+  index.images = [{ stem: 'a' }, { stem: 'b' }];
+  open('a');
+  await shown('a');
+  await notLoading();
+  await userEvent.click(screen.getByLabelText('No cells in this image'));
+  index.my_annotations = { cells: { a: { latest_ts: '1' } } };
+  await userEvent.click(await button('Save Annotation'));
+  await shown('b');
+  expect(written).toEqual([0]);
+  await notLoading();
+  await waitFor(() => expect(screen.getByLabelText('No cells in this image')).not.toBeChecked());
+});

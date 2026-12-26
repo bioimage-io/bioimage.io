@@ -209,6 +209,8 @@ export interface BoxItem {
   active?: boolean;
   /** One of the AI tools, which share a tint. */
   ai?: boolean;
+  /** Turns something on and off, and is on now. Shown with a switch. */
+  on?: boolean;
   /** Something the user should look at. The text shows also without help texts. */
   notice?: string;
   disabled?: boolean;
@@ -232,6 +234,19 @@ const tintOf = ({ active, ai }: BoxItem) => {
   };
 };
 
+/** Whether an item that turns something on and off is on. The whole row is the button. */
+const SwitchMark: React.FC<{ on: boolean }> = ({ on }) => (
+  <Box aria-hidden="true" sx={{
+    width: 28, height: 16, p: '2px', borderRadius: 8, flexShrink: 0, alignSelf: 'center',
+    bgcolor: on ? 'primary.main' : 'rgba(15,23,42,0.28)', transition: 'background-color 140ms ease',
+  }}>
+    <Box sx={{
+      width: 12, height: 12, borderRadius: '50%', bgcolor: '#fff', transform: on ? 'translateX(12px)' : 'none',
+      transition: 'transform 140ms cubic-bezier(0.23, 1, 0.32, 1)', ...reducedMotionSx,
+    }} />
+  </Box>
+);
+
 const ItemRow: React.FC<{ item: BoxItem; side: 'left' | 'right' }> = ({ item, side }) => {
   const { isCompact, isStacked } = useResponsiveLayout();
   const helpTexts = usePanelExpansion((s) => s.helpTexts);
@@ -248,6 +263,7 @@ const ItemRow: React.FC<{ item: BoxItem; side: 'left' | 'right' }> = ({ item, si
             disabled={item.disabled}
             data-tool={item.id}
             aria-label={item.label ?? item.name}
+            {...(item.on === undefined ? {} : { role: 'switch', 'aria-checked': item.on })}
             sx={{
               display: 'flex', alignItems: text ? 'flex-start' : 'center', justifyContent: 'flex-start', gap: 1,
               px: 1, py: isCompact ? 1 : text ? 0.7 : 0.45, flex: 1, minWidth: 0, textAlign: 'left',
@@ -261,7 +277,7 @@ const ItemRow: React.FC<{ item: BoxItem; side: 'left' | 'right' }> = ({ item, si
             }}
           >
             <Box sx={{ ...iconSlotSx, color: colourOf(item, 'text.secondary'), mt: text ? 0.2 : 0 }}>{item.icon}</Box>
-            <Box sx={{ minWidth: 0 }}>
+            <Box sx={{ minWidth: 0, flex: item.on === undefined ? undefined : 1 }}>
               <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 0.6 }}>
                 <Typography variant="caption" fontWeight={600} color={colourOf(item, 'text.primary')} data-testid="row-title" sx={{ minWidth: 0 }}>
                   {item.name}
@@ -282,6 +298,7 @@ const ItemRow: React.FC<{ item: BoxItem; side: 'left' | 'right' }> = ({ item, si
                 </Typography>
               )}
             </Box>
+            {item.on !== undefined && <SwitchMark on={item.on} />}
           </ButtonBase>
         </span>
       </Tooltip>
@@ -311,7 +328,8 @@ export const ItemBox: React.FC<Omit<FloatingBoxProps, 'strip' | 'children'> & { 
               onClick={item.onClick}
               onDoubleClick={item.onDoubleClick}
               disabled={item.disabled}
-              sx={{ color: colourOf(item, 'inherit'), border: '1px solid', ...tintOf(item) }}
+              pressed={item.on}
+              sx={{ color: item.on ? 'primary.main' : colourOf(item, 'inherit'), border: '1px solid', ...tintOf(item) }}
             />
           ))}
         </React.Fragment>

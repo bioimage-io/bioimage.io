@@ -150,6 +150,7 @@ export async function openOmeTiffPyramid(url: string): Promise<DecodedPyramid> {
   );
 
   return {
+    facts: { channels: level0.getSamplesPerPixel() },
     levels: levels.map(({ width, height }) => ({ width, height })),
 
     async readLevelAsImageData(level: number): Promise<ImageData> {

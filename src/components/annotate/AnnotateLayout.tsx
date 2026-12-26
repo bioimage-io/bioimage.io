@@ -10,7 +10,6 @@ interface AnnotateLayoutProps {
   tools: React.ReactNode;
   labels: React.ReactNode;
   actions: React.ReactNode;
-  info: React.ReactNode;
   save: React.ReactNode;
 }
 
@@ -21,14 +20,14 @@ const Slot: React.FC<{ name: string; sx?: object; children: React.ReactNode }> =
 );
 
 /**
- * The places of the four boxes and the Save button: tools and labels on the
- * left, actions, image information and Save on the right.
+ * The places of the three boxes and of Save: tools and labels on the left,
+ * actions and Save on the right.
  *
  * Every box is an item of a flex column, so two of them cannot lie on each
  * other whatever they hold. When a side is too low for its boxes they get
  * smaller and scroll inside. Save never gets smaller.
  */
-const AnnotateLayout: React.FC<AnnotateLayoutProps> = ({ tools, labels, actions, info, save }) => {
+const AnnotateLayout: React.FC<AnnotateLayoutProps> = ({ tools, labels, actions, save }) => {
   const { isStacked, isLow, isTight } = useResponsiveLayout();
   const { open, closeAll, reopenStored } = usePanelExpansion();
   const wasTight = useRef(false);
@@ -68,11 +67,7 @@ const AnnotateLayout: React.FC<AnnotateLayoutProps> = ({ tools, labels, actions,
         </Box>
         <Box sx={{ ...column, ...shrink('actions') }} data-testid="annotate-boxes-bottom">
           <Slot name="actions" sx={shrink('actions')}>{actions}</Slot>
-          {/* Closed, the information stands beside Save. Open, above it. */}
-          <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: GAP, flexShrink: 0 }}>
-            <Slot name="info">{info}</Slot>
-            <Box data-box="save" sx={{ ml: 'auto' }}>{save}</Box>
-          </Box>
+          <Box data-box="save" sx={{ alignSelf: 'flex-end', flexShrink: 0 }}>{save}</Box>
         </Box>
       </Box>
     );
@@ -88,10 +83,7 @@ const AnnotateLayout: React.FC<AnnotateLayoutProps> = ({ tools, labels, actions,
       </Box>
       <Box sx={{ ...column, alignItems: 'flex-end', justifyContent: 'space-between' }}>
         <Slot name="actions">{actions}</Slot>
-        <Box sx={{ ...column, alignItems: 'flex-end', flexShrink: 0 }}>
-          <Slot name="info">{info}</Slot>
-          <Box data-box="save">{save}</Box>
-        </Box>
+        <Box data-box="save" sx={{ flexShrink: 0 }}>{save}</Box>
       </Box>
     </Box>
   );

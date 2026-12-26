@@ -14,6 +14,7 @@
  * I/O shell around it.
  */
 
+import { ngffFacts } from './imageFacts';
 import { FetchStore, get, open, slice } from 'zarrita';
 import { orderPyramidLevels, rastersToRgba } from './omeTiffPyramid';
 import {
@@ -77,7 +78,7 @@ export async function openNgffPyramid(
 
   const roles = axisRoles(axes, arrays[0].shape.length);
   const levels = orderPyramidLevels(
-    arrays.map((array) => ({ array, ...levelDims(array.shape, roles) })),
+    arrays.map((array, i) => ({ array, path: datasetPaths[i], ...levelDims(array.shape, roles) })),
   );
   // The full extent of the finest level, which is the coordinate system the
   // region is expressed in. Read after ordering, because `datasets[]` order is
@@ -143,6 +144,8 @@ export async function openNgffPyramid(
   }
 
   return {
+    facts: ngffFacts(group.attrs, axes, { path: levels[0].path, shape: levels[0].array.shape as number[] }),
+
     // Reported as the patch, so `levelForLongAxis`, the OpenLayers extent and
     // the materialisation size check all reason about what is actually
     // readable here rather than about the slide behind it.

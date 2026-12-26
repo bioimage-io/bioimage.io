@@ -1,10 +1,9 @@
 import React from 'react';
-import { act, render, screen, within } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useAnnotationStore } from '../../store/annotationStore';
 import ActionPanel from './ActionPanel';
 import AnnotateLayout from './AnnotateLayout';
-import ImageInfoBox from './ImageInfoBox';
 import SaveButton from './SaveButton';
 import ToolBar from './ToolBar';
 import { usePanelExpansion } from './hooks/usePanelExpansion';
@@ -13,7 +12,7 @@ import { usePanelExpansion } from './hooks/usePanelExpansion';
 
 const act_ = {
   onUndo: jest.fn(), onResetView: jest.fn(), onZoomIn: jest.fn(), onZoomOut: jest.fn(), onClearAll: jest.fn(),
-  onToggleCLAHE: jest.fn(), onOpenMaskFilter: jest.fn(), onUploadAnnotation: jest.fn(),
+  onToggleCLAHE: jest.fn(), onOpenMaskFilter: jest.fn(), onUploadAnnotation: jest.fn(), onShowTutorial: jest.fn(),
 };
 const save = jest.fn();
 const Page: React.FC<{ isSaving?: boolean; lowContrast?: boolean }> = ({ isSaving = false, lowContrast = false }) => (
@@ -21,13 +20,12 @@ const Page: React.FC<{ isSaving?: boolean; lowContrast?: boolean }> = ({ isSavin
     tools={<ToolBar onOpenCellposeConfig={jest.fn()} onOpenSamBoxConfig={jest.fn()} cellposeAvailable microSamAvailable isRunningCellpose={false} />}
     labels={null}
     actions={<ActionPanel {...act_} isCLAHEActive={false} isLowContrast={lowContrast} />}
-    info={<ImageInfoBox imageName="nuclei 7" />}
     save={<SaveButton onSave={save} isSaving={isSaving} />}
   />
 );
 const tools = () => screen.getByRole('toolbar', { name: 'Annotation tools' });
 const actions = () => screen.getByRole('toolbar', { name: 'Annotation actions' });
-const names = (box: HTMLElement) => within(box).getAllByRole('button').map((b) => b.getAttribute('aria-label'));
+const names = (box: HTMLElement) => Array.from(box.querySelectorAll('button')).map((b) => b.getAttribute('aria-label'));
 
 /** A window of this size, as the layout asks for it. */
 const windowOf = (width: number, height: number) => {
@@ -46,16 +44,17 @@ beforeEach(() => {
   jest.clearAllMocks();
   localStorage.clear();
   windowOf(1920, 1080);
-  usePanelExpansion.setState({ open: { tools: true, labels: true, actions: true, info: true }, helpTexts: true });
+  usePanelExpansion.setState({ open: { tools: true, labels: true, actions: true }, helpTexts: true });
   useAnnotationStore.setState({ canUndo: true, imageWidth: 520, imageHeight: 696 });
 });
 
-it('Actions holds the image group, then the annotations group, and no Save', () => {
+it('Actions holds the image group, the annotations group and the help, and no Save', () => {
   render(<Page />);
   expect(names(actions())).toEqual([
     'Collapse actions',
     'Fit to Image', 'Zoom In', 'Zoom Out', 'Enhance Contrast',
     'Undo', 'Clear All masks of this label', 'Filter Masks by Area', 'Import Annotation',
+    'Show tutorial', 'Show help texts',
   ]);
 });
 
@@ -81,10 +80,11 @@ it('keeps Save out of the boxes, the same size and colour while it saves', async
   expect(button.closest('[data-box]')).toHaveAttribute('data-box', 'save');
 });
 
-it('leaves only names and keys without the help texts, and remembers it', () => {
+it('leaves only names and keys without the help texts, and remembers it', async () => {
   render(<Page lowContrast />);
   expect(screen.getAllByTestId('row-help').length).toBeGreaterThan(10);
-  act(() => usePanelExpansion.getState().toggleHelpTexts());
+  await userEvent.click(screen.getByRole('switch', { name: 'Show help texts', checked: true }));
+  expect(screen.getByRole('switch', { name: 'Show help texts' })).not.toBeChecked();
   // What is wrong with the image is not a help text.
   expect(screen.getAllByTestId('row-help').map((e) => e.textContent)).toEqual(['Low contrast detected']);
   expect(within(tools()).getByRole('button', { name: 'Draw Mask' })).toHaveTextContent('Draw MaskD');
@@ -96,7 +96,7 @@ jest.setTimeout(30_000);
 it('closes each box alike, and every icon keeps its name', async () => {
   render(<Page />);
   const open = names(actions());
-  for (const noun of ['toolbar', 'actions', 'image information']) {
+  for (const noun of ['toolbar', 'actions']) {
     await userEvent.click(screen.getByRole('button', { name: `Collapse ${noun}` }));
     expect(screen.getByRole('button', { name: `Expand ${noun}` })).toBeInTheDocument();
   }
@@ -104,7 +104,6 @@ it('closes each box alike, and every icon keeps its name', async () => {
   expect(within(tools()).queryByText('Draw Mask')).toBeNull();
   await userEvent.click(within(tools()).getByRole('button', { name: 'Cut Mask' }));
   expect(useAnnotationStore.getState().activeTool).toBe('cutter');
-  expect(screen.getByRole('button', { name: /^Image info: nuclei 7\. 520×696 px/ })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Save Annotation' })).toBeInTheDocument();
 });
 
@@ -127,17 +126,17 @@ it('has one box open at a time on a phone', async () => {
   render(<Page />);
   await userEvent.click(screen.getByRole('button', { name: 'Expand toolbar' }));
   await userEvent.click(screen.getByRole('button', { name: 'Expand actions' }));
-  expect(usePanelExpansion.getState().open).toEqual({ tools: false, labels: false, actions: true, info: false });
+  expect(usePanelExpansion.getState().open).toEqual({ tools: false, labels: false, actions: true });
 });
 
 it('opens the boxes again as they were left, once the page is large again', () => {
   localStorage.setItem('bioimage-labels-expanded', 'false');
   windowOf(700, 600);
   const { rerender } = render(<Page />);
-  expect(Object.values(usePanelExpansion.getState().open)).toEqual([false, false, false, false]);
+  expect(Object.values(usePanelExpansion.getState().open)).toEqual([false, false, false]);
   windowOf(1366, 768);
   rerender(<Page />);
-  expect(usePanelExpansion.getState().open).toEqual({ tools: true, labels: false, actions: true, info: true });
+  expect(usePanelExpansion.getState().open).toEqual({ tools: true, labels: false, actions: true });
 });
 
 it('lets only the half of a phone page with an open box give way', async () => {
@@ -165,4 +164,14 @@ it('moves the focus along when a box is opened or closed with the keyboard', asy
   expect(screen.getByRole('button', { name: 'Expand actions' })).toHaveFocus();
   await userEvent.keyboard('{Enter}');
   expect(screen.getByRole('button', { name: 'Collapse actions' })).toHaveFocus();
+});
+
+it('shows the tutorial from the Actions box, open and closed', async () => {
+  render(<Page />);
+  await userEvent.click(screen.getByRole('button', { name: 'Show tutorial' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Collapse actions' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Show tutorial' }));
+  expect(act_.onShowTutorial).toHaveBeenCalledTimes(2);
+  await userEvent.click(screen.getByRole('button', { name: 'Show help texts', pressed: true }));
+  expect(screen.getByRole('button', { name: 'Show help texts' })).toHaveAttribute('aria-pressed', 'false');
 });
