@@ -1,13 +1,15 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Editor from '@monaco-editor/react';
 import yaml from 'js-yaml';
 import { useHyphaStore } from '../store/hyphaStore';
 import { ArtifactInfo } from '../types/artifact';
+import { wrongPermission } from '../utils/permissionCodes';
 
 interface ArtifactAdminProps {
   artifactId: string;
   artifactInfo: ArtifactInfo;
-  onUpdate?: () => void;
+  /** Given what was saved. It is in the draft now, also when there was none before. */
+  onUpdate: (saved: ArtifactInfo) => void;
 }
 
 const ArtifactAdmin: React.FC<ArtifactAdminProps> = ({ artifactId, artifactInfo, onUpdate }) => {
@@ -21,8 +23,11 @@ const ArtifactAdmin: React.FC<ArtifactAdminProps> = ({ artifactId, artifactInfo,
     severity: 'info' | 'success' | 'error';
   } | null>(null);
 
+  // What was saved here comes back as the record of the page. What is typed meanwhile stays.
+  const savedHere = useRef<ArtifactInfo['manifest'] | null>(null);
+
   useEffect(() => {
-    if (artifactInfo) {
+    if (artifactInfo && artifactInfo.manifest !== savedHere.current) {
       try {
         // Convert artifact info to YAML
         const content = yaml.dump(artifactInfo, {
@@ -56,11 +61,15 @@ const ArtifactAdmin: React.FC<ArtifactAdminProps> = ({ artifactId, artifactInfo,
 
       // Parse YAML content back to object
       const updatedArtifact = yaml.load(yamlContent) as ArtifactInfo;
+      const wrong = wrongPermission(updatedArtifact.config?.permissions);
+      if (wrong) throw new Error(wrong);
 
       // Call artifactManager.edit with the updated data
       await artifactManager.edit({
         artifact_id: artifactId,
-        version: "stage",
+        // The draft stays one. Without this the server publishes it. A `version` here would also turn a new
+        // version that is being prepared into a change of the published one.
+        stage: true,
         manifest: updatedArtifact.manifest,
         config: updatedArtifact.config,
         type: updatedArtifact.type,
@@ -73,10 +82,8 @@ const ArtifactAdmin: React.FC<ArtifactAdminProps> = ({ artifactId, artifactInfo,
         severity: 'success'
       });
 
-      // Just notify parent to refresh the artifact data
-      if (onUpdate) {
-        onUpdate();
-      }
+      savedHere.current = updatedArtifact.manifest;
+      onUpdate(updatedArtifact);
     } catch (err) {
       console.error('Error saving changes:', err);
       setStatus({

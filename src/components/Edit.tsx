@@ -1484,6 +1484,12 @@ const Edit: React.FC = () => {
     return false;
   };
 
+  /** A save there makes a draft when there was none. Without knowing it, a publish would throw that draft away. */
+  const handleRecordSaved = ({ manifest, config, type }: ArtifactInfo) => {
+    setArtifactInfo(prev => prev && { ...prev, manifest, config, type, staging: prev.staging ?? [{ _intent: 'edit_version' }] } as ArtifactInfo);
+    setHasStagedVersion(true);
+  };
+
   const handlePublish = async () => {
     try {
       setUploadStatus({
@@ -1813,6 +1819,7 @@ const Edit: React.FC = () => {
           isStoredReportOutdated={isTestReportOutdated}
           rdfFileName={rdfFileName}
           checklist={reviewChecklist}
+          onRecordSaved={handleRecordSaved}
         />
       );
     }

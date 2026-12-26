@@ -19,6 +19,8 @@ interface Version {
 }
 
 interface ReviewPublishArtifactProps {
+  /** The record that the Advanced Artifact Editor has saved into the draft. */
+  onRecordSaved: (saved: ArtifactInfo) => void;
   artifactInfo: ArtifactInfo | null;
   artifactId: string;
   isStaged: boolean;
@@ -54,6 +56,7 @@ interface ReviewPublishArtifactProps {
 }
 
 const ReviewPublishArtifact: React.FC<ReviewPublishArtifactProps> = ({
+  onRecordSaved,
   artifactInfo,
   artifactId,
   isStaged,
@@ -445,7 +448,7 @@ const ReviewPublishArtifact: React.FC<ReviewPublishArtifactProps> = ({
               <ArtifactAdmin 
                 artifactId={artifactId} 
                 artifactInfo={artifactInfo}
-                onUpdate={() => {/* Add refresh handler if needed */}}
+                onUpdate={onRecordSaved}
               />
             </div>
           )}
