@@ -193,7 +193,7 @@ from pydantic import Field
 @bioengine.app(
     num_cpus=2,
     gpu_memory_mb=8192,
-    pip=["cellpose>=4.0", "httpx>=0.28", "zarr>=3.0.8"],
+    pip=["cellpose==4.2.1.1", "httpx>=0.28", "zarr>=3.0.8"],
 )
 class CellposeOnBIA:
     @bioengine.method
@@ -329,7 +329,7 @@ from pydantic import Field
     num_cpus=2,
     gpu_memory_mb=8192,
     pip=[
-        "cellpose>=4.0",
+        "cellpose==4.2.1.1",
         "httpx>=0.28",
         "zarr>=3.0.8",
         "numpy==1.26.4",  # match the worker's numpy ABI to avoid Zarr import-time crashes

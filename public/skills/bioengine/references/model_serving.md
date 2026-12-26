@@ -24,7 +24,7 @@ from pydantic import Field
     num_cpus=4,
     gpu_memory_mb=-1,            # a whole GPU: this deployment keeps 4 variants warm
     memory_mb=8 * 1024,
-    pip=["cellpose>=4.0"],
+    pip=["cellpose==4.2.1.1"],
 )
 class CachedSegmentation:
     def __init__(self):
@@ -251,7 +251,7 @@ async def async_init(self) -> None:
 ```python
 # In runtime_env.pip:
 #   - git+https://github.com/instanseg/instanseg.git@main
-#   - cellpose>=4.0
+#   - cellpose==4.2.1.1
 
 async def async_init(self) -> None:
     from instanseg import InstanSeg
