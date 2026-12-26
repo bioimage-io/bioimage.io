@@ -389,6 +389,7 @@ describe('the way from the dataset page to the Train page', () => {
 
   it('does not take the training of one split for that of another', async () => {
     mockListSplits.mockResolvedValue([summary('old', { checkpoint: { session_id: 's1' } }), summary('fresh')]);
+    mockGetDatasetIndex.mockResolvedValue({ images: [], labels: [{ name: LABEL }] });
     mockGetTrainingUrls.mockResolvedValue({ train: [{ stem: 'a' }], test: [] });
     trainPage(`?label=${LABEL}&split=fresh`);
     await screen.findByLabelText('Data split');
@@ -930,7 +931,7 @@ describe('which trainers the page offers', () => {
     trainPage();
     expect(await screen.findByText(/has no trainer that this page can start\. Pick another service under Advanced/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Next: pick another service' }));
-    expect(screen.getByRole('button', { name: 'Advanced' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: /^Advanced/ })).toHaveFocus();
     expect(screen.queryByRole('button', { name: 'Base' })).toBeNull();
     const next = screen.getByRole('button', { name: 'Start training' });
     await waitFor(() => expect(next).toHaveAttribute('title', 'This service has no trainer that this page can start.'));
