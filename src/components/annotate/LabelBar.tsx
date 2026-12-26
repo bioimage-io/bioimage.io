@@ -79,7 +79,9 @@ const LabelBar: React.FC<LabelBarProps> = ({
   // The owner's short description of the active label, from the label itself
   // (`guide`), so it follows every switch, by row or by number key. Nothing is
   // shown when there is none, or while it has not been read.
-  const description = helpTexts ? activeLabel.guide?.trim() || '' : '';
+  const description = helpTexts
+    ? activeLabel.guide?.trim() || (activeLabel.guideState === 'unavailable' ? 'The description could not be loaded.' : '')
+    : '';
   const exampleViews =
     examples?.status === 'ready' && (examples.label === undefined || examples.label === activeLabel.id)
       ? examples.examples.slice(0, 3)

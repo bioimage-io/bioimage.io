@@ -15,19 +15,27 @@ const UNITS: Record<string, string> = {
   millimeter: 'mm', millimetre: 'mm', angstrom: 'Å',
 };
 
-const number = (value: number) => String(Number(value.toPrecision(3)));
+const number = (value: number) => String(value >= 1000 ? Math.round(value) : Number(value.toPrecision(4)));
 
 /** The facts of an OME-Zarr image: its axes, and the shape and scale of its finest level. */
 export function ngffFacts(
   attrs: unknown,
   axes: readonly { name: string }[],
   finest: { path: string; shape: readonly number[] },
+  /** Which dimension holds the channels, as the viewer decided it. */
+  channelAxis: number | null,
 ): ImageFacts {
+  // Axes that do not fit the dimensions say nothing about them.
+  const fits = axes.length === finest.shape.length;
   const at = (name: string) => axes.findIndex((axis) => axis.name.toLowerCase() === name);
-  const count = (name: string) => (at(name) >= 0 ? Number(finest.shape[at(name)]) || undefined : undefined);
-  const facts: ImageFacts = { channels: count('c'), timePoints: count('t'), slices: count('z') };
+  const count = (name: string) => (fits && at(name) >= 0 ? Number(finest.shape[at(name)]) || undefined : undefined);
+  const facts: ImageFacts = {
+    channels: channelAxis === null ? undefined : Number(finest.shape[channelAxis]) || undefined,
+    timePoints: count('t'), slices: count('z'),
+  };
 
   const root = attrs as any;
+  if (!fits) return facts;
   const multiscales: any[] = root?.ome?.multiscales ?? root?.multiscales ?? [];
   const same = (path: unknown) => typeof path === 'string' && (path === finest.path || finest.path.endsWith(`/${path}`));
   for (const multiscale of Array.isArray(multiscales) ? multiscales : []) {

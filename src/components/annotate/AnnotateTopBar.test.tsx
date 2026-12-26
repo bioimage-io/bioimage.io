@@ -29,7 +29,12 @@ it('opens the images beside this one, and offers none past the ends', async () =
   const p = mount({ next: null });
   await userEvent.click(screen.getByRole('button', { name: 'Previous image' }));
   expect(p.onOpenImage).toHaveBeenCalledWith('scan_0001');
-  expect(screen.getByRole('button', { name: 'Next image' })).toBeDisabled();
+  const last = screen.getByRole('button', { name: 'Next image' });
+  last.focus();
+  expect(last).toHaveAttribute('aria-disabled', 'true');
+  await userEvent.keyboard('{Enter}');
+  expect(last).toHaveFocus();
+  expect(p.onOpenImage).toHaveBeenCalledTimes(1);
 });
 
 it('shows the details only when asked, and only those that are known', async () => {
@@ -65,4 +70,12 @@ it('keeps the page when leaving by the logo is refused', async () => {
   link.dispatchEvent(click);
   expect(p.mayLeave).toHaveBeenCalled();
   expect(click.defaultPrevented).toBe(true);
+});
+
+it('opens no other image while this one is being worked on', async () => {
+  const p = mount({ busy: true });
+  await userEvent.click(screen.getByRole('button', { name: 'Next image' }));
+  await details();
+  expect(screen.getByRole('button', { name: 'Browse all images' })).toBeDisabled();
+  expect(p.onOpenImage).not.toHaveBeenCalled();
 });

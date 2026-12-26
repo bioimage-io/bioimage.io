@@ -1134,6 +1134,16 @@ print('CLAHE packages ready')
   const datasetRoleRef = useRef<string | null>(null);
   datasetRoleRef.current = datasetIndex?.role ?? null;
   useEffect(() => () => waitingRef.current?.abort(), []);
+  /**
+   * For work that takes a while: asked again before its result is used, it says
+   * whether the page still shows, and is not about to leave, the image the work
+   * began on. Otherwise the result would land on another image.
+   */
+  const watchImage = useCallback(() => {
+    const load = imageLoadSeqRef.current;
+    return () => imageLoadSeqRef.current === load;
+  }, []);
+
   const loadImageByStem = useCallback(async (stem: string, showBanner = true) => {
     if (!service || !serviceConfig) return;
     const mySeq = ++imageLoadSeqRef.current;
@@ -1454,8 +1464,11 @@ print('CLAHE packages ready')
   const advanceToNextImage = useCallback(async () => {
     if (!service || !serviceConfig) return;
     try {
+      const sameImage = watchImage();
       const index = await service.getDatasetIndex();
       setDatasetIndex(index);
+      // The user has opened another image meanwhile, and that one stays.
+      if (!sameImage()) return;
       const next = nextImage(index, serviceConfig.label);
       if (!('stem' in next)) {
         showNoNextImage(next, serviceConfig.label);
@@ -1466,7 +1479,7 @@ print('CLAHE packages ready')
       console.error('[AnnotatePage] Failed to advance to next image:', err);
       setError(err.message || 'Failed to load next image');
     }
-  }, [service, serviceConfig, showNoNextImage, loadImageByStem, setError]);
+  }, [service, serviceConfig, showNoNextImage, loadImageByStem, setError, watchImage]);
 
   // Open the image picker. The dataset index is already loaded, so this is
   // just a visibility toggle.
@@ -1536,11 +1549,13 @@ print('CLAHE packages ready')
       // One decode at a time (dev-rule #10); ignore boxes drawn mid-decode.
       if (samDecodeInFlightRef.current) return;
       samDecodeInFlightRef.current = true;
+      const sameImage = watchImage();
       const sourceUrl = originalImageUrl || imageUrl;
       const bannerId = addBanner('Decoding box with μSAM...', 'loading', 0);
       try {
         const polygons = await decodeSamBox(extent, imageWidth, imageHeight, sourceUrl, samBoxModelType);
         removeBanner(bannerId);
+        if (!sameImage()) return;
         if (!polygons || polygons.length === 0) {
           addBanner('No mask found in that box', 'warning', 4000);
           return;
@@ -1549,6 +1564,7 @@ print('CLAHE packages ready')
         if (!vs) return;
         // dev-rule #7: snapshot before mutating the vector source.
         const GeoJSON = (await import('ol/format/GeoJSON')).default;
+        if (!sameImage()) return;
         const fmt = new GeoJSON();
         pushUndo({ geojson: fmt.writeFeatures(vs.getFeatures()) });
         // Exclude the AI-decoded mask against already-existing annotations
@@ -1588,7 +1604,7 @@ print('CLAHE packages ready')
     },
     [
       service, imageUrl, originalImageUrl, imageWidth, imageHeight, samBoxModelType,
-      decodeSamBox, getVectorSource, pushUndo, addBanner, removeBanner,
+      decodeSamBox, getVectorSource, pushUndo, addBanner, removeBanner, watchImage,
     ],
   );
 
@@ -1706,6 +1722,7 @@ print('CLAHE packages ready')
   const handleRunCellpose = useCallback(async (cfgOverride?: CellposeConfig) => {
     const cfg = cfgOverride || cellposeConfig;
     if (!service || !imageUrl) return;
+    const sameImage = watchImage();
     // Segmentation uses the raw image by default. The "Use contrast enhanced
     // image" checkbox (only shown while CLAHE is active) opts a run into
     // sending the enhanced pixels instead. `deriveCellposeSource` is the one
@@ -1791,6 +1808,7 @@ print('CLAHE packages ready')
               const GeoJSON = (await import('ol/format/GeoJSON')).default;
               const fmt = new GeoJSON();
               pushUndo({ geojson: fmt.writeFeatures(vs.getFeatures()) });
+              if (!sameImage()) return;
               n = applyPolygonsAsPreview(vs, masks);
               forgetFlows();
             }
@@ -1834,6 +1852,7 @@ print('CLAHE packages ready')
               const GeoJSON = (await import('ol/format/GeoJSON')).default;
               const fmt = new GeoJSON();
               pushUndo({ geojson: fmt.writeFeatures(vs.getFeatures()) });
+              if (!sameImage()) return;
               n = applyPolygonsAsPreview(vs, masks);
               forgetFlows();
             }
@@ -1895,6 +1914,7 @@ print('CLAHE packages ready')
             const GeoJSON = (await import('ol/format/GeoJSON')).default;
             const fmt = new GeoJSON();
             pushUndo({ geojson: fmt.writeFeatures(vs.getFeatures()) });
+            if (!sameImage()) return;
             n = applyPolygonsAsPreview(vs, masks);
             forgetFlows();
             shownRunRef.current = shownRun(flowKey(cfg, currentImageStem, useEnhanced), cfg, true);
@@ -1945,7 +1965,7 @@ print('CLAHE packages ready')
     cellposeConfig, isCLAHEActive, claheEnhancedUrl, kernelReady, currentImageStem,
     ensureStoredEmbedding, runCellposeFlowsPipeline, applyPolygonsAsPreview, copyGate,
     getVectorSource, pushUndo, addBanner, removeBanner, deriveCellposeSource,
-    closeCellposeConfig, forgetFlows,
+    closeCellposeConfig, forgetFlows, watchImage,
   ]);
 
   // Re-run mask gen against the cached flows. Called by the dialog's
@@ -2203,6 +2223,7 @@ print('CLAHE packages ready')
     const sourceUrl = originalImageUrl || imageUrl;
 
     setIsApplyingCLAHE(true);
+    const sameImage = watchImage();
     closeCLAHEDialog();
     const bannerId = addBanner('Applying CLAHE contrast enhancement...', 'loading', 0);
 
@@ -2276,6 +2297,10 @@ print("CLAHE_RESULT:" + result_b64)
         },
       });
 
+      if (!sameImage()) {
+        removeBanner(bannerId);
+        return;
+      }
       if (hasError || !resultBase64) {
         removeBanner(bannerId);
         addBanner('CLAHE processing failed', 'error', 5000);
@@ -2308,7 +2333,7 @@ print("CLAHE_RESULT:" + result_b64)
     } finally {
       setIsApplyingCLAHE(false);
     }
-  }, [imageUrl, originalImageUrl, getImageLayer, executeCode, kernelPackagesInstalled, claheConfig, closeCLAHEDialog, addBanner, removeBanner]);
+  }, [imageUrl, originalImageUrl, getImageLayer, executeCode, kernelPackagesInstalled, claheConfig, closeCLAHEDialog, addBanner, removeBanner, watchImage]);
 
   const handleSaveUndo = useCallback(() => {
     const vs = getVectorSource?.();
@@ -2486,6 +2511,8 @@ print("CLAHE_RESULT:" + result_b64)
         // every exit in the bar has to ask for itself.
         mayLeave={confirmLeaveWithUnsavedWork}
         imageName={withheld ? null : currentImageStem}
+        // A save or a run belongs to the image it began on.
+        busy={isSaving || isRunningCellpose}
         previous={neighbours.previous}
         next={neighbours.next}
         position={neighbours.position}
@@ -2540,14 +2567,16 @@ print("CLAHE_RESULT:" + result_b64)
               onColourChange={setOwnColour}
               markedEmpty={markedEmpty}
               activeHasMasks={activeHasMasks}
-              onToggleNone={() =>
+              onToggleNone={() => {
+                // As much work as a mask, and lost the same way.
+                hasUnsavedRef.current = true;
                 setMarkedEmpty((prev) => {
                   const next = new Set(prev);
                   if (next.has(activeLabel.id)) next.delete(activeLabel.id);
                   else next.add(activeLabel.id);
                   return next;
-                })
-              }
+                });
+              }}
             />
           )}
           actions={(

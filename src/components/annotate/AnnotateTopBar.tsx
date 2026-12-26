@@ -33,6 +33,8 @@ export interface AnnotateTopBarProps {
   previous: string | null;
   next: string | null;
   onOpenImage: (stem: string) => void;
+  /** Another image cannot be opened now, because this one is being worked on. */
+  busy?: boolean;
   onBrowse: () => void;
   /** "3 of 10". */
   position?: string;
@@ -52,7 +54,7 @@ export interface AnnotateTopBarProps {
  * they are what tells "scan_0001" from "scan_0002".
  */
 const AnnotateTopBar: React.FC<AnnotateTopBarProps> = ({
-  backToDataset, onBack, mayLeave, imageName, previous, next, onOpenImage, onBrowse, position, facts, fineTunedRun, onNextTrain, account,
+  backToDataset, onBack, mayLeave, imageName, previous, next, onOpenImage, busy = false, onBrowse, position, facts, fineTunedRun, onNextTrain, account,
 }) => {
   const [open, setOpen] = useState(false);
   const nameRef = useRef<HTMLButtonElement | null>(null);
@@ -61,14 +63,15 @@ const AnnotateTopBar: React.FC<AnnotateTopBarProps> = ({
   const small = isSmallImageDims(width, height);
 
   const step = (stem: string | null, words: string, d: string) => (
-    <Tooltip title={stem ? `${words}: ${stem}` : `There is no ${words.toLowerCase()}`}>
+    <Tooltip title={busy ? 'Wait until this image is done' : stem ? `${words}: ${stem}` : `There is no ${words.toLowerCase()}`}>
       <span className="flex-shrink-0">
         <button
           type="button"
           aria-label={words}
-          disabled={!stem}
-          onClick={() => stem && onOpenImage(stem)}
-          className={`${CONTROL} flex w-8 items-center justify-center text-slate-700 hover:bg-white/70 disabled:text-slate-400 disabled:hover:bg-transparent disabled:active:scale-100`}
+          // Not `disabled`: at the last image that would take the focus away.
+          aria-disabled={busy || !stem || undefined}
+          onClick={() => { if (stem && !busy) onOpenImage(stem); }}
+          className={`${CONTROL} flex w-8 items-center justify-center ${stem && !busy ? 'text-slate-700 hover:bg-white' : 'cursor-default text-slate-400 active:scale-100'}`}
         >
           <Chevron d={d} />
         </button>
@@ -127,9 +130,9 @@ const AnnotateTopBar: React.FC<AnnotateTopBarProps> = ({
               aria-label={`${imageName}. Show image details`}
               title={imageName}
               data-testid="annotate-image-name"
-              className={`${CONTROL} flex min-w-0 max-w-[560px] items-center gap-1 px-2 text-[13px] font-semibold text-slate-900 hover:bg-white`}
+              className={`${CONTROL} flex min-w-0 max-w-[560px] items-center gap-1 overflow-hidden px-2 text-[13px] font-semibold text-slate-900 hover:bg-white`}
             >
-              <span className="flex min-w-0 whitespace-pre">
+              <span className="flex min-w-0 overflow-hidden whitespace-pre">
                 <span className="truncate">{imageName.slice(0, -8)}</span>
                 <span className="flex-shrink-0">{imageName.slice(-8)}</span>
               </span>
@@ -147,14 +150,15 @@ const AnnotateTopBar: React.FC<AnnotateTopBarProps> = ({
             type="button"
             onClick={onNextTrain}
             data-testid="annotate-next-train"
+            aria-label="Next: train"
             className={`${CONTROL} flex items-center gap-1 whitespace-nowrap bg-purple-600 pl-3 pr-2 text-[13px] font-semibold text-white hover:bg-purple-700`}
           >
-            Next: train
+            <span><span className="hidden sm:inline">Next: </span>train</span>
             <Chevron d={RIGHT} size={14} />
           </button>
         )}
-        {/* A block, or its icon stands on the text line, 4 px too high. */}
-        <div className="flex h-8 items-center [&_button]:block">{account}</div>
+        {/* The avatar as a block, or its icon stands on the text line, 4 px too high. */}
+        <div className="flex h-8 items-center [&_[aria-label^='User_profile']]:block">{account}</div>
       </div>
 
       <Popover
@@ -181,8 +185,9 @@ const AnnotateTopBar: React.FC<AnnotateTopBarProps> = ({
         )}
         <button
           type="button"
+          disabled={busy}
           onClick={() => { setOpen(false); onBrowse(); }}
-          className={`${CONTROL} mt-3 w-full border border-slate-300 bg-white text-[13px] font-semibold text-slate-800 hover:bg-slate-100`}
+          className={`${CONTROL} mt-3 w-full border border-slate-300 bg-white text-[13px] font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50`}
         >
           Browse all images
         </button>

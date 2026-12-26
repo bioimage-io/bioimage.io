@@ -258,12 +258,9 @@ test.describe('Share dialog annotation URL (§21 item 5)', () => {
 
     // Confirm the generated URL actually routes to the annotate page and
     // not e.g. the models list (the failure mode without the hash prefix).
-    // The back button's accessible name comes from its MUI Tooltip title
-    // ("Go back to the Colab session: ..."), not its visible "Session
-    // overview" label text.
     const url = new URL(annotationURL);
     await page.goto(url.pathname + url.search + url.hash);
-    await expect(page.getByRole('button', { name: /Go back to the Colab session/ })).toBeVisible({ timeout: 60000 });
+    await expect(page.getByRole('button', { name: /^Back/ })).toBeVisible({ timeout: 60000 });
     expect(page.url()).toContain('#/colab/annotate');
   });
 });

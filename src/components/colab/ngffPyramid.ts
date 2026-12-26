@@ -144,7 +144,7 @@ export async function openNgffPyramid(
   }
 
   return {
-    facts: ngffFacts(group.attrs, axes, { path: levels[0].path, shape: levels[0].array.shape as number[] }),
+    facts: ngffFacts(group.attrs, axes, { path: levels[0].path, shape: levels[0].array.shape as number[] }, roles.c),
 
     // Reported as the patch, so `levelForLongAxis`, the OpenLayers extent and
     // the materialisation size check all reason about what is actually
