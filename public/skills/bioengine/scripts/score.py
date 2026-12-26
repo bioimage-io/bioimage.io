@@ -8,11 +8,12 @@ The metric defaults of the intake (SKILL.md), one subcommand each:
   restore  PSNR or SSIM of restored images against clean targets
   tracks   TRA of a Cell Tracking Challenge result folder (needs `pip install py-ctcmetrics`)
 
-Every subcommand takes --goal VALUE and optionally --planned N (how many images or
+Every subcommand takes --goal VALUE, and optionally --planned N (how many images or
 sequences the intake planned to check for this one result, e.g. one model) and --beat
 (the goal is a baseline score, such as the zero-shot model's, that must be strictly beaten). It prints the metric, "n run of n planned"
 and the goal, then "Goal met." or "Goal not met." and what is missing. The exit code
-is 0 only when the goal is met.
+is 0 only when the goal is met. Without --goal, to measure a baseline, it prints the
+metric and judges nothing; the exit code is then 0 when every planned check ran.
 
 Images are matched by file stem across --pred and --truth. Reads .npy always, and
 .tif/.tiff with `tifffile` or .png with `imageio` when those are installed.
@@ -109,6 +110,16 @@ def ssim(pred, truth):
 # ---------------------------------------------------------------- report
 
 def report(metric_name, value, n_run, n_planned, goal, higher_is_better=True, missing=(), beat=False):
+    if goal is None:
+        shown = "n/a" if value is None else f"{value:.4g}"
+        complete = value is not None and n_run >= n_planned
+        print(f"{metric_name}: {shown} ({n_run} run of {n_planned} planned).")
+        print("No --goal given, so nothing was judged." + ("" if complete else
+              " Not every planned check ran" + (f": {', '.join(missing)}" if missing else "") + "."))
+        print(json.dumps({"metric": metric_name, "value": value, "n_run": n_run,
+                          "n_planned": n_planned, "goal": None, "goal_met": None}))
+        return 0 if complete else 1
+
     def passes(v):
         if beat:
             return v > goal if higher_is_better else v < goal
@@ -219,6 +230,8 @@ def self_test():
     with contextlib.redirect_stdout(io.StringIO()):
         assert report("F1", 0.72, 3, 3, 0.72) == 0 and report("F1", 0.72, 3, 3, 0.72, beat=True) == 1
         assert report("F1", 0.9, 2, 3, 0.72) == 1
+        assert report("F1", 0.72, 3, 3, None) == 0 and report("F1", 0.72, 2, 3, None) == 1
+        assert report("F1", None, 0, 3, None) == 1
     print("self-test passed: F1 1.0 on identical masks, 0.8 with one of three missed, "
           "no match below IoU 0.5, PSNR finite only for a changed image, a tie fails --beat, "
           "a missing run fails the goal.")
@@ -246,8 +259,10 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.self_test:
         return self_test()
-    if a.pred is None or a.truth is None or a.goal is None:
-        ap.error("--pred, --truth and --goal are required")
+    if a.pred is None or a.truth is None:
+        ap.error("--pred and --truth are required")
+    if a.beat and a.goal is None:
+        ap.error("--beat needs --goal, the baseline score to beat")
     return {"masks": cmd_masks, "counts": cmd_counts, "restore": cmd_restore, "tracks": cmd_tracks}[a.cmd](a)
 
 
