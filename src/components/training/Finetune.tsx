@@ -794,7 +794,10 @@ const TrainForm: React.FC<TrainFormProps> = ({
     annotate: [NEXT_STEP_LABEL.annotate, () => navigate(
       `/colab/annotate?${buildAnnotateQuery(artifactId, pendingLabel ?? '', readiness.state === 'unusable' ? readiness.stem : undefined)}`,
     )],
-    extend: ['Next: extend the data split', () => navigate(splitViewPath(artifactAlias, pendingLabel))],
+    // Images that are in it already and have no annotation (any more) need one.
+    extend: chosen?.n_train
+      ? [NEXT_STEP_LABEL.annotate, () => navigate(`/colab/annotate?${buildAnnotateQuery(artifactId, pendingLabel ?? '')}`)]
+      : ['Next: extend the data split', () => navigate(splitViewPath(artifactAlias, pendingLabel))],
     pick: pickSplit,
     again: ['Next: check the split again', () => setChecks((n) => n + 1)],
   };

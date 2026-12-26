@@ -344,23 +344,26 @@ describe('the way from the dataset page to the Train page', () => {
     await next('Next: save the split');
   });
 
-  it('asks before a step or its key leaves choices that are not saved', async () => {
+  it('asks on the page before a step or its key leaves choices that are not saved', async () => {
     five();
-    const ask = jest.spyOn(window, 'confirm').mockReturnValue(false);
     splitView();
     await userEvent.click(await next('Next: distribute the images'));
     fireEvent.keyDown(document.body, { key: '4' });
-    expect(ask).toHaveBeenCalledTimes(1);
+    const ask = await screen.findByRole('dialog');
+    expect(ask).toHaveTextContent('Leave this data split?');
+    // The dialog has the keys now.
+    fireEvent.keyDown(document.body, { key: '1' });
+    await userEvent.click(within(ask).getByRole('button', { name: 'Stay' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(where()).toMatch(/view=split/);
-    ask.mockReturnValue(true);
-    fireEvent.keyDown(document.body, { key: '4' });
-    await waitFor(() => expect(where()).toMatch(/^\/training\//));
-    ask.mockRestore();
+    await next('Next: save the split');
+    await userEvent.click(screen.getByTestId('flow-step-evaluate'));
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Leave' }));
+    await waitFor(() => expect(where()).toBe(`/training/${ALIAS}/runs`));
   });
 
   it('goes to no other step while the split is being saved', async () => {
     five();
-    const ask = jest.spyOn(window, 'confirm').mockReturnValue(true);
     mockCreateSplit.mockReturnValue(new Promise(() => {}));
     splitView();
     await userEvent.click(await next('Next: distribute the images'));
@@ -369,8 +372,7 @@ describe('the way from the dataset page to the Train page', () => {
     fireEvent.keyDown(document.body, { key: '1' });
     await userEvent.click(screen.getByTestId('flow-step-evaluate'));
     expect(where()).toMatch(/view=split/);
-    expect(ask).not.toHaveBeenCalled();
-    ask.mockRestore();
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('leads to the choice of a split on the Train page when there are several', async () => {
@@ -426,12 +428,15 @@ describe('the way from the dataset page to the Train page', () => {
       await next('Next: start training');
     });
 
-    it('leads to the split when that holds no training image', async () => {
-      mockGetTrainingUrls.mockResolvedValue({ train: [], test: [] });
-      trainPage();
-      await userEvent.click(await next('Next: extend the data split'));
-      expect(where()).toBe(`/colab/${ALIAS}?view=split&label=${LABEL}`);
-    });
+    it.each([[0, 'Next: extend the data split', /view=split/], [1, 'Next: annotate', /^\/colab\/annotate\?/]])(
+      'without an annotated training image, and %i of them in the split, leads to %s', async (n_train, label, to) => {
+        mockListSplits.mockResolvedValue([summary('saved', { n_train })]);
+        mockGetTrainingUrls.mockResolvedValue({ train: [], test: [] });
+        trainPage();
+        await userEvent.click(await next(label));
+        expect(where()).toMatch(to);
+      },
+    );
   });
 
   it('leads from the runs page to training while there is no run, and nowhere after', async () => {

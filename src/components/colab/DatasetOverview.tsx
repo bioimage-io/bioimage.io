@@ -25,6 +25,7 @@ import {
 } from './datasetApi';
 import { NEXT_STEP_LABEL, nextStepFor, visibleImageCount } from './datasetNextStep';
 import NextStepButton from './NextStepButton';
+import ConfirmDialog from '../annotate/ConfirmDialog';
 import FlowStepBar from './FlowStepBar';
 import { FlowStepId, flowStepPath, flowSteps, imagesAnnotatedForAnyLabel, rememberFlowCounts } from './datasetFlow';
 import {
@@ -858,11 +859,15 @@ const DatasetOverview: React.FC<DatasetOverviewProps> = ({
     [artifactId],
   );
   const flowFirstLabel = selectedLabel || labels?.[0]?.name || null;
-  const goToStep = (step: FlowStepId) => {
+  /** The step the user asked for while choices of the split are not saved. */
+  const [stepAfterSplit, setStepAfterSplit] = useState<FlowStepId | null>(null);
+  const goToStep = (step: FlowStepId, leaveChoices = false) => {
     // The split being saved belongs to this view.
     if (isSavingSplit) return;
-    if (splitViewOpen && hasUnsavedChoices(assignment)
-      && !window.confirm('What you chose for this data split is not saved. Leave it anyway?')) return;
+    if (splitViewOpen && hasUnsavedChoices(assignment) && !leaveChoices) {
+      setStepAfterSplit(step);
+      return;
+    }
     // Data and Labels are parts of THIS page.
     if ((step === 'data' || step === 'labels') && !splitViewOpen) revealSection(step);
     else navigate(flowStepPath(step, flowIds, flowFirstLabel));
@@ -2508,7 +2513,7 @@ print("Service registered successfully", end='')
       <div className="mb-3 px-3 py-2 bg-white border border-gray-200 rounded-xl">
         <FlowStepBar
           steps={flowStepsHere}
-          onGo={goToStep}
+          onGo={(step) => goToStep(step)}
           next={nextButton()}
         />
       </div>
@@ -3089,6 +3094,20 @@ print("Service registered successfully", end='')
           onSelect={(l) => navigateToAnnotate(navigate, artifactId, l)}
         />
       )}
+
+      <ConfirmDialog
+        open={stepAfterSplit !== null}
+        title="Leave this data split?"
+        message="What you chose for it is not saved."
+        confirmLabel="Leave"
+        cancelLabel="Stay"
+        onConfirm={() => {
+          const step = stepAfterSplit;
+          setStepAfterSplit(null);
+          if (step) goToStep(step, true);
+        }}
+        onCancel={() => setStepAfterSplit(null)}
+      />
 
       {showSplitLabelDialog && (
         <LabelSelectDialog
