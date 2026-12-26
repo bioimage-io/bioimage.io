@@ -217,7 +217,7 @@ All commands accept `--json` for machine-parseable output.
 >
 > Note the first one is **larger than the minimum** and still refused: on a parameterised model the size must be `min + n*step`, not merely `>= min`. The message names the nearest valid size(s) — use it instead of guessing. A value that is not a numpy array is refused too (`Input 'input0' did not resolve to a numpy array (got list)`), which is what you get from the natural-looking `arr.tolist()`.
 >
-> **Handle BOTH, because the grid check does not always run.** It is skipped — and the array queued instead of refused — when you pass `default_blocksize_parameter`, when the model is Cellpose (both tile, so an off-grid whole image is fine there), or when the pre-check's RDF read failed, which is the `checks_skipped` case further down. In that last case the same off-grid array becomes a job that fails *inside the runtime*, and you see it only by polling. So wrap the submit **and** check the polled state; neither alone catches every bad input. Full conditions in [references/api_reference.md](references/api_reference.md#infer).
+> **Handle BOTH, because the grid check does not always run.** It is skipped — and the array queued instead of refused — when you pass `default_blocksize_parameter`, when the model is Cellpose 4 (both tile, so an off-grid whole image is fine there), or when the pre-check's RDF read failed, which is the `checks_skipped` case further down. In that last case the same off-grid array becomes a job that fails *inside the runtime*, and you see it only by polling. So wrap the submit **and** check the polled state; neither alone catches every bad input. Full conditions in [references/api_reference.md](references/api_reference.md#infer).
 
 ## Input size — upload to a URL, and keep inline arrays small
 
@@ -2064,7 +2064,7 @@ SERVER log line and is not in your exception**, so do not grep your error for it
 `0.0` before and `0.0` after, and no `request_id` came back. So this is cheap to provoke deliberately
 while you work out a model's admissible sizes.
 
-**Which refusal you get depends on the size.** On a model with a fixed size, a SMALLER input gets the
+**Which refusal you get depends on the size.** On a model with a fixed input and output size, a SMALLER input gets the
 input-fit message (`the model declares a fixed 565`), and a LARGER one passes that check and gets the
 output message above. The input-fit check is skipped for a Cellpose 4 model and for a call that sets
 `default_blocksize_parameter`. Measured 2026-12-26 on `famous-fish` with 512x512 and with 600x850.

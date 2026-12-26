@@ -22,7 +22,7 @@ All of it runs as the user, with the user's own `HYPHA_TOKEN`. The dataset is pr
 
 Follow [annotation_screening.md](annotation_screening.md) step by step; it has the code for each step. The outline:
 
-1. Collect the images and convert each to PNG with a unique, filesystem-safe stem. Prefer at least 256 px per side: the annotation page's Cellpose assistant upsamples smaller images, which hurts its suggestions. Do not resize.
+1. Collect the images and convert each to PNG with a unique, filesystem-safe stem. Use `to_png_bytes` from [annotation_screening.md § Step 1](annotation_screening.md#step-1--collect-images): a plain conversion turns 16-bit images almost white or black. Prefer at least 256 px per side: the annotation page's Cellpose assistant upsamples smaller images, which hurts its suggestions. Do not resize.
 2. Create a staged `dataset` artifact in `bioimage-io/colab-annotations` with the user's token, alias `annotation-<base36 time>-<4 random>`, `manifest.owner` set to the user, and a description holding the task and the start date and time (that is how the user tells two datasets apart). Never commit it, and never make it public: the user shares it from the page if they want to.
 3. Upload each PNG to `images/<stem>.png` with `put_file`.
 4. Register it with the `annotation-broker` service (`register_dataset`, then `create_label` with one lower-case label name such as `screening`).
