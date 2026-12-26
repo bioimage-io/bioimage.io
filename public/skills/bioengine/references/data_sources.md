@@ -186,9 +186,10 @@ Both endpoints return Elasticsearch-style JSON. The shape that matters for strea
 
 ```python
 import bioengine
-import httpx
-import zarr
 from pydantic import Field
+
+# httpx, zarr and cellpose are imported inside the methods: the worker reads this
+# file before it has installed the pip list.
 
 @bioengine.app(
     num_cpus=2,
@@ -202,6 +203,8 @@ class CellposeOnBIA:
         query: str = Field(..., description="BIA search query, e.g. 'HeLa nuclei'"),
         max_results: int = Field(5, description="Maximum images to consider"),
     ) -> dict:
+        import httpx
+
         # 1. Search BIA directly — no BioEngine wrapper involved.
         async with httpx.AsyncClient(timeout=20) as client:
             r = await client.get(
@@ -244,8 +247,8 @@ class CellposeOnBIA:
 
         # 4. Run inference (Cellpose example — import in-method to keep cold start clean).
         from cellpose import models
-        model = models.Cellpose(model_type="cyto")
-        masks, *_ = model.eval(img, channels=[0, 0])
+        model = models.CellposeModel(gpu=True)  # Cellpose 4: one class, default weights cpsam_v2
+        masks, *_ = model.eval(img)
         return {
             "accession": first["accession"],
             "uri": first["uri"],
@@ -255,6 +258,7 @@ class CellposeOnBIA:
 
     def _fetch_2d(self, store):
         """Read the full-resolution array's first 2D slice via standard zarr API."""
+        import zarr
         group = zarr.open_group(store, mode="r")
         ms = group.attrs.get("ome", group.attrs)["multiscales"]
         level0 = group[ms[0]["datasets"][0]["path"]]
@@ -322,8 +326,11 @@ If you need the Zarr URL for an arbitrary IDR image id, the canonical path is to
 
 ```python
 import bioengine
-import csv, io, httpx, zarr
+import csv, io
 from pydantic import Field
+
+# httpx, zarr and cellpose are imported inside the methods: the worker reads this
+# file before it has installed the pip list.
 
 @bioengine.app(
     num_cpus=2,
@@ -342,6 +349,8 @@ class CellposeOnIDR:
         study: str = Field("idr0062", description="IDR study accession, e.g. 'idr0062'"),
         ngff_version: str = Field("0.4", description="OME-NGFF version row to filter to"),
     ) -> dict:
+        import httpx
+
         # 1. Pull the IDR OME-NGFF samples catalogue (CSV; ~16 KB) and filter.
         async with httpx.AsyncClient(timeout=20) as client:
             r = await client.get(
@@ -372,8 +381,8 @@ class CellposeOnIDR:
 
         # 4. Run inference (Cellpose example; import in-method to keep cold start clean).
         from cellpose import models
-        model = models.Cellpose(model_type="cyto")
-        masks, *_ = model.eval(img, channels=[0, 0])
+        model = models.CellposeModel(gpu=True)  # Cellpose 4: one class, default weights cpsam_v2
+        masks, *_ = model.eval(img)
         return {
             "study": study,
             "image_id": first["Representative Image ID"],
@@ -384,6 +393,7 @@ class CellposeOnIDR:
 
     def _fetch_2d(self, store):
         """Open the multiscale group and read a 2D slab from scale 0."""
+        import zarr
         root = zarr.open(store, mode="r")
         # IDR OME-NGFF v0.4 axes are typically (c, z, y, x) or (t, c, z, y, x);
         # navigate to scale-0 by name and pick the first 2D plane.

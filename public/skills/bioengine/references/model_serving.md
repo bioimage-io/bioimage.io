@@ -22,41 +22,52 @@ from pydantic import Field
 
 @bioengine.app(
     num_cpus=4,
-    gpu_memory_mb=-1,            # a whole GPU: this deployment keeps 4 variants warm
+    gpu_memory_mb=-1,            # a whole GPU: this deployment keeps 2 models warm
     memory_mb=8 * 1024,
-    pip=["cellpose==4.2.1.1"],
+    pip=[
+        "cellpose==4.2.1.1",
+        # only the two cpdino models need this
+        "dinov3 @ git+https://github.com/facebookresearch/dinov3@6876159a11b4df116f30f667f8c9888617df0751",
+    ],
 )
 class CachedSegmentation:
+    MODELS = ("cpsam_v2", "cpsam", "cpdino", "cpdino-vitb")   # the weights Cellpose 4 ships
+    MAX_WARM = 2                                              # your own capacity policy
+
     def __init__(self):
         self._models: dict = {}       # your own warm cache
         self._lock = asyncio.Lock()   # serialise GPU work + eviction
 
     async def _get_model(self, model_id: str):
+        if model_id not in self.MODELS:   # Cellpose would warn and load the default instead
+            raise ValueError(f"Unknown model {model_id!r}, choose one of {self.MODELS}")
         async with self._lock:
             if model_id not in self._models:
-                if len(self._models) >= 4:               # your own capacity policy
+                if len(self._models) >= self.MAX_WARM:
                     self._models.pop(next(iter(self._models)))
                     import gc; gc.collect()
                     import torch; torch.cuda.empty_cache()   # frees torch only — see caveat
                 from cellpose import models
-                self._models[model_id] = models.CellposeModel(model_type=model_id, gpu=True)
+                self._models[model_id] = models.CellposeModel(pretrained_model=model_id, gpu=True)
             return self._models[model_id]
 
     @bioengine.method
     async def segment(
         self,
         image: list,
-        model_id: str = Field("cyto3", description="Cellpose model variant"),
+        model_id: str = Field("cpsam_v2", description="cpsam_v2, cpsam, cpdino or cpdino-vitb"),
         diameter: float = Field(None, description="Cell diameter in pixels"),
     ) -> dict:
         import numpy as np
         model = await self._get_model(model_id)
         arr = np.array(image, dtype=np.float32)
-        masks, _, _ = model.eval(arr, diameter=diameter, channels=[0, 0])
+        masks, _, _ = model.eval(arr, diameter=diameter)
         return {"labels": masks.tolist(), "n_cells": int(masks.max())}
 ```
 
-**Capacity is yours to define** — the example evicts the oldest entry once four variants are warm. Tune to your GPU; a plain `dict` preserves insertion order, so `next(iter(...))` is a simple FIFO (swap in your own LRU if you track access order).
+**Capacity is yours to define** — the example evicts the oldest entry once two models are warm. Tune to your GPU; a plain `dict` preserves insertion order, so `next(iter(...))` is a simple FIFO (swap in your own LRU if you track access order).
+
+**Cellpose 4 selects weights with `pretrained_model`, not `model_type`.** It ignores `model_type` and `channels` with a warning, and an unknown `pretrained_model` name loads the default weights, also only with a warning. The names of Cellpose 3 (`cyto`, `cyto3`, `nuclei`) and the class `models.Cellpose` are gone. A path to your own checkpoint works as `pretrained_model` too.
 
 **VRAM cleanup caveat.** Dropping a model from `self._models` + `torch.cuda.empty_cache()` frees **torch** memory only. TensorFlow claims the whole GPU and does not release it within a process; onnxruntime holds its CUDA arena. If your deployment mixes frameworks, or you need a guaranteed "no VRAM left over" between calls, run each inference in a **subprocess** and let the OS reclaim the entire CUDA context on exit (this is what the built-in `model-runner` app does) rather than caching models in-process.
 
@@ -217,11 +228,11 @@ async def async_init(self) -> None:
     from huggingface_hub import hf_hub_download
     weights_path = hf_hub_download(
         repo_id="mouseland/cellpose-sam",
-        filename="cellpose_sam.pt",
+        filename="cpsam_v2",
         cache_dir="/tmp/hf_cache",
     )
     from cellpose import models
-    self._model = models.CellposeModel(pretrained_model=weights_path)
+    self._model = models.CellposeModel(pretrained_model=weights_path, gpu=True)  # without gpu=True it runs on the CPU
 ```
 
 ### Zenodo
@@ -265,14 +276,29 @@ async def async_init(self) -> None:
 For apps that run both inference and online fine-tuning:
 
 ```python
-@bioengine.app(num_cpus=8, gpu_memory_mb=-1, memory_mb=32 * 1024)
+import asyncio
+import bioengine
+from pydantic import Field
+
+@bioengine.app(num_cpus=8, gpu_memory_mb=-1, memory_mb=32 * 1024, pip=["cellpose==4.2.1.1"])
 class FineTuningDeployment:
-    def __init__(self): self._model = None; self._training = False
+    def __init__(self):
+        self._model = None
+        self._jobs: dict = {}     # run_id -> status, lost when the replica restarts
+        self._task = None
 
     @bioengine.async_init
     async def load(self):
         from cellpose import models
-        self._model = models.CellposeModel(model_type='cpsam', gpu=True)
+        self._model = await asyncio.to_thread(models.CellposeModel, gpu=True)   # cpsam_v2
+
+    @bioengine.method
+    async def segment(self, image: list) -> dict:
+        """Segment with the newest weights."""
+        import numpy as np
+        arr = np.array(image, dtype=np.float32)
+        masks, *_ = await asyncio.to_thread(self._model.eval, arr)
+        return {"labels": masks.tolist(), "n_cells": int(masks.max())}
 
     @bioengine.method
     async def start_finetuning(
@@ -283,9 +309,10 @@ class FineTuningDeployment:
         run_id: str = Field(..., description="Unique run ID"),
     ) -> dict:
         """Start fine-tuning in background — returns immediately."""
-        if self._training:
+        if self._task and not self._task.done():
             return {"status": "busy", "message": "Training already in progress"}
-        asyncio.create_task(self._train(images, masks, n_epochs, run_id))
+        self._jobs[run_id] = {"status": "running"}
+        self._task = asyncio.create_task(self._train(images, masks, n_epochs, run_id))
         return {"status": "started", "run_id": run_id}
 
     @bioengine.method
@@ -294,8 +321,24 @@ class FineTuningDeployment:
         return self._jobs.get(run_id, {"status": "not_found"})
 
     async def _train(self, images, masks, n_epochs, run_id):
-        self._training = True
-        loop = asyncio.get_event_loop()
-        await loop.run_in_executor(None, self._blocking_train, images, masks, n_epochs, run_id)
-        self._training = False
+        try:
+            self._model, losses = await asyncio.to_thread(self._blocking_train, images, masks, n_epochs)
+            self._jobs[run_id] = {"status": "completed", "train_losses": losses}
+        except Exception as e:
+            self._jobs[run_id] = {"status": "failed", "error": f"{type(e).__name__}: {e}"}
+
+    def _blocking_train(self, images, masks, n_epochs):
+        import tempfile
+        import numpy as np
+        from cellpose import models, train
+        model = models.CellposeModel(gpu=True)   # a copy of its own, so segment() keeps working
+        path, losses, _ = train.train_seg(
+            model.net,
+            train_data=[np.array(i, dtype=np.float32) for i in images],
+            train_labels=[np.array(m, dtype=np.int32) for m in masks],
+            n_epochs=n_epochs,
+            min_train_masks=1,          # the default leaves out images with fewer than 5 masks
+            save_path=tempfile.mkdtemp(),   # copy the file at `path` elsewhere to keep it
+        )
+        return models.CellposeModel(pretrained_model=str(path), gpu=True), [float(x) for x in losses]
 ```
