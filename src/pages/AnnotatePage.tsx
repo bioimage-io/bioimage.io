@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useState, useCallback, useMemo, useRef } from 'react';
-import { useLocation, Link, useNavigate } from 'react-router-dom';
-import { Box, CircularProgress, Typography, Alert, Button as MuiButton, IconButton as MuiIconButton, Tooltip, useMediaQuery, useTheme, Dialog, DialogTitle, DialogContent, DialogActions, List, ListItemButton, ListItemText, ListItemIcon } from '@mui/material';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { Box, CircularProgress, Typography, Alert, Button as MuiButton, Dialog, DialogTitle, DialogContent, DialogActions, List, ListItemButton, ListItemText, ListItemIcon } from '@mui/material';
 import LoginButton from '../components/LoginButton';
 import AnnotationViewer from '../components/annotate/AnnotationViewer';
 import ToolBar from '../components/annotate/ToolBar';
@@ -32,22 +32,17 @@ import { useSavedMasks } from '../components/annotate/hooks/useSavedMasks';
 import { useMicroSamDecoder } from '../components/annotate/hooks/useMicroSamDecoder';
 import { MICRO_SAM_MODEL_TYPE } from '../utils/microSamService';
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
-import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
-import ShortTextIcon from '@mui/icons-material/ShortText';
-import SubjectIcon from '@mui/icons-material/Subject';
 import { exportGeoJSON, renderInstanceSegmentationPNG } from '../components/annotate/exportAnnotation';
 import { importAnnotationFile } from '../components/annotate/importAnnotationFile';
 import { datasetColour, useAnnotationStore, Label } from '../store/annotationStore';
 import { useHyphaStore } from '../store/hyphaStore';
-import LabelChip from '../components/annotate/LabelChip';
+import AnnotateTopBar, { TOP_BAR_HEIGHT } from '../components/annotate/AnnotateTopBar';
 import LabelBar from '../components/annotate/LabelBar';
 import { useDatasetLabels } from '../components/annotate/hooks/useDatasetLabels';
 import { useLabelNumberKeys } from '../components/annotate/hooks/useLabelNumberKeys';
 import { imageUrlWhenHere, nextImage, NextImage, WAITING_TEXT, WaitingImageError } from '../components/annotate/waitingImage';
 import AnnotateLayout from '../components/annotate/AnnotateLayout';
-import ImageInfoBox from '../components/annotate/ImageInfoBox';
 import SaveButton from '../components/annotate/SaveButton';
-import { usePanelExpansion } from '../components/annotate/hooks/usePanelExpansion';
 
 import { useLabelExamples } from '../components/annotate/hooks/useLabelExamples';
 import { masksToClear, groupByLabel, labelSnapshot, planPerLabelSave, sourceOf } from '../components/annotate/perLabelSave';
@@ -209,8 +204,6 @@ const AnnotatePage: React.FC<AnnotatePageProps> = ({ backTo }) => {
     [trainPath, callerRole, sessionId, savedHere],
   );
 
-  const theme = useTheme();
-  const isMobile = useMediaQuery(theme.breakpoints.down('sm')); // < 600px
 
   const { service, loading: serviceLoading, error: serviceError, cellposeAvailable, microSamAvailable, retry: retryService, probeAvailability } = useHyphaService(serviceConfig);
   const { banners, addBanner, removeBanner } = useBanners();
@@ -987,8 +980,6 @@ print('CLAHE packages ready')
     return () => removeBanner(id);
   }, [drawsExample, currentImageStem, serviceConfig?.label, addBanner, removeBanner]);
 
-  const helpTexts = usePanelExpansion((st) => st.helpTexts);
-  const toggleHelpTexts = usePanelExpansion((st) => st.toggleHelpTexts);
   const setOwnColour = useAnnotationStore((st) => st.setOwnColour);
   const hiddenLabels = useAnnotationStore((st) => st.hiddenLabels);
   const toggleLabelHidden = useAnnotationStore((st) => st.toggleLabelHidden);
@@ -1143,6 +1134,16 @@ print('CLAHE packages ready')
   const datasetRoleRef = useRef<string | null>(null);
   datasetRoleRef.current = datasetIndex?.role ?? null;
   useEffect(() => () => waitingRef.current?.abort(), []);
+  /**
+   * For work that takes a while: asked again before its result is used, it says
+   * whether the page still shows, and is not about to leave, the image the work
+   * began on. Otherwise the result would land on another image.
+   */
+  const watchImage = useCallback(() => {
+    const load = imageLoadSeqRef.current;
+    return () => imageLoadSeqRef.current === load;
+  }, []);
+
   const loadImageByStem = useCallback(async (stem: string, showBanner = true) => {
     if (!service || !serviceConfig) return;
     const mySeq = ++imageLoadSeqRef.current;
@@ -1463,8 +1464,11 @@ print('CLAHE packages ready')
   const advanceToNextImage = useCallback(async () => {
     if (!service || !serviceConfig) return;
     try {
+      const sameImage = watchImage();
       const index = await service.getDatasetIndex();
       setDatasetIndex(index);
+      // The user has opened another image meanwhile, and that one stays.
+      if (!sameImage()) return;
       const next = nextImage(index, serviceConfig.label);
       if (!('stem' in next)) {
         showNoNextImage(next, serviceConfig.label);
@@ -1475,7 +1479,7 @@ print('CLAHE packages ready')
       console.error('[AnnotatePage] Failed to advance to next image:', err);
       setError(err.message || 'Failed to load next image');
     }
-  }, [service, serviceConfig, showNoNextImage, loadImageByStem, setError]);
+  }, [service, serviceConfig, showNoNextImage, loadImageByStem, setError, watchImage]);
 
   // Open the image picker. The dataset index is already loaded, so this is
   // just a visibility toggle.
@@ -1491,6 +1495,14 @@ print('CLAHE packages ready')
     setRefinePickerOpen(false);
     loadImageByStem(stem);
   }, [loadImageByStem, confirmLeaveWithUnsavedWork]);
+
+  // The images before and after this one, in the order of the image list.
+  const neighbours = useMemo(() => {
+    const stems = [...(datasetIndex?.images ?? []), ...(datasetIndex?.pending_images ?? [])].map((img) => img.stem);
+    const at = currentImageStem ? stems.indexOf(currentImageStem) : -1;
+    if (at < 0) return { previous: null, next: null };
+    return { previous: stems[at - 1] ?? null, next: stems[at + 1] ?? null, position: `${at + 1} of ${stems.length}` };
+  }, [datasetIndex, currentImageStem]);
 
   // Puts a run's masks on the canvas in place of the last run's (see aiMasks.ts)
   // and remembers the result, so that later changes by the user are noticed.
@@ -1537,11 +1549,13 @@ print('CLAHE packages ready')
       // One decode at a time (dev-rule #10); ignore boxes drawn mid-decode.
       if (samDecodeInFlightRef.current) return;
       samDecodeInFlightRef.current = true;
+      const sameImage = watchImage();
       const sourceUrl = originalImageUrl || imageUrl;
       const bannerId = addBanner('Decoding box with μSAM...', 'loading', 0);
       try {
         const polygons = await decodeSamBox(extent, imageWidth, imageHeight, sourceUrl, samBoxModelType);
         removeBanner(bannerId);
+        if (!sameImage()) return;
         if (!polygons || polygons.length === 0) {
           addBanner('No mask found in that box', 'warning', 4000);
           return;
@@ -1550,6 +1564,7 @@ print('CLAHE packages ready')
         if (!vs) return;
         // dev-rule #7: snapshot before mutating the vector source.
         const GeoJSON = (await import('ol/format/GeoJSON')).default;
+        if (!sameImage()) return;
         const fmt = new GeoJSON();
         pushUndo({ geojson: fmt.writeFeatures(vs.getFeatures()) });
         // Exclude the AI-decoded mask against already-existing annotations
@@ -1589,7 +1604,7 @@ print('CLAHE packages ready')
     },
     [
       service, imageUrl, originalImageUrl, imageWidth, imageHeight, samBoxModelType,
-      decodeSamBox, getVectorSource, pushUndo, addBanner, removeBanner,
+      decodeSamBox, getVectorSource, pushUndo, addBanner, removeBanner, watchImage,
     ],
   );
 
@@ -1707,6 +1722,7 @@ print('CLAHE packages ready')
   const handleRunCellpose = useCallback(async (cfgOverride?: CellposeConfig) => {
     const cfg = cfgOverride || cellposeConfig;
     if (!service || !imageUrl) return;
+    const sameImage = watchImage();
     // Segmentation uses the raw image by default. The "Use contrast enhanced
     // image" checkbox (only shown while CLAHE is active) opts a run into
     // sending the enhanced pixels instead. `deriveCellposeSource` is the one
@@ -1792,6 +1808,7 @@ print('CLAHE packages ready')
               const GeoJSON = (await import('ol/format/GeoJSON')).default;
               const fmt = new GeoJSON();
               pushUndo({ geojson: fmt.writeFeatures(vs.getFeatures()) });
+              if (!sameImage()) return;
               n = applyPolygonsAsPreview(vs, masks);
               forgetFlows();
             }
@@ -1835,6 +1852,7 @@ print('CLAHE packages ready')
               const GeoJSON = (await import('ol/format/GeoJSON')).default;
               const fmt = new GeoJSON();
               pushUndo({ geojson: fmt.writeFeatures(vs.getFeatures()) });
+              if (!sameImage()) return;
               n = applyPolygonsAsPreview(vs, masks);
               forgetFlows();
             }
@@ -1896,6 +1914,7 @@ print('CLAHE packages ready')
             const GeoJSON = (await import('ol/format/GeoJSON')).default;
             const fmt = new GeoJSON();
             pushUndo({ geojson: fmt.writeFeatures(vs.getFeatures()) });
+            if (!sameImage()) return;
             n = applyPolygonsAsPreview(vs, masks);
             forgetFlows();
             shownRunRef.current = shownRun(flowKey(cfg, currentImageStem, useEnhanced), cfg, true);
@@ -1946,7 +1965,7 @@ print('CLAHE packages ready')
     cellposeConfig, isCLAHEActive, claheEnhancedUrl, kernelReady, currentImageStem,
     ensureStoredEmbedding, runCellposeFlowsPipeline, applyPolygonsAsPreview, copyGate,
     getVectorSource, pushUndo, addBanner, removeBanner, deriveCellposeSource,
-    closeCellposeConfig, forgetFlows,
+    closeCellposeConfig, forgetFlows, watchImage,
   ]);
 
   // Re-run mask gen against the cached flows. Called by the dialog's
@@ -2204,6 +2223,7 @@ print('CLAHE packages ready')
     const sourceUrl = originalImageUrl || imageUrl;
 
     setIsApplyingCLAHE(true);
+    const sameImage = watchImage();
     closeCLAHEDialog();
     const bannerId = addBanner('Applying CLAHE contrast enhancement...', 'loading', 0);
 
@@ -2277,6 +2297,10 @@ print("CLAHE_RESULT:" + result_b64)
         },
       });
 
+      if (!sameImage()) {
+        removeBanner(bannerId);
+        return;
+      }
       if (hasError || !resultBase64) {
         removeBanner(bannerId);
         addBanner('CLAHE processing failed', 'error', 5000);
@@ -2309,7 +2333,7 @@ print("CLAHE_RESULT:" + result_b64)
     } finally {
       setIsApplyingCLAHE(false);
     }
-  }, [imageUrl, originalImageUrl, getImageLayer, executeCode, kernelPackagesInstalled, claheConfig, closeCLAHEDialog, addBanner, removeBanner]);
+  }, [imageUrl, originalImageUrl, getImageLayer, executeCode, kernelPackagesInstalled, claheConfig, closeCLAHEDialog, addBanner, removeBanner, watchImage]);
 
   const handleSaveUndo = useCallback(() => {
     const vs = getVectorSource?.();
@@ -2478,144 +2502,27 @@ print("CLAHE_RESULT:" + result_b64)
   return (
     <Box
       sx={{ position: 'relative', height: '100vh', overflow: 'hidden' }}
-      style={{ '--annotate-header-h': isMobile ? '48px' : '40px' } as React.CSSProperties}
+      style={{ '--annotate-header-h': `${TOP_BAR_HEIGHT}px` } as React.CSSProperties}
     >
-      {/* Floating header bar (Google-Maps-like: spans full width, overlays the
-          fullscreen viewer rather than pushing it down) */}
-      <div
-        className="flex items-center justify-between px-3 bg-gradient-to-r from-blue-100 via-purple-100 to-cyan-100 border-b border-blue-200/40 shadow-sm"
-        style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 1200, height: isMobile ? 48 : 40 }}
-      >
-        <div className="flex items-center gap-2 z-10 flex-shrink-0">
-          {sessionUrl && (
-            <Tooltip title="Go back to the Colab session: view all images, annotation progress, and training">
-              <MuiButton
-                size="small"
-                variant="outlined"
-                startIcon={<span style={{ fontSize: 14, lineHeight: 1 }}>←</span>}
-                onClick={() => { if (confirmLeaveWithUnsavedWork()) navigate(backTarget); }}
-                sx={{
-                  minWidth: 'auto',
-                  padding: isMobile ? '5px 8px' : '3px 10px',
-                  color: '#1976d2',
-                  borderColor: 'rgba(25,118,210,0.45)',
-                  bgcolor: '#ffffff',
-                  fontSize: '0.75rem',
-                  fontWeight: 600,
-                  textTransform: 'none',
-                  borderRadius: 2,
-                  '&:hover': {
-                    bgcolor: 'rgba(25,118,210,0.08)',
-                    borderColor: '#1976d2',
-                  }
-                }}
-              >
-                {/* Hide text on phones to save space */}
-                <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>
-                  Session overview
-                </Box>
-              </MuiButton>
-            </Tooltip>
-          )}
-        </div>
-
-        {/* Centred on the page where there is room. On a phone it takes what the
-            two sides leave, without the logo, so nothing lies on the label. */}
-        <div
-          className={isMobile
-            ? 'flex flex-1 min-w-0 items-center justify-center gap-2 px-2'
-            : 'absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center gap-2'}
-          data-testid="annotate-header-middle"
-        >
-          {/* An in-app hash navigation, so `beforeunload` never fires for it:
-              this exit has to ask for itself like the back button does. */}
-          <Link
-            to="/"
-            className={isMobile ? 'hidden' : 'flex items-center group flex-shrink-0'}
-            onClick={(e) => { if (!confirmLeaveWithUnsavedWork()) e.preventDefault(); }}
-          >
-            <img
-              src={`${process.env.PUBLIC_URL}/static/img/bioimage-io-logo.svg`}
-              alt="BioImage.IO"
-              className="h-7 group-hover:scale-105 transition-transform duration-300"
-            />
-          </Link>
-          {serviceConfig?.label && !withheld && (
-            <LabelChip
-              labels={labels}
-              loading={labelsLoading}
-              activeLabel={activeLabel}
-              onSelectLabel={selectLabelById}
-              markedEmpty={markedEmpty}
-              activeHasMasks={activeHasMasks}
-              examples={labelExamples}
-              onToggleNone={() =>
-                setMarkedEmpty((prev) => {
-                  const next = new Set(prev);
-                  if (next.has(activeLabel.id)) next.delete(activeLabel.id);
-                  else next.add(activeLabel.id);
-                  return next;
-                })
-              }
-            />
-          )}
-          {serviceConfig?.microSamSession && (
-            <Tooltip title={`Using the fine-tuned model from session ${serviceConfig.microSamSession.sessionId}`}>
-              <span className="min-w-0 truncate px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300 tracking-wide">
-                Fine-tuned model
-              </span>
-            </Tooltip>
-          )}
-        </div>
-
-        <div className="z-10 flex-shrink-0 flex items-center gap-1.5">
-          {showNextTrain && trainPath && (
-            <button
-              type="button"
-              onClick={() => { if (confirmLeaveWithUnsavedWork()) navigate(trainPath); }}
-              data-testid="annotate-next-train"
-              className="flex items-center gap-1 rounded-full bg-purple-600 px-3 py-1 text-xs font-semibold text-white shadow-sm transition-[background-color,transform] duration-150 hover:bg-purple-700 active:scale-[0.97] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-500"
-            >
-              Next: Train
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
-                <path d="M9 5l7 7-7 7" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </button>
-          )}
-          <Tooltip title={helpTexts ? 'Hide help texts' : 'Show help texts'}>
-            <MuiIconButton
-              size="small"
-              onClick={toggleHelpTexts}
-              aria-label="Help texts"
-              aria-pressed={helpTexts}
-              sx={{
-                color: helpTexts ? '#1976d2' : 'rgba(15,23,42,0.55)',
-                transition: 'transform 160ms ease-out',
-                '&:active': { transform: 'scale(0.93)' },
-              }}
-            >
-              {helpTexts ? <SubjectIcon fontSize="small" /> : <ShortTextIcon fontSize="small" />}
-            </MuiIconButton>
-          </Tooltip>
-          <Tooltip title="Guide">
-            <span>
-              <MuiIconButton
-                size="small"
-                onClick={() => setHelpOpen(true)}
-                aria-label="Open the Guide"
-                sx={{
-                  color: '#1976d2',
-                  transition: 'transform 160ms ease-out',
-                  '&:active': { transform: 'scale(0.93)' },
-                }}
-              >
-                <HelpOutlineIcon fontSize="small" />
-              </MuiIconButton>
-            </span>
-          </Tooltip>
-          <LoginButton />
-        </div>
-      </div>
+      <AnnotateTopBar
+        backToDataset={backTarget.startsWith('/colab/') && !!sessionId && backTarget.includes(sessionId)}
+        onBack={sessionUrl ? () => { if (confirmLeaveWithUnsavedWork()) navigate(backTarget); } : undefined}
+        // An in-app hash navigation, so `beforeunload` never fires for it:
+        // every exit in the bar has to ask for itself.
+        mayLeave={confirmLeaveWithUnsavedWork}
+        imageName={withheld ? null : currentImageStem}
+        // A save or a run belongs to the image it began on.
+        busy={isSaving || isRunningCellpose}
+        previous={neighbours.previous}
+        next={neighbours.next}
+        position={neighbours.position}
+        onOpenImage={(stem) => { if (confirmLeaveWithUnsavedWork()) loadImageByStem(stem); }}
+        onBrowse={handleOpenRefinePicker}
+        facts={loadedSource?.stem === currentImageStem ? loadedSource?.handle.facts : undefined}
+        fineTunedRun={serviceConfig?.microSamSession?.sessionId}
+        onNextTrain={showNextTrain && trainPath ? () => { if (confirmLeaveWithUnsavedWork()) navigate(trainPath); } : undefined}
+        account={<LoginButton />}
+      />
 
       {/* Fullscreen annotation area — the viewer fills the entire route;
           the boxes float on top of it (see AnnotateLayout). */}
@@ -2658,6 +2565,18 @@ print("CLAHE_RESULT:" + result_b64)
               onOpacityChange={setMaskOpacity}
               examples={labelExamples}
               onColourChange={setOwnColour}
+              markedEmpty={markedEmpty}
+              activeHasMasks={activeHasMasks}
+              onToggleNone={() => {
+                // As much work as a mask, and lost the same way.
+                hasUnsavedRef.current = true;
+                setMarkedEmpty((prev) => {
+                  const next = new Set(prev);
+                  if (next.has(activeLabel.id)) next.delete(activeLabel.id);
+                  else next.add(activeLabel.id);
+                  return next;
+                });
+              }}
             />
           )}
           actions={(
@@ -2671,11 +2590,11 @@ print("CLAHE_RESULT:" + result_b64)
               onToggleCLAHE={handleToggleCLAHE}
               onOpenMaskFilter={() => setMaskFilterOpen(true)}
               onUploadAnnotation={handleUploadAnnotation}
+              onShowTutorial={() => setHelpOpen(true)}
               isCLAHEActive={isCLAHEActive}
               isLowContrast={isLowContrast}
             />
           )}
-          info={<ImageInfoBox disabled={!!permissionDenied} imageName={currentImageStem || undefined} />}
           save={<SaveButton disabled={!!permissionDenied} onSave={() => handleSave()} isSaving={isSaving} />}
         />
       )}

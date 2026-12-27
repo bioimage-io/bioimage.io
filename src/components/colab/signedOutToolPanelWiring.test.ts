@@ -107,13 +107,12 @@ describe('the tool panels are gated on the dataset READ, not on any refusal', ()
     expect(PAGE).toMatch(/<ToolBar\s+disabled=\{!!permissionDenied\}/);
     expect(PAGE).toMatch(/<ActionPanel\s+disabled=\{!!permissionDenied\}/);
     expect(PAGE).toMatch(/<LabelBar\s+disabled=\{!!permissionDenied\}/);
-    expect(PAGE).toMatch(/<ImageInfoBox disabled=\{!!permissionDenied\}/);
     expect(PAGE).toMatch(/<SaveButton disabled=\{!!permissionDenied\}/);
 
-    // And exactly five, so the prop cannot be satisfied by some third element
+    // And exactly four, so the prop cannot be satisfied by some other element
     // while one of the panels above is quietly changed to a literal.
     const props = PAGE.match(/disabled=\{!!permissionDenied\}/g) ?? [];
-    expect(props).toHaveLength(5);
+    expect(props).toHaveLength(4);
   });
 
   it('the panels are dimmed INSIDE the withholding gate, not instead of it', () => {

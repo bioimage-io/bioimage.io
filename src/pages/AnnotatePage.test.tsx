@@ -62,15 +62,19 @@ const mockBroken = () => broken;
 jest.mock('../components/annotate/AnnotationViewer', () => ({
   __esModule: true,
   // As the real one: a new source for every image.
-  default: ({ imageUrl, onVectorSourceReady }: any) => {
+  default: ({ imageUrl, onVectorSourceReady, onImageLayerReady, onSamBox }: any) => {
+    mockViewer.boxed = onSamBox;
     const React_ = require('react');
     const Source = require('ol/source/Vector').default;
     const ref = React_.useRef(null);
     React_.useEffect(() => { ref.current = new Source(); mockSetCanvas(ref.current); }, [imageUrl]);
     React_.useEffect(() => { onVectorSourceReady(() => ref.current); }, [onVectorSourceReady]);
+    React_.useEffect(() => { onImageLayerReady?.(() => mockViewer.layer); }, [onImageLayerReady]);
     return React_.createElement('div', { 'data-testid': 'viewer' }, imageUrl);
   },
 }));
+/** What the page hands to the map, and the layer it paints on. */
+const mockViewer: { boxed: any; layer: any } = { boxed: null, layer: null };
 const mockSetCanvas = (vs: VectorSource) => { canvas = vs; };
 
 const confirm = jest.fn();
@@ -398,4 +402,145 @@ it('stores masks that were there before in the colour of the label', async () =>
   index.my_annotations = { cells: { b: { latest_ts: '1' } } };
   await userEvent.click(await button('Save Annotation'));
   await waitFor(() => expect(colours).toEqual([['#e69f00']]), { timeout: 5000 });
+});
+
+it('goes to the image before and after this one, and asks before new work is dropped', async () => {
+  index.images = [{ stem: 'a' }, { stem: 'b' }, { stem: 'c' }];
+  open('b');
+  await shown('b');
+  await notLoading();
+  await userEvent.click(await button('Next image'));
+  await shown('c');
+  await notLoading();
+  expect(await button('Next image')).toHaveAttribute('aria-disabled', 'true');
+  draw();
+  confirm.mockReturnValue(false);
+  await userEvent.click(await button('Previous image'));
+  expect(confirm).toHaveBeenCalledTimes(1);
+  await shown('c');
+  confirm.mockReturnValue(true);
+  await userEvent.click(await button('Previous image'));
+  await shown('b');
+  expect(screen.getByTestId('annotate-image-name')).toHaveTextContent('b');
+});
+
+it('takes the mark of a label that is not in the image, and stores it', async () => {
+  written = [];
+  global.fetch = (async (url: string, init?: any) => {
+    if (init?.method === 'PUT' && url === 'g') written.push(JSON.parse(await textOf(init.body)).features.length);
+    return { ok: true, status: 200, json: async () => ({}), text: async () => '' };
+  }) as any;
+  index.images = [{ stem: 'a' }, { stem: 'b' }];
+  open('a');
+  await shown('a');
+  await notLoading();
+  await userEvent.click(screen.getByLabelText('No cells in this image'));
+  index.my_annotations = { cells: { a: { latest_ts: '1' } } };
+  await userEvent.click(await button('Save Annotation'));
+  await shown('b');
+  expect(written).toEqual([0]);
+  await notLoading();
+  await waitFor(() => expect(screen.getByLabelText('No cells in this image')).not.toBeChecked());
+});
+
+describe('work that is still running when another image is opened', () => {
+  const later = <T,>() => { let arrive!: (v: T) => void; const answer = new Promise<T>((r) => { arrive = r; }); return { answer, arrive }; };
+  const next = async () => { await userEvent.click(await button('Next image')); };
+  const start = async () => {
+    index.images = [{ stem: 'a' }, { stem: 'b' }, { stem: 'c' }];
+    open('a');
+    await shown('a');
+    await notLoading();
+  };
+  const settle = () => act(async () => { await new Promise((r) => { setTimeout(r, 100); }); });
+
+  it.each([[true, 0], [false, 1]])('puts the mask of a box on no other image (another image opened: %s)', async (leaves, expected) => {
+    const mask = later<any>();
+    const decode = jest.spyOn(mockDecoder, 'decodeBox').mockReturnValue(mask.answer);
+    await start();
+    act(() => { mockViewer.boxed([0, 0, 9, 9]); });
+    if (leaves) { await next(); await shown('b'); await notLoading(); }
+    await act(async () => { mask.arrive([{ label: 1, coordinates: [[[0, 0], [9, 0], [9, 9], [0, 0]]] }]); });
+    await settle();
+    expect(decode).toHaveBeenCalled();
+    expect(masks()).toBe(expected);
+  });
+
+  it.each([[true, 0], [false, 1]])('paints the contrast of one image on no other (another image opened: %s)', async (leaves, painted) => {
+    const done = later<void>();
+    let say: any;
+    const kernel = mockKernel as any;
+    Object.assign(kernel, { isReady: true, executeCode: async (code: string, on: any) => { if (/CLAHE_RESULT/.test(code)) { say = on.onOutput; await done.answer; } } });
+    const setSource = jest.fn();
+    mockViewer.layer = { getSource: () => ({ getProjection: () => null, getImageExtent: () => [0, 0, 1, 1] }), setSource };
+    global.fetch = (async () => ({ ok: true, blob: async () => ({ arrayBuffer: async () => new ArrayBuffer(2) }) })) as any;
+    try {
+      await start();
+      await userEvent.click(await button('Enhance Contrast'));
+      await userEvent.click(await button(/^Apply/));
+      await waitFor(() => expect(say).toBeDefined());
+      if (leaves) { await next(); await shown('b'); await notLoading(); }
+      say({ type: 'stdout', content: 'CLAHE_RESULT:AAAA' });
+      await act(async () => { done.arrive(); });
+      await settle();
+      expect(setSource).toHaveBeenCalledTimes(painted);
+    } finally {
+      Object.assign(kernel, { isReady: false, executeCode: null });
+      mockViewer.layer = null;
+    }
+  });
+
+  it('keeps the image the user picked when a save goes on to the next one', async () => {
+    await start();
+    const list = later<void>();
+    const read = service.getDatasetIndex;
+    service.getDatasetIndex = async () => { await list.answer; return read(); };
+    // Nothing was drawn, so there is nothing to store and nothing covers the page.
+    await userEvent.click(await button('Save Annotation'));
+    await next();
+    await shown('b');
+    index.my_annotations = { cells: { a: { latest_ts: '1' }, b: { latest_ts: '1' } } };
+    await act(async () => { list.arrive(); });
+    await settle();
+    await shown('b');
+  });
+
+  it('opens no other image while this one is being stored', async () => {
+    await start();
+    const address = later<any>();
+    service.getSaveUrls = () => address.answer;
+    draw();
+    await userEvent.click(await button('Save Annotation'));
+    await next();
+    await settle();
+    await shown('a');
+    expect(confirm).not.toHaveBeenCalled();
+    await act(async () => { address.arrive({ timestamp: '1', geojson_put_url: 'g', png_put_url: 'p' }); });
+  });
+});
+
+it('asks before the mark of a label that is not in the image is lost', async () => {
+  index.images = [{ stem: 'a' }, { stem: 'b' }];
+  open('a');
+  await shown('a');
+  await notLoading();
+  await userEvent.click(screen.getByLabelText('No cells in this image'));
+  confirm.mockReturnValue(false);
+  await userEvent.click(await button('Next image'));
+  expect(confirm).toHaveBeenCalledTimes(1);
+  await shown('a');
+  expect(screen.getByLabelText('No cells in this image')).toBeChecked();
+});
+
+it('counts the images that wait for their upload, after the others', async () => {
+  index.images = [{ stem: 'a' }];
+  index.pending_images = [{ stem: 'w', online: true }];
+  open('a');
+  await shown('a');
+  await notLoading();
+  await userEvent.click(await button(/Show image details/));
+  expect(screen.getByRole('dialog', { name: 'Image details' })).toHaveTextContent('1 of 2');
+  await userEvent.keyboard('{Escape}');
+  await userEvent.click(await button('Next image'));
+  await shown('w');
 });

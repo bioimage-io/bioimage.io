@@ -1,13 +1,12 @@
 import { create } from 'zustand';
 
-/** The four boxes of the annotate page. */
-export type PanelBoxId = 'tools' | 'labels' | 'actions' | 'info';
+/** The three boxes of the annotate page. */
+export type PanelBoxId = 'tools' | 'labels' | 'actions';
 
 const KEYS: Record<PanelBoxId, string> = {
   tools: 'bioimage-toolbar-expanded',
   labels: 'bioimage-labels-expanded',
   actions: 'bioimage-actionpanel-expanded',
-  info: 'bioimage-imageinfo-expanded',
 };
 const BOXES = Object.keys(KEYS) as PanelBoxId[];
 const HELP_TEXTS_KEY = 'bioimage-annotate-help-texts';
@@ -49,12 +48,12 @@ export const usePanelExpansion = create<PanelExpansionState>((set) => ({
     store(KEYS[box], open);
     set((state) => ({
       open: exclusive && open
-        ? { tools: false, labels: false, actions: false, info: false, [box]: true }
+        ? { tools: false, labels: false, actions: false, [box]: true }
         : { ...state.open, [box]: open },
     }));
   },
   // Not stored: this is the page's size talking, not the user.
-  closeAll: () => set({ open: { tools: false, labels: false, actions: false, info: false } }),
+  closeAll: () => set({ open: { tools: false, labels: false, actions: false } }),
   reopenStored: () => set({ open: storedOpen() }),
   helpTexts: readStored(HELP_TEXTS_KEY, true),
   toggleHelpTexts: () => set((state) => {

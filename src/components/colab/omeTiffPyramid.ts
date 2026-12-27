@@ -150,6 +150,8 @@ export async function openOmeTiffPyramid(url: string): Promise<DecodedPyramid> {
   );
 
   return {
+    // One sample a pixel can still be one page a channel, so 1 is not said.
+    facts: { channels: level0.getSamplesPerPixel() > 1 ? level0.getSamplesPerPixel() : undefined },
     levels: levels.map(({ width, height }) => ({ width, height })),
 
     async readLevelAsImageData(level: number): Promise<ImageData> {

@@ -143,10 +143,7 @@ test.describe('annotate save reliability', () => {
       dialogMessage = d.message();
       await d.dismiss(); // "Cancel": the user chose to stay
     });
-    // The visible label is "Session overview", but the MUI Tooltip wrapping it
-    // puts its own title on the button as `aria-label`, which wins the
-    // accessible-name computation. Match what the a11y tree actually exposes.
-    await page.getByRole('button', { name: /Go back to the Colab session/i }).first().click();
+    await page.getByRole('button', { name: /^Back/ }).first().click();
     await page.waitForTimeout(1500);
 
     expect(dialogMessage).toContain('have not been saved');

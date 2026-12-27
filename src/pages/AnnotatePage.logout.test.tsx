@@ -215,15 +215,14 @@ describe('a logout while the connection is broken', () => {
     isPublic = false;
     examples = [{ user_folder: 'user-u', stem: 'a', timestamp: '1', png_read_url: 'mask' }];
     await openAndDraw();
-    await userEvent.click(screen.getByTestId('annotate-label-chip'));
-    expect(await screen.findByTestId('label-example')).toBeVisible();
+    expect(screen.getByTestId('annotate-image-name')).toHaveTextContent('a');
+    expect(await screen.findByTestId('label-guide-example')).toBeVisible();
     network.off();
     await logOut();
     await wait(3000);
     expect(screen.getByText('Log in to continue')).toBeInTheDocument();
-    expect(screen.queryByTestId('label-example')).toBeNull();
-    // Nor can it be opened again.
-    expect(screen.queryByTestId('annotate-label-chip')).toBeNull();
+    expect(screen.queryByTestId('label-guide-example')).toBeNull();
+    expect(screen.queryByTestId('annotate-image-name')).toBeNull();
     const seen = Array.from(document.querySelectorAll('img')).map((i) => i.getAttribute('src'));
     expect(seen.filter((src) => /blob:|^a$|mask/.test(src ?? ''))).toEqual([]);
   });

@@ -117,7 +117,7 @@ test('merge touching masks, undo restores, non-touching toast, guide mentions me
   await page.waitForTimeout(400);
 
   // --- The guide documents the merge gesture ---
-  await page.getByRole('button', { name: 'Open the Guide' }).click();
+  await page.getByRole('button', { name: 'Show tutorial' }).click();
   const nextBtn = page.getByRole('button', { name: /^(Next|Finish)$/ });
   await expect(nextBtn).toBeVisible({ timeout: 15000 });
   const card = page

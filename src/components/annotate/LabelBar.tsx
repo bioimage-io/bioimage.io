@@ -32,6 +32,12 @@ export interface LabelBarProps {
   examples?: LabelExamplesState;
   /** A colour of the user's own, or null for the default. */
   onColourChange: (labelId: string, colour: string | null) => void;
+  /** Labels marked "none in this image" for the image on screen. */
+  markedEmpty?: ReadonlySet<string>;
+  /** Mark (or unmark) the active label as having none in this image. */
+  onToggleNone?: () => void;
+  /** Whether the active label has masks on this image (then it cannot be "none"). */
+  activeHasMasks?: boolean;
   disabled?: boolean;
 }
 
@@ -64,13 +70,18 @@ const LabelBar: React.FC<LabelBarProps> = ({
   onOpacityChange,
   examples,
   onColourChange,
+  markedEmpty,
+  onToggleNone,
+  activeHasMasks = false,
   disabled = false,
 }) => {
   const helpTexts = usePanelExpansion((s) => s.helpTexts);
   // The owner's short description of the active label, from the label itself
   // (`guide`), so it follows every switch, by row or by number key. Nothing is
   // shown when there is none, or while it has not been read.
-  const description = helpTexts ? activeLabel.guide?.trim() || '' : '';
+  const description = helpTexts
+    ? activeLabel.guide?.trim() || (activeLabel.guideState === 'unavailable' ? 'The description could not be loaded.' : '')
+    : '';
   const exampleViews =
     examples?.status === 'ready' && (examples.label === undefined || examples.label === activeLabel.id)
       ? examples.examples.slice(0, 3)
@@ -163,7 +174,7 @@ const LabelBar: React.FC<LabelBarProps> = ({
               )}
               <Typography
                 component="span"
-                title={label.name}
+                title={label.guide?.trim() ? `${label.name}: ${label.guide.trim()}` : label.name}
                 sx={{
                   fontSize: 13,
                   fontWeight: active ? 600 : 500,
@@ -227,6 +238,27 @@ const LabelBar: React.FC<LabelBarProps> = ({
           style={{ flex: 1, minWidth: 0, accentColor: '#7c3aed' }}
         />
       </Box>
+
+      {onToggleNone && (
+        <Box
+          component="label"
+          title={activeHasMasks ? `Remove the ${activeLabel.name} masks first.` : undefined}
+          sx={{
+            display: 'flex', alignItems: 'center', gap: 1, px: 1, py: 0.5, fontSize: 11.5, lineHeight: 1.3,
+            color: activeHasMasks ? 'text.disabled' : 'text.secondary', cursor: activeHasMasks ? 'not-allowed' : 'pointer',
+          }}
+        >
+          <input
+            type="checkbox"
+            data-testid="label-none-in-image"
+            checked={!!markedEmpty?.has(activeLabel.id)}
+            disabled={activeHasMasks}
+            onChange={onToggleNone}
+            style={{ accentColor: '#7c3aed', margin: 0, flexShrink: 0 }}
+          />
+          <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>No {activeLabel.name} in this image</span>
+        </Box>
+      )}
 
       {(description || exampleViews.length > 0) && (
         <Box sx={{ borderTop: '1px solid rgba(15,23,42,0.08)', mt: 0.5, pt: 1, px: 1 }} data-testid="label-guide">

@@ -23,7 +23,7 @@ interface TutorialStep {
 }
 
 const STEPS: TutorialStep[] = [
-  { text: 'Welcome to the BioImage.IO Annotation Tool. The boxes around the image already say what each button does, so this guide only covers gestures, shortcuts, and gotchas that aren\'t shown there. The button next to the question mark at the top right hides their help texts. Click Next to go through it, or Skip Guide to jump straight in.' },
+  { text: 'Welcome to the BioImage.IO Annotation Tool. The boxes around the image already say what each button does, so this guide only covers gestures, shortcuts, and gotchas that aren\'t shown there. "Show help texts" in the Actions box switches their explanations on and off. Click Next to go through it, or Skip Guide to jump straight in.' },
   { text: 'Move (M): scroll to zoom in and out, click and drag to pan.', highlightSelector: '[data-tool="move"]' },
   { text: 'Select (S): dragging from an already-selected mask edits its shape instead of starting a new selection box. Select two or more masks and press Expand Mask (A) to merge them into one.', highlightSelector: '[data-tool="select"]' },
   { text: 'Draw Mask (D): a stroke that starts inside a mask expands that mask, and one that starts outside draws a new mask. The cursor shows which: blue draws, green expands. Hold Alt to draw a new mask even inside one, or pick Expand Mask (A) to always expand.', highlightSelector: '[data-tool="polygon"]' },
@@ -36,7 +36,7 @@ const STEPS: TutorialStep[] = [
   { text: 'Enhance Contrast: only changes what you see. Segmentation still runs on the raw image unless you also check "Use contrast enhanced image" in Full Image Segmentation.', highlightSelector: '[data-tool="clahe"]' },
   { text: 'Undo (Ctrl+Z): the history holds the last 10 steps.', highlightSelector: '[data-tool="undo"]' },
   { text: 'Save Annotation: if the current image has no annotations yet, nothing is uploaded. It just advances to the next image.', highlightSelector: '[data-tool="save"]' },
-  { text: "You're all set. Reopen this Guide anytime from the button in the top right of the page, next to your account icon." },
+  { text: "You're all set. Open this guide again anytime with 'Show tutorial' in the Actions box." },
 ];
 
 const HIGHLIGHT_STYLE = '0 0 0 3px #1976d2, 0 0 12px rgba(25, 118, 210, 0.5)';

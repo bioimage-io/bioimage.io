@@ -24,6 +24,7 @@
  * today and stays the truth after OME-TIFF lands.
  */
 
+import type { ImageFacts } from './imageFacts';
 import type { PixelRegion, RecordedPlanes } from './ngffLayout';
 
 export interface PyramidLevel {
@@ -68,6 +69,8 @@ export interface ImageSourceHandle {
    * OME-TIFF for its native samples is a question with no caller.
    */
   readLevelNative?(level: number): Promise<NativePlane>;
+  /** What else the file states about itself. Absent for a plain picture. */
+  readonly facts?: ImageFacts;
   /** Release anything the handle owns (object URLs, open readers). */
   close(): void;
 }
@@ -265,6 +268,7 @@ export interface DecodedPyramid {
   readLevelAsImageData(level: number): Promise<ImageData>;
   /** See `ImageSourceHandle.readLevelNative`. Optional for the same reason. */
   readLevelNative?(level: number): Promise<NativePlane>;
+  facts?: ImageFacts;
   close(): void;
 }
 
@@ -283,11 +287,13 @@ class PyramidImageSource implements ImageSourceHandle {
    * question that always answers yes and then throws.
    */
   readonly readLevelNative?: (level?: number) => Promise<NativePlane>;
+  readonly facts?: ImageFacts;
 
   constructor(private readonly pyramid: DecodedPyramid) {
     this.levels = pyramid.levels;
     this.width = pyramid.levels[0].width;
     this.height = pyramid.levels[0].height;
+    this.facts = pyramid.facts;
     const native = pyramid.readLevelNative;
     if (native) this.readLevelNative = (level = 0) => native.call(pyramid, level);
   }
