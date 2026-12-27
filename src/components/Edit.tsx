@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Editor from '@monaco-editor/react';
-import { CommentsHeldContext, useCommentsHeld } from './Comments';
+import { CommentsHeldContext, hasTextUnderway, useCommentsHeld } from './Comments';
+import KeepSession from './KeepSession';
 import { useHyphaStore } from '../store/hyphaStore';
 import { LinearProgress, Dialog as MuiDialog, TextField, FormControlLabel, Checkbox, Tooltip } from '@mui/material';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
@@ -116,7 +117,12 @@ const maxModelFileMtime = (fileList: any[]): number | null => {
   return mtimes.length ? Math.max(...mtimes) : null;
 };
 
-const Edit: React.FC = () => {
+interface EditProps {
+  /** Told whether there is something on the page that is not saved yet. */
+  onUnsaved: (hasUnsaved: boolean) => void;
+}
+
+const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
   // get edit version from url
   const { version } = useParams<{ version: string }>();
   const { artifactId } = useParams<{ artifactId: string }>();
@@ -192,6 +198,13 @@ const Edit: React.FC = () => {
   // Keyed to the artifact, so a move from one model's edit page to another's starts a clean
   // checklist rather than carrying the previous model's marks over.
   const reviewChecklist = useReviewChecklist(artifactId);
+  /** Text of the Advanced Artifact Editor. */
+  const [hasUnsavedRecord, setHasUnsavedRecord] = useState(false);
+  const hasUnsaved = Object.keys(unsavedChanges).length > 0 || reviewChecklist.isUnderway || hasUnsavedRecord;
+  useEffect(() => {
+    onUnsaved(hasUnsaved);
+    return () => onUnsaved(false);
+  }, [hasUnsaved, onUnsaved]);
   const [showPublishDialog, setShowPublishDialog] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState<string | null>(null);
   const [isStaged, setIsStaged] = useState<boolean>(version === 'stage');
@@ -1820,6 +1833,7 @@ const Edit: React.FC = () => {
           rdfFileName={rdfFileName}
           checklist={reviewChecklist}
           onRecordSaved={handleRecordSaved}
+          onUnsavedRecord={setHasUnsavedRecord}
         />
       );
     }
@@ -3809,8 +3823,15 @@ const EditPage: React.FC = () => {
   // The comments of the review tab hold what is under way for each model on their own.
   const commentsHeld = useCommentsHeld();
   // Made once per model: every letter of a comment renders this component again.
-  const page = useMemo(() => <Edit key={artifactId} />, [artifactId]);
-  return <CommentsHeldContext.Provider value={commentsHeld}>{page}</CommentsHeldContext.Provider>;
+  const [hasUnsaved, setHasUnsaved] = useState(false);
+  const page = useMemo(() => <Edit key={artifactId} onUnsaved={setHasUnsaved} />, [artifactId]);
+  return (
+    <CommentsHeldContext.Provider value={commentsHeld}>
+      {/* A connection that is away for some seconds would sign the person out, and what they wrote would go. */}
+      {(hasUnsaved || hasTextUnderway(commentsHeld)) && <KeepSession />}
+      {page}
+    </CommentsHeldContext.Provider>
+  );
 };
 
 export default EditPage; 

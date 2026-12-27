@@ -145,6 +145,14 @@ test('a record saved for a published model without a draft is published by Publi
   });
 });
 
+test('the editor of the record is not at the address of the published model, because it saves into the draft', async ({ page }) => {
+  await openRecord(page, { publishFirst: true, stageAs: null });
+  await page.evaluate((id) => { window.location.hash = `/edit/${encodeURIComponent(id)}?tab=review`; }, model);
+  await page.waitForTimeout(8000);
+  await expect(page.getByText('as it was').first()).toBeVisible();
+  await expect(page.getByText('Advanced Artifact Editor')).toHaveCount(0);
+});
+
 test('a permission code that does not exist is not saved, because it would stop the publish half way', async ({ page }) => {
   await openRecord(page, { publishFirst: false, stageAs: {} });
   await typeAfter(page, 'permissions:', ' {somebody: admin}\nformer:');
@@ -152,4 +160,32 @@ test('a permission code that does not exist is not saved, because it would stop 
   await expect(page.getByText("Invalid permission code 'admin' for 'somebody'", { exact: false }).first()).toBeVisible({ timeout: 30000 });
   await expect(page.getByText('Changes saved successfully')).toHaveCount(0);
   expect(await onServer(page, async (am, { id }) => Object.keys((await am.read({ artifact_id: id, version: 'stage', _rkwargs: true })).config.permissions), { id: model })).not.toContain('somebody');
+});
+
+test('a record without a manifest is refused, and the page stays', async ({ page }) => {
+  await openRecord(page, { publishFirst: false, stageAs: {} });
+  await editor(page).getByText('manifest').first().click();
+  await page.keyboard.press('Home');
+  await page.keyboard.type('x');
+  await expect(editor(page)).toContainText('xmanifest:');
+  await save(page);
+  await expect(page.getByText('The record has no manifest.')).toBeVisible({ timeout: 30000 });
+  await expect(editor(page)).toContainText('xmanifest:');
+  expect((await onRecord(page)).draft).toBe('made and deleted by a test');
+});
+
+test('what is typed while a save is running stays, and can be saved', async ({ page }) => {
+  await openRecord(page, { publishFirst: false, stageAs: {} });
+  await page.evaluate(() => {
+    const { artifactManager: am } = (window as any).__hyphaStore.getState();
+    const { edit } = am;
+    am.edit = async (...args: any[]) => { await new Promise((done) => { setTimeout(done, 5000); }); return edit(...args); };
+  });
+  await typeAfter(page, 'made and deleted by a test', ' ONE');
+  await save(page);
+  await typeAfter(page, 'made and deleted by a test ONE', ' TWO');
+  await isSaved(page);
+  await expect(editor(page)).toContainText('made and deleted by a test ONE TWO');
+  await save(page);
+  await expect.poll(async () => (await onRecord(page)).draft, { timeout: 60000 }).toBe('made and deleted by a test ONE TWO');
 });

@@ -10,9 +10,20 @@ interface ArtifactAdminProps {
   artifactInfo: ArtifactInfo;
   /** Given what was saved. It is in the draft now, also when there was none before. */
   onUpdate: (saved: ArtifactInfo) => void;
+  /** Told whether there is text that is not saved yet. */
+  onUnsaved: (hasUnsaved: boolean) => void;
 }
 
-const ArtifactAdmin: React.FC<ArtifactAdminProps> = ({ artifactId, artifactInfo, onUpdate }) => {
+/** The part of the record that a Save writes. The rest, such as the count of views, changes with every read. */
+const partThatIsSaved = ({ manifest, config, type }: ArtifactInfo) => yaml.dump({ manifest, config, type }, { noRefs: true, skipInvalid: true });
+
+/** A record that was sent to the server, and the text it was made of. */
+interface SentRecord { record: string; text: string }
+const newestOf = (sent: SentRecord[]) => sent[sent.length - 1];
+/** With one of them in the draft, nothing is to be learned any more about it and the ones before. */
+const sentAfter = (sent: SentRecord[], one: SentRecord) => sent.slice(sent.indexOf(one) + 1);
+
+const ArtifactAdmin: React.FC<ArtifactAdminProps> = ({ artifactId, artifactInfo, onUpdate, onUnsaved }) => {
   const { artifactManager } = useHyphaStore();
   const [yamlContent, setYamlContent] = useState('');
   const [unsavedChanges, setUnsavedChanges] = useState(false);
@@ -23,12 +34,39 @@ const ArtifactAdmin: React.FC<ArtifactAdminProps> = ({ artifactId, artifactInfo,
     severity: 'info' | 'success' | 'error';
   } | null>(null);
 
-  // What was saved here comes back as the record of the page. What is typed meanwhile stays.
-  const savedHere = useRef<ArtifactInfo['manifest'] | null>(null);
+  useEffect(() => {
+    onUnsaved(unsavedChanges);
+    return () => onUnsaved(false);
+  }, [unsavedChanges, onUnsaved]);
+
+  // The record that the text started from. After a lost connection the page reads it again, and as long as it
+  // is still the same one, what was typed stays. So it does when a save from here comes back.
+  const startedFrom = useRef<string | null>(null);
+  // The saves without an answer, the newest last. An answer can be lost with the connection, and the record that
+  // the page reads then is one from here.
+  const sent = useRef<SentRecord[]>([]);
+  // To see what was typed while a save was running.
+  const textNow = useRef(yamlContent);
+  textNow.current = yamlContent;
 
   useEffect(() => {
-    if (artifactInfo && artifactInfo.manifest !== savedHere.current) {
+    if (artifactInfo) {
       try {
+        const record = partThatIsSaved(artifactInfo);
+        if (record === startedFrom.current) return;
+        startedFrom.current = record;
+        // The newest, when the same text was saved twice.
+        const fromHere = [...sent.current].reverse().find((one) => one.record === record);
+        if (fromHere) {
+          setUnsavedChanges(textNow.current !== fromHere.text);
+          if (fromHere === newestOf(sent.current)) {
+            setStatus({ message: 'Changes saved successfully', severity: 'success' });
+            setError(null);
+          }
+          sent.current = sentAfter(sent.current, fromHere);
+          return;
+        }
+        setUnsavedChanges(false);
         // Convert artifact info to YAML
         const content = yaml.dump(artifactInfo, {
           indent: 2,
@@ -53,6 +91,9 @@ const ArtifactAdmin: React.FC<ArtifactAdminProps> = ({ artifactId, artifactInfo,
   const handleSave = async () => {
     if (!artifactManager) return;
 
+    let mine: SentRecord | null = null;
+    // What went wrong with an earlier save says nothing about this one.
+    setError(null);
     try {
       setStatus({
         message: 'Saving changes...',
@@ -61,8 +102,12 @@ const ArtifactAdmin: React.FC<ArtifactAdminProps> = ({ artifactId, artifactInfo,
 
       // Parse YAML content back to object
       const updatedArtifact = yaml.load(yamlContent) as ArtifactInfo;
+      if (!updatedArtifact?.manifest || typeof updatedArtifact.manifest !== 'object') throw new Error('The record has no manifest.');
       const wrong = wrongPermission(updatedArtifact.config?.permissions);
       if (wrong) throw new Error(wrong);
+
+      mine = { record: partThatIsSaved(updatedArtifact), text: yamlContent };
+      sent.current = [...sent.current, mine];
 
       // Call artifactManager.edit with the updated data
       await artifactManager.edit({
@@ -76,16 +121,24 @@ const ArtifactAdmin: React.FC<ArtifactAdminProps> = ({ artifactId, artifactInfo,
         _rkwargs: true
       });
 
-      setUnsavedChanges(false);
-      setStatus({
-        message: 'Changes saved successfully',
-        severity: 'success'
-      });
+      // The page has seen it in the draft meanwhile, or a later one.
+      if (!sent.current.includes(mine)) return;
+      const isNewest = mine === newestOf(sent.current);
+      sent.current = sentAfter(sent.current, mine);
+      startedFrom.current = mine.record;
+      setUnsavedChanges(textNow.current !== mine.text);
+      if (isNewest) {
+        setStatus({
+          message: 'Changes saved successfully',
+          severity: 'success'
+        });
+      }
 
-      savedHere.current = updatedArtifact.manifest;
       onUpdate(updatedArtifact);
     } catch (err) {
       console.error('Error saving changes:', err);
+      // It is in the draft all the same, or there is a later save to tell about.
+      if (mine && mine !== newestOf(sent.current)) return;
       setStatus({
         message: 'Error saving changes',
         severity: 'error'

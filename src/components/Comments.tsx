@@ -415,6 +415,10 @@ export function useCommentsHeld() {
   };
 }
 
+/** Whether there is text of a comment, a reply or an edit that has not been posted, about any model. */
+export const hasTextUnderway = ({ underway }: Pick<ReturnType<typeof useCommentsHeld>, 'underway'>): boolean =>
+  Object.values(underway).some(({ draft, texts }) => [draft, ...Object.values(texts)].some((text) => text.trim() !== ''));
+
 /** Given by a page that stays while the comments under it come and go. Without it they hold their own. */
 export const CommentsHeldContext = createContext<ReturnType<typeof useCommentsHeld> | null>(null);
 

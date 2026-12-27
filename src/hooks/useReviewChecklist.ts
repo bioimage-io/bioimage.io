@@ -13,6 +13,8 @@ export interface ReviewChecklistState {
   /** Top-level items in total. Sub-items are not counted: they qualify a parent. */
   total: number;
   additionalComments: string;
+  /** Whether there is a mark or a text that has not become a review yet. */
+  isUnderway: boolean;
   setAdditionalComments: (value: string) => void;
 }
 
@@ -77,6 +79,7 @@ export function useReviewChecklist(
     checked,
     total,
     additionalComments,
+    isUnderway: Object.keys(marks).length > 0 || additionalComments.trim() !== '',
     setAdditionalComments,
   };
 }

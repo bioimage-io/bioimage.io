@@ -21,6 +21,8 @@ interface Version {
 interface ReviewPublishArtifactProps {
   /** The record that the Advanced Artifact Editor has saved into the draft. */
   onRecordSaved: (saved: ArtifactInfo) => void;
+  /** Told whether the record of the model has text that is not saved yet. */
+  onUnsavedRecord: (hasUnsaved: boolean) => void;
   artifactInfo: ArtifactInfo | null;
   artifactId: string;
   isStaged: boolean;
@@ -57,6 +59,7 @@ interface ReviewPublishArtifactProps {
 
 const ReviewPublishArtifact: React.FC<ReviewPublishArtifactProps> = ({
   onRecordSaved,
+  onUnsavedRecord,
   artifactInfo,
   artifactId,
   isStaged,
@@ -442,13 +445,14 @@ const ReviewPublishArtifact: React.FC<ReviewPublishArtifactProps> = ({
             </div>
           </div>
           
-          {/* Advanced Artifact Editor */}
-          {artifactInfo && (
+          {/* Advanced Artifact Editor. It saves into the draft, so it is there only where the draft is shown. */}
+          {artifactInfo && isStaged && (
             <div className="bg-white rounded-lg p-4 mb-6">
               <ArtifactAdmin 
                 artifactId={artifactId} 
                 artifactInfo={artifactInfo}
                 onUpdate={onRecordSaved}
+                onUnsaved={onUnsavedRecord}
               />
             </div>
           )}
