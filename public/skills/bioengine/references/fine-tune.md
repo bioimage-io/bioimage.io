@@ -70,7 +70,7 @@ st = await ft.get_training_status(session_id=sid)
 - `stop_training(session_id=sid)` requests cancellation. The current epoch may finish first.
 - To continue a run, pass `resume_session_id=sid`, or pass `init_checkpoint=<weights URL>` (for example an export's `resume_checkpoint_file`). Use one of the two, with the same `model_type`.
 
-The trained model is used through its `session_id`. Write it into the report. Do not train again to use the model or to pass it on (section 5).
+The trained model is used through its `session_id`. Give it to the user with your report, and say that it works like a key: whoever has it can run the model, and it cannot be taken back. Do not write it into anything that is published. Do not train again to use the model or to pass it on (section 5).
 
 ## 4. Compare with zero-shot on the held-out images
 
@@ -107,7 +107,7 @@ Report by the [check before reporting success](../SKILL.md): the fine-tuned F1, 
   ```
 
   Tell them three things:
-  - The id works like a key. Whoever has it can read the run's status and settings and run the model, without a login, and you cannot take it back. Give it only to people who may use the model. Exporting, stopping and contributing stay with the owner.
+  - The id works like a key. Whoever has it can read the run's status and settings and run the model, on the public service even without a login, and you cannot take it back. The settings of a continued run include the id of the run it continued, which is such a key too. Give it only to people who may use the model. Exporting, stopping and contributing stay with the owner.
   - The run exists only on the site that trained it. Name the site too. If `infer` answers `No trained checkpoint for session ...` although the run is `COMPLETED` for you, they reached another site: resolve yours as in [service_ids.md](service_ids.md).
   - No date is set for the deletion of a run, but nobody promises to keep it. Export a model that has to last (**Ship it** below).
 - **Track with it:** Cell Tracker runs only published zoo models through Model Runner, so it cannot use a training session or an unpublished export. To track with the fine-tuned model now, pass `segmentation={"type": "model-finetune", "session_id": sid}` to the TrackMate-compatible tracker: `submit_stack` for a whole time-lapse, `start_session` + `add_frame` during acquisition. See [apps/trackmate-tracker.md](../apps/trackmate-tracker.md).
