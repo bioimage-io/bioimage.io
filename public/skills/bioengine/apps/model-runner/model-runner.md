@@ -964,7 +964,7 @@ for model_id in model_ids:                        # models OUTSIDE: one eviction
         try:
             r = await run_infer(mr, model_id, url)  # submit + poll; see § Async job API
         except Exception as e:                      # an incompatible model is normal
-            skipped[(model_id, i)] = str(e).strip().splitlines()[-1]
+            skipped[(model_id, i)] = (str(e).strip() or repr(e)).splitlines()[-1]
             continue
         results[(model_id, i)] = as_array(r[out_key] if out_key in r
                                           else next(iter(r.values())))

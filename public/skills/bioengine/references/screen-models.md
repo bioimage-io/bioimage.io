@@ -37,26 +37,37 @@ Searching the whole zoo is **not** the default. Add a specialist only when its d
 
 | General model | Call | Good to know |
 |---|---|---|
-| Cellpose-SAM | Model Runner, `idealistic-eagle` | 3 channels, any image size |
-| Cellpose-DINO | Model Runner, `famous-sheep` (ViT-L), `passionate-bug` (ViT-B) | 3 channels, each side a multiple of 8 |
-| micro-SAM, light microscopy | Model Fine-tune, `model_type="vit_l_lm"` | any image size |
+| Cellpose-SAM | Model Runner, `idealistic-eagle` | 3 channels, each side at least 256 (pad a smaller image). The runner tiles larger ones |
+| Cellpose-DINO | Model Runner, `famous-sheep` (ViT-L), `passionate-bug` (ViT-B) | 3 channels, each side at least 64 and a multiple of 8 |
+| micro-SAM, light microscopy | Model Fine-tune, `model_type="vit_l_lm"` | no padding or tiling needed |
 | Cellpose cyto3 | Model Runner, `famous-fish` | 1 channel, exactly 565x807: pad or tile |
 | micro-SAM, electron microscopy | Model Fine-tune, `model_type="vit_l_em_organelles"` | **only for mitochondria and similar organelles**, not for axons, neurites or nuclei in electron microscopy |
 
-**Do not run the micro-SAM entries of the zoo through Model Runner for automatic masks** (`diplomatic-bug`, `idealistic-rat`, `faithful-chicken`, `noisy-ox`, `humorous-crab`, `greedy-whale`). They need a box for every object, and without boxes they return an empty mask and no error. Model Fine-tune gives the automatic masks, without a login and without training:
+**Do not run the micro-SAM entries of the zoo through Model Runner for automatic masks** (`diplomatic-bug`, `idealistic-rat`, `faithful-chicken`, `noisy-ox`, `humorous-crab`, `greedy-whale`). They need a box for every object, and without boxes they return an empty mask and no error. Model Fine-tune gives the automatic masks, without a login and without training. This function pads, calls the right app and crops the masks back:
 
 ```python
 import numpy as np
 ft = await server.get_service("bioimage-io/model-finetune")
 
-async def general_masks(mr, ft, model, img):
-    """img: (H, W), one channel. Returns an (H, W) label image. Not for famous-fish."""
-    if model.startswith("vit_"):                               # micro-SAM
+GENERAL = {"idealistic-eagle", "famous-sheep", "passionate-bug", "famous-fish",
+           "vit_l_lm", "vit_l_em_organelles"}
+
+async def general_masks(mr, ft, model, img, **kwargs):
+    """img: (H, W), one channel, any size (famous-fish: at most 565x807). Returns (H, W) labels."""
+    if model.startswith("vit_"):                                # micro-SAM, in Model Fine-tune
         return (await ft.infer(input_arrays=[img], model_type=model))[0]["output"]
     h, w = img.shape
-    x = np.pad(img, ((0, -h % 8), (0, -w % 8)), mode="reflect")   # Cellpose-DINO needs multiples of 8
-    x = np.repeat(x[None, None], 3, axis=1).astype("float32")
-    res = await run_infer(mr, model, x)
+    if model == "famous-fish":                                  # one fixed size, no preprocessing of its own
+        if h > 565 or w > 807:
+            raise ValueError("famous-fish: image larger than 565x807, needs tiles")
+        H, W, channels = 565, 807, 1
+        lo, hi = np.percentile(img, [1, 99.8])
+        img = (img - lo) / max(hi - lo, 1e-6)
+    else:                                                       # Cellpose 4: at least 256, a multiple of 8
+        H, W, channels = max(256, h + -h % 8), max(256, w + -w % 8), 3
+    x = np.pad(img, ((0, H - h), (0, W - w)), mode="reflect")
+    x = np.repeat(x[None, None], channels, axis=1).astype("float32")
+    res = await run_infer(mr, model, x, **kwargs)
     return np.squeeze(next(iter(res.values())))[:h, :w].astype("int32")
 ```
 
@@ -65,7 +76,7 @@ Send a large image as an upload, not inline ([run-models.md § 4](run-models.md#
 **When you do search the zoo** (another task, a specialist, or a wide search the user asked for):
 
 1. **Search.** `await mr.search_models(keywords=[...], limit=50)` returns models that pass the inference check. Use synonyms and the presets in [search_keywords.yaml](../apps/model-runner/assets/search_keywords.yaml). Keep only models whose task matches the intake output: segmentation models for masks, restoration models for denoising.
-2. **Read each RDF and bucket by what it accepts.** Use `get_model_rdf(model_id=...)` to get the axes, the channel count, a `min`/`step` grid or a fixed size, and the output key. A fixed-size model needs client-side tiling, **except the Cellpose 4 models (Cellpose-SAM, Cellpose-DINO): send them the whole image**, the runner tiles it. Tiling those yourself multiplies the requests on the shared runner. Cellpose-DINO needs each side padded to a multiple of 8. The Cellpose 3 models are not tiled by the runner: `famous-fish` accepts exactly 565x807, so pad or tile to that size. A 3-channel model needs a channel decision for grayscale images. Decide per bucket how you will feed it before spending queue time (shaping rules: [run-models.md § 3](run-models.md#3-shape-the-input-to-what-the-model-declares)).
+2. **Read each RDF and bucket by what it accepts.** Use `get_model_rdf(model_id=...)` to get the axes, the channel count, a `min`/`step` grid or a fixed size, and the output key. A fixed-size model needs client-side tiling, **except the Cellpose 4 models (Cellpose-SAM, Cellpose-DINO): send them the whole image**, the runner tiles it. Tiling those yourself multiplies the requests on the shared runner. Pad a side below 256 to 256 for Cellpose-SAM, and each side to a multiple of 8 for Cellpose-DINO. The Cellpose 3 models are not tiled by the runner: `famous-fish` accepts exactly 565x807, so pad or tile to that size. A 3-channel model needs a channel decision for grayscale images. Decide per bucket how you will feed it before spending queue time (shaping rules: [run-models.md § 3](run-models.md#3-shape-the-input-to-what-the-model-declares)).
 3. **Read the documentation and drop domain mismatches.** Call `get_model_documentation(model_id=...)` for each candidate. Drop brightfield or H&E models for fluorescence and the reverse, models that need channels the user does not have, and models trained at a very different magnification. If the documentation is `None` or the generic spec readme, decide from the RDF `tags` and `description`. Record why each model was dropped.
 4. **Screen one member of each duplicate pair.** These pairs are one set of weights packaged for 3-channel and for 1-channel input. Screen the member that matches the image's channel count, not both:
 
@@ -85,7 +96,7 @@ Send a large image as an upload, not inline ([run-models.md § 4](run-models.md#
 
 ## 3. Run every candidate on every held-out image
 
-For the general models use `general_masks` (section 2) in this loop; it returns labels already.
+The loop takes general models and zoo models. `images` maps each file stem to a 2-D array for the general models; for other models, shape the input as their RDF says.
 
 Loop **models outside, images inside**. The runner keeps one model warm and evicts it when the model changes, so alternating models pays a reload on every call. Pass `cache="reuse"` after a model's first successful run.
 
@@ -95,17 +106,22 @@ os.makedirs("screen/pred", exist_ok=True)           # np.save does not create di
 planned = len(models) * len(images)
 done, skipped = 0, {}
 for model_id in models:                             # models OUTSIDE
-    rdf = await mr.get_model_rdf(model_id=model_id)
-    in_key  = rdf["inputs"][0].get("id")  or rdf["inputs"][0].get("name")
-    out_key = rdf["outputs"][0].get("id") or rdf["outputs"][0].get("name")
+    general = model_id in GENERAL                   # section 2; vit_* are not zoo ids
+    if not general:
+        rdf = await mr.get_model_rdf(model_id=model_id)
+        in_key  = rdf["inputs"][0].get("id")  or rdf["inputs"][0].get("name")
+        out_key = rdf["outputs"][0].get("id") or rdf["outputs"][0].get("name")
     os.makedirs(f"screen/pred/{model_id}", exist_ok=True)
     for stem, inputs in images.items():             # images INSIDE
         try:
-            res = await run_infer(mr, model_id, {in_key: inputs}, cache="reuse")
+            if general:                             # returns labels already
+                labels = await general_masks(mr, ft, model_id, inputs, cache="reuse")
+            else:
+                res = await run_infer(mr, model_id, {in_key: inputs}, cache="reuse")
+                labels = to_instance_labels(model_id, res[out_key])   # see below
         except Exception as e:                      # an incompatible model is normal
-            skipped[(model_id, stem)] = str(e).strip().splitlines()[-1]
+            skipped[(model_id, stem)] = (str(e).strip() or repr(e)).splitlines()[-1]
             continue
-        labels = to_instance_labels(model_id, res[out_key])   # see below
         np.save(f"screen/pred/{model_id}/{stem}.npy", labels)
         done += 1
 print(f"{done} run of {planned} planned"); print(skipped)
