@@ -19,30 +19,10 @@ export BIOENGINE_SERVER_URL=https://hypha.aicell.io               # optional, th
 
 ## How to read the command blocks below
 
-**They are condensed summaries, not captured `--help` output.** Run `bioengine <command> --help`
-when you want the exact text. Each block deliberately differs from what click prints, in the same
-three ways throughout:
+They are condensed summaries. Run `bioengine <command> --help` for the exact text of the version you installed, and trust it over this page.
+A block differs from that output in two ways: it adds an **`Arguments:`** section, which click does not print, and it wraps an optional positional in brackets (`[APP_ID...]`).
 
-- it adds an **`Arguments:`** section, which click does not print as a section at all — the
-  argument names appear only inside the `Usage:` line;
-- it omits click's own `--help  Show this message and exit.`, which every command has;
-- it compresses option help onto one line each, and sometimes says what a value *means* rather
-  than quoting click's wording;
-- it wraps an optional positional in brackets (`[APP_ID...]` where click prints `APP_ID...`).
-
-**Every `apps` and `cluster` command that connects to a worker also takes `--worker SERVICE_ID`
-and `--token TOKEN`**, or their `BIOENGINE_WORKER_SERVICE_ID` and `HYPHA_TOKEN` environment
-variables above, and the blocks below do not repeat them. The exception is `apps validate`, which
-connects to nothing and takes no options at all; its own block says so.
-
-Measured against CLI **0.16.172**: with those conventions and the shared options accounted for,
-every block's flag names and argument names match what the CLI declares.
-
-⚠ **That measurement is about NAMES, not about what the option help SAYS.** Nothing checks the
-third convention above — a one-line description of what a value means can drift from the
-behaviour it describes while every name still matches, and the version-boundary notes further down
-each section are where the real semantics live. Read those, not the summary line, before relying
-on what a value does.
+**Every `apps` and `cluster` command that connects to a worker also takes `--worker SERVICE_ID` and `--token TOKEN`**, or the `BIOENGINE_WORKER_SERVICE_ID` and `HYPHA_TOKEN` variables above. `apps validate` is the exception: it connects to nothing.
 
 ---
 
@@ -117,66 +97,20 @@ Options:
    because it opens no connection)
 ```
 
-⚠ **`validate` passing does NOT mean `upload` will.** It is the only command here that is
-entirely local, so the one question it cannot answer is the one most likely to stop you: whether
-the `id` in your `manifest.yaml` is free in the workspace you are about to upload to. The success
-output below spells that out, including what happens when something that is not an application
-holds the id.
-
 ```bash
 bioengine apps validate ./my-app/
 # OK: /path/to/my-app/manifest.yaml is a valid v0.6.0 BioEngine app manifest.
-#
-# Checked locally: structure, required fields, and `entry`.
-# NOT checked: whether the id 'my-app' is free in the workspace you upload to. This
-# command opens no connection, so it cannot know. Upload resolves the id against the
-# WHOLE workspace, not just the application collection, and what happens next depends
-# on what already holds it there.
-# If an APPLICATION holds 'my-app', `bioengine apps upload` refuses the bundle unless
-# the manifest version is higher than every version that id already carries — and if
-# the lineage is not yours, the id itself is what has to change.
-# If something that is NOT an application holds it — a dataset, a model — whether the
-# upload is refused depends on the WORKER you upload to: a worker at 0.16.142 or later
-# refuses outright, at any manifest version, and leaves the artifact alone. A worker at
-# or below 0.16.141 DELETES that artifact and recreates it as an app. This command is
-# offline, so it cannot tell which you have: run `bioengine call <worker-service-id>
-# get_status` and read bioengine_version.
-# So `bioengine apps list` does not settle this on its own: it shows only the
-# application collection. The ids from `bioengine apps status` are APPLICATION ids of
-# running deployments, a different namespace again: an id absent there can still be
-# taken as an artifact.
+# (followed by a note on what was not checked)
 ```
 
-Transcribed from a CLI at `0.16.171`. The `id` is interpolated from your manifest, so the
-exact bytes differ per app, and each note line is one long line, wrapped above to fit — five
-of them after the `OK:` line and the blank line.
+A manifest that fails prints nothing on stdout, exits 1 and names the field on stderr.
 
-**What this command prints is decided by the version of the CLI you installed, not by any
-worker**: `validate` runs entirely offline. The five-line note above arrives from a CLI at
-`0.16.142` or later. A CLI from `0.16.105` to `0.16.141` prints a shorter three-line note
-that covers only the *application* case and ends `To see which ids exist: bioengine apps
-list` — which reads as though that command answered the question, and it does not. `0.16.104`
-and earlier print the `OK:` line and nothing else.
+**A green `validate` is not clearance to upload.** It cannot know whether the `id` is already taken in the workspace, and what happens then depends on what holds it:
 
-So on an older CLI the output is **incomplete in a way that can cost you data**: if a dataset,
-a model, or anything else that is not an application holds the id, a released worker up to and
-including `0.16.141` deletes that artifact and recreates it as an app, with no version error
-at all, and the three-line note never mentions the case. Read the note and the paragraph below
-before you reuse an id you did not choose yourself.
+- **An application holds the id:** the upload is refused unless its version is higher than every version the id already has. If that app is not yours, change the id, not the version.
+- **Something else holds it (a dataset, a model):** a worker at `0.16.142` or later refuses the upload. **A worker at `0.16.141` or below deletes that artifact and recreates it as an app.** Read the worker's version first: `bioengine call <worker-service-id> get_status`, field `bioengine_version`. The version of your CLI says nothing about it.
 
-**The two `0.16.142`s in that note are different things, and reading them as one is the trap
-the note itself warns about.** The first is the CLI you installed, which decides what the
-note *says*. The second is the **worker** you upload to, which decides what actually
-*happens* — `0.16.142` or later refuses, anything at or below `0.16.141` still deletes. They
-are independent: since the install line above tracks `main`, a current CLI telling you
-"refused outright" is entirely compatible with a worker that will delete. The note's own last
-sentence is the instruction — read the worker's `bioengine_version` rather than trusting the
-CLI's wording, because `validate` is offline and cannot see the worker at all.
-
-A manifest that fails validation prints nothing at all on stdout: it exits 1 and names the
-offending field on stderr, as `Error: Invalid manifest at <path>:` followed by the field.
-
-> **A green `validate` is not clearance to upload, because it never looked at the workspace.** It takes no `--worker` and no `--token` and opens no connection, so it cannot know whether the `id` your manifest claims is already taken where you are uploading, and `id` is one of the required fields it *does* check, which is what makes the `OK:` read as covering it. What happens to a taken id depends on **what** holds it and on **which worker version** you upload to, and `bioengine apps list` does not settle it. The rule, with both cases and the version boundary, is the note and the two paragraphs above: if an application holds the id, an upload whose version is not higher than every version it carries is refused; if anything else holds it, a worker at `0.16.142` or later refuses the upload and one at or below `0.16.141` deletes that artifact and recreates it as an app. Pick an id you know is new, or read the worker's `bioengine_version` first.
+`bioengine apps list` does not settle it, because it shows applications only, and the ids of `bioengine apps status` are those of running deployments, not of artifacts. Pick an id you know is free.
 
 ### `bioengine apps deploy`
 
@@ -284,217 +218,18 @@ Options:
 
 ```
 Usage: bioengine apps logs [OPTIONS] APP_ID
-Options: -n/--tail N [default: 100] (0 for none; -1 documented as "all" — read on), --json
+Options: -n/--tail N [default: 100] (0 for none; -1 for the whole stream, see below), --json
 ```
 
-**The two special values — and which worker you are talking to decides what they
-do.** Both commands take them, and both reach the same `logs_tail` parameter on
-the worker's `get_app_status` (whose own default is `30`, not either CLI default).
-**`-1` changed meaning in worker 0.16.166**: from 0.16.166 it really is the whole
-stream, while on **0.16.165 and earlier** it returns neither all of the log nor
-the end of it — and nor does a big `N`. So read the version boundary before the
-behaviour. The three ⚠ warnings below about `-1`, large `N` and decoding hold for
-**0.16.165 and earlier**, and what `-1` does from 0.16.166 is the separate block
-after them. The ⚠ warning about `0` is not one of the three: its boundary is
-**0.16.164**, two releases earlier, and it is called out on its own line.
-Check which worker you are talking to with `bioengine_version` from `get_status`,
-not with your client's version, because the two are released separately.
+`--tail N` and `--logs N` count lines per replica per stream (`logs_tail` of `get_app_status`, 30 if you call that directly). Use a few hundred lines to see the recent end. `0` returns no log lines, only the replicas, their timestamps and any death cause. `-1` returns the whole stream: the worker then reads the complete log file, which can be hundreds of megabytes, so avoid it on a long-lived app. A value below `-1` is refused.
 
-`0` means **no log lines at all**. Reach for it to shrink a reply: the replicas
-are still listed, with their timestamps and any death cause, and only the log
-text is dropped. ⚠ **On workers before 0.16.164, `0` did the opposite** — it fell
-through to the log agent's own default and returned **a thousand lines per
-stream**, so a caller asking for nothing got more than the default asks for.
+- At most 4 MiB per stream comes back. When more was dropped, the **oldest** bytes are gone and the first line says so: `[<n> earlier bytes of this stream were omitted: ...]`. A read that breaks partway keeps what arrived and says so in the last line: `[Reading this stream stopped early after <n> bytes ...]`. Both lines are the worker's text, not your app's.
+- The line after the "omitted" notice is a whole one, unless a single line is longer than 4 MiB: then the output opens in the middle of it. A progress bar that writes `\r` without `\n` is one line, so this is where you meet it.
+- A stream that could not be read carries one error line; the other stream and `death_cause` still come back.
 
-**Anything below `-1` is not a third special value, and which worker you ask
-decides what you are told.** `-1` and `0` are the only negatives with a meaning.
-**From worker 0.16.172 a value below `-1` is refused**, with a message naming
-what is accepted; the same holds for the per-dead-replica count. **A worker at or
-below 0.16.171 does not refuse it**: the value reaches Ray's log agent as a line
-count below `-1`, which returns no bytes and then fails the HTTP response with a
-500, so you get a transport error rather than anything about your argument. So
-`--tail -5` is a client-side typo on a current worker and an opaque 500 on an
-older one. Neither is a way to ask for more than `-1` gives you.
-
-⚠ **`-1` does not return the whole log. It returns roughly the FIRST 64 KiB —
-the OLDEST part — and stops.** Measured with Ray 2.55.1's `get_log` on a local
-actor's 4,002-line (244,035 B) log: `tail=-1` returned lines 1–1073, 26.9% of the
-file, while `tail=30` returned lines 3970–3999. That measurement is one layer
-below the CLI — Ray's own log API on a plain actor, not a BioEngine replica
-through `--logs` — but it is the layer the truncation happens in, so the same
-shape reaches you through either command. So `-1` is not a big read you might not
-want; it is a small read of the wrong end, and it happens on **every** log over
-64 KiB. If you reach for `-1` "to see the crash", you get the startup banner and
-no error.
-
-⚠ **A large finite `N` fails the same way.** The log agent seeks back `N` lines
-and then streams forward from there in 64 KiB blocks, and the worker keeps only
-the first block — so you keep the OLDEST 64 KiB of the window you asked for and
-lose its **recent** end, which is the end you wanted. `--tail 5000` is nearly
-always wider than one block. Keep the tail small enough to fit in 64 KiB, a few
-hundred lines of ordinary log, and treat any larger request as silently cut off
-at the end you care about. (This mechanism is read from the Ray 2.55.1 log
-agent's source and the worker's own first-block read, not measured directly; the
-4,002-line figures above are measured.)
-
-⚠ **And a decode failure costs more than the log.** If the block boundary falls
-inside a multi-byte character, the decode raises, and the replica's whole entry
-is replaced by an empty `stdout`, one error line in `stderr`, and **no**
-`creation_timestamp` or `timezone`. So `Error retrieving logs: 'utf-8' codec
-can't decode` beside an empty `stdout` does **not** mean the replica printed
-nothing on stdout — it means both streams were discarded. Read it as this, not as
-a broken replica.
-
-#### From worker 0.16.166, `-1` really is the whole stream
-
-**All three ⚠ warnings above about `-1`, large `N` and decoding stop applying at
-0.16.166** — the `0` warning is not one of them and stopped applying two releases
-earlier, at 0.16.164. The worker no
-longer keeps only the first chunk: it reads the stream to the end, joins the raw
-bytes and decodes **once**. So a multi-byte character split across a 64 KiB
-boundary is reconstructed intact instead of raising, and a large finite `N` keeps
-the recent end of the window you asked for.
-
-⚠ **`-1` is now an expensive request rather than a wrong one.** It READS the whole
-log file off the replica's node. Ray rotates a worker log at 512 MiB, so that read
-can be hundreds of megabytes, and all of it crosses the wire even though at most
-**4 MiB per stream** is returned to you. You pay it per stream, per replica, per
-deployment — `get_app_status` with `-1` on a long-lived app is the slow shape to
-avoid. A finite tail is now read correctly, so a few hundred lines is both cheap
-and accurate, and is what to reach for when you want the recent end.
-
-**A truncated stream always admits it, in its own first line.** Past 4 MiB the
-**OLDEST** bytes are dropped — you keep the newest output — and a notice is
-inserted as line one:
-
-```
-[4201984 earlier bytes of this stream were omitted: over the 4194304 byte per-stream limit. The newest output is below.]
-```
-
-⚠ **From 0.16.169 the line after that notice is a whole line, with one
-exception: a single log line longer than the retained window.** (On 0.16.166 to
-0.16.168 it can be a fragment whatever your line lengths are — the next
-warning.) There is no line break inside the window
-to resume at, so the output opens part-way through that one line however the trim
-is written, possibly on a U+FFFD replacement character where the cut split a
-multi-byte sequence. Discarding the fragment would be worse than showing it, so
-the fragment is kept.
-
-⚠ **On workers 0.16.166 to 0.16.168 the exception is much wider: a truncated
-stream that also stopped early can open on a fragment whatever your line
-lengths are.** Those three releases trim to a line boundary only when the
-retained bytes come out *over* the limit, and dropping whole chunks can leave
-them exactly *at* it, in which case no trim runs. **From 0.16.169** the trim is
-keyed on whether anything was dropped, so only the single-long-line case above
-survives. Read `bioengine_version` from `get_status` to know which you are on.
-
-Probed against each release's own code with simulated streams, not against a
-live worker. The case is the one this warning used to describe: 76,000 ordinary
-200-byte lines (15.2 MB) in 64 KiB chunks, broken at chunk 100, so the stream is
-truncated **and** stopped early at once.
-
-| worker | line two |
-|---|---|
-| 0.16.168 | a **103-character fragment** — ordinary line lengths, still a fragment |
-| 0.16.169 | the intact **199-character** line, **0** U+FFFD |
-
-And the surviving case, on 0.16.169: one 8,388,606-byte line with no newline in
-it returns two lines, the second a 1,398,102-character fragment opening with
-**1** U+FFFD.
-
-⚠ **A progress bar is one line as far as this is concerned.** `tqdm` and friends
-write `\r` and no `\n`, so a long-running bar is a single line by the worker's
-reckoning however many updates it contains — there is no newline in the window
-to resume at, and the single-long-line exception applies. Probed on both
-releases: a 4,199,999-byte `\r`-separated bar opens its output on
-`'71 [00:01<00:02]'`, a fragment. Python's `splitlines()` then splits on `\r`
-and hands you 199,730 lines, so it *looks* like ordinary multi-line output with
-a mangled first line. This is the realistic way to meet the exception — far more
-so than deliberately emitting a 4 MiB line.
-
-**A read that breaks partway keeps what already arrived**, with a notice appended
-as the last line instead of the whole stream being lost:
-
-```
-[Reading this stream stopped early after 1048576 bytes and the rest could not be read: ConnectionError: Connection broken. The output above did arrive.]
-```
-
-⚠ **That byte count is what was KEPT, not what arrived.** It counts the bytes
-still held after the 4 MiB per-stream cap, so a read that pulled 6,553,600 bytes
-off the node before breaking reports `after 4194304 bytes` — probed against
-0.16.169's code with a simulated stream, not against a live worker. It is the
-cap *or a little above it*: whole chunks are dropped, so the figure can overshoot
-by up to one chunk (measured: `after 4200000 bytes` when the stream arrived in
-60,000-byte pieces). That overshoot is the first term in the next note.
-
-⚠ **Adding the `omitted` figure to it gives you an UPPER BOUND on the transfer,
-and the overshoot has TWO terms, not one.** Both terms are bytes that `omitted`
-counts and the kept figure counted as well:
-
-```
-overshoot = (kept figure - 4194304)  +  (bytes the whole-line trim removed)
-            \__ up to one chunk ___/     \__ under the line the cut fell in __/
-```
-
-The first term exists because whole chunks are dropped, so the retained bytes
-land *at or above* the cap rather than on it. The second is the distance from
-the cut to the next newline. Either can be zero, and the sum is exact — the
-transfer figure, not a bound — when both are: chunks that divide the window
-evenly, and a cut that fell on a line boundary.
-
-Probed on 0.16.169 with 200-byte lines, sweeping the stop point across **every**
-cell that is above the cap, so no figure below is one lucky stop. The byte
-*ranges* are properties of the behaviour; the **cell counts are specific to this
-probe's 16,000,000-byte stream** and scale with the stream, so read them as how
-much was swept, not as a figure to reproduce:
-
-| chunks | first term | second term | overshoot |
-|---|---|---|---|
-| 64 KiB (divides the window) | 0 | 0–192 | **0 to 192** bytes, 179 cells |
-| 60,000 | 5,696 | 104 in every cell | **5,800**, 196 cells |
-| 50,001 | 5,780 | 0–199 | **5,780 to 5,979**, 235 cells |
-
-The identity above held in all 610 cells. Two further shapes, each sweeping the
-stop point: with **1,000,000-byte lines** the overshoot reaches **992,256** bytes
-(15.1 chunks at 64 KiB) — so it is bounded by the line, not by the chunk; and
-with lines of exactly 65,535 bytes plus a newline, where every cut lands on a
-boundary, it is **0** at every stop.
-
-So neither number alone is the transfer cost. The second term is the one you
-control: keep log lines small and the overshoot is at most one chunk plus
-one line.
-
-⚠ **Do not treat 64 KiB as "the" chunk size.** It is the size the worker's own
-tests simulate, but `ray.util.state.get_log` streams with
-`iter_content(chunk_size=None)` (read from Ray 2.55.1's source, not measured),
-which hands over whatever the HTTP transport delivers. The 64 KiB row above is
-one illustrative
-case that happens to zero the first term; a real stream need not.
-
-On **0.16.166 to 0.16.168** the first term behaves the same way, so the
-overshoot there is **5,800 at 60,000-byte chunks exactly as on 0.16.169** — the
-sum is *not* exact on those releases in general. It is exact only when the
-retained bytes land precisely on the cap, which is also the condition under
-which those releases skip the trim and open the stream on a fragment instead.
-And when their trim does run it can remove a **whole** line rather than part of
-one: the second term reached 200 bytes on 200-byte lines, one more than
-0.16.169's maximum of 199. That is the original behaviour of the overflow
-path in released code, not a regression introduced in those releases --
-0.16.169 narrowed it.
-
-⚠ **Both notices are the worker's text, not your application's.** They appear in
-the same `stdout`/`stderr` line lists as the replica's own output, so a parser that
-treats every line as program output will attribute them to your app. Match the
-leading `[` and the trailing `]` if you need to strip them.
-
-**One failing stream no longer costs the other.** A stream that could not be
-retrieved carries a single error line in **that** stream only; the other stream,
-`creation_timestamp`, `timezone` and any `death_cause` still come back. The
-"both streams were discarded" reading above is specific to 0.16.165 and earlier.
+This describes workers from `0.16.172`. Before `0.16.166`, `-1` and a large `N` return the **oldest** 64 KiB, so a crash at the end is missing: keep `N` to a few hundred there. Read `bioengine_version` from `get_status` to know which you have.
 
 **Use this, not `apps status`, after a crash.** Only `apps logs` requests a dead replica's logs (`n_previous_replica=1`); `apps status` fetches live replicas only, because every dead replica adds a GCS lookup to a command meant for polling. Measured on a live worker: per deployment `apps logs` returned 2 replicas, `apps status --logs N --json` returned 1.
-
-Clients **before 0.16.45** printed empty per-deployment sections here while the replica had thousands of characters of logs — they read `logs` off the replica projection, which never carries that key. Upgrade; `apps status --logs N --json` was the workaround and it is the wrong command for a crash.
 
 `--json` on either command returns the same shape — the full status dict keyed by app id — in which `deployments[<name>]["logs"]` is a dict keyed by replica id whose values are **dicts** — `creation_timestamp`, `timezone`, `stdout`, `stderr`, plus `death_cause` on a dead replica — with `stdout`/`stderr` the lists of lines. Slicing the outer dict as text raises `TypeError: unhashable type: 'slice'`; iterating a replica value yields its key names, which is the silent failure. Flatten it with a loop over `logs.items()` and each value's `stdout`/`stderr` lists ([troubleshooting.md § Status, logs and service ids](troubleshooting.md#status-logs-and-service-ids)).
 
@@ -559,29 +294,23 @@ bioengine cluster status --json
 }
 ```
 
-**`total_vram_mb` / `used_vram_mb` are an advertised Ray resource, not a GPU-memory reading — and on an external cluster they are normally `0`.** They aggregate a custom Ray resource called `VRAM_MB`, which exists only because a node declared it at `ray start`. BioEngine declares it from exactly two places, both on nodes it starts itself: **a head node it starts** and a **SLURM worker job**. (The head path does not look at the worker's mode, and `--head-num-gpus` is accepted in every mode, so a SLURM-mode head given one GPU advertises it too — not only a single-machine one.)
-
-Both require **Ray's declared GPU count for that node to be 1** (`--head-num-gpus 1`, or a 1-GPU SLURM job) — not that the host has one card; the two differ, and the difference matters below. On a node declaring more than one GPU a node-level total would be a sum Ray could satisfy across devices, letting a replica claim more memory than any one card has. Both also need `nvidia-smi` to answer. **But they differ on which card they believe, and that matters on a host whose cards are not all the same size:**
+**`total_vram_mb` and `used_vram_mb` are the `VRAM_MB` resource that Ray schedules against, not a reading of GPU memory.** `0` means "no node advertised it", not "no GPU memory". It is set only on a node that BioEngine itself starts with exactly one GPU declared, and only if `nvidia-smi` answers there:
 
 | where the node comes from | `total_vram_mb` |
 |---|---|
-| a head BioEngine starts, 1 GPU, every card it asked about the **same size** | that card's real VRAM |
-| a head BioEngine starts, 1 GPU, visible cards of **differing sizes** | `0` — it cannot tell which card Ray took, so it advertises nothing |
-| SLURM worker job, 1 GPU, `nvidia-smi` present | the **first** card `nvidia-smi` lists — there is no size check |
-| multi-GPU head or worker | `0` — deliberately not a sum |
-| external cluster (a Ray cluster BioEngine did not start) | `0`, unless whoever starts those nodes declares `VRAM_MB` themselves — on KubeRay that means `rayStartParams`. BioEngine never does. |
+| a head BioEngine starts, 1 GPU, all visible cards the same size | that card's VRAM |
+| a head BioEngine starts, 1 GPU, visible cards of different sizes | `0`. Pin the worker to one card with `CUDA_VISIBLE_DEVICES` and it is that card's VRAM |
+| a SLURM worker job, 1 GPU | the first card `nvidia-smi` lists, which need not be the one the job was given |
+| a head or worker with several GPUs | `0` |
+| an external cluster | `0`, unless whoever starts the nodes declares `VRAM_MB` (on KubeRay in `rayStartParams`) |
 
-The head path asks `nvidia-smi` for the `CUDA_VISIBLE_DEVICES` subset **if that is set**, and otherwise for every card on the host, then gives up when those cards differ in size. So what decides it is the **visible set, not the host**. Measured on a host with 2048, 24576 and 24576 MiB cards: `--num-gpus=1` with `CUDA_VISIBLE_DEVICES` unset advertised **nothing**, while the same worker pinned to one 24576 MiB card advertised **24576** — only the visible set changed. On that same host the SLURM pipeline (`nvidia-smi … | head -n 1`) returns **2048**, the first card listed, which on a node where `nvidia-smi` is not confined to the allocated device need not be the card the job was given.
+**What to read for what:**
 
-Measured 2026-11-30 on two production external-cluster workers: every GPU node reported `total_vram_mb: 0` with a real `total_gpu_memory` beside it — 3 x NVIDIA A40-16C at 17179869184 bytes each, and 4 x Tesla T4 at 16106127360 bytes each. The cluster aggregate read `0` as well. (The SLURM row above is read from the source; it has not been measured on a live SLURM job.)
+- Can a replica be placed by memory: `total_vram_mb`.
+- Which card it is: `gpu_device_name`. `accelerator_type` is only Ray's scheduling label: `"NVIDIA GeForce RTX 3090"` becomes `"G"`, and a 16 GB slice of an A40 reads `"A40"`.
+- GPU memory of the whole node: `total_gpu_memory` (and `used_gpu_memory`), in bytes, or `"NA"` when the Ray dashboard cannot be reached. Do not divide it by `total_gpu` for a per-card size: the first counts every card on the node, the second only those declared to Ray. Ask `nvidia-smi` on the node.
 
-So **`0` here means "no node advertised `VRAM_MB`", not "no GPU memory"**, and a `0` is indistinguishable from an unknown. **Neither `total_gpu_memory` nor `total_gpu` gives you a per-card size, and dividing one by the other does not either.** `total_gpu_memory` is summed over every GPU the Ray dashboard reports for the node — the dashboard enumerates every device NVML can see from that node, without filtering by `CUDA_VISIBLE_DEVICES` — which on a node confined by a cgroup or container is fewer than the host has — while `total_gpu` is Ray's *declared* GPU count, what `--head-num-gpus` passes to Ray as `--num-gpus`. Those are different counts. Worked from the source rather than read off a running worker: on a 3-card host (2048 + 24576 + 24576 MiB) started with `--head-num-gpus 1`, `total_gpu_memory` would be 51200 MiB while `total_gpu` is 1, so the quotient reads 51200 MiB "per card" — about twice the largest card present. Use `total_gpu_memory` only as a node total, read `gpu_device_name` for what the cards actually are, and ask `nvidia-smi` on the node if you need a true per-device size; to ask whether a replica can be *packed by memory*, `total_vram_mb` is the right field, because it is what Ray will actually schedule against.
-
-**Use `gpu_device_name`, not `accelerator_type`, for anything a person reads.** The two fields are not two spellings of the same thing. `accelerator_type` is the *schedulable* label — the exact string `@ray.remote(accelerator_type=...)` matches on — and Ray derives it from the device name with the regex `\w+\s+([A-Z0-9]+)`: it skips the first word and keeps the **leading run of capitals and digits of the second**. So `"NVIDIA A40-16C"` becomes `"A40"`, `"Tesla T4"` becomes `"T4"`, and `"NVIDIA GeForce RTX 3090"` legitimately becomes `"G"` — nothing is wrong. (Measured on Ray 2.55.1, the version the deployed workers run; this derivation has changed between Ray releases, so check it against the Ray your worker actually runs.) `gpu_device_name` carries the full name (`"NVIDIA GeForce RTX 3090"`) and exists for display only. Showing the label instead is the single most common cause of "the GPU type is wrong" reports.
-
-Both fields read `"NA"` on a CPU-only node. `gpu_device_name` is absent or `null` on workers older than **0.16.11**, which is when it was added — so if it is missing on a GPU node, check `bioengine_version` before looking for a bug. `total_gpu_memory` and `used_gpu_memory` are bytes, or the string `"NA"` when the Ray dashboard cannot be reached. `slurm_job_id` is `null` outside SLURM mode.
-
-Beware that a vGPU slice reports its *host card* as the label: a 16 GB A40 slice reads `accelerator_type: "A40"` with `gpu_device_name: "NVIDIA A40-16C"`, so quoting the label alone tells a user they have a 48 GB card they do not get. `total_gpu_memory` is the number to trust for capacity.
+Both name fields read `"NA"` on a CPU-only node. `slurm_job_id` is `null` outside SLURM mode.
 
 ---
 
@@ -730,16 +459,8 @@ you must pass the flag.** In that mode the head node is the only node there is,
 so 0 CPUs means nothing can run. From **0.16.171** the worker says which flag to
 pass; before that it refused with `When running on a single machine,
 'head_num_cpus' must be greater than 0`, which names an attribute rather than a
-flag. `--head-num-cpus 2` is enough to start. The other two modes get their
+flag. The same holds for `RayCluster(head_num_cpus=...)` in Python, whose default is 0. `--head-num-cpus 2` is enough to start. The other two modes get their
 workers elsewhere and are unaffected.
-
-The default really is `0`, not autodetect, and the chain is worth knowing if you
-construct the worker in Python: the argument parser yields `None` when the flag
-is omitted, that `None` is dropped rather than forwarded, and `RayCluster`'s own
-`head_num_cpus: int = 0` applies. Measured at the head of the change that
-added the refusal, which released as 0.16.171. Constructing
-`RayCluster` directly hits the same refusal, which is why its message names
-`head_num_cpus=` as well as the flag.
 
 ### SLURM Job options (mode = `slurm`)
 
