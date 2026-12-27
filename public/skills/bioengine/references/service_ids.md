@@ -6,13 +6,15 @@ BioEngine service IDs follow `<workspace>/<client_id>:<service_name>`. There are
   ```
   <workspace>/<worker_client_id>:bioengine-worker
   ```
-  Concrete examples in the `bioimage-io` workspace today: `bioimage-io/bioengine-worker-kth-<hash>:bioengine-worker`, `bioimage-io/bioengine-worker-denbi-<hash>:bioengine-worker`.
+  Concrete examples in the `bioimage-io` workspace today: `bioimage-io/bioengine-worker-kth-<hash>:bioengine-worker`, `bioimage-io/bioengine-worker-denbi-<hash>:bioengine-worker`. The `<hash>` part changes when the worker is replaced, so put a star there: `await s.get_service("bioimage-io/bioengine-worker-kth-*:bioengine-worker")`. This needs no token and works in the CLI too (in quotes, or as `BIOENGINE_WORKER_SERVICE_ID`). It must match exactly one worker: `Multiple services found` means two match (possible for a moment while a worker is being replaced: try again), `Service not found` means none. A worker started with a fixed `--client-id` has no `<hash>`: use its exact id.
 
 - **App service** — addresses a specific running app on a specific worker. One per (worker, app):
   ```
-  <workspace>/<worker_client_id>-<replica_id>:<application_id>
+  <workspace>/<client id of a worker>-<replica_id>:<application_id>
   ```
-  e.g. `bioimage-io/bioengine-worker-kth-<hash>-<replica>:model-runner`, and it is the KTH worker in that example because that is the one running model-runner (as of 2026-11-30 the deNBI worker reported 16 applications, none of them model-runner). The `<replica_id>` is appended to the worker's `client_id`.
+  e.g. `bioimage-io/bioengine-worker-kth-<hash>-<replica>:model-runner`, and it is the KTH worker in that example because that is the one running model-runner (as of 2026-11-30 the deNBI worker reported 16 applications, none of them model-runner).
+
+  ⚠ **Never build one id from the other.** The front part is the name the worker had when the app's proxy started. From worker 0.16.201 apps can keep running while their worker is replaced, and then they keep the old name. Seen on 2026-12-27: the KTH worker was `…-kth-6f59d68bc4-fqnst` while its model-runner was still `…-kth-b55979546-q44xs-4dcbe5dc`. A worker id cut out of that app id answers `Service not found`, and so does an app id put together from the worker's id. Take the worker from the star form above and the app from its short id or `get_app_status`.
 
   ⚠ **A per-replica id does not give you one compute replica.** Measured on model-runner 2.11.25, an app running 3 Ray Serve runtime replicas had exactly **one** such registration — the app's proxy — and requests through it are load-balanced across all three. Read this id as "this worker's registration of this app", not as a handle on a particular replica.
 
@@ -94,7 +96,7 @@ request_id = await app.infer(model_id="affable-shark", inputs="<url-or-tensor>")
 
 Hypha expands `<workspace>/X` into `<workspace>/*:X`: a service called `X` on **any** client in the workspace. With two matches it answers `AssertionError: Multiple services found for <workspace>/*:X`; with none, `KeyError: Service not found`. So `<workspace>/bioengine-worker` fails in every workspace with more than one worker, `bioimage-io` included.
 
-Name the client instead of picking the first match. (Only among the replicas of ONE app does it not matter which one answers.) Two workers are different machines with different GPUs and different apps, and a short form that resolves today stops working when somebody registers a second instance. Resolve the worker with `worker_service_id()` below, which refuses an ambiguous match, and then ask that worker for the app's `websocket_service_id`.
+Name the client instead of picking the first match. (Only among the replicas of ONE app does it not matter which one answers.) Two workers are different machines with different GPUs and different apps, and a short form that resolves today stops working when somebody registers a second instance. Resolve the worker with the star form above or with `worker_service_id()` below, which both refuse an ambiguous match, and then ask that worker for the app's `websocket_service_id`.
 
 ## Step 1's helper: resolve the worker over HTTP, never by RPC listing
 

@@ -142,6 +142,8 @@ The model-runner is deployed on one or more BioEngine workers in the `bioimage-i
 bioimage-io/bioengine-worker-<site>-<hash>-<replica>:model-runner
 ```
 
+⚠ **Take this id from `get_app_status`; do not put it together from the worker's id, or the worker's id from it.** An app can outlive its worker (0.16.201 or newer) and then keeps the old worker name, so the two `<hash>` parts can differ.
+
 Check either form for yourself with `bioengine call <id> --list-methods`.
 
 Find the concrete ID via the worker:
@@ -177,6 +179,7 @@ if info["status"] == "STATUS_UNAVAILABLE":
     raise RuntimeError(f"the worker could not read model-runner: {info['message']}")
 mr_sid = info["service_ids"]["websocket_service_id"]
 #   → "bioimage-io/bioengine-worker-kth-<hash>-<replica>:model-runner"
+#   (<hash> can differ from the one in worker_sid)
 
 # 3. Get the actual model-runner service:
 mr = await s.get_service(mr_sid)
@@ -198,8 +201,8 @@ The `bioengine call` command is the generic interface for calling any service me
 | Validate RDF | `bioengine call bioimage-io/model-runner validate --args '{"rdf_dict": {...}}' --json` (takes the parsed RDF dict, **not** a `model_id`) |
 | Test model (submit) | `bioengine call bioimage-io/model-runner test --args '{"model_id": "<id>"}' --json` → returns a `test_run_id` |
 | Test status (poll) | `bioengine call bioimage-io/model-runner get_test_status --args '{"test_run_id": "<id>"}' --json` |
-| Run inference (submit) | `bioengine call <ws>/<worker_client_id>-<replica_id>:model-runner infer --args '{"model_id": "<id>", "inputs": "<url>"}' --json` → returns a `request_id` |
-| Infer status (poll) | `bioengine call <...>:model-runner get_infer_status --args '{"request_id": "<id>"}' --json` |
+| Run inference (submit) | `bioengine call bioimage-io/model-runner infer --args '{"model_id": "<id>", "inputs": "<url>"}' --json` → returns a `request_id` |
+| Infer status (poll) | `bioengine call bioimage-io/model-runner get_infer_status --args '{"request_id": "<id>"}' --json` |
 | List methods | `bioengine call bioimage-io/model-runner --list-methods` |
 
 All commands accept `--json` for machine-parseable output.

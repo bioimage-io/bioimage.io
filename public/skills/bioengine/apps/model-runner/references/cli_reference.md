@@ -28,11 +28,11 @@ mamba or `uv` instead of `venv`, or a system Python older than 3.11, see
 
 ## Resolving `<SERVICE_ID>`
 
-**`bioimage-io/model-runner` works as `<svc>` everywhere below** — on app 2.11.25 the short id exposes all 15 methods, which `--list-methods` confirms. Resolve the concrete per-worker per-replica id to name **one worker's registration** of the app — it does not pin a compute replica — then either pass it directly or set it once:
+**`bioimage-io/model-runner` works as `<svc>` everywhere below** — on app 2.11.25 the short id exposes all 15 methods, which `--list-methods` confirms. Resolve the concrete per-worker per-replica id to name **one worker's registration** of the app — it does not pin a compute replica — then pass it to `bioengine call`:
 
 ```bash
-export BIOENGINE_WORKER_SERVICE_ID=bioimage-io/bioengine-worker-<site>-<hash>:bioengine-worker
-# then use the concrete <ws>/<worker_client_id>-<replica_id>:model-runner id with bioengine call
+export BIOENGINE_WORKER_SERVICE_ID='bioimage-io/bioengine-worker-kth-*:bioengine-worker'
+bioengine apps status model-runner --json   # take service_ids.websocket_service_id; never build it from the worker's id
 ```
 
 Below, `<svc>` stands for that resolved model-runner service id.

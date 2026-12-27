@@ -210,7 +210,7 @@ Arguments:
 
 Options:
   --logs N   Log lines per replica [default: 10]; 0 for none; -1 depends on the
-             worker version — read on
+             worker version, see below
   --json
 ```
 
@@ -459,8 +459,9 @@ you must pass the flag.** In that mode the head node is the only node there is,
 so 0 CPUs means nothing can run. From **0.16.171** the worker says which flag to
 pass; before that it refused with `When running on a single machine,
 'head_num_cpus' must be greater than 0`, which names an attribute rather than a
-flag. The same holds for `RayCluster(head_num_cpus=...)` in Python, whose default is 0. `--head-num-cpus 2` is enough to start. The other two modes get their
-workers elsewhere and are unaffected.
+flag. `--head-num-cpus 2` is enough to start. The other two modes get their
+workers elsewhere and are unaffected. In Python, `RayCluster(head_num_cpus=...)`
+has the same default of 0.
 
 ### SLURM Job options (mode = `slurm`)
 
