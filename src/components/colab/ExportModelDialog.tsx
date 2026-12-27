@@ -138,6 +138,7 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
   const [errorMessage, setErrorMessage] = useState('');
   /** The service's own text, shown under a toggle rather than as the headline. */
   const [errorDetails, setErrorDetails] = useState<string | undefined>(undefined);
+  const [errorIsFinal, setErrorIsFinal] = useState(false);
   const [artifactId, setArtifactId] = useState<string | null>(null);
 
   const abortRef = useRef<{ aborted: boolean }>({ aborted: false });
@@ -272,6 +273,7 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
     if (packageIsGone(err)) builtRef.current = null;
     setErrorMessage(failure.sentence);
     setErrorDetails(failure.details);
+    setErrorIsFinal(!!failure.final);
     setPhase('error');
   };
 
@@ -645,10 +647,10 @@ const ExportModelDialog: React.FC<ExportModelDialogProps> = ({
                 )}
                 <button
                   type="button"
-                  onClick={() => setPhase('form')}
+                  onClick={errorIsFinal ? handleClose : () => setPhase('form')}
                   className="px-4 py-2 bg-white border border-gray-200 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors active:scale-[0.97]"
                 >
-                  {exportStatus?.status === 'READY' ? 'Build it again' : 'Try again'}
+                  {errorIsFinal ? 'Close' : exportStatus?.status === 'READY' ? 'Build it again' : 'Try again'}
                 </button>
               </div>
             </div>

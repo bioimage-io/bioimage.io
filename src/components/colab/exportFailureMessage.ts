@@ -30,7 +30,16 @@ export interface ExportFailure {
    * repeating it under a details toggle adds nothing.
    */
   details?: string;
+  /** The same run gives the same answer again, so trying again cannot help. */
+  final?: boolean;
 }
+
+/**
+ * The service could not make the test example that every package carries,
+ * because the model finds no object in the training images it tried. Its
+ * message arrives after the return code of the packaging step.
+ */
+const NO_TEST_EXAMPLE = /needs a test example|Could not find a test sample on which the model segments anything/;
 
 /** A remote Python failure, however it is wrapped on the way here. */
 const REMOTE_TRACEBACK = /Traceback \(most recent call last\)|ray::ServeReplica|File "[^"]+", line \d+/;
@@ -126,6 +135,17 @@ export function exportFailureMessage(rawInput: unknown, step: 'build' | 'publish
 }
 
 function describeFailure(rawInput: unknown): ExportFailure {
+  const text = String((rawInput as Error)?.message ?? rawInput ?? '').trim();
+  if (NO_TEST_EXAMPLE.test(text)) {
+    return {
+      sentence:
+        'No package can be made, because the model finds no object in the training images it was tried on. '
+        + 'Annotate more objects or more images, include more of the area around large objects, and train again.',
+      details: text,
+      final: true,
+    };
+  }
+
   const raw = String((rawInput as Error)?.message ?? rawInput ?? '').trim();
   if (!raw) {
     return { sentence: 'The export failed, and the training service gave no reason.' };

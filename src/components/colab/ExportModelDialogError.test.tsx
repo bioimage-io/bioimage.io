@@ -95,3 +95,23 @@ describe('the export dialog when the service fails', () => {
     await waitFor(() => expect(element.open).toBe(true));
   });
 });
+
+describe('a refusal that trying again cannot change', () => {
+  const refusal = (line: string) => ['ray::ServeReplica:model-finetune (pid=1)', `RuntimeError: BioImage.IO export failed (rc=1): ${line}`].join('\n');
+  it.each([
+    'ValueError: The package needs a test example with at least one object the model finds, and it finds none in the 3 training image(s) tried. Train for more epochs or with more annotated objects, then export again.',
+    'ValueError: The package needs a test example, and none of the training images has a labelled object.',
+    'RuntimeError: Could not find a test sample on which the model segments anything, so the package would carry an all-zero test output, which BioImage.IO refuses. Tried 6 crop(s): a; b',
+  ])('names what helps and offers no second try: %s', async (line) => {
+    resolvePinnedTrainingService.mockResolvedValue({ export_model: jest.fn().mockRejectedValue(new Error(refusal(line))) });
+    renderDialog();
+    await userEvent.type(screen.getByLabelText(/model name/i), 'A model');
+    await userEvent.click(screen.getByRole('button', { name: /^publish$/i }));
+    const said = await screen.findByText(/^No package can be made, because the model finds no object/, {}, { timeout: 5000 });
+    expect(said).toHaveTextContent('Annotate more objects or more images');
+    expect(screen.queryByRole('button', { name: /try again|build it again/i })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
+    expect(screen.getByTestId('export-error-details')).toHaveTextContent(line.slice(0, 40));
+  });
+});
+
