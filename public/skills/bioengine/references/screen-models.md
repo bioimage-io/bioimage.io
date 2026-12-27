@@ -22,7 +22,7 @@ Scoring needs one instance-label array per held-out image: `0` is background and
 - **None annotated, or fewer than 3:** for segmentation, the user annotates in the browser. Prepare the dataset with [annotation.md](annotation.md) (images already on a remote store) or [annotation_screening.md](annotation_screening.md) (local files: upload, annotate, read back). The browser tool gives instance masks only. For denoising, ask for clean target images instead.
 - **Masks read back from the annotation tool are RGB PNGs with the label packed as `(R << 8) | G`.** Converting them to grayscale silently corrupts the labels. Decode them as in [annotation_screening.md § Step 6](annotation_screening.md#step-6--read-the-ground-truth-pairs-back).
 - **The user does not want to annotate:** the visual gallery in section 6 needs no ground truth.
-- **Never rank or pre-select models without annotation**, also not as a first filter: not by agreement between models, object counts or sizes, and not by how stable the output is under noise. Such a ranking did not find the best model in our tests, and a good model that is dropped here cannot come back. Only the two checks in section 2, step 6, may drop a model.
+- **Never rank or pre-select models without annotation**, also not as a first filter: not by agreement between models, object counts or sizes, and not by how stable the output is under noise. Such a ranking did not find the best model in our tests, and a good model that is dropped here cannot come back. Of what the outputs show, only the two checks in section 2, step 6, may drop a model.
 
 ## 2. Build the candidate list
 

@@ -120,7 +120,7 @@ masks = await svc.infer(input_arrays=[image], session_id=sid)   # [{"output": in
 
 **Never poll without a deadline.** `QUEUED` means another run holds the training slot. A run that is `PREPARING` or `TRAINING` and goes quiet is swept to `STOPPED`, but `QUEUED` is exempt from that sweep, so a run that was queued when its replica restarted stays `QUEUED` for ever. If it has not moved past `QUEUED` in far longer than the run ahead of it should take, call `stop_training(session_id=sid)` and start again. Only the user who started a run, or an administrator, may stop it, so use the same user's token.
 
-`train_images` also takes an OME-Zarr region reference (`{"kind": "ngff", "store_root": ..., "region": ...}`), which reads only that region's chunks. To keep the result, use `export_model`, then `get_export_status`, then `push_export`.
+`train_images` also takes an OME-Zarr region reference (`{"kind": "ngff", "store_root": ..., "region": ...}`), which reads only that region's chunks. To hand the model to a colleague, give them `sid`: no login and no second training is needed ([fine-tune.md § 5](../references/fine-tune.md#5-use-or-ship-the-model)). To keep the result, use `export_model`, then `get_export_status`, then `push_export`.
 
 ## Deploying it
 

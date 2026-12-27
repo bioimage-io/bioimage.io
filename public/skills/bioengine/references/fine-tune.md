@@ -70,7 +70,7 @@ st = await ft.get_training_status(session_id=sid)
 - `stop_training(session_id=sid)` requests cancellation. The current epoch may finish first.
 - To continue a run, pass `resume_session_id=sid`, or pass `init_checkpoint=<weights URL>` (for example an export's `resume_checkpoint_file`). Use one of the two, with the same `model_type`.
 
-Whoever holds a `session_id` can read that run's status and run inference with its model. Share it only when that is intended.
+The trained model is used through its `session_id`. Write it into the report. Do not train again to use the model or to pass it on (section 5).
 
 ## 4. Compare with zero-shot on the held-out images
 
@@ -96,7 +96,20 @@ Report by the [check before reporting success](../SKILL.md): the fine-tuned F1, 
 
 ## 5. Use or ship the model
 
-- **Use it directly:** `infer(input_arrays=[...], session_id=sid)` serves the trained checkpoint.
+- **Use it directly:** `infer(input_arrays=[...], session_id=sid)` serves the trained checkpoint. There is no second training and nothing to deploy.
+- **Hand it to a colleague: give them the `session_id`.** They do not train again. This is all they run, with their own images:
+
+  ```python
+  from hypha_rpc import connect_to_server
+  server = await connect_to_server({"server_url": "https://hypha.aicell.io"})
+  ft = await server.get_service("bioimage-io/model-finetune")
+  masks = (await ft.infer(input_arrays=[image], session_id="<the session_id>"))[0]["output"]
+  ```
+
+  Tell them three things:
+  - The id works like a key. Whoever has it can read the run's status and settings and run the model, without a login, and you cannot take it back. Give it only to people who may use the model. Exporting, stopping and contributing stay with the owner.
+  - The run exists only on the site that trained it. Name the site too. If `infer` answers `No trained checkpoint for session ...` although the run is `COMPLETED` for you, they reached another site: resolve yours as in [service_ids.md](service_ids.md).
+  - No date is set for the deletion of a run, but nobody promises to keep it. Export a model that has to last (**Ship it** below).
 - **Track with it:** Cell Tracker runs only published zoo models through Model Runner, so it cannot use a training session or an unpublished export. To track with the fine-tuned model now, pass `segmentation={"type": "model-finetune", "session_id": sid}` to the TrackMate-compatible tracker: `submit_stack` for a whole time-lapse, `start_session` + `add_frame` during acquisition. See [apps/trackmate-tracker.md](../apps/trackmate-tracker.md).
 - **Ship it:** `export_model(session_id=sid, name=..., description=..., authors=[...])` builds a BioImage.IO package and self-tests it. Poll `get_export_status(export_id)` until `READY`, then `push_export(export_id, files={name: presigned_put_url})` streams it into a staged draft artifact that you created with the user's token. The draft then goes through the normal zoo upload and review. The package details per backend are in [apps/model-finetune.md](../apps/model-finetune.md) and the app's README.
 
