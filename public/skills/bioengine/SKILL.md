@@ -3,7 +3,7 @@ name: bioengine
 description: Run, screen, fine-tune and build bioimage analysis on BioEngine. Use when asked to segment, count, restore or track cells (also live, during acquisition) in images with BioImage Model Zoo models, to rank models on annotated images or by eye in a gallery of raw images, to fine-tune a model, to build and deploy a BioEngine app, or to set up a BioEngine worker.
 license: MIT
 metadata:
-  version: "1.9.12"
+  version: "1.9.13"
   cli-package: bioengine[cli] (pip install "bioengine[cli] @ git+https://github.com/aicell-lab/bioengine.git")
 ---
 
@@ -43,29 +43,31 @@ If the request already states them, copy them into the block: it is still requir
 | Metric, tracking | TRA |
 | Metric, denoising | PSNR or SSIM |
 | Metric, counting | count within 10 % of a reference |
-| Done | beats the default or zero-shot model on the held-out images, or meets the user's threshold |
+| Done | meets the user's threshold on the held-out images (none given: propose one here). A fine-tuned model also beats the general model it started from |
 | Images | hold out 20 % of the annotated images, at least 3 |
 
-**Ground truth is optional for a model screen.** With none, offer two equal options and ask which, pushing neither: annotate 3 or more images for a scored screen, or a **visual gallery** of every candidate on a few raw images, judged by eye. Gallery intake: **Output** an HTML gallery, **Done** "the user picks a model from it", **Images** 3 to 6 raw images spanning the conditions, **Metric** "visual inspection by the user". Unattended: build it, report "no model chosen: awaiting the user's pick".
+**Ground truth is optional for a model screen.** With none, offer two equal options and ask which, pushing neither: annotate 3 or more images for a scored screen, or a **visual gallery** of the candidates on a few raw images, judged by eye. Gallery intake: **Output** an HTML gallery, **Done** "the user picks a model from it", **Images** 3 to 6 raw images spanning the conditions, **Metric** "visual inspection by the user". Unattended: build it, report "no model chosen: awaiting the user's pick".
 
 Scored, with fewer than 3 annotated images: the user annotates until 3 are, in the browser for segmentation ([annotation.md](references/annotation.md)). For tracking, denoising or counting ask for ground-truth tracks, clean targets or reference counts instead.
 
 ```text
 Intake
 Output:  instance masks of nuclei
-Done:    beats the zero-shot cyto3 model on the held-out images
+Done:    F1 of at least 0.75 on the held-out images (agreed with the user)
 Images:  3 held out of 15 annotated (img_07, img_12, img_19)
 Metric:  instance F1 at IoU 0.5
 ```
 
 ## 2. Pick the task, then read one file
 
+**Which segmentation model:** start with a general one, Cellpose-SAM for cells and nuclei, scored on about three annotated images. If it scores well, keep it. If not, try the other general models, then fine-tune. Do not search the whole zoo by default: [screen-models.md](references/screen-models.md), section 2.
+
 | the user wants to | read |
 |---|---|
 | set up smart microscopy (segment, fine-tune, track while acquiring) | [smart-microscopy.md](references/smart-microscopy.md) |
 | build a tracking app | these, in order: [build-app.md](references/build-app.md), [run-models.md](references/run-models.md) (sections 3 and 5), [apps/trackmate-tracker.md](apps/trackmate-tracker.md) (to link your own masks), [frontend.md](references/frontend.md) if it has a page |
 | run a model on their images (segment, count, restore) | [run-models.md](references/run-models.md) |
-| find or rank the best model on their images (scored on annotated images, or a visual gallery with no ground truth) | [screen-models.md](references/screen-models.md) |
+| find, rank or compare models on their images (scored on annotated images, or a visual gallery with no ground truth) | [screen-models.md](references/screen-models.md) |
 | fine-tune a model on their data (across sites: [community-training.md](references/community-training.md)) | [fine-tune.md](references/fine-tune.md) |
 | track cells in a time-lapse | [cell-tracker.md](references/cell-tracker.md) |
 | track live during acquisition, link their own masks, or track with a fine-tuned model | [apps/trackmate-tracker.md](apps/trackmate-tracker.md) |
@@ -115,10 +117,10 @@ A **gallery screen** has no metric and no "goal met": report its path, "n run of
 
 ```text
 Instance F1 at IoU 0.5 on the 3 held-out images: 0.81 (3 run of 3 planned).
-Goal: beat zero-shot cyto3 (0.72). Goal met.
+Goal: at least 0.75. Goal met.
 
 Goal not met. Instance F1 at IoU 0.5: 0.68 (2 run of 3 planned; img_19 failed
-with out-of-GPU-memory). Goal: beat zero-shot cyto3 (0.72).
+with out-of-GPU-memory). Goal: at least 0.75.
 ```
 
 ## 5. Five rules that cause most failures

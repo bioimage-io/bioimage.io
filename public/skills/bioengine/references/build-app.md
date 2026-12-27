@@ -19,7 +19,7 @@ An app build also ends with a `run_record.json` beside the app ([run-models.md Â
 
 **Order of work.** Deploy a minimal working version first and run the end-to-end check (section 7) on the **deployed** app. Then improve. Redeploy after every change the check depends on, and re-run the check on the deployed app. Stop improving once the goal is met and verified there. A better number on your machine that was never deployed is not a result.
 
-**An app that needs a model** calls Model Runner (`bioimage-io/model-runner`) rather than packaging weights: see [run-models.md](run-models.md) for the calls and the shared-runner budget. Unless the user named the model, pick it by a screen on the user's annotated images ([screen-models.md](screen-models.md), 3 images or fewer), and record the choice and its basis in `run_record.json`.
+**An app that needs a model** calls Model Runner (`bioimage-io/model-runner`) rather than packaging weights: see [run-models.md](run-models.md) for the calls and the shared-runner budget. Unless the user named the model, start with a general model and score it on the user's annotated images ([screen-models.md](screen-models.md), 3 images or fewer), and record the choice and its basis in `run_record.json`.
 
 ## 2. Start from the template
 

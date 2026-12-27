@@ -3,7 +3,8 @@
 Do not read this file to do a task: [SKILL.md](../SKILL.md) routes every task to one short reference.
 This is the complete SKILL.md of skill version 1.1 (draft), kept so that every rule, measurement and
 version note it held stays findable. Grep it for a specific term when a routed file points here. Where
-it disagrees with a routed file, the routed file is current.
+it disagrees with a routed file, the routed file is current. Service ids: see [service_ids.md](service_ids.md), and
+never build one from parts as some examples below do.
 
 ---
 

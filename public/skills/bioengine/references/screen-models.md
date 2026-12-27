@@ -1,6 +1,6 @@
-# Screen zoo models on the user's images: scored, or a visual gallery
+# Choose a model on the user's images: scored, or a visual gallery
 
-Covers comparing several BioImage Model Zoo models on the user's own images, in one of two ways. With ground truth, score them with `scripts/score.py` and report a ranking (sections 1 to 5). Without it, run them on a few raw images and build one HTML gallery that the user judges by eye (section 6). Ground truth is optional: use it when the user has it or wants to annotate.
+Covers choosing a model on the user's own images: a general model first, others only if it does not do well (section 2). There are two ways to compare. With ground truth, score them with `scripts/score.py` and report a ranking (sections 1 to 5). Without it, run them on a few raw images and build one HTML gallery that the user judges by eye (section 6). Ground truth is optional: use it when the user has it or wants to annotate.
 Read this when the user asks which model works best on their data. To run one known model, read [run-models.md](run-models.md). It also holds the connection, input-shaping and submit/poll code this file reuses.
 
 ## 0. Intake first
@@ -9,7 +9,7 @@ Write the intake block from [SKILL.md](../SKILL.md) before any run. If the user 
 
 - **Output:** instance masks (or restored images, for denoising).
 - **Metric:** instance F1 at IoU 0.5 for segmentation, PSNR or SSIM for denoising.
-- **Done:** the best model beats the default or zero-shot model on the held-out images, or meets the user's threshold. Name that baseline in the block, for example the generalist Cellpose model `famous-fish` or the model the user uses today.
+- **Done:** the chosen model meets the user's threshold on the held-out images. If the user gives none, propose one in the block: it decides whether the first model "scores well". If the user has a model today, the chosen one also has to beat it.
 - **Images:** the held-out annotated images (20 %, at least 3).
 
 "n planned" is counted per model: the held-out images that model should run on. A model with a missing run has not met the goal, whatever its mean, because its score covers fewer images than the others. Report each model's "n run of n planned", and the whole screen's (model, image) runs as a total.
@@ -26,8 +26,46 @@ Scoring needs one instance-label array per held-out image: `0` is background and
 
 ## 2. Build the candidate list
 
+**General models first, not the whole zoo.** To segment cells or nuclei:
+
+1. Score **Cellpose-SAM** on about three annotated images.
+2. If it meets the threshold, keep it. Do not search further.
+3. If it scores poorly, look at its outlines and at the channels you sent ([run-models.md § 3](run-models.md#3-shape-the-input-to-what-the-model-declares)): a wrong channel mix looks like a bad model. Then score the other general models below on the same images.
+4. If none meets the threshold, fine-tune on the user's annotated images ([fine-tune.md](fine-tune.md)). Keep the held-out images out of the training, so more images need annotating.
+
+Searching the whole zoo is **not** the default. Add a specialist only when its description names exactly the user's structure (and image type), or when the user asks for a wide search. Restoration and denoising have no general model here: search for those.
+
+| General model | Call | Good to know |
+|---|---|---|
+| Cellpose-SAM | Model Runner, `idealistic-eagle` | 3 channels, any image size |
+| Cellpose-DINO | Model Runner, `famous-sheep` (ViT-L), `passionate-bug` (ViT-B) | 3 channels, each side a multiple of 8 |
+| micro-SAM, light microscopy | Model Fine-tune, `model_type="vit_l_lm"` | any image size |
+| Cellpose cyto3 | Model Runner, `famous-fish` | 1 channel, exactly 565x807: pad or tile |
+| micro-SAM, electron microscopy | Model Fine-tune, `model_type="vit_l_em_organelles"` | **only for mitochondria and similar organelles**, not for axons, neurites or nuclei in electron microscopy |
+
+**Do not run the micro-SAM entries of the zoo through Model Runner for automatic masks** (`diplomatic-bug`, `idealistic-rat`, `faithful-chicken`, `noisy-ox`, `humorous-crab`, `greedy-whale`). They need a box for every object, and without boxes they return an empty mask and no error. Model Fine-tune gives the automatic masks, without a login and without training:
+
+```python
+import numpy as np
+ft = await server.get_service("bioimage-io/model-finetune")
+
+async def general_masks(mr, ft, model, img):
+    """img: (H, W), one channel. Returns an (H, W) label image. Not for famous-fish."""
+    if model.startswith("vit_"):                               # micro-SAM
+        return (await ft.infer(input_arrays=[img], model_type=model))[0]["output"]
+    h, w = img.shape
+    x = np.pad(img, ((0, -h % 8), (0, -w % 8)), mode="reflect")   # Cellpose-DINO needs multiples of 8
+    x = np.repeat(x[None, None], 3, axis=1).astype("float32")
+    res = await run_infer(mr, model, x)
+    return np.squeeze(next(iter(res.values())))[:h, :w].astype("int32")
+```
+
+Send a large image as an upload, not inline ([run-models.md § 4](run-models.md#4-send-the-input-url-by-default)), with `get_upload_url` of the app you call. In the report and in `run_record.json`, write a Model Fine-tune model as `model-finetune:vit_l_lm`.
+
+**When you do search the zoo** (another task, a specialist, or a wide search the user asked for):
+
 1. **Search.** `await mr.search_models(keywords=[...], limit=50)` returns models that pass the inference check. Use synonyms and the presets in [search_keywords.yaml](../apps/model-runner/assets/search_keywords.yaml). Keep only models whose task matches the intake output: segmentation models for masks, restoration models for denoising.
-2. **Read each RDF and bucket by what it accepts.** Use `get_model_rdf(model_id=...)` to get the axes, the channel count, a `min`/`step` grid or a fixed size, and the output key. A fixed-size model needs client-side tiling, **except the Cellpose 4 models (Cellpose-SAM, Cellpose-DINO): send them the whole image**, the runner tiles it. Tiling those yourself multiplies the requests on the shared runner. The Cellpose 3 models are not tiled by the runner: `famous-fish` accepts exactly 565x807, so pad or tile to that size. A 3-channel model needs a channel decision for grayscale images. Decide per bucket how you will feed it before spending queue time (shaping rules: [run-models.md § 3](run-models.md#3-shape-the-input-to-what-the-model-declares)).
+2. **Read each RDF and bucket by what it accepts.** Use `get_model_rdf(model_id=...)` to get the axes, the channel count, a `min`/`step` grid or a fixed size, and the output key. A fixed-size model needs client-side tiling, **except the Cellpose 4 models (Cellpose-SAM, Cellpose-DINO): send them the whole image**, the runner tiles it. Tiling those yourself multiplies the requests on the shared runner. Cellpose-DINO needs each side padded to a multiple of 8. The Cellpose 3 models are not tiled by the runner: `famous-fish` accepts exactly 565x807, so pad or tile to that size. A 3-channel model needs a channel decision for grayscale images. Decide per bucket how you will feed it before spending queue time (shaping rules: [run-models.md § 3](run-models.md#3-shape-the-input-to-what-the-model-declares)).
 3. **Read the documentation and drop domain mismatches.** Call `get_model_documentation(model_id=...)` for each candidate. Drop brightfield or H&E models for fluorescence and the reverse, models that need channels the user does not have, and models trained at a very different magnification. If the documentation is `None` or the generic spec readme, decide from the RDF `tags` and `description`. Record why each model was dropped.
 4. **Screen one member of each duplicate pair.** These pairs are one set of weights packaged for 3-channel and for 1-channel input. Screen the member that matches the image's channel count, not both:
 
@@ -46,6 +84,8 @@ Scoring needs one instance-label array per held-out image: `0` is background and
    `scripts/gallery.py` marks both. Record what you dropped and why. Nothing else about the outputs tells you which model is better: that takes annotated images (sections 3 to 5) or the user's eye (section 6).
 
 ## 3. Run every candidate on every held-out image
+
+For the general models use `general_masks` (section 2) in this loop; it returns labels already.
 
 Loop **models outside, images inside**. The runner keeps one model warm and evicts it when the model changes, so alternating models pays a reload on every call. Pass `cache="reuse"` after a model's first successful run.
 
@@ -101,15 +141,15 @@ Rank models by the mean of the intake metric over the held-out images. If the us
 The report follows the SKILL.md check: the metric on the held-out images, "n run of n planned", and the goal side by side, then "goal met" or "goal not met" and what is missing.
 
 ```text
-Screen of 7 segmentation models on 3 held-out images (instance F1 at IoU 0.5):
-  1. idealistic-eagle   0.86   3 run of 3 planned
-  2. affable-shark      0.79   3 run of 3 planned
-  3. famous-fish        0.72   3 run of 3 planned   (baseline, zero-shot Cellpose cyto3)
-  4. fearless-crab      0.81   2 run of 3 planned   (img_12 failed: out of GPU memory after 3 retries)
-  ...
-Screen total: 19 run of 21 planned (chatty-frog skipped: brightfield model, fluorescence input).
-Goal: beat the baseline (0.72). Goal met by idealistic-eagle and affable-shark.
-Not met by fearless-crab: its 0.81 covers 2 of 3 images.
+(invented numbers)
+4 general models on 3 held-out images (instance F1 at IoU 0.5):
+  1. famous-sheep              0.86   3 run of 3 planned
+  2. model-finetune:vit_l_lm   0.79   3 run of 3 planned
+  3. idealistic-eagle          0.58   3 run of 3 planned   (Cellpose-SAM, tried first)
+  4. passionate-bug            0.81   2 run of 3 planned   (img_12 failed: out of GPU memory after 3 retries)
+Total: 11 run of 12 planned (famous-fish not run: the images would need tiles).
+Goal: at least 0.75. Goal met by famous-sheep and model-finetune:vit_l_lm.
+Not met by passionate-bug: its 0.81 covers 2 of 3 images.
 ```
 
 Also list every model you dropped before running, with the reason. A ranking with silent holes misleads. Save the predictions, the per-image scores and the report together, for example under `screen/`. Write `run_record.json` there too ([run-models.md § 8. Write the run record](run-models.md#8-write-the-run-record)), with `basis` "screened on N annotated images" and the dropped models under `excluded`.
@@ -121,7 +161,7 @@ Publication figures (F1 against IoU threshold curves, an input and prediction mo
 The user picks the model by eye. Nothing is scored.
 
 1. **Images.** 3 to 6 raw images that span the conditions the user cares about (treatments, densities, the worst image). Same stems in every folder, for example `gallery/images/<stem>.tif`. Save each image as the **2-D input the model saw** (the plane, projection or channels you sent), not the raw stack: the gallery cannot show a z-stack or a 5-channel file and marks its row "image unreadable".
-2. **Candidates and runs.** Build the candidate list as in section 2, then run every candidate on every image with the loop in section 3 (models outside, images inside, `cache="reuse"`, the shared-runner budget in [run-models.md § 5](run-models.md#5-submit-and-poll)). Save each prediction as `gallery/pred/<model_id>/<stem>.npy`: instance labels for segmentation, the restored image for denoising. The section 3 loop keys `skipped` by `(model_id, stem)` tuples, which JSON cannot hold, so convert it when you save it:
+2. **Candidates and runs.** Take the general models of section 2, and a specialist only if it fits as described there. Then run every candidate on every image with the loop in section 3 (models outside, images inside, `cache="reuse"`, the shared-runner budget in [run-models.md § 5](run-models.md#5-submit-and-poll)). Save each prediction as `gallery/pred/<model_id>/<stem>.npy`: instance labels for segmentation, the restored image for denoising. The section 3 loop keys `skipped` by `(model_id, stem)` tuples, which JSON cannot hold, so convert it when you save it:
    ```python
    import json
    by_model = {}

@@ -6,7 +6,7 @@ BioEngine service IDs follow `<workspace>/<client_id>:<service_name>`. There are
   ```
   <workspace>/<worker_client_id>:bioengine-worker
   ```
-  Concrete examples in the `bioimage-io` workspace today: `bioimage-io/bioengine-worker-kth-<hash>:bioengine-worker`, `bioimage-io/bioengine-worker-denbi-<hash>:bioengine-worker`. The `<hash>` part changes when the worker is replaced, so put a star there: `await s.get_service("bioimage-io/bioengine-worker-kth-*:bioengine-worker")`. This needs no token and works in the CLI too (in quotes, or as `BIOENGINE_WORKER_SERVICE_ID`). It must match exactly one worker: `Multiple services found` means two match (possible for a moment while a worker is being replaced: try again), `Service not found` means none. A worker started with a fixed `--client-id` has no `<hash>`: use its exact id.
+  Concrete examples in the `bioimage-io` workspace today: `bioimage-io/bioengine-worker-kth-<hash>:bioengine-worker`, `bioimage-io/bioengine-worker-denbi-<hash>:bioengine-worker`. The `<hash>` part changes when the worker is replaced, so put a star there: `await s.get_service("bioimage-io/bioengine-worker-kth-*:bioengine-worker")`. For the public workers this needs no token (a worker in a private workspace does), and it works in the CLI too (in quotes, or as `BIOENGINE_WORKER_SERVICE_ID`). It must match exactly one worker: `Multiple services found` means two match (possible for a moment while a worker is being replaced: try again), `Service not found` means none. A worker started with a fixed `--client-id` has no `<hash>`: use its exact id.
 
 - **App service** — addresses a specific running app on a specific worker. One per (worker, app):
   ```

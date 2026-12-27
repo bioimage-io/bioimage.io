@@ -5,7 +5,7 @@ Read this when: the user wants analysis during acquisition, or the whole loop. R
 
 | Step | App | Hand on | Details |
 |---|---|---|---|
-| 1. Segment a few sample frames | `model-runner` | a `model_id` | [run-models.md](run-models.md), [screen-models.md](screen-models.md) |
+| 1. Segment a few sample frames, a general model first | `model-runner` | a `model_id` | [run-models.md](run-models.md), [screen-models.md](screen-models.md) |
 | 2. Only if that is not good enough: annotate | browser page | decoded 2-D masks | [annotation.md](annotation.md) |
 | 3. Fine-tune and compare on held-out frames | `model-finetune` | a `session_id` | [fine-tune.md](fine-tune.md) |
 | 4. Track during acquisition | `trackmate-tracker` | track ids per frame | [trackmate-tracker.md](../apps/trackmate-tracker.md) |

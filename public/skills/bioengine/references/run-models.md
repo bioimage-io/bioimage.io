@@ -29,6 +29,8 @@ If `get_service` raises `Multiple services found`, a second Model Runner is regi
 
 ## 2. Choose the model
 
+**Cells or nuclei to segment: start with Cellpose-SAM (`idealistic-eagle`), not with a search.** Score it on about three annotated images of the user. If it scores well, keep it and stop. If it scores poorly, follow the order in [screen-models.md § 2](screen-models.md#2-build-the-candidate-list): the other general models, then fine-tuning. Search the zoo for other tasks (restoration, denoising), or for a specialist whose description names exactly the user's structure:
+
 ```python
 hits = await mr.search_models(keywords=["nuclei", "segmentation"], limit=10)
 for h in hits:
@@ -44,18 +46,20 @@ If the user names a model family, these ids skip the search:
 
 | User says | `model_id` |
 |---|---|
-| Cellpose, cyto (generalist cells) | `famous-fish` |
+| Cellpose cyto3, an older general cell model | `famous-fish` |
 | StarDist nuclei, fluorescence | `fearless-crab` |
 | StarDist nuclei, brightfield or H&E (never fluorescence) | `chatty-frog` |
 | HPA nucleus / HPA cell body (3-channel) | `conscientious-seashell` / `loyal-parrot` |
 | UNet nucleus (foreground + boundary) | `affable-shark` |
 | Cellpose-SAM (3-channel; send the whole image, the runner tiles it) | `idealistic-eagle` |
+| Cellpose-DINO (3-channel; pad each side to a multiple of 8) | `famous-sheep` (ViT-L) / `passionate-bug` (ViT-B) |
+| micro-SAM, automatic masks | not Model Runner: [screen-models.md § 2](screen-models.md#2-build-the-candidate-list) |
 | Denoising | `dazzling-spider` (output key `prediction`) |
 | Mitochondria in EM, 2D | `territorial-cricket` |
 
 More ids and the traps around them (models that are advertised but fail, prediction enhancers that read like segmenters): [model-runner.md § Canonical model IDs](../apps/model-runner/model-runner.md#canonical-model-ids).
 
-**A pick from metadata alone needs a look.** If the user did not name the model and you have no annotated images to screen on, run the top 2 or 3 candidates on one of the user's images, save their outlines side by side (`selection_check.png`), and show it before the full run. Record the basis as "metadata only" in the run record (section 8), with what the check showed.
+**A pick from metadata alone needs a look.** If the user did not name the model and you have no annotated images to screen on, run 2 or 3 candidates (for cells and nuclei: Cellpose-SAM and one or two other general models) on one of the user's images, save their outlines side by side (`selection_check.png`), and show it before the full run. Record the basis as "metadata only" in the run record (section 8), with what the check showed.
 
 Then read the model before you run it:
 
@@ -75,8 +79,9 @@ The runner does **not** reshape or resize anything. Read `rdf["inputs"][0]["axes
 
 - **Leading axes.** A bare `(H, W)` sent to a model declaring `(batch, channel, y, x)` is refused. Add them: `arr[None, None, ...]`. Multi-channel models take `(1, C, H, W)`.
 - **Channels.** A model that declares 3 channels (Cellpose-SAM, HPA, RGB models) refuses a single-channel array. Replicating a grayscale channel is your decision about the data, so state it: `np.repeat(arr, 3, axis=channel_axis)`.
+- **Look at every channel on its own before you join channels.** Do not merge a channel that shows cell bodies with channels that show nuclei, for example by their maximum: it fills in the cells, and the model then outlines whole cells where nuclei were asked for. Send only the channels that show the structure the user wants, and record which ones.
 - **Size grid.** A parameterised axis accepts `min + n*step` only, not any size above `min`. The refusal names the nearest valid size: use it.
-- **Fixed size.** A model that declares a fixed size accepts only that size. Pad a smaller image to it and crop the result back. Tile a larger one client-side and assemble the result yourself. **Exception: the Cellpose 4 models (Cellpose-SAM, Cellpose-DINO) are tiled by the runner.** You recognise them by the `cellpose_flow_dynamics` step in the output's `postprocessing` in the RDF. Send the whole image as one request: a whole 700x1100 frame returned 700x1100 labels in 18 to 32 s. Tiling it yourself sends about 24 requests per frame for the same result. **The Cellpose 3 models are not tiled:** read their RDF like any other. `famous-fish` (cyto3) accepts exactly 565x807, and a smaller or a larger image is refused. Pad or tile to that size, or use Cellpose-SAM (`idealistic-eagle`).
+- **Fixed size.** A model that declares a fixed size accepts only that size. Pad a smaller image to it and crop the result back. Tile a larger one client-side and assemble the result yourself. **Exception: the Cellpose 4 models (Cellpose-SAM, Cellpose-DINO) are tiled by the runner.** You recognise them by the `cellpose_flow_dynamics` step in the output's `postprocessing` in the RDF. Send the whole image as one request (Cellpose-DINO refuses a side that is not a multiple of 8: pad it, then crop the masks back): a whole 700x1100 frame returned 700x1100 labels in 18 to 32 s. Tiling it yourself sends about 24 requests per frame for the same result. **The Cellpose 3 models are not tiled:** read their RDF like any other. `famous-fish` (cyto3) accepts exactly 565x807, and a smaller or a larger image is refused. Pad or tile to that size, or use Cellpose-SAM (`idealistic-eagle`).
 - **Downsampling: segment coarse, measure fine.** Downsample only when the objects must be smaller in pixels for the model (Cellpose expects about 30 px diameters) or the image is too large to send. If only the image size is the problem, tile at native resolution on the size grid instead. When you do downsample, upsample the labels back nearest-neighbour, measure on the full-resolution image, record the factor, and report the boundary check in section 7 (against a native or finer reference).
 - **Normalisation.** Send float32. The runner applies the `preprocessing` that the RDF declares, so do not repeat it. When the RDF declares none (`famous-fish`), a percentile normalisation (1 to 99.8) is usually enough. **Dim objects:** if the score shows reference objects being missed, look at their intensity. When they are dim, clip the bright tail (normalise to a lower upper percentile) or log-compress the image before segmenting, and re-score. Choose the setting on the held-out images, and record it in `run_record.json`.
 - **Check the output shape against the input.** A replica can return a single block of an oversized input with no warning. Compare `prob.shape[-2:]` with the input's spatial shape and raise if they differ.
@@ -214,18 +219,18 @@ After every analysis, write `run_record.json` beside the results and give its pa
 
 ```json
 {
-  "intake": {"output": "instance masks of nuclei", "done": "beats zero-shot cyto3 on the held-out images",
+  "intake": {"output": "instance masks of nuclei", "done": "F1 of at least 0.75 on the held-out images",
              "images": "img_07, img_12, img_19 held out of 15", "metric": "instance F1 at IoU 0.5"},
   "selection": {"basis": "screened on 3 annotated images",
-                "search_terms": ["nuclei", "segmentation"],
-                "candidates": ["idealistic-eagle", "affable-shark", "famous-fish", "chatty-frog"],
-                "excluded": {"chatty-frog": "brightfield model, fluorescence input"},
-                "chosen": "idealistic-eagle"},
-  "model": {"id": "idealistic-eagle", "rdf_version": "0.2.0", "provenance": null},
+                "search_terms": [],
+                "candidates": ["idealistic-eagle", "famous-sheep", "model-finetune:vit_l_lm"],
+                "excluded": {"famous-fish": "would need tiles for these images"},
+                "chosen": "famous-sheep"},
+  "model": {"id": "famous-sheep", "rdf_version": "0.1.5", "provenance": null},
   "preprocessing": {"channels": "grayscale repeated to 3", "normalisation": "by the runner (RDF)",
                     "scale_factor": 4, "tiling": null, "boundary_check": "median shift 0.4 %, max 1.9 %"},
   "inputs": [{"file": "img_07.tif", "sha256": "..."}],
-  "result": {"metric": 0.86, "runs": "3 run of 3 planned", "goal": "beat 0.72", "met": true}
+  "result": {"metric": 0.86, "runs": "3 run of 3 planned", "goal": "at least 0.75", "met": true}
 }
 ```
 
