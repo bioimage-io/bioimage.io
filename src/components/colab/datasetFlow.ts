@@ -103,27 +103,30 @@ export function imagesAnnotatedForAnyLabel(
 }
 
 /**
- * Where each step lives. Data and Labels share the dataset page; Annotate
- * opens the annotator on the given label (the page needs one to start on);
+ * Where each step lives. Data and Labels are parts of the dataset page, which
+ * shows the one that `show` names. Annotate opens the annotator on the given
+ * label. Without one the dataset page takes the first label and goes on;
  * Train and Evaluate & export are the training pages.
  */
 export function flowStepPath(
   step: FlowStepId,
   ids: { artifactId: string; alias: string; annotateQuery: (label: string) => string },
   firstLabel: string | null,
-): string | null {
+): string {
   switch (step) {
     case 'data':
     case 'labels':
-      return `/colab/${encodeURIComponent(ids.alias)}`;
+      return `/colab/${encodeURIComponent(ids.alias)}?show=${step}`;
     case 'annotate':
-      return firstLabel ? `/colab/annotate?${ids.annotateQuery(firstLabel)}` : null;
+      return firstLabel
+        ? `/colab/annotate?${ids.annotateQuery(firstLabel)}`
+        : `/colab/${encodeURIComponent(ids.alias)}?show=annotate`;
     case 'train':
       return `/training/${encodeURIComponent(ids.alias)}/finetune`;
     case 'evaluate':
       return `/training/${encodeURIComponent(ids.alias)}/runs`;
     default:
-      return null;
+      return `/colab/${encodeURIComponent(ids.alias)}`;
   }
 }
 

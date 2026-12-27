@@ -78,14 +78,14 @@ describe('counting images annotated for any label', () => {
 describe('where each step lives', () => {
   const ids = { artifactId: 'bioimage-io/annotation-x', alias: 'annotation-x', annotateQuery: (l: string) => `session_id=annotation-x&label=${l}` };
   it('sends Data and Labels to the dataset page, Train and Evaluate to the training pages', () => {
-    expect(flowStepPath('data', ids, 'er')).toBe('/colab/annotation-x');
-    expect(flowStepPath('labels', ids, 'er')).toBe('/colab/annotation-x');
+    expect(flowStepPath('data', ids, 'er')).toBe('/colab/annotation-x?show=data');
+    expect(flowStepPath('labels', ids, 'er')).toBe('/colab/annotation-x?show=labels');
     expect(flowStepPath('train', ids, 'er')).toBe('/training/annotation-x/finetune');
     expect(flowStepPath('evaluate', ids, 'er')).toBe('/training/annotation-x/runs');
   });
   it('opens the annotator on a label, and nowhere without one', () => {
     expect(flowStepPath('annotate', ids, 'er')).toBe('/colab/annotate?session_id=annotation-x&label=er');
-    expect(flowStepPath('annotate', ids, null)).toBeNull();
+    expect(flowStepPath('annotate', ids, null)).toBe('/colab/annotation-x?show=annotate');
   });
 });
 

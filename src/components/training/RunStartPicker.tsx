@@ -331,7 +331,7 @@ const RunStartPicker: React.FC<RunStartPickerProps> = ({
           {selectedTrainer && (
             <label className="block text-xs font-medium text-gray-500 mb-1.5">Base model</label>
           )}
-          <div className="mb-3 space-y-2">
+          <div className="mb-3 space-y-2" data-part="base-models">
             {modelGroups.map((group) => {
               const optionsInGroup = modelOptions.filter((o: TrainingModelOption) => o.group === group);
               if (optionsInGroup.length === 0) return null;

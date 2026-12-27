@@ -251,7 +251,7 @@ const Footer: React.FC = () => {
       {/* Weekly Meetings Dialog */}
       {showMeetingDialog && (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-8 relative">
+          <div role="dialog" aria-modal="true" aria-label="Weekly meetings" className="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-8 relative">
             <button
               onClick={() => setShowMeetingDialog(false)}
               className="absolute top-4 right-4 text-gray-400 hover:text-gray-600 transition-colors duration-300"

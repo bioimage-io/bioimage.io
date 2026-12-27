@@ -19,7 +19,16 @@ export type RunReadiness =
   | { state: 'idle' }
   | { state: 'checking' }
   | { state: 'ready'; train: number; test: number }
-  | { state: 'unusable'; reason: string };
+  | {
+      state: 'unusable';
+      reason: string;
+      /**
+       * What helps: mark something on an image (`stem`), put images into the
+       * split, pick another split, or ask again.
+       */
+      help: 'annotate' | 'extend' | 'pick' | 'again';
+      stem?: string;
+    };
 
 /** What `get_training_urls` answered: either the urls, or the error it threw. */
 export type TrainingUrlsOutcome =
@@ -55,6 +64,7 @@ export function readinessFor(input: ReadinessInput): RunReadiness {
   if (!labelExists) {
     return {
       state: 'unusable',
+      help: 'pick',
       reason:
         `This dataset has no label named "${label}". `
         + 'Pick a label that exists in the finetune view for this dataset, then start the run again.',
@@ -64,6 +74,7 @@ export function readinessFor(input: ReadinessInput): RunReadiness {
   if (!outcome.ok) {
     return {
       state: 'unusable',
+      help: 'again',
       reason:
         `Could not read split "${split}" of label "${label}". `
         + describeError(outcome.err)
@@ -80,6 +91,7 @@ export function readinessFor(input: ReadinessInput): RunReadiness {
     // 71 of 115 production failures, and it is preventable only here.
     return {
       state: 'unusable',
+      help: 'extend',
       reason:
         `Split "${split}" of label "${label}" has no annotated training images yet. `
         + 'Annotate at least one image and assign it to this split, then start the run from the dataset page again.',
@@ -100,6 +112,8 @@ export function readinessFor(input: ReadinessInput): RunReadiness {
   if (foreground && foreground.determined && !foreground.anyForeground) {
     return {
       state: 'unusable',
+      help: 'annotate',
+      stem: (train[0] as { stem?: string } | undefined)?.stem,
       reason:
         `Split "${split}" of label "${label}" has ${train.length} annotated `
         + `image${train.length === 1 ? '' : 's'}, but none of them mark any foreground. `

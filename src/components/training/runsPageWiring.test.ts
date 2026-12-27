@@ -437,11 +437,10 @@ describe('the action has ONE name, and it is "Train a model"', () => {
     }
   });
 
-  it('names the two steps before a run once as well', () => {
+  it('names the step before a run once as well', () => {
     expect(vocabulary).toMatch(/export const SPLIT_ACTION = 'Create data split';/);
     expect(overview).toMatch(/SPLIT_ACTION\}/);
     expect(codeOnly(read('SplitBuilder.tsx'))).toMatch(/SPLIT_ACTION : /);
-    expect(codeOnly(read('ContinueToTraining.tsx'))).toMatch(/\{CONTINUE_ACTION\}/);
   });
 
   it('keeps "fine-tune" for the METHOD, in exactly one sentence', () => {

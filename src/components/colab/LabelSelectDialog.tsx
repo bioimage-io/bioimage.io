@@ -93,6 +93,9 @@ const LabelSelectDialog: React.FC<LabelSelectDialogProps> = ({
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50" onClick={onClose}>
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Choose a label"
         className="bg-white rounded-2xl shadow-lg max-w-sm w-full mx-4 max-h-[80vh] flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >

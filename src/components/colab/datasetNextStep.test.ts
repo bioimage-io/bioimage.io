@@ -1,4 +1,4 @@
-import { DatasetSnapshot, describeNextStep, nextStepFor, visibleImageCount} from './datasetNextStep';
+import { DatasetSnapshot, NEXT_STEP_LABEL, nextStepFor, visibleImageCount } from './datasetNextStep';
 
 /**
  * A case per state, which is what the rule was asked for.
@@ -13,8 +13,8 @@ const SETTLED: DatasetSnapshot = {
   role: 'owner',
   imageCount: 86,
   labelCount: 2,
-  collaboratorCount: 3,
   annotatedCount: 6,
+  hasSplit: true,
 };
 
 const at = (over: Partial<DatasetSnapshot>): DatasetSnapshot => ({ ...SETTLED, ...over });
@@ -25,20 +25,18 @@ describe('what a dataset needs next', () => {
   });
 
   it('asks for a task once there are images and no labels', () => {
-    expect(nextStepFor(at({ labelCount: 0 }))).toBe('define-task');
+    expect(nextStepFor(at({ labelCount: 0 }))).toBe('add-labels');
   });
 
-  it('asks for people once there is a task and nobody to do it', () => {
-    expect(nextStepFor(at({ collaboratorCount: 0 }))).toBe('invite');
+  it('asks for annotation once there is a label and nothing annotated', () => {
+    expect(nextStepFor(at({ annotatedCount: 0, hasSplit: false }))).toBe('annotate');
   });
 
-  it('asks for annotation when there is a team and nothing annotated', () => {
-    // Not in the ruling's chain. It is here because offering Train with zero
-    // annotations is a dead end: training on nothing is refused downstream.
-    expect(nextStepFor(at({ annotatedCount: 0 }))).toBe('annotate');
+  it('asks for a data split once something is annotated', () => {
+    expect(nextStepFor(at({ hasSplit: false }))).toBe('split');
   });
 
-  it('asks for training once annotations exist', () => {
+  it('asks for training once there is a split', () => {
     expect(nextStepFor(SETTLED)).toBe('train');
   });
 
@@ -62,20 +60,18 @@ describe('the earliest unmet step wins', () => {
         role: 'owner',
         imageCount: 0,
         labelCount: 0,
-        collaboratorCount: 0,
         annotatedCount: 0,
+        hasSplit: false,
       }),
     ).toBe('add-images');
   });
 
-  it('asks for a task before people, when both are missing', () => {
-    expect(nextStepFor(at({ labelCount: 0, collaboratorCount: 0 }))).toBe('define-task');
+  it('asks for a label before annotations, when both are missing', () => {
+    expect(nextStepFor(at({ labelCount: 0, annotatedCount: 0 }))).toBe('add-labels');
   });
 
   it('is not fooled by a later stage being full', () => {
-    // A dataset can hold annotations from before every annotator was removed.
-    // The missing collaborators are still the earlier gap.
-    expect(nextStepFor(at({ collaboratorCount: 0, annotatedCount: 40 }))).toBe('invite');
+    expect(nextStepFor(at({ annotatedCount: 0, hasSplit: true }))).toBe('annotate');
   });
 });
 
@@ -83,8 +79,8 @@ describe('a count that has not loaded is not a count of zero', () => {
   it.each([
     ['imageCount'],
     ['labelCount'],
-    ['collaboratorCount'],
     ['annotatedCount'],
+    ['hasSplit'],
   ])('says nothing while %s is still absent', (field) => {
     expect(nextStepFor(at({ [field]: null } as Partial<DatasetSnapshot>))).toBe('unknown');
   });
@@ -95,7 +91,7 @@ describe('a count that has not loaded is not a count of zero', () => {
     // the training-run count turns out to be, so waiting for it would leave
     // the emptiest possible dataset with no primary action.
     expect(nextStepFor(at({ imageCount: 0, annotatedCount: null }))).toBe('add-images');
-    expect(nextStepFor(at({ labelCount: 0, annotatedCount: null }))).toBe('define-task');
+    expect(nextStepFor(at({ labelCount: 0, annotatedCount: null }))).toBe('add-labels');
   });
 });
 
@@ -106,56 +102,17 @@ describe('who is offered a next step', () => {
 
   it.each([['annotator'], ['public'], ['none']])('offers none to a %s', (role) => {
     // Their page is the annotator's and its primary action is to annotate.
-    // Without this an annotator would be told to invite people to a dataset
-    // they do not own.
     expect(nextStepFor(at({ role, imageCount: 0 } as Partial<DatasetSnapshot>))).toBe('unknown');
   });
 });
 
-describe('the copy that goes with the step', () => {
-  it('gives a label and a reason for every step that has a button', () => {
-    const states: Array<[Partial<DatasetSnapshot>, string]> = [
-      [{ imageCount: 0 }, 'add-images'],
-      [{ labelCount: 0 }, 'define-task'],
-      [{ collaboratorCount: 0 }, 'invite'],
-      [{ annotatedCount: 0 }, 'annotate'],
-      [{ annotatedCount: 6 }, 'train'],
-    ];
-    for (const [over, id] of states) {
-      const step = describeNextStep(at(over));
-      expect(step).not.toBeNull();
-      expect(step!.id).toBe(id);
-      expect(step!.label.length).toBeGreaterThan(0);
-      expect(step!.reason.length).toBeGreaterThan(0);
-    }
-    // The denominator is written out rather than taken from the thing under
-    // test: five states have buttons, and all five were asked for above.
-    expect(states).toHaveLength(5);
-  });
-
-  it('returns null only while nothing can be said yet', () => {
-    // And the control beside it: a settled dataset DOES get a button, so the
-    // null case above is the absent-count one and not "this never returns".
-    expect(describeNextStep(at({ imageCount: null }))).toBeNull();
-    expect(describeNextStep(SETTLED)).not.toBeNull();
-  });
-
-  it('keeps the punctuation this repository forbids out of the copy', () => {
-    // These strings render to a user, so the house rule applies: no em dash,
-    // no en dash in prose, no stray semicolon.
-    const states: Array<Partial<DatasetSnapshot>> = [
-      { imageCount: 0 },
-      { labelCount: 0 },
-      { collaboratorCount: 0 },
-      { annotatedCount: 0 },
-      { annotatedCount: 6 },
-    ];
-    for (const over of states) {
-      const step = describeNextStep(at(over))!;
-      for (const text of [step.label, step.reason]) {
-        expect(text).not.toMatch(/[—–;]/);
-      }
-    }
+describe('the words of the button', () => {
+  it('names the next step, without a dash or a semicolon', () => {
+    expect(Object.values(NEXT_STEP_LABEL)).toHaveLength(6);
+    Object.entries(NEXT_STEP_LABEL).forEach(([step, label]) => {
+      expect(label).toMatch(step === 'adding-images' ? /^Adding images/ : /^Next: /);
+      expect(label).not.toMatch(/[\u2013\u2014;]/);
+    });
   });
 });
 
@@ -200,17 +157,10 @@ describe('while images are being added', () => {
 
   it('changes nothing for a dataset that already has images', () => {
     expect(nextStepFor(at({ addingImages: true }))).toBe('train');
-    expect(nextStepFor(at({ labelCount: 0, addingImages: true }))).toBe('define-task');
+    expect(nextStepFor(at({ labelCount: 0, addingImages: true }))).toBe('add-labels');
   });
 
   it('offers no step to someone who cannot add images', () => {
     expect(nextStepFor(at({ role: 'annotator', imageCount: 0, addingImages: true }))).toBe('unknown');
   });
-
-  it('has words that do not claim the dataset is empty', () => {
-    const step = describeNextStep(at({ imageCount: 0, addingImages: true }));
-    expect(step?.reason).not.toMatch(/no images/i);
-    expect(step?.label).toBe('Adding images...');
-  });
 });
-

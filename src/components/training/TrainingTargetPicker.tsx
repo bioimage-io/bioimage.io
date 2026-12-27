@@ -216,6 +216,7 @@ const TrainingTargetPicker: React.FC<TrainingTargetPickerProps> = ({
       <div>
         <button
           type="button"
+          data-part="advanced"
           onClick={() => setAdvancedOpen((v) => !v)}
           aria-expanded={advancedOpen}
           className="flex items-center gap-1 text-[0.65rem] font-medium text-gray-500 hover:text-gray-700 transition-colors duration-150"

@@ -1,4 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
+import { NEXT_STEP_LABEL } from './datasetNextStep';
+import { NEXT_STEP_CLASS } from './NextStepButton';
 
 /** The one place on the dataset page where images are added. */
 
@@ -90,11 +92,11 @@ const AddImagesMenu: React.FC<AddImagesMenuProps> = ({
         data-testid={testId}
         className={
           primary
-            ? 'inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-semibold shadow-sm transition-[transform,background-color] duration-150 active:scale-[0.97] disabled:opacity-50 disabled:cursor-not-allowed'
+            ? NEXT_STEP_CLASS
             : 'inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-gray-200 rounded-lg hover:border-purple-300 hover:bg-purple-50 text-sm font-medium text-gray-700 transition-[transform,background-color,border-color] duration-150 active:scale-[0.97] disabled:opacity-60 disabled:cursor-not-allowed'
         }
       >
-        {busyLabel ?? 'Add images'}
+        {busyLabel ?? (primary ? NEXT_STEP_LABEL['add-images'] : 'Add images')}
         {!busyLabel && (
           <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />

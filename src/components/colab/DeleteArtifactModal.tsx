@@ -140,7 +140,7 @@ const DeleteArtifactModal: React.FC<DeleteArtifactModalProps> = ({
 
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 animate-fadeIn">
-      <div className="bg-white/95 backdrop-blur-md rounded-2xl shadow-lg max-w-md w-full mx-4 border border-white/20">
+      <div role="dialog" aria-modal="true" aria-label="Delete" className="bg-white/95 backdrop-blur-md rounded-2xl shadow-lg max-w-md w-full mx-4 border border-white/20">
 
         {/* Header */}
         <div className="p-6 border-b border-gray-200/50">

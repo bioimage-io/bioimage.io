@@ -25,6 +25,9 @@ import {
   getTrainingSitePreference,
 } from '../../utils/trainingServicePin';
 import TrainingBreadcrumb from './TrainingBreadcrumb';
+import NextStepButton, { NEXT_STEP_CLASS } from '../colab/NextStepButton';
+import { buildAnnotateQuery } from '../colab/datasetApi';
+import { NEXT_STEP_LABEL } from '../colab/datasetNextStep';
 import RunStartPicker, { CheckpointSource } from './RunStartPicker';
 import { splitViewPath, useDatasetSplits } from './useDatasetSplits';
 import { useRunSources } from './useRunSources';
@@ -355,6 +358,7 @@ const TrainForm: React.FC<TrainFormProps> = ({
   // call the start path makes, so the card cannot disagree with what pressing
   // the button would actually find.
   const [readiness, setReadiness] = useState<RunReadiness>({ state: 'idle' });
+  const [checks, setChecks] = useState(0);
 
   useEffect(() => {
     if (!hasPendingRun || !server || !pendingLabel || !pendingSplit) {
@@ -422,6 +426,7 @@ const TrainForm: React.FC<TrainFormProps> = ({
         console.error('[Finetune] readiness check failed unexpectedly', { label: pendingLabel, split: pendingSplit }, err);
         setReadiness({
           state: 'unusable',
+          help: 'again',
           reason:
             'Could not check whether this run can start. ' +
             readableServiceError(err, 'The dataset service did not answer.') +
@@ -431,7 +436,7 @@ const TrainForm: React.FC<TrainFormProps> = ({
     return () => {
       active = false;
     };
-  }, [hasPendingRun, server, artifactId, pendingLabel, pendingSplit]);
+  }, [hasPendingRun, server, artifactId, pendingLabel, pendingSplit, checks]);
 
   // Which site the run goes to, for the start message. Resolved by the same
   // function the picker uses, so the message cannot name a site the call will
@@ -518,6 +523,8 @@ const TrainForm: React.FC<TrainFormProps> = ({
   // the way rather than refusing it.
   const advisories = trainingParamAdvisories(paramSpecs, params);
   const [starting, setStarting] = useState(false);
+  const startRef = useRef<HTMLButtonElement>(null);
+  const pickerRef = useRef<HTMLDivElement>(null);
   // WHAT IS HAPPENING WHILE THE BUTTON SPINS. A click-through measured at least
   // eight seconds of spinner with no text, then an unannounced move to another
   // page, which reads as the page having decided something on its own. These
@@ -747,6 +754,70 @@ const TrainForm: React.FC<TrainFormProps> = ({
     );
   }
 
+  const noTrainer = trainersFor(buildTrainingModelOptions(trainingCapabilities).map((o) => o.backend)).length === 0;
+  /** Why a run cannot be started now. The button says it to a mouse, the line below it to everybody. */
+  const startBlocked = !hasPendingRun
+    ? 'Pick a data split.'
+    : modelMissing
+    ? noTrainer
+      ? 'This service has no trainer that this page can start.'
+      : 'Pick a base model.'
+    : !checkpointChosen
+    ? 'Pick the checkpoint to start from.'
+    : trainerRefused
+    ? 'This page cannot start runs with this model.'
+    : trainerUnreachable
+    ? 'The training service did not answer.'
+    : !trainerOffered
+    ? 'Asking the training service which models it can train.'
+    : readiness.state === 'checking'
+    ? 'Checking what this split holds.'
+    : readiness.state === 'unusable'
+    ? readiness.reason
+    : !haveTrainingTarget
+    ? workersLoading
+      ? 'Looking for a site that accepts training runs.'
+      : 'No site is accepting training runs at the moment.'
+    : undefined;
+
+  // The page's one way forward: to what is still missing for a run, then to
+  // the form's own button, which can be far down, and after a run of THIS
+  // split to its result.
+  const show = (el: HTMLElement | null | undefined) => {
+    el?.scrollIntoView({ block: 'center' });
+    el?.focus();
+  };
+  const inPicker = (what: string) => () => show(pickerRef.current?.querySelector<HTMLElement>(what));
+  const pickSplit: [string, () => void] = ['Next: pick a data split', () => show(document.getElementById('data-split'))];
+  // An image that is in the split cannot be taken out, so what marks nothing is drawn on.
+  const unusableNext: Record<'annotate' | 'extend' | 'pick' | 'again', [string, () => void]> = {
+    annotate: [NEXT_STEP_LABEL.annotate, () => navigate(
+      `/colab/annotate?${buildAnnotateQuery(artifactId, pendingLabel ?? '', readiness.state === 'unusable' ? readiness.stem : undefined)}`,
+    )],
+    // Images that are in it already and have no annotation (any more) need one.
+    extend: chosen?.n_train
+      ? [NEXT_STEP_LABEL.annotate, () => navigate(`/colab/annotate?${buildAnnotateQuery(artifactId, pendingLabel ?? '')}`)]
+      : ['Next: extend the data split', () => navigate(splitViewPath(artifactAlias, pendingLabel))],
+    pick: pickSplit,
+    again: ['Next: check the split again', () => setChecks((n) => n + 1)],
+  };
+  const [nextLabel, goNext]: [string, () => void] = splits?.length === 0
+    ? [NEXT_STEP_LABEL.split, () => navigate(splitViewPath(artifactAlias, askedLabel))]
+    : !hasPendingRun
+    ? pickSplit
+    : chosen?.checkpoint
+    ? ['Next: evaluate and export', () => navigate(`/training/${artifactAlias}/runs`)]
+    : !checkpointChosen
+    ? ['Next: pick a checkpoint', inPicker('select')]
+    : (modelMissing || trainerRefused) && noTrainer
+    ? ['Next: pick another service', inPicker('[data-part="advanced"]')]
+    : modelMissing || trainerRefused
+    ? ['Next: pick a base model', inPicker('[data-part="base-models"] button:not(:disabled)')]
+    : readiness.state === 'unusable'
+    ? unusableNext[readiness.help]
+    : ['Next: start training', () => show(startRef.current)];
+  const next = splits ? <NextStepButton label={nextLabel} onClick={goNext} testId="train-next" /> : undefined;
+
   return (
     <div className="max-w-4xl mx-auto">
       {/* The SAME trail as the runs page. One had a breadcrumb and this one a
@@ -758,6 +829,7 @@ const TrainForm: React.FC<TrainFormProps> = ({
         step="train"
         server={server}
         hasSplit={splits && splits.length > 0}
+        next={next}
       />
       <div className="mb-6">
         <div className="flex items-center gap-2">
@@ -786,15 +858,9 @@ const TrainForm: React.FC<TrainFormProps> = ({
       {splits?.length === 0 && (
         <div
           data-testid="no-split"
-          className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gray-200 bg-white p-6 shadow-sm"
+          className="mb-6 rounded-2xl border border-gray-200 bg-white p-6 shadow-sm"
         >
           <p className="text-sm text-gray-600">Training needs a data split, and this dataset has none yet.</p>
-          <Link
-            to={splitViewPath(artifactAlias, askedLabel)}
-            className="shrink-0 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition-[transform,background-color] duration-150 hover:bg-blue-700 active:scale-[0.97]"
-          >
-            Create a data split
-          </Link>
         </div>
       )}
 
@@ -865,6 +931,7 @@ const TrainForm: React.FC<TrainFormProps> = ({
             </div>
           )}
           {hasPendingRun && (
+            <div ref={pickerRef}>
             <RunStartPicker
               alias={artifactAlias}
               modelType={baseModel}
@@ -886,6 +953,7 @@ const TrainForm: React.FC<TrainFormProps> = ({
               onExportedCheckpointIdChange={setExportedId}
               initCheckpointSupported={supportsInitCheckpoint(trainingCapabilities)}
             />
+            </div>
           )}
           {trainerRefused && (
             <div className="mb-3 px-3.5 py-2.5 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-800">
@@ -1053,37 +1121,12 @@ const TrainForm: React.FC<TrainFormProps> = ({
 
           <div className="flex items-center gap-2">
             <button
+              ref={startRef}
               onClick={() => handleStartTraining()}
               disabled={starting || !canStart}
-              title={
-                !hasPendingRun
-                  ? 'Pick a data split.'
-                  : modelMissing
-                  ? trainersFor(buildTrainingModelOptions(trainingCapabilities).map((o) => o.backend)).length === 0
-                    ? 'This service has no trainer that this page can start.'
-                    : 'Pick a base model.'
-                  : !checkpointChosen
-                  ? 'Pick the checkpoint to start from.'
-                  : trainerRefused
-                  ? 'This page cannot start runs with this model.'
-                  : trainerUnreachable
-                  ? 'The training service did not answer.'
-                  : !trainerOffered
-                  ? 'Asking the training service which models it can train.'
-                  : readiness.state === 'checking'
-                    ? 'Checking what this split holds.'
-                    : readiness.state === 'unusable'
-                      ? readiness.reason
-                      : // A disabled button with no reason is the thing a
-                        // click-through complains about, so the new gate
-                        // explains itself in both of its states.
-                        !haveTrainingTarget
-                        ? workersLoading
-                          ? 'Looking for a site that accepts training runs.'
-                          : 'No site is accepting training runs at the moment.'
-                        : undefined
-              }
-              className="px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 text-white rounded-lg hover:from-emerald-700 hover:to-teal-700 text-sm font-medium shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+              title={startBlocked}
+              aria-describedby={startBlocked ? 'start-blocked' : undefined}
+              className={NEXT_STEP_CLASS}
             >
               {starting && <Spinner className="w-4 h-4 text-white" />}
               Start training
@@ -1093,6 +1136,9 @@ const TrainForm: React.FC<TrainFormProps> = ({
               <span className="text-sm text-gray-600" role="status">
                 {startPhase}
               </span>
+            )}
+            {startBlocked && !starting && (
+              <span id="start-blocked" className="text-xs text-gray-500">{startBlocked}</span>
             )}
           </div>
         </div>
@@ -1113,7 +1159,7 @@ const TrainForm: React.FC<TrainFormProps> = ({
         </p>
         <Link
           to={`/training/${artifactAlias}/runs`}
-          className="px-4 py-2 rounded-xl bg-purple-600 text-white text-sm font-medium shadow-sm hover:bg-purple-700 transition-colors active:scale-[0.98] shrink-0"
+          className="px-4 py-2 rounded-xl border border-gray-200 bg-white text-gray-700 text-sm font-medium hover:border-purple-300 hover:bg-purple-50 transition-[transform,background-color,border-color] duration-150 active:scale-[0.98] shrink-0"
         >
           {RUNS_PAGE}
         </Link>
@@ -1121,7 +1167,7 @@ const TrainForm: React.FC<TrainFormProps> = ({
 
       {showEmptyTestWarning && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 animate-fadeIn p-4">
-          <div className="bg-white rounded-2xl shadow-lg max-w-sm w-full border border-gray-100">
+          <div role="dialog" aria-modal="true" aria-label="No validation images" className="bg-white rounded-2xl shadow-lg max-w-sm w-full border border-gray-100">
             <div className="p-6">
               <h3 className="text-base font-semibold text-gray-900 mb-1">No validation images</h3>
               <p className="text-sm text-gray-500">
@@ -1138,7 +1184,7 @@ const TrainForm: React.FC<TrainFormProps> = ({
               </button>
               <button
                 onClick={() => handleStartTraining(true)}
-                className="px-3.5 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 text-white rounded-lg hover:from-emerald-700 hover:to-teal-700 text-sm font-medium shadow-sm transition-all"
+                className={NEXT_STEP_CLASS}
               >
                 Start anyway
               </button>

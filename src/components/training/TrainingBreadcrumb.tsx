@@ -32,6 +32,8 @@ export interface TrainingBreadcrumbProps {
   server?: any;
   /** Whether the dataset has a data split: null while that is being read. Left out, it is read here. */
   hasSplit?: boolean | null;
+  /** The page's one way forward, at the right end of the step bar. */
+  next?: React.ReactNode;
 }
 
 const complete = (c: FlowCounts) => c.imageCount !== null && c.labelCount !== null && c.annotatedCount !== null;
@@ -97,7 +99,7 @@ const Crumbs: React.FC<TrainingBreadcrumbProps> = ({ alias, datasetName, here })
 
 const TrainingBreadcrumb: React.FC<TrainingBreadcrumbProps> = (props) => {
   const navigate = useNavigate();
-  const { alias, step, server, hasSplit } = props;
+  const { alias, step, server, hasSplit, next } = props;
   const counts = useDoneCounts(alias, step ? server : null, hasSplit);
   if (!step) return <Crumbs {...props} />;
   const steps = flowSteps({ here: step, ...counts, hasFinishedRun: null });
@@ -109,8 +111,9 @@ const TrainingBreadcrumb: React.FC<TrainingBreadcrumbProps> = (props) => {
       <div className="mb-4 px-3 py-2 bg-white border border-gray-200 rounded-xl">
         <FlowStepBar
           steps={steps}
-          // No label is known here, so Annotate opens the dataset page, where one is picked.
-          onGo={(s) => navigate(flowStepPath(s, ids, null) ?? `/colab/${alias}`)}
+          // No label is known here, so the dataset page takes the first one for Annotate.
+          onGo={(s) => { if (s !== step) navigate(flowStepPath(s, ids, null)); }}
+          next={next}
         />
       </div>
     </>
