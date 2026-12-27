@@ -103,7 +103,29 @@ function firstLine(text: string): string {
   return line.length > 180 ? `${line.slice(0, 177)}...` : line;
 }
 
-export function exportFailureMessage(rawInput: unknown): ExportFailure {
+/** The service removes old packages to free its disk, and then says so. */
+export const packageIsGone = (err: unknown): boolean => /package of export .* is gone/i.test(String((err as Error)?.message ?? err ?? ''));
+
+/**
+ * `step` is what failed: building the package, or publishing one that is
+ * built. The second is not the training service's doing alone, so it is not
+ * said to have spoken.
+ */
+export function exportFailureMessage(rawInput: unknown, step: 'build' | 'publish' = 'build'): ExportFailure {
+  const failure = describeFailure(rawInput);
+  if (step === 'build') return failure;
+  if (packageIsGone(rawInput)) {
+    return { ...failure, sentence: 'The training service has removed this package to free its disk. Build it again to publish it.' };
+  }
+  return {
+    ...failure,
+    sentence: failure.sentence
+      .replace('The export could not be built. The training service said: ', 'The package is built, but it could not be published. The reason given: ')
+      .replace(/^The export (could not be built|failed)/, 'The package is built, but it could not be published'),
+  };
+}
+
+function describeFailure(rawInput: unknown): ExportFailure {
   const raw = String((rawInput as Error)?.message ?? rawInput ?? '').trim();
   if (!raw) {
     return { sentence: 'The export failed, and the training service gave no reason.' };

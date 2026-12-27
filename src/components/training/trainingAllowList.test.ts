@@ -38,7 +38,7 @@ import {
 describe('the trainer allow-list', () => {
   it('offers the allow-listed trainers the service actually reports', () => {
     const trainers = trainersFor(['microsam', 'microsam', 'cellpose']);
-    expect(trainers.map((t) => t.id)).toEqual(['microsam', 'cellpose']);
+    expect(trainers.map((t) => t.id)).toEqual(['cellpose', 'microsam']);
   });
 
   it('does NOT offer an allow-listed trainer with no base model behind it', () => {
@@ -49,7 +49,7 @@ describe('the trainer allow-list', () => {
   });
 
   it.each(['microsam-interactive', 'nnunet'])('does not offer %s, which it has no name for', (unknown) => {
-    expect(trainersFor(['microsam', unknown, 'cellpose', unknown]).map((t) => t.id)).toEqual(['microsam', 'cellpose']);
+    expect(trainersFor(['microsam', unknown, 'cellpose', unknown]).map((t) => t.id)).toEqual(['cellpose', 'microsam']);
     expect(trainersFor([unknown])).toEqual([]);
   });
 
@@ -77,7 +77,7 @@ describe('the trainer allow-list', () => {
     // selector and passes `with_segmentation_decoder=True` unconditionally, so
     // one micro-SAM run trains both and a third button would do nothing.
     // Pinned so that adding a trainer is a decision rather than a slip.
-    expect(ALLOW_LISTED_TRAINERS.map((t) => t.id)).toEqual(['microsam', 'cellpose']);
+    expect(ALLOW_LISTED_TRAINERS.map((t) => t.id)).toEqual(['cellpose', 'microsam']);
   });
 
   it('gives every trainer something to show behind the info button', () => {
