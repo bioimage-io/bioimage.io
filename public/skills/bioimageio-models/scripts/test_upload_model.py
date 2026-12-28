@@ -884,7 +884,7 @@ with tempfile.TemporaryDirectory() as td:
                        "config": {}}
                 # What the artifact manager reports for a committed artifact, measured: a
                 # `versions` list, and `staging` that is None with no open stage or a list
-                # holding {"_intent": "edit_version"} with an in-place stage open.
+                # holding {"_intent": "edit_version"} with an edit of the release open.
                 out.update(draft_state.get(artifact_id, {}))
                 return out
             return {"config": {"permissions": {}}, "manifest": {}}
@@ -1152,14 +1152,12 @@ with tempfile.TemporaryDirectory() as td:
             f"edits={len(edited)} status="
             f"{edited[0]['manifest'].get('status') if edited else None!r}")
 
-        # 7. A RESUME POINTED AT A PUBLISHED MODEL WITH AN OPEN IN-PLACE STAGE IS REFUSED before a
-        # single file is sent. Files written into that stage are served publicly before any commit,
-        # so this is the case where a mistaken paste puts a package in front of a model's users.
+        # 7. A RESUME POINTED AT A PUBLISHED MODEL WITH AN OPEN EDIT IS REFUSED before a single file
+        # is sent. A mistaken paste must not mix a package into a release that people have cited.
         # The mutant that deletes the guard dies here: the stub accepts the write, so `sent` fills.
-        # The stored manifest has NO id and NO emoji, so the resume's manifest repair edit would
-        # run for this artifact. That pins the guard BEFORE the edit: placed after it, the run
-        # would open a stage on the published model and rewrite its public manifest, which is the
-        # harm this guard exists to prevent, and `edited` would no longer be empty.
+        # The stored manifest has NO id and NO emoji, so the resume's manifest repair edit would run
+        # for this artifact. That pins the guard BEFORE that edit: placed after it, `edited` would
+        # no longer be empty.
         sent.clear(); stored.clear(); edited.clear(); created.clear()
         draft_parent["ws/published-model"] = um.PARENT_ID
         draft_manifest.clear()
@@ -1179,7 +1177,7 @@ with tempfile.TemporaryDirectory() as td:
         chk("and no manifest edit was written, though the stored manifest lacks its ids",
             edited == [], str(edited)[:120])
         chk("and the refusal says what it found: the versions and the open stage",
-            "2 committed version(s), latest v1" in published and "OPEN in-place edit stage"
+            "2 committed version(s), latest v1" in published and "OPEN edit of the published release"
             in published, published[:140])
 
         # 8. A PUBLISHED MODEL WITH NO OPEN STAGE IS REFUSED TOO, with its own wording. The service
@@ -1198,13 +1196,13 @@ with tempfile.TemporaryDirectory() as td:
         chk("a resume into a published model with NO open stage is refused, saying so",
             "latest v0" in no_stage and "no open stage" in no_stage, no_stage[:120])
         chk("CONTROL and that wording is not the open-stage wording",
-            "OPEN in-place" not in no_stage, no_stage[:120])
+            "OPEN edit" not in no_stage, no_stage[:120])
         chk("and nothing was sent", sent == [], str(sent))
         chk("and no manifest edit was written", edited == [], str(edited)[:120])
 
         # 8b. A PUBLISHED MODEL WITH AN OPEN NEW-VERSION DRAFT, the ordinary state of a model in
-        # the "Maintaining your model" flow, is refused too, but its stage is private until
-        # committed, so the refusal must not say it is in-place or public. The marker is one entry
+        # the "Maintaining your model" flow, is refused too, and the refusal
+        # must not call it an edit of the published release. The marker is one entry
         # in the `staging` LIST, next to the file entries, which is how the service reports it.
         sent.clear(); stored.clear(); edited.clear()
         draft_state["ws/published-model"] = {
@@ -1220,8 +1218,8 @@ with tempfile.TemporaryDirectory() as td:
         chk("a resume into a published model with a new-version draft is refused, naming it",
             "not an unpublished staged draft" in new_version
             and "new-version draft" in new_version, new_version[:140])
-        chk("and that refusal does not call the private draft in-place or public",
-            "in-place" not in new_version and "served publicly" not in new_version,
+        chk("and that refusal does not call the draft an edit of the published release",
+            "OPEN edit" not in new_version,
             new_version[:160])
         chk("and nothing was sent or edited", sent == [] and edited == [],
             f"sent={sent} edited={str(edited)[:60]}")

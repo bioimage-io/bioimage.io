@@ -629,12 +629,12 @@ def refuse_resume_into_published(artifact_id: str, existing: dict) -> None:
     An artifact that already has a committed version is a published model, and two things can
     happen if a resume is pointed at one:
 
-    - It has an open in-place edit stage (`_intent: edit_version`). Files written into that stage
-      are served publicly before anything is committed, so this package's files would appear on a
-      published model in front of its users. This is the case the guard exists for.
+    - It has an open edit of the published release (`_intent: edit_version`). A resume would mix
+      this package into a release that people have downloaded and cited. This is the case the guard
+      exists for.
     - It has an open new-version draft (`_intent: new_version`), which is what a model in the
-      "Maintaining your model" flow carries. That draft is private until it is committed, but it is
-      somebody's release in progress, and a resume would mix this package into it.
+      "Maintaining your model" flow carries. It is somebody's release in progress, and a resume
+      would mix this package into it.
     - It has no open stage. The artifact manager refuses the first file write ("Artifact must be in
       staging mode."), so nothing is written, but only after a server traceback that does not say
       why.
@@ -654,10 +654,9 @@ def refuse_resume_into_published(artifact_id: str, existing: dict) -> None:
     if staging is None:
         stage = "and no open stage"
     elif intent == "edit_version":
-        stage = "and an OPEN in-place edit stage, whose files are served publicly before a commit"
+        stage = "and an OPEN edit of the published release, which people have downloaded and cited"
     elif intent == "new_version":
-        stage = ("and an open new-version draft, which is private until it is committed and "
-                 "belongs to that model's release flow")
+        stage = "and an open new-version draft, which belongs to that model's release flow"
     else:
         stage = f"and an open stage of unrecognised kind ({intent or 'no intent marker'})"
     found = f"{len(versions)} committed version(s), latest {latest}, {stage}"

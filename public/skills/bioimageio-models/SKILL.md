@@ -4,7 +4,7 @@ description: Finds, inspects and downloads models, datasets, applications and no
 compatibility: Designed for Claude Code, Gemini CLI, or any agentic AI assistant with file system and bash access. Finding, inspecting and downloading models (Part 1) needs only an HTTP client, with no install and no token. Contributing a model (Part 2) requires Python 3.9+ and internet access; to reproduce the BioEngine runtime's own pins when testing locally, use Python 3.10 to 3.12, ideally 3.11.
 metadata:
   author: bioimage-io
-  version: "1.12"
+  version: "1.13"
 ---
 
 # BioImage Model Zoo — Agent Guide
@@ -921,10 +921,9 @@ where the draft actually lives.
 
 A resume also refuses any target that already has a committed version, before it sends a single
 file. `--artifact-id` finishes an unpublished draft and nothing else. Pointed at a published model
-it would otherwise write into that model's open in-place edit stage, whose files are served
-publicly before any commit. The refusal names the versions it found and which kind of stage, if
-any, was open: an in-place edit (public before commit) or a new-version draft (private until
-committed, and someone's release in progress).
+it would otherwise mix your files into a release that people use. The refusal names the versions it
+found and which kind of draft, if any, was open: an edit of the published release or a new-version
+draft, which is someone's release in progress.
 To release a new version of a published model, see [Maintaining your model](#maintaining-your-model).
 
 **To try an upload out first, send it to a collection of your own with `--parent`.** Every run
@@ -1823,8 +1822,8 @@ Everything above gets a model published. This section is about its life afterwar
 
 Every `curl` below was run against the live collection, read-only, on 2026-11-30, and its real
 output is shown. The write calls (`edit`, `put_file`, `commit`, `discard`) are NOT run against
-the collection anywhere in this file: they are shown as the shape of the call, and the one place
-a write was measured, the discard probe further down, used a throwaway in a personal workspace.
+the collection anywhere in this file: they are shown as the shape of the call. Where a
+write was measured, it used a throwaway in a personal workspace.
 
 ### Two version numbers, and which one moves
 
@@ -1892,7 +1891,7 @@ put_file(artifact_id=..., file_path=...)           returns a presigned PUT url, 
 commit(artifact_id=...)                            publishes it as the new latest
 ```
 
-Save is `put_file` plus `edit` into the staged release, and publish is `commit`. **Whether a reader sees your unpublished work before that `commit` depends on which kind of stage you opened**, and the answer for an in-place edit is not the one most people assume. See "What Save and Discard actually expose" below before relying on either.
+Save is `put_file` plus `edit` into the staged release, and publish is `commit`.
 
 Two traps, both measured:
 
@@ -1900,7 +1899,7 @@ Two traps, both measured:
 
 It is not universal: a separate probe uploading to an artifact in a personal workspace with a bare `urllib` PUT had its bytes arrive intact. So the condition is not pinned down, which is exactly why the instruction is to read the status rather than to prefer one client. A helper that returns the status as a string and never checks it will publish a version with files missing.
 
-⚠ **`edit(config=...)` replaces `config` wholesale.** Its own docstring says the values "fully replace existing values... they are not deep-merged", so a partial write deletes everything else under `config`. A full round-trip of `config.permissions` silently dropped an `attach` entry that could not then be written back. Prefer the in-place manifest edit for descriptive changes and keep away from `config` unless you have the whole object.
+⚠ **`edit(config=...)` replaces `config` wholesale.** Its own docstring says the values "fully replace existing values... they are not deep-merged", so a partial write deletes everything else under `config`. A full round-trip of `config.permissions` silently dropped an `attach` entry that could not then be written back. Keep away from `config` unless you have the whole object.
 
 List what the previous release holds, so you know what has to be carried over:
 
@@ -1958,8 +1957,8 @@ copy between versions. `put_file` takes no source argument, `duplicate` copies w
 rather than files between versions, and the only tree-copying code in the server is in the
 git-storage path, which these S3-backed artifacts do not use.
 
-If you only need to change the description, the covers or the documentation, do not open a new
-release at all. Edit in place, below.
+If you only need to change the description, the covers or the documentation, you need no new release.
+Make that change on the website, see "Changes that need no new release" below.
 
 ### Do not leave a model staged
 
@@ -1969,9 +1968,8 @@ a mess somebody else has to clean up.
 Finish every edit you start, with `commit` to publish it or `discard` to drop it. Two reasons, both
 specific to this collection rather than general tidiness:
 
-- **An in-place stage is already public.** The bytes you uploaded are served to everyone reading
-  the published model from the moment you save them, as measured in "What Save and Discard actually
-  expose" below. A half-finished in-place edit left open is a half-finished model in front of users.
+- **A draft left open is unfinished work on a model that other people use.** Whoever publishes next
+  publishes it too.
 - **A draft nobody owns blocks the next person.** The website offers an editor who finds a model
   already staged a way to publish or discard it, precisely because somebody left one behind. The
   reviewer flow and the duplicate scans also have to reason about it.
@@ -1979,7 +1977,7 @@ specific to this collection rather than general tidiness:
 If a run of yours fails part way through, discard rather than abandoning it:
 
 ```
-discard(artifact_id=...)       returns the artifact to its last committed state
+discard(artifact_id=...)       drops the draft
 ```
 
 And check before you walk away. The check is `staging`, which is `null` when there is no draft and
@@ -1992,9 +1990,7 @@ if st is not None:
 ```
 
 A plain `am.read(artifact_id=...)` returns the published record, and that record reports
-`staging: null` whether or not a draft is open. Measured across nine states on a throwaway
-artifact, the plain read said `None` in all nine, including with an in-place draft open and a file
-already uploaded into it. So the obvious version of this check is not a weak check, it is no check
+`staging: null` whether or not a draft is open. So the obvious version of this check is not a weak check, it is no check
 at all: it passes every time, including the one time you needed it to stop you.
 
 The staged read also tells you WHICH kind of draft you left open, in the marker entry:
@@ -2003,13 +1999,11 @@ The staged read also tells you WHICH kind of draft you left open, in the marker 
 created staged, no files          [{'_intent': 'new_version'}]
 staged, one file put              [{'path': 'alpha.txt'}, {'_intent': 'new_version'}]
 committed, no draft               None
-in-place draft open, no files     [{'_intent': 'edit_version'}]
-in-place draft, one file put      [{'path': 'alpha.txt'}, {'_intent': 'edit_version'}]
 after discard                     None
 ```
 
-`edit_version` is the in-place kind, the one that is already public, so a leftover
-`edit_version` draft is the urgent one. See the note below about `staging` being a list rather
+`edit_version` is an edit of the published release. A script should never open one, because
+people have downloaded and cited that release. See the note below about `staging` being a list rather
 than a mapping.
 
 On the RPC both `stage=True` and `version="stage"` select the draft and agree entry for entry. Do
@@ -2022,13 +2016,13 @@ A maintainer can edit through this API or through the model's page on bioimage.i
 that matter are the same either way, and it is worth knowing them before you choose:
 
 - **A new release is for what the model does.** New or changed weight files mean a new release.
-  Descriptions, documentation, covers, tags, authors and links are in-place changes.
+  Descriptions, documentation, covers, tags, authors and links need none, and are changed on the
+  website.
 - **Publishing is not reversible.** There is no undo after a commit. The previous release remains
   in the version list, but the model people fetch as latest has changed, and anyone who pulled it
   in between has those bytes. Confirm before committing rather than after.
-- **Discard is the only way back, and only before the commit.** See the caution below: for an
-  in-place edit of a published model, treat it as immediately public and not reliably undoable, and
-  use a new release for anything you would want to take back.
+- **From a script, always publish a new release.** People have downloaded and cited the one that is
+  there.
 
 Where the website's edit page differs is in how it gets there, not in what it guarantees: it holds
 your changes in the browser until you save, so nothing reaches the server while you are still
@@ -2038,43 +2032,21 @@ yet.
 
 ### Changes that need no new release
 
-Documentation, covers, tags, authors, links, the description: change these in place. An in-place edit overwrites the latest released version and the release list does not grow, which is what you want for a typo or a better cover. The version number is for what the model **does**, not for how it is described.
+Documentation, covers, tags, authors, links, the description: the version number is for what the model **does**, not for how it is described, so these need no new release.
 
-The call, which is the same three steps with `version` left out:
+Make them on the model's edit page on bioimage.io.
 
-```
-edit(artifact_id=..., manifest=..., stage=True)   an in-place staged edit of the latest release
-put_file(artifact_id=..., file_path=...)          only for files whose bytes change
-commit(artifact_id=...)                           overwrites that release
-```
-
-`edit()` accepts `version` as `None`, `"new"` or `"stage"`. Leaving it out is what makes this in place rather than a new release. Read the warning below before using it on a published model.
+**From a script, always publish a new release, also for a small change. Never open an in-place edit of a published model.** People have downloaded and cited that release. In the API that means: pass `version="new"` whenever you call `edit()` on a published model. Leaving `version` out edits the published release.
 
 ### Telling what a pending change will do before you publish it
 
 A read always carries a `staging` key. It is `null` when there is no draft and a list of pending paths when there is, so test it for non-null rather than for being there. Inside that list, a marker entry carries the intent of the pending publish:
 
-- `edit_version` overwrites the latest released version in place.
+- `edit_version` overwrites the latest released version.
 - `new_version` appends a fresh release.
 - `new_artifact` is a draft that has never been released.
 
 Read that field before publishing rather than inferring it from which button you pressed.
-
-### What Save and Discard actually expose
-
-For a **new release** (`version="new"`), nothing a reader of the published model sees changes until `commit`. That is the safe shape and the one to prefer.
-
-For an **in-place staged edit**, it is not true, and the difference is worth stating plainly because it is the opposite of what "staged" suggests: **the staged bytes are served to everyone reading the published artifact straight away.** Measured on Hypha with a throwaway artifact, two files, one edited during the stage and one not, every read authenticated and pinned to the committed version:
-
-```
-after commit            edited.txt = V0-EDITED-ORIGINAL    untouched.txt = V0-UNTOUCHED-ORIGINAL
-staged, before discard  edited.txt = STAGED-REPLACEMENT    untouched.txt = V0-UNTOUCHED-ORIGINAL
-after discard           edited.txt = V0-EDITED-ORIGINAL    untouched.txt = V0-UNTOUCHED-ORIGINAL
-```
-
-So an in-place stage is public the moment you save it, and `discard` put the committed bytes back rather than destroying them.
-
-⚠ **Two cautions on that measurement, because it is narrower than it looks.** It was taken on a generic artifact in a personal workspace, not on a model in the collection, so it describes Hypha and not the website's model flow, which goes through different code and different permissions. And the website's own Discard button is **disabled**, with the stated reason that discard on an in-place edit deletes committed files without restoring them: that is the opposite of what the probe above saw, and the contradiction is unresolved. Until it is, treat an in-place edit of a published model as immediately public and not reliably undoable, and use a new release for anything you would want to take back.
 
 **`staging` is a LIST, and the marker is one entry in it.** Reading it as a mapping is the obvious mistake. In Python it is at least loud: `staging.get("_intent")` raises `AttributeError: 'list' object has no attribute 'get'`, so you find out immediately. The silent version is the one to watch for: a guarded read such as `isinstance(staging, dict) and staging.get("_intent")` returns `False`, and a property read in JavaScript (`staging._intent`) returns `undefined`, whatever the server sent. Both are falsy, so a truth test on them looks like "no intent" rather than like a bug. Measured on `humorous-crab` on 2026-11-30, when its draft carried 13 entries:
 
@@ -2094,7 +2066,7 @@ A cached copy has no way of knowing the model moved on. Three signals can tell y
 |---|---|---|---|
 | `manifest.version` | the descriptor | a new release, when the author bumped it | an in-place edit, and an author who did not bump |
 | `weights.<fmt>.sha256` | the descriptor | changed bytes in a file that declares a hash | every file that declares none |
-| `last_modified` | the `files/` listing | any file whose bytes were replaced | a DELETED file, which no longer appears in the listing at all, and it cannot tell a published change from an open in-place draft |
+| `last_modified` | the `files/` listing | any file whose bytes were replaced | a DELETED file, which no longer appears in the listing at all |
 
 **What the BioEngine model runner actually does**, since the row asks for the equivalent and it is worth copying rather than guessing: it compares each file's `last_modified` from the `files/` listing against a `.file_metadata.json` it stores beside the cache, and it also looks for files that have been deleted. It uses neither the version nor any sha256.
 
@@ -2119,7 +2091,7 @@ So the obvious comparison is wrong in two ways that both look like "not stale":
 
 Compare `str(version)` against `str(version)` if you compare at all, treat an absent version as "unknown, re-check the hash" rather than as unchanged, and never order these values. Twenty-five models cannot answer the version question at all, which is the strongest argument for the hash below.
 
-**The hash is the strongest check, and it covers fewer files than you would expect.** A `sha256` is declared only where the descriptor uses a file descriptor: the weights, the architecture, the test and sample tensors, the attachments. On `affable-shark`, `covers` is the plain string `["cover.png"]` and `documentation` is the plain string `"documentation.md"`, and **neither declares a hash**. Those are exactly the files the "Changes that need no new release" section above edits in place, so the hash check cannot see the one kind of staleness that section creates. Use `last_modified` for them.
+**The hash is the strongest check, and it covers fewer files than you would expect.** A `sha256` is declared only where the descriptor uses a file descriptor: the weights, the architecture, the test and sample tensors, the attachments. On `affable-shark`, `covers` is the plain string `["cover.png"]` and `documentation` is the plain string `"documentation.md"`, and **neither declares a hash**. Those are exactly the files that can change on the website without a new release, so the hash check cannot see that they did. Use `last_modified` for them.
 
 Per file that does declare one:
 
@@ -2191,11 +2163,8 @@ content-range: bytes 0-0/115785997
 ```
 
 A size that differs from your copy proves it is stale; a size that matches proves nothing, so fall back to the hash when it matters. **Re-download is the plain file route** with no stage argument anywhere in it. That is the published
-copy in the ordinary case, but not "by definition": while the author has an in-place staged edit
-open, that same route serves the staged bytes, as measured above. There is no argument you can add
-to avoid it, and pinning `?version=` to the current release does not help either. If you are
-refreshing a cache at a moment that matters, check the hash you end up with against the descriptor
-rather than trusting the route.
+copy. If you are refreshing a cache at a moment that matters, check the hash you end up with against
+the descriptor.
 
 ## If Stuck (after 3 retries at any phase)
 
