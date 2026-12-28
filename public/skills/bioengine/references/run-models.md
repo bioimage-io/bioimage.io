@@ -162,7 +162,7 @@ prob = result[out_key]
 What the helper relies on:
 
 - **`infer` can raise instead of returning an id.** It checks the input against the model before it queues anything, so a wrong size or channel count raises from the submit and no job exists. Wrap the submit, and also check the polled state: the size pre-check is skipped for the Cellpose 4 models and when you pass `default_blocksize_parameter`, and both pre-checks were skipped when the status carries a top-level `checks_skipped`.
-- **`return_download_url=True` returns each output as a presigned `.npy` URL.** It makes the result type predictable and is required on the HTTP route. A Model Runner deployed without a token refuses it (`is_anonymous` in `get_status`; the public one has a token). With `curl`, pass `--compressed` and quote the URL, or you save the gzip body instead of the array.
+- **`return_download_url=True` returns each output as a presigned `.npy` URL.** It makes the result type predictable and is required on the HTTP route. A Model Runner deployed without a token refuses it (`is_anonymous` in `get_status`; the public one has a token). With `curl`, pass `-H 'Accept-Encoding: identity'` and quote the URL, or you save the gzip body instead of the array.
 - **The status fields.** The stage timestamps and the queue position are under `st["stages"]`, not at the top level. The result is `{output_key: value}` or `{"error": "..."}`.
 - **Abandoning a request.** Call `cancel_request(request_id=...)` whenever you stop waiting, so the queued job does not run for nobody.
 - **Expiry.** A finished request is kept for 1 hour. Poll it through to completion. A later `get_infer_status` raises `KeyError`.

@@ -614,10 +614,10 @@ for i in $(seq 1 60); do   # poll to a TERMINAL state, never once
   sleep 5
 done
 
-# with return_download_url=true each output is a presigned URL; --compressed is REQUIRED
+# with return_download_url=true each output is a presigned URL; the header is REQUIRED
 RES=$(printf '%s' "$ST" | sed -n 's/.*"output0": *"\([^"]*\)".*/\1/p')
-curl -fsSL --compressed -o result.npy "$RES"
-head -c6 result.npy | grep -q NUMPY || echo "not an npy — did you forget --compressed?"
+curl -fsSL -H 'Accept-Encoding: identity' -o result.npy "$RES"
+head -c6 result.npy | grep -q NUMPY || echo "not an npy — did you forget the header?"
 ```
 
 Measured verbatim against production on app 2.11.25 (`affable-shark`, anonymous):
@@ -633,7 +633,7 @@ result.npy           524,416 bytes, NUMPY magic OK
 
 ```bash
 # Once get_infer_status result is populated (return_download_url=True), download each output URL:
-curl -fsSL --compressed --output result.npy "<download_url>"
+curl -fsSL -H 'Accept-Encoding: identity' --output result.npy "<download_url>"
 
 # Load in Python
 import numpy as np

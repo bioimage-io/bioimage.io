@@ -192,7 +192,7 @@ async def latest_masks(artifact_id: str, label: str = "screening") -> dict:
 async def fetch_mask(artifact_id: str, file_path: str) -> np.ndarray:
     url = await am.get_file(artifact_id=artifact_id, file_path=file_path, stage=True)
     async with httpx.AsyncClient(timeout=120) as http:
-        r = await http.get(url)
+        r = await http.get(url, headers={"Accept-Encoding": "identity"})   # no gzip on the shared server
         r.raise_for_status()
     rgb = np.array(Image.open(io.BytesIO(r.content)).convert("RGB"))
     # 16-bit instance labels packed into the PNG's color channels:

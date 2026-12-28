@@ -19,9 +19,21 @@ authorized_users:
   - "*"                          # or list of email addresses
 ```
 
-**The worker adds its admins.** When the app deploys, every `authorized_users` rule that does not
-contain `"*"` gets the worker's admin users appended (duplicates removed), and if there is no `"*"`
-key the admins get one. So `bioengine apps status` lists more addresses than your manifest: your
+**One list for each method.** `authorized_users` also takes a map from method name to list. A method
+without its own entry falls under `"*"`:
+
+```yaml
+authorized_users:
+  "*": ["*"]                              # everybody may call the other methods
+  delete_dataset: ["owner@example.org"]   # only this user, the one who deploys, and the worker's admins
+```
+
+The command line has no option for it. `deploy_app(authorized_users=...)` over RPC takes the same forms
+and wins over the manifest.
+
+**The worker adds its admins and the user who deploys.** When the app deploys, every `authorized_users`
+rule that does not contain `"*"` gets both appended, the user with id and email (duplicates removed),
+and if there is no `"*"` key they get one. So `bioengine apps status` lists more addresses than your manifest: your
 users must be *included*, not matched exactly. A `"*"` rule is left as it is.
 
 ## Optional fields
@@ -124,10 +136,11 @@ Entry/orchestrator deployments in composition apps use `num_cpus=0` and no
 own (see the composition template's `EntryDeployment`).
 
 **Per-replica scaling (`num_replicas` / `autoscaling_config`) is not a
-manifest or decorator field.** It's set at deploy time via
+manifest field.** Set it at deploy time via
 `worker.deploy_app(scaling={class_name: {...}})`, keyed by class name — see
-history.md § Per-deployment scaling. Classes not named in `scaling` run at
-one fixed replica.
+history.md § Per-deployment scaling. A class not named in `scaling` keeps the
+`num_replicas` or `autoscaling_config` of its decorator, and runs at one fixed replica only if it
+declares neither.
 
 ## Pydantic compatibility (important)
 

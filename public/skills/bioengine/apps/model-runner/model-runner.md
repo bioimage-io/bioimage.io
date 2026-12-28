@@ -178,6 +178,8 @@ info = status["model-runner"]
 if info["status"] == "STATUS_UNAVAILABLE":
     raise RuntimeError(f"the worker could not read model-runner: {info['message']}")
 mr_sid = info["service_ids"]["websocket_service_id"]
+if not mr_sid:                                          # RUNNING, but Hypha has lost its registration
+    raise RuntimeError("model-runner is not registered with Hypha right now: ask again in a minute")
 #   → "bioimage-io/bioengine-worker-kth-<hash>-<replica>:model-runner"
 #   (<hash> can differ from the one in worker_sid)
 
@@ -661,7 +663,7 @@ Nothing in a client can make the public queue shorter. Those two can.
 ### What a model may do while it runs
 
 A model's code runs with fewer rights: no network connection, one hour at most, 8 GB of results at
-most. `get_status()["limits"]` says `in force`, or the reason why not.
+most. `get_status()["limits"]` has the keys `run` and `environment build`, each `in force` or the reason why not.
 
 - **A model cannot download files while it runs.** Name each file in `rdf.yaml` with its https address
   and `sha256`. Model Runner fetches it before the start.
@@ -848,6 +850,8 @@ info = (await worker.get_app_status(None))["model-runner"]
 if info["status"] == "STATUS_UNAVAILABLE":
     raise RuntimeError(f"the worker could not read model-runner: {info['message']}")
 mr_sid = info["service_ids"]["websocket_service_id"]
+if not mr_sid:                                          # RUNNING, but Hypha has lost its registration
+    raise RuntimeError("model-runner is not registered with Hypha right now: ask again in a minute")
 mr = await s.get_service(mr_sid)
 
 # 2. (Optional) inspect the RDF — returns an ObjectProxy, json.dumps with default=str if you want to print it.
@@ -1576,7 +1580,7 @@ RID=$(bioengine call "$MR" infer \
 
 # POLL. `infer` is asynchronous and the CLI does not poll for you, so a single
 # read lands on `model_download`, leaves $RES empty, and the curl below then
-# fails with exit 3 and a `--compressed` hint that has nothing to do with it.
+# fails with exit 3 and a hint that has nothing to do with it.
 for i in $(seq 1 60); do
   ST=$(bioengine call "$MR" get_infer_status --args "{\"request_id\": \"$RID\"}" --json)
   STATE=$(printf '%s' "$ST" | sed -n 's/.*"state": *"\([a-z_]*\)".*/\1/p')
@@ -1585,9 +1589,9 @@ for i in $(seq 1 60); do
   sleep 5
 done
 
-# the result is a presigned .npy URL; --compressed is REQUIRED (see below)
+# the result is a presigned .npy URL; the header is REQUIRED (see below)
 RES=$(printf '%s' "$ST" | sed -n 's/.*"labels": *"\([^"]*\)".*/\1/p')
-curl -s --compressed -o result.npy "$RES"
+curl -s -H 'Accept-Encoding: identity' -o result.npy "$RES"
 ```
 
 Measured verbatim against production on app 2.11.25, **with no token** — 7 polls,
@@ -1601,27 +1605,26 @@ if you see that error, `unset HYPHA_TOKEN` first.
 
 **Two things here will cost you an hour if you skip them.** Quote `"$RES"` — a presigned URL is
 full of `&`, and an unquoted one is split by the shell into a truncated URL that S3 answers with a
-403 `AccessDenied` document. And pass `--compressed`: the object is served `Content-Encoding: gzip`,
-so a plain `curl` writes the **1887-byte gzip body** instead of the array, and `np.load` then fails
-with `Cannot load file containing pickled data` — an error that names the wrong cause entirely.
-Measured on the live app:
+403 `AccessDenied` document. And send
+`Accept-Encoding: identity`: without that header the object comes as `Content-Encoding: gzip`, also to a
+plain `curl`, which then writes the **gzip body** instead of the array, and `np.load` fails with `Cannot
+load file containing pickled data`, an error that names the wrong cause entirely. Measured on the live
+app on 2026-12-28, a result of `affable-shark`:
 
 ```
-curl --compressed -o result.npy "$RES"   -> 1,048,704 bytes, magic \x93NUMPY, np.load OK (1,1,512,512)
-curl              -o result.npy "$RES"   ->     1,887 bytes, gzip blob, np.load raises
+curl -H 'Accept-Encoding: identity' -o result.npy "$RES"   -> 524,416 bytes, magic \x93NUMPY
+curl -o result.npy "$RES"                                 -> 471,749 bytes, gzip blob, np.load raises
 ```
 
-Note also that `curl -w '%{size_download}'` reports the **wire** size, 1887, in both cases — so a
-size check on that number cannot tell a good fetch from a bad one. **Assert on the magic bytes of
-the file you wrote, not on any size:**
+`curl --compressed` gives the right file too, but makes the shared server compress it. 
+**Assert on the magic
+bytes of the file you wrote, not on any size:**
 
 ```bash
-head -c6 result.npy | grep -q NUMPY || { echo "not an npy — did you forget --compressed?"; exit 1; }
+head -c6 result.npy | grep -q NUMPY || { echo "not an npy — did you forget the header?"; exit 1; }
 ```
 
-Sizes are the wrong thing to pin. 1887 is the gzipped body and 1,048,704 the array *today*; if the
-endpoint ever stops serving `Content-Encoding: gzip` the wire size becomes the larger number and any
-check written against either literal breaks. The magic survives both.
+Sizes are the wrong thing to pin: they change with the model and with the header. The magic does not.
 
 `infer` returns the id alone, so poll `get_infer_status` until `state` is `completed`, `failed` or
 `cancelled`. **Do not size a timeout from a quoted latency.** A warm replica can answer in about

@@ -52,6 +52,8 @@ entry = (await worker.get_app_status(None))["omezarr-view"]
 if entry["status"] == "STATUS_UNAVAILABLE":
     raise RuntimeError(f"the worker could not read omezarr-view: {entry['message']}")
 sid = entry["service_ids"]["websocket_service_id"]
+if not sid:                                          # RUNNING, but Hypha has lost its registration
+    raise RuntimeError("omezarr-view is not registered with Hypha right now: ask again in a minute")
 svc = await server.get_service(sid)
 info = await svc.get_service_url()
 # {'service_url': 'https://hypha.aicell.io/bioimage-io/apps/omezarr-view:omezarr-view', ...}

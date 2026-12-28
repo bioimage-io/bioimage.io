@@ -206,6 +206,8 @@ info = (await worker.get_app_status(None))["model-runner"]
 if info["status"] == "STATUS_UNAVAILABLE":
     raise RuntimeError(f"the worker could not read model-runner: {info['message']}")
 mr_sid = info["service_ids"]["websocket_service_id"]
+if not mr_sid:                                          # RUNNING, but Hypha has lost its registration
+    raise RuntimeError("model-runner is not registered with Hypha right now: ask again in a minute")
 mr = await server.get_service(mr_sid)
 
 rdf = await mr.get_model_rdf(model_id="affable-shark")

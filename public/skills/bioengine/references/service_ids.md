@@ -84,6 +84,8 @@ if info["status"] == "STATUS_UNAVAILABLE":
     raise RuntimeError(f"the worker could not read {WANT}: {info['message']}")
 ws_sid  = info["service_ids"]["websocket_service_id"]  # concrete; this is what you call
 rtc_sid = info["service_ids"]["webrtc_service_id"]
+if not ws_sid:                                         # RUNNING, but Hypha has lost its registration
+    raise RuntimeError(f"{WANT} is not registered with Hypha right now: ask again in a minute")
 
 # 3. Call the app:
 app = await s.get_service(ws_sid)                     # e.g. "...-kth-<hash>-<replica>:model-runner"

@@ -74,12 +74,12 @@ The trained model is used through its `session_id`. Give it to the user with you
 
 ## 4. Compare with zero-shot on the held-out images
 
-The in-app `instance_metrics` are a progress signal. The verdict comes from the held-out images, scored the same way for both models:
+The in-app `instance_metrics` are a progress signal. The verdict comes from the held-out images, scored the same way for both models (`send` is in [run-models.md § 4](run-models.md#4-send-the-input-url-by-default)):
 
 ```python
 import numpy as np
 for name, img in held_out.items():
-    x = await send(ft, img)                     # run-models.md, section 4
+    x = await send(ft, img)                     # copy it from run-models.md, section 4
     tuned = (await ft.infer(input_arrays=[x], session_id=sid))[0]["output"]
     base  = (await ft.infer(input_arrays=[x], model_type="cpsam"))[0]["output"]
     np.save(f"pred_tuned/{name}.npy", tuned)
