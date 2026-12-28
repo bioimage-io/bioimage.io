@@ -850,11 +850,11 @@ const DeploymentConfigModal: React.FC<DeploymentConfigModalProps> = ({
                     onChange={(e) => setScaling(e.target.value)}
                     style={{ resize: 'vertical', minHeight: `${Math.max(5, (scaling.match(/\n/g) || []).length + 2) * 1.5}em` }}
                     className={textareaSx}
-                    placeholder={'{\n  "DeploymentClass": { "num_replicas": 3 },\n  "AnotherDeployment": { "autoscaling_config": { "min_replicas": 1, "max_replicas": 8, "target_num_ongoing_requests_per_replica": 4 } }\n}'}
+                    placeholder={'{\n  "DeploymentClass": { "num_replicas": 3 },\n  "AnotherDeployment": { "autoscaling_config": { "min_replicas": 1, "max_replicas": 8, "target_ongoing_requests": 4 } }\n}'}
                     wrap="off"
                   />
                   <p className="text-xs text-gray-500 mt-1">
-                    Dict keyed by the <code className="bg-gray-100 px-0.5 rounded">@bioengine.app</code> class name (as shown under "deployments" in app status). Each entry is either <code className="bg-gray-100 px-0.5 rounded">{'{ "num_replicas": N }'}</code> or <code className="bg-gray-100 px-0.5 rounded">{'{ "autoscaling_config": { ... } }'}</code>. The two are mutually exclusive. Classes left out run at Ray Serve's default of one fixed replica. ProxyDeployment is always one replica and not addressable.
+                    Dict keyed by the <code className="bg-gray-100 px-0.5 rounded">@bioengine.app</code> class name (as shown under "deployments" in app status). Each entry is either <code className="bg-gray-100 px-0.5 rounded">{'{ "num_replicas": N }'}</code> or <code className="bg-gray-100 px-0.5 rounded">{'{ "autoscaling_config": { ... } }'}</code>. The two are mutually exclusive. Classes left out keep the <code className="bg-gray-100 px-0.5 rounded">num_replicas</code> or <code className="bg-gray-100 px-0.5 rounded">autoscaling_config</code> their <code className="bg-gray-100 px-0.5 rounded">@bioengine.app</code> decorator declares, and run at one fixed replica only if it declares neither. ProxyDeployment is always one replica and not addressable.
                   </p>
                 </div>
               </>

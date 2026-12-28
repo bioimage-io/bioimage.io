@@ -80,9 +80,10 @@ const entryToState = (entry?: any): DeploymentScalingState => {
         num_replicas: 1,
         min_replicas: typeof ascRaw.min_replicas === 'number' ? ascRaw.min_replicas : DEFAULT_AUTOSCALE.min_replicas,
         max_replicas: typeof ascRaw.max_replicas === 'number' ? ascRaw.max_replicas : DEFAULT_AUTOSCALE.max_replicas,
-        target: typeof ascRaw.target_num_ongoing_requests_per_replica === 'number'
-          ? ascRaw.target_num_ongoing_requests_per_replica
-          : DEFAULT_AUTOSCALE.target,
+        // Ray retired the second name. It is read, for a worker that still
+        // reports it, and never sent: the worker refuses a deploy that has it.
+        target: [ascRaw.target_ongoing_requests, ascRaw.target_num_ongoing_requests_per_replica]
+          .find((value) => typeof value === 'number') ?? DEFAULT_AUTOSCALE.target,
         upscale_delay_s: typeof ascRaw.upscale_delay_s === 'number' ? ascRaw.upscale_delay_s : null,
         downscale_delay_s: typeof ascRaw.downscale_delay_s === 'number' ? ascRaw.downscale_delay_s : null,
       };
@@ -106,7 +107,7 @@ const stateToEntry = (state: DeploymentScalingState): Record<string, any> => {
   const asc: Record<string, any> = {
     min_replicas: state.min_replicas,
     max_replicas: state.max_replicas,
-    target_num_ongoing_requests_per_replica: state.target,
+    target_ongoing_requests: state.target,
   };
   if (state.upscale_delay_s !== null && state.upscale_delay_s !== undefined) {
     asc.upscale_delay_s = state.upscale_delay_s;

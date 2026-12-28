@@ -8,6 +8,8 @@ import BioEngineGitHubLink from './BioEngineGitHubLink';
 import InfoPopover from './InfoPopover';
 import { buildAgentPrompt } from './agentPrompt';
 import { requestLogin } from '../../utils/loginRequest';
+import { useNewestWorkerVersion } from './newestWorkerVersion';
+import { attachedFlag } from './slurmArgs';
 
 /**
  * What the setup command needs when there is no token yet. Not a warning: no
@@ -137,11 +139,13 @@ const TagInput: React.FC<{
 type ModeType = 'single-machine' | 'slurm' | 'external-cluster';
 type ContainerRuntimeType = 'docker' | 'podman' | 'apptainer' | 'singularity';
 
-const DEFAULT_IMAGE_VERSION = '0.16.1';
-const DEFAULT_IMAGE = `ghcr.io/aicell-lab/bioengine-worker:${DEFAULT_IMAGE_VERSION}`;
+// Shown until the newest release is known, and when it cannot be read: see
+// newestWorkerVersion.ts. `scripts/check-prebuilt-image-tags.js` says when it is old.
+const DEFAULT_IMAGE_VERSION = '0.16.207';
+const workerImage = (version: string) => `ghcr.io/aicell-lab/bioengine-worker:${version}`;
 const DEFAULT_RAY_VERSION = '2.55.1';
 
-const PREBUILT_MODEL_RUNNER_VERSION = '2.10.6';
+const PREBUILT_MODEL_RUNNER_VERSION = '2.11.13';
 const PREBUILT_MODEL_RUNNER_IMAGE = `ghcr.io/aicell-lab/model-runner:${PREBUILT_MODEL_RUNNER_VERSION}`;
 
 // The standard worker builds each app's environment on first deploy; the prebuilt
@@ -150,12 +154,12 @@ const IMAGE_PRESETS = [
   {
     label: 'Standard worker',
     image: '',
-    hint: `${DEFAULT_IMAGE}: builds each app's environment on first deploy`,
+    hint: "builds each app's environment on first deploy",
   },
   {
     label: 'Prebuilt model runner',
     image: PREBUILT_MODEL_RUNNER_IMAGE,
-    hint: `${PREBUILT_MODEL_RUNNER_IMAGE}: model-runner dependencies preinstalled, so there is no environment build on first deploy`,
+    hint: 'model-runner dependencies preinstalled, so there is no environment build on first deploy',
   },
 ];
 
@@ -188,13 +192,13 @@ const SUGGESTED_STARTUP_APPS: SuggestedStartupApp[] = [
   },
 ];
 
-const ImagePresetPicker: React.FC<{ value: string; onChange: (v: string) => void }> = ({ value, onChange }) => (
+const ImagePresetPicker: React.FC<{ value: string; onChange: (v: string) => void; defaultImage: string }> = ({ value, onChange, defaultImage }) => (
   <div className="flex flex-wrap gap-2 mb-2">
     {IMAGE_PRESETS.map((preset) => (
       <button
         key={preset.label}
         type="button"
-        title={preset.hint}
+        title={`${preset.image || defaultImage}: ${preset.hint}`}
         onClick={() => onChange(preset.image)}
         className={`px-2.5 py-1 rounded-full border text-xs transition-colors ${
           value === preset.image
@@ -345,6 +349,8 @@ function parseAudienceParam(raw: string | null): 'human' | 'agent' {
 }
 
 const BioEngineGuide: React.FC<{ onScrollToWorkers?: () => void }> = ({ onScrollToWorkers }) => {
+  const workerVersion = useNewestWorkerVersion(DEFAULT_IMAGE_VERSION);
+  const defaultImage = workerImage(workerVersion);
   const { server, isLoggedIn, user } = useHyphaStore();
   const [os, setOS] = useState<OSType>('macos');
   const [mode, setMode] = useState<ModeType>('single-machine');
@@ -706,13 +712,13 @@ const BioEngineGuide: React.FC<{ onScrollToWorkers?: () => void }> = ({ onScroll
       if (slurmMaxWorkers !== '' && Number(slurmMaxWorkers) > 0) args.push(`--max-workers ${slurmMaxWorkers}`);
       if (slurmGpuFlag !== '--gpus={n}') {
         // Empty string is a valid value meaning "omit the GPU directive entirely".
-        args.push(slurmGpuFlag === '' ? `--gpu-slurm-flag ""` : `--gpu-slurm-flag "${slurmGpuFlag}"`);
+        args.push(attachedFlag('--gpu-slurm-flag', slurmGpuFlag));
       }
       if (slurmFurtherArgs.trim()) {
-        args.push(`--further-slurm-args "${slurmFurtherArgs.trim()}"`);
+        args.push(attachedFlag('--further-slurm-args', slurmFurtherArgs.trim()));
       }
       if (slurmApptainerArgs.trim()) {
-        args.push(`--further-apptainer-args "${slurmApptainerArgs.trim()}"`);
+        args.push(attachedFlag('--further-apptainer-args', slurmApptainerArgs.trim()));
       }
       const nl = ' \\\n  ';
       const scriptCmd = [
@@ -732,7 +738,7 @@ const BioEngineGuide: React.FC<{ onScrollToWorkers?: () => void }> = ({ onScroll
     const gpuFlag = getGpuFlag();
     const shmFlag = (containerRuntime === 'apptainer' || containerRuntime === 'singularity') ? '' : `--shm-size=${shmSizeGb}g `;
     const platformFlag = platform && containerRuntime !== 'apptainer' && containerRuntime !== 'singularity' ? `--platform ${platform} ` : '';
-    const imageToUse = customImage || DEFAULT_IMAGE;
+    const imageToUse = customImage || defaultImage;
     const gpuEnvFlag = (gpuIndices && gpus > 0 && containerRuntime !== 'apptainer' && containerRuntime !== 'singularity')
       ? `-e CUDA_VISIBLE_DEVICES=${gpuIndices} ` : '';
     // The worker's default --workspace-dir is $HOME/.bioengine. Pin HOME=/
@@ -817,7 +823,7 @@ const BioEngineGuide: React.FC<{ onScrollToWorkers?: () => void }> = ({ onScroll
   const getDockerBuildCommand = () => {
     const rv = rayVersion || '<ray-version>';
     const user = dockerHubUsername || '<your-dockerhub-username>';
-    return `BIOENGINE_VERSION=${DEFAULT_IMAGE_VERSION}
+    return `BIOENGINE_VERSION=${workerVersion}
 RAY_VERSION=${rv}
 DOCKERHUB_USERNAME=${user}
 
@@ -836,7 +842,7 @@ DOCKERFILE`;
 
   const getDockerPushCommand = () => {
     const rv = rayVersion || '<ray-version>';
-    return `docker push \${DOCKERHUB_USERNAME}/bioengine-worker:${DEFAULT_IMAGE_VERSION}-ray${rv}`;
+    return `docker push \${DOCKERHUB_USERNAME}/bioengine-worker:${workerVersion}-ray${rv}`;
   };
 
   const getKubernetesWorkerYaml = () => {
@@ -910,7 +916,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: bioengine-worker
-        image: ${customImage || (rayVersion ? `${dockerHubUsername || '<your-dockerhub-username>'}/bioengine-worker:${DEFAULT_IMAGE_VERSION}-ray${rayVersion}` : DEFAULT_IMAGE)}
+        image: ${customImage || (rayVersion ? `${dockerHubUsername || '<your-dockerhub-username>'}/bioengine-worker:${workerVersion}-ray${rayVersion}` : defaultImage)}
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
@@ -1430,13 +1436,13 @@ spec:
 
                     <div>
                       <label className="block text-sm font-medium text-gray-700 mb-1">Container Image</label>
-                      <ImagePresetPicker value={customImage} onChange={setCustomImage} />
+                      <ImagePresetPicker value={customImage} onChange={setCustomImage} defaultImage={defaultImage} />
                       <input type="text" ref={imageInputRef} value={customImage} onChange={(e) => setCustomImage(e.target.value)}
-                        placeholder={DEFAULT_IMAGE}
+                        placeholder={defaultImage}
                         className={`w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all duration-300 ${
                           imageFieldFlash ? 'border-blue-500 ring-2 ring-blue-400 bg-blue-50' : 'border-gray-300'
                         }`} />
-                      <p className="text-xs text-gray-500 mt-1">Container image used to run the BioEngine worker. Leave empty to use {DEFAULT_IMAGE}. The prebuilt model runner ships the model-runner dependencies, so a model serves without waiting for an environment build on first deploy.</p>
+                      <p className="text-xs text-gray-500 mt-1">Container image used to run the BioEngine worker. Leave empty to use {defaultImage}. The prebuilt model runner ships the model-runner dependencies, so a model serves without waiting for an environment build on first deploy.</p>
                     </div>
 
                     <div>
@@ -1544,7 +1550,7 @@ spec:
                       <pre className="text-green-400 text-xs font-mono overflow-x-auto max-h-72 overflow-y-auto whitespace-pre">{getDockerBuildCommand()}</pre>
                     </div>
                     <p className="text-xs text-gray-500 mt-1">
-                      Builds <code className="bg-gray-100 px-1 rounded">{dockerHubUsername || '<your-dockerhub-username>'}/bioengine-worker:{DEFAULT_IMAGE_VERSION}-ray{rayVersion}</code> on top of the published BioEngine image, swapping only the Ray pin. Edit <code className="bg-gray-100 px-1 rounded">BIOENGINE_VERSION</code> at the top to use a different BioEngine release as the base.
+                      Builds <code className="bg-gray-100 px-1 rounded">{dockerHubUsername || '<your-dockerhub-username>'}/bioengine-worker:{workerVersion}-ray{rayVersion}</code> on top of the published BioEngine image, swapping only the Ray pin. Edit <code className="bg-gray-100 px-1 rounded">BIOENGINE_VERSION</code> at the top to use a different BioEngine release as the base.
                     </p>
                   </div>
 
@@ -2016,13 +2022,13 @@ spec:
                   {/* ── Container / runtime ── */}
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">Container Image</label>
-                    <ImagePresetPicker value={customImage} onChange={setCustomImage} />
+                    <ImagePresetPicker value={customImage} onChange={setCustomImage} defaultImage={defaultImage} />
                     <input type="text" ref={imageInputRef} value={customImage} onChange={(e) => setCustomImage(e.target.value)}
-                      placeholder={DEFAULT_IMAGE}
+                      placeholder={defaultImage}
                       className={`w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all duration-300 ${
                         imageFieldFlash ? 'border-blue-500 ring-2 ring-blue-400 bg-blue-50' : 'border-gray-300'
                       }`} />
-                    <p className="text-xs text-gray-500 mt-1">Container image used to run the BioEngine worker. Leave empty to use {DEFAULT_IMAGE}. The prebuilt model runner ships the model-runner dependencies, so a model serves without waiting for an environment build on first deploy.</p>
+                    <p className="text-xs text-gray-500 mt-1">Container image used to run the BioEngine worker. Leave empty to use {defaultImage}. The prebuilt model runner ships the model-runner dependencies, so a model serves without waiting for an environment build on first deploy.</p>
                   </div>
 
                   {mode === 'single-machine' && (
@@ -2214,7 +2220,7 @@ spec:
                 </div>
                 {(containerRuntime === 'docker' || containerRuntime === 'podman') && os !== 'windows' && (
                   <p className="text-xs text-gray-500 mt-1">
-                    Detach without stopping: <code className="bg-gray-100 px-1 rounded">Ctrl+P, Ctrl+Q</code>. List running containers: <code className="bg-gray-100 px-1 rounded">{containerRuntime} ps</code>. Stop the worker: <code className="bg-gray-100 px-1 rounded">{containerRuntime} stop $(${containerRuntime} ps -q --filter ancestor={DEFAULT_IMAGE})</code>.
+                    Detach without stopping: <code className="bg-gray-100 px-1 rounded">Ctrl+P, Ctrl+Q</code>. List running containers: <code className="bg-gray-100 px-1 rounded">{containerRuntime} ps</code>. Stop the worker: <code className="bg-gray-100 px-1 rounded">{containerRuntime} stop $(${containerRuntime} ps -q --filter ancestor={defaultImage})</code>.
                   </p>
                 )}
                 {(containerRuntime === 'apptainer' || containerRuntime === 'singularity') && (
