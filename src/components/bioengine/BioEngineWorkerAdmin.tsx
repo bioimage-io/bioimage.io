@@ -1,9 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useSearchParams } from 'react-router-dom';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useHyphaStore } from '../../store/hyphaStore';
 import BioEnginePageHeader from './BioEnginePageHeader';
 import BioEngineWorker from './BioEngineWorker';
-import BioEngineWorkerList, { FEATURED_SERVICE_NAME, MY_WORKSPACES_ID } from './BioEngineWorkerList';
+import BioEngineWorkerList, { FEATURED_SERVICE_NAME } from './BioEngineWorkerList';
 import AgentPromptBox from './AgentPromptBox';
 import { buildAgentPrompt, joinIds } from './agentPrompt';
 import { useWorkspaceToken } from './hooks/useWorkspaceToken';
@@ -41,21 +41,6 @@ const BioEngineWorkerAdmin: React.FC = () => {
   const [searchParams] = useSearchParams();
   const serviceId = searchParams.get('service_id');
   const { isLoggedIn } = useHyphaStore();
-  const location = useLocation();
-
-  // Arriving from the account menu's BioEngine entry: bring My Workspaces into
-  // view. Router state, not a URL fragment, because the app runs on a
-  // HashRouter and the fragment is already the route. Keyed on the navigation,
-  // so the 10 s worker refresh never scrolls the page back.
-  const scrollTarget = (location.state as { scrollTo?: string } | null)?.scrollTo;
-  useEffect(() => {
-    if (serviceId || scrollTarget !== MY_WORKSPACES_ID) return;
-    const frame = requestAnimationFrame(() => {
-      const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-      document.getElementById(MY_WORKSPACES_ID)?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [location.key, scrollTarget, serviceId]);
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   // Opt-in, never minted up front. A worker admits only the admin users it was

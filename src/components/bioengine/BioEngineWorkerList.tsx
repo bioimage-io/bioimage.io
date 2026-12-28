@@ -45,9 +45,6 @@ const parseMultipleServicesFromError = (errStr: string): string[] => {
 // matching on the id would go stale the first time the worker restarts.
 export const FEATURED_SERVICE_NAME = 'BioImage.IO BioEngine Worker';
 
-/** Anchor of the My Workspaces section; the account menu's BioEngine entry scrolls to it. */
-export const MY_WORKSPACES_ID = 'my-workspaces';
-
 const ServiceCard: React.FC<{
   service: BioEngineService;
   onNavigate: (serviceId: string) => void;
@@ -372,8 +369,8 @@ const BioEngineWorkerList: React.FC<{
 
   return (
     <div
-      id={MY_WORKSPACES_ID}
-      className="scroll-mt-24 bg-white/80 backdrop-blur-sm rounded-2xl shadow-sm border border-white/20 p-6 hover:shadow-md transition-all duration-200"
+      id="my-workspaces"
+      className="bg-white/80 backdrop-blur-sm rounded-2xl shadow-sm border border-white/20 p-6 hover:shadow-md transition-all duration-200"
     >
 
       {!server ? (

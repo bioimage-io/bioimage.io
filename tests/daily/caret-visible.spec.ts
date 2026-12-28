@@ -169,15 +169,18 @@ for (const name of ['edit', 'upload'] as const) {
 test('a jump to a section lands where the section asks for', async ({ page }) => {
   test.setTimeout(180000);
   await signIn(page);
-  await page.goto(`${LIVE}/#/bioengine/worker-admin`, { waitUntil: 'domcontentloaded' });
-  const section = page.locator('.scroll-mt-24').first();
-  await section.waitFor({ timeout: 90000 });
-  const landed = await section.evaluate((element) => {
+  await page.goto(`${LIVE}/#/models`, { waitUntil: 'domcontentloaded' });
+  await page.locator('main').first().waitFor({ timeout: 90000 });
+  // The sections that are jumped to need data to be there. A made-up one has the same class and says as much.
+  const landed = await page.evaluate(() => {
+    const section = document.createElement('div');
+    section.className = 'scroll-mt-24';
     const room = document.createElement('div');
     room.style.height = '200vh';
-    document.body.appendChild(room);
-    element.scrollIntoView({ block: 'start' });
-    const { top } = element.getBoundingClientRect();
+    document.body.append(section, room);
+    section.scrollIntoView({ block: 'start' });
+    const { top } = section.getBoundingClientRect();
+    section.remove();
     room.remove();
     return Math.round(top);
   });

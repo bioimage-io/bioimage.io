@@ -5,8 +5,8 @@ import { BASE_URL } from './baseUrl';
 /**
  * The BioEngine pages when nothing is selected or nobody is logged in.
  *
- *   - The account menu's "BioEngine" entry opens the worker admin page,
- *     scrolled to its My Workspaces section.
+ *   - "My BioEngine Workers" in the account menu opens the worker admin page
+ *     at its top.
  *   - Logged out, My Workspaces is one line with a Log in button: no workspace
  *     pills, no add-workspace form, no error text.
  *   - A Copy button disabled for want of a selection says what to do in its
@@ -183,24 +183,46 @@ test('apps, no app selected: Copy is disabled with a hover text only', async ({ 
   await page.screenshot({ path: path.join(SHOTS, '1659-apps-none-selected.png'), fullPage: true });
 });
 
-for (const loggedIn of [false, true]) {
-  test(`account menu BioEngine opens worker admin at My Workspaces (${loggedIn ? 'logged in' : 'logged out'})`, async ({ page }) => {
-    await blockExternalNetwork(page);
-    await page.goto('/#/models');
-    if (loggedIn) await stubLoggedIn(page);
-    await page.getByRole('button', { name: /^User profile menu/ }).click();
-    await page.getByRole('link', { name: 'BioEngine', exact: true }).click();
-    await expect(page).toHaveURL(/#\/bioengine\/worker-admin$/);
-    const section = page.locator('#my-workspaces');
-    await expect(section).toBeVisible({ timeout: 20000 });
-    // Scrolled, not merely present: the section's top is near the top of the
-    // viewport, and the page has moved down from 0.
-    await expect
-      .poll(async () => section.evaluate(el => Math.round(el.getBoundingClientRect().top)), { timeout: 5000 })
-      .toBeLessThan(200);
-    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
-    await page.screenshot({ path: path.join(SHOTS, `1659-menu-${loggedIn ? 'in' : 'out'}.png`) });
-  });
+for (const [size, viewport] of [['laptop', VIEWPORT], ['phone', { width: 390, height: 844 }]] as const) {
+  for (const loggedIn of [false, true]) {
+    test(`My BioEngine Workers opens worker admin at its top (${size}, ${loggedIn ? 'logged in' : 'logged out'})`, async ({ page }) => {
+      test.setTimeout(60000);
+      await page.setViewportSize(viewport);
+      await blockExternalNetwork(page);
+      await page.goto('/#/models');
+      if (loggedIn) await stubLoggedIn(page);
+      const openEntry = async () => {
+        // On a phone the account is behind the menu button.
+        const account = page.getByRole('button', { name: /^User profile menu/ });
+        if (size === 'phone' && !(await account.isVisible())) await page.getByRole('button', { name: 'Toggle mobile menu' }).click();
+        await account.click();
+        const entry = page.getByRole('link', { name: 'My BioEngine Workers', exact: true });
+        const lines = await entry.evaluate((el) => {
+          const text = document.createRange();
+          text.selectNodeContents(el);
+          return new Set(Array.from(text.getClientRects()).map((r) => Math.round(r.top))).size;
+        });
+        expect(lines, 'the entry is on one line').toBe(1);
+        await page.screenshot({ path: path.join(SHOTS, `menu-workers-${size}-${loggedIn ? 'in' : 'out'}.png`) });
+        await entry.click();
+      };
+      const isAtTop = async () => {
+        await expect(page).toHaveURL(/#\/bioengine\/worker-admin$/);
+        await expect(page.locator('#my-workspaces')).toBeVisible({ timeout: 20000 });
+        // Nothing may scroll it down a moment later either.
+        await page.waitForTimeout(1500);
+        expect(await page.evaluate(() => window.scrollY)).toBe(0);
+      };
+      await openEntry();
+      await isAtTop();
+
+      // The same page again, from further down.
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      expect(await page.evaluate(() => window.scrollY), 'there is something to scroll').toBeGreaterThan(0);
+      await openEntry();
+      await isAtTop();
+    });
+  }
 }
 
 test('setup wizard (human), logged out: a log-in prompt, not an "authentication required" warning', async ({ page }) => {

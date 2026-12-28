@@ -90,7 +90,7 @@ describe('the account menu, logged out', () => {
   it('puts Login at the top, then the pages anyone may open, and nothing that needs a login', async () => {
     renderMenu();
     const menu = await openMenu();
-    expect(entries(menu)).toEqual(['Login', 'BioEngine', 'Train a model', 'API Documentation']);
+    expect(entries(menu)).toEqual(['Login', 'My BioEngine Workers', 'Train a model', 'API Documentation']);
   });
 
   it('keeps the plain Login button for pages that embed it', () => {
@@ -107,7 +107,7 @@ describe('the account menu, logged in', () => {
     renderMenu();
     const menu = await openMenu();
     const items = entries(menu);
-    expect(items).toEqual(expect.arrayContaining(['BioEngine', 'Train a model', 'API Documentation', 'Logout']));
+    expect(items).toEqual(expect.arrayContaining(['My BioEngine Workers', 'Train a model', 'API Documentation', 'Logout']));
     expect(items).not.toContain('Review');
     expect(items).not.toContain('Login');
     expect(items).not.toContain('My Artifacts');
