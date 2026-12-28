@@ -73,6 +73,7 @@ const renderView = (props: Partial<React.ComponentProps<typeof TrainingRunsView>
   render(
     <TrainingRunsView
       runs={RUNS}
+      artifactAlias="annotation-test"
       selectedId={null}
       onSelect={() => {}}
       actionsFor={() => <button type="button">Serve</button>}

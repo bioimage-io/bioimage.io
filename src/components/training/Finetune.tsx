@@ -297,7 +297,7 @@ const TrainForm: React.FC<TrainFormProps> = ({
   // header for why that distinction exists.
   const trainerUnreachable = hasPendingRun && !capabilitiesLoading && !!capabilitiesError;
 
-  const { runs, runsLoading, exports, exportsLoading } = useRunSources({
+  const { runs, runsLoading, runsUnread, exports, exportsLoading } = useRunSources({
     enabled: hasPendingRun,
     server,
     user,
@@ -945,6 +945,7 @@ const TrainForm: React.FC<TrainFormProps> = ({
               onCheckpointSourceChange={handlePickSource}
               resumableSessions={runs}
               resumableSessionsLoading={runsLoading}
+              resumableSessionsUnread={runsUnread}
               resumeSessionId={runId}
               onResumeSessionIdChange={pickRun}
               exportedCheckpoints={exports}

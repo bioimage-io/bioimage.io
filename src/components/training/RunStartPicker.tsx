@@ -37,6 +37,8 @@ export interface RunStartPickerProps {
   // so this list is by definition replica-scoped.
   resumableSessions: ResumableSession[];
   resumableSessionsLoading: boolean;
+  /** The list could not be read, so an empty one says nothing about the runs there are. */
+  resumableSessionsUnread: boolean;
   resumeSessionId: string | null;
   onResumeSessionIdChange: (value: string | null) => void;
   // Models the user already exported to bioimage.io that carry resumable
@@ -116,6 +118,7 @@ const RunStartPicker: React.FC<RunStartPickerProps> = ({
   onCheckpointSourceChange,
   resumableSessions,
   resumableSessionsLoading,
+  resumableSessionsUnread,
   resumeSessionId,
   onResumeSessionIdChange,
   exportedCheckpoints,
@@ -144,6 +147,13 @@ const RunStartPicker: React.FC<RunStartPickerProps> = ({
     checkpointSource === 'base' ||
     (checkpointSource === 'session' ? !!resumeSession : !!exportedCheckpoint);
 
+  // Only a list that was read can say that there is no run.
+  const noRunReason = resumableSessionsUnread
+    ? 'Earlier runs could not be read from the training service.'
+    : resumableSessionsLoading
+    ? 'Looking for checkpoints to continue from...'
+    : 'No finished run on this trainer has a checkpoint to continue from yet.';
+
   // A source with nothing to offer stays visible but disabled, carrying the
   // reason. Hiding it would leave the user wondering whether continuing from
   // their own weights is possible at all.
@@ -158,10 +168,7 @@ const RunStartPicker: React.FC<RunStartPickerProps> = ({
       key: 'session',
       label: 'Previous run',
       disabled: resumableSessions.length === 0,
-      title:
-        resumableSessions.length === 0
-          ? 'No finished run on this trainer has a checkpoint to continue from yet.'
-          : undefined,
+      title: resumableSessions.length === 0 ? noRunReason : undefined,
     },
   ];
   // Older trainers have no init_checkpoint parameter, so there is nothing to
@@ -385,6 +392,11 @@ const RunStartPicker: React.FC<RunStartPickerProps> = ({
         </>
       )}
 
+      {resumableSessionsUnread && (
+        <p className="mb-3 text-[0.65rem] text-amber-700" data-testid="earlier-runs-unread">
+          Earlier runs could not be read from the training service. Reload the page to try again.
+        </p>
+      )}
       {(resumableSessionsLoading || exportedCheckpointsLoading) &&
         resumableSessions.length === 0 &&
         exportedCheckpoints.length === 0 && (

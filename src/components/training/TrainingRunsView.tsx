@@ -71,6 +71,19 @@ export interface TrainingRunsViewProps {
   loaded?: boolean;
   /** Set when polling has given up. A stale list is indistinguishable from a live one. */
   error?: string | null;
+  /**
+   * True while the last poll hit its time bound and another is queued.
+   *
+   * This is its own state rather than a flavour of `error` because it is its
+   * own sentence. Measured on the published page: the runs page sat on
+   * "Loading runs..." with "0 runs" for over ten minutes while a run was
+   * training, because one unbounded call never settled. With the call bounded,
+   * that becomes a slow service the page can describe, and the two things it
+   * must not say instead are "Loading runs...", which was the whole defect, and
+   * anything about the list being empty, which is a claim about the service's
+   * contents made while the service has not answered.
+   */
+  slow?: boolean;
   /** Serve, Export and Stop, supplied by the container so this file imports no dialogs. */
   actionsFor?: (run: RunSummary) => React.ReactNode;
 }
@@ -340,6 +353,7 @@ const TrainingRunsView: React.FC<TrainingRunsViewProps> = ({
   loading = false,
   loaded = false,
   error = null,
+  slow = false,
   actionsFor,
 }) => {
   const counts = countByOutcome(runs);
@@ -354,7 +368,10 @@ const TrainingRunsView: React.FC<TrainingRunsViewProps> = ({
             the finding this page was pulled up for. */}
         <h2 className="text-sm font-semibold text-gray-900">Runs</h2>
         <div className="flex items-center gap-3 text-[11px] text-gray-500">
-          <span>{runCount(runs.length)}</span>
+          {/* Only once a list has been read (a run on screen came from one):
+              "0 runs" before that is a claim that the list is empty, made
+              from nothing. */}
+          {(loaded || runs.length > 0) && <span>{runCount(runs.length)}</span>}
           {counts.running > 0 && <span className="text-blue-600">{counts.running} running</span>}
           {counts.completed > 0 && <span>{counts.completed} completed</span>}
           {counts.failed > 0 && <span>{counts.failed} failed</span>}
@@ -367,13 +384,37 @@ const TrainingRunsView: React.FC<TrainingRunsViewProps> = ({
         </div>
       )}
 
+      {/* Above the list, so a list already on screen is marked as possibly
+          behind rather than being replaced by this sentence. `error` wins:
+          once polling has given up, "still trying" would be false. */}
+      {slow && !error && (
+        <div
+          className="px-4 py-2 bg-amber-50 border-b border-amber-200 text-xs text-amber-800"
+          data-testid="runs-slow"
+        >
+          The training service is taking longer than usual to answer. This page is still trying.
+        </div>
+      )}
+
       {loading && runs.length === 0 ? (
         <p className="p-6 text-sm text-gray-500">Loading runs...</p>
+      ) : runs.length === 0 && slow && !loaded ? (
+        // A bounded-out call, with nothing ever read. Deliberately says nothing
+        // about what the list contains, because nothing has been read to say it
+        // from, and deliberately does not say "Loading", which is the sentence
+        // that sat on the page for ten minutes.
+        <p className="p-6 text-sm text-gray-500" data-testid="runs-slow-empty">
+          The training service has not answered within the time this page waits, so it cannot list
+          runs yet. It keeps trying.
+        </p>
       ) : runs.length === 0 && !loaded ? (
         // Never read a list, so nothing can be said about what it contains.
         <p className="p-6 text-sm text-gray-500" data-testid="runs-unreachable">
-          The training service has not answered yet, so this page cannot say what runs exist. It
-          keeps trying.
+          {/* Once polling has given up, the banner above says to reload, and
+              "It keeps trying" would contradict it. */}
+          {error
+            ? 'The training service has not answered, so this page cannot say what runs exist.'
+            : 'The training service has not answered yet, so this page cannot say what runs exist. It keeps trying.'}
         </p>
       ) : runs.length === 0 ? (
         <p className="p-6 text-sm text-gray-500">

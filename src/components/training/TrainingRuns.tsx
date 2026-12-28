@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { resolvePinnedTrainingService } from '../../utils/trainingServicePin';
 import { createSessionPoller, Poller } from '../../utils/sessionPoller';
+import { isCallTimeout } from '../../utils/callBound';
 import {
   isTerminalOutcome,
   runsForDataset,
@@ -46,20 +47,20 @@ const TrainingRuns: React.FC<TrainingRunsProps> = ({ artifactAlias, server, acti
   // list it has never managed to read.
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Set when a poll hit its time bound and another is queued, which is a
+  // different sentence from an unreachable service and from an empty list.
+  const [slow, setSlow] = useState(false);
 
   const refresh = useCallback(async (): Promise<RunSummary[]> => {
     const svc = await resolvePinnedTrainingService(server);
     const all: Record<string, TrainingSessionDoc> = await svc.list_training_sessions({
       _rkwargs: true,
     });
-    const mine = runsForDataset(all, artifactAlias);
-    setRuns(mine);
-    // Select the newest run on the first load that returns any, so the page
-    // opens on something rather than on an invitation to click. Never
-    // overrides a choice already made, because a poll landing mid-read would
-    // otherwise move the panel out from under the reader.
-    setSelectedId((current) => current ?? mine[0]?.sessionId ?? null);
-    return mine;
+    // Only READS. The page state is written in the poller's onResult, never
+    // here: a call that answers after its time bound has fired is dropped by
+    // the bound before onResult, and writing state here would let that late,
+    // older list overwrite a newer one already on the page.
+    return runsForDataset(all, artifactAlias);
   }, [server, artifactAlias]);
 
   // Read through a ref so the poller is built once per (server, dataset)
@@ -77,9 +78,16 @@ const TrainingRuns: React.FC<TrainingRunsProps> = ({ artifactAlias, server, acti
       // runs that polls for ever costs the service a request every few seconds
       // for a list that cannot move.
       hasRunning: (list) => list.some((run) => !isTerminalOutcome(run.outcome)),
-      onResult: (list) => {
-        countRef.current?.(list.length);
+      onResult: (mine) => {
+        countRef.current?.(mine.length);
+        setRuns(mine);
+        // Select the newest run on the first load that returns any, so the
+        // page opens on something rather than on an invitation to click. Never
+        // overrides a choice already made, because a poll landing mid-read
+        // would otherwise move the panel out from under the reader.
+        setSelectedId((current) => current ?? mine[0]?.sessionId ?? null);
         setError(null);
+        setSlow(false);
         setLoading(false);
         setLoaded(true);
       },
@@ -91,10 +99,19 @@ const TrainingRuns: React.FC<TrainingRunsProps> = ({ artifactAlias, server, acti
       onError: (err, { willRetry }) => {
         console.error('[TrainingRuns] list_training_sessions failed', err);
         setLoading(false);
+        // A bound expiring is reported as slow, not as unreachable: the call
+        // was accepted and may yet answer, and telling the user the service
+        // could not be reached would be a different and wrong claim. Only
+        // while another attempt is queued, because once polling has given up
+        // "still trying" is false and the error below is the honest sentence.
+        const timedOut = isCallTimeout(err);
+        setSlow(timedOut && willRetry);
         setError(
           willRetry
             ? null
-            : 'Could not reach the training service, so this list may be out of date. Reload the page to try again.',
+            : timedOut
+              ? 'The training service did not answer in time, so this list may be out of date. Reload the page to try again.'
+              : 'Could not reach the training service, so this list may be out of date. Reload the page to try again.',
         );
       },
     });
@@ -111,6 +128,7 @@ const TrainingRuns: React.FC<TrainingRunsProps> = ({ artifactAlias, server, acti
       loading={loading}
       loaded={loaded}
       error={error}
+      slow={slow}
       actionsFor={actionsFor}
     />
   );

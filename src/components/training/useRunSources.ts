@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { resolvePinnedTrainingService, subscribeTrainingTarget } from '../../utils/trainingServicePin';
+import { TRAINING_CALL_TIMEOUT_MS } from '../../utils/callBound';
 import { TrainingCapabilities } from '../../utils/trainingCapabilities';
 import { buildTrainingModelOptions, supportsInitCheckpoint } from '../../utils/trainingModels';
 import { ExportedCheckpoint, listExportedCheckpoints } from '../../utils/finetuneCheckpoints';
@@ -30,6 +31,8 @@ export function useRunSources({
 }: Options) {
   const [finished, setFinished] = useState<ResumableSession[]>([]);
   const [runsLoading, setRunsLoading] = useState(false);
+  // The list was asked for and has not been read. Not the same as an empty list.
+  const [runsUnread, setRunsUnread] = useState(false);
   const [listedExports, setListedExports] = useState<ExportedCheckpoint[]>([]);
   const [exportsLoading, setExportsLoading] = useState(false);
   // Another site holds other runs.
@@ -38,35 +41,50 @@ export function useRunSources({
 
   // Only the pinned replica's own finished sessions qualify: `resume_session_id`
   // resolves against that worker's local disk, so a run from another replica is
-  // not reachable no matter what its id says. Failure is silent on purpose,
-  // "Base model" stays available and is the common case.
+  // not reachable no matter what its id says. "Base model" stays available when
+  // the list cannot be read, and `runsUnread` lets the picker say so.
   useEffect(() => {
+    setRunsUnread(false);
     if (!enabled || !server) {
       setFinished([]);
+      setRunsLoading(false);
       return undefined;
     }
     let active = true;
     setRunsLoading(true);
+    const unread = (why: unknown) => {
+      if (!active) return;
+      console.warn('[useRunSources] Could not list resumable checkpoints:', why);
+      setFinished([]);
+      setRunsUnread(true);
+      setRunsLoading(false);
+    };
+    // The bound only stops the waiting. A later answer is still taken: nothing
+    // newer can be overwritten by it, and there is no second read.
+    const timer = window.setTimeout(() => unread('no answer in time'), TRAINING_CALL_TIMEOUT_MS);
     (async () => {
-      try {
-        const svc = await resolvePinnedTrainingService(server);
-        const all = await svc.list_training_sessions({ _rkwargs: true });
+      const svc = await resolvePinnedTrainingService(server);
+      return svc.list_training_sessions({ _rkwargs: true });
+    })().then(
+      (all: any) => {
+        window.clearTimeout(timer);
         if (!active) return;
         setFinished(
           Object.values(all || {})
             .filter((s: any) => s?.checkpoint_available && s?.status === 'COMPLETED' && isListedBackend(s?.backend))
             .sort((a: any, b: any) => (b?.end_time ?? 0) - (a?.end_time ?? 0)) as ResumableSession[],
         );
-      } catch (err) {
-        if (!active) return;
-        console.warn('[useRunSources] Could not list resumable checkpoints:', err);
-        setFinished([]);
-      } finally {
-        if (active) setRunsLoading(false);
-      }
-    })();
+        setRunsUnread(false);
+        setRunsLoading(false);
+      },
+      (err) => {
+        window.clearTimeout(timer);
+        unread(err);
+      },
+    );
     return () => {
       active = false;
+      window.clearTimeout(timer);
     };
   }, [enabled, server, target]);
 
@@ -119,5 +137,5 @@ export function useRunSources({
     [listedExports, linkedExport],
   );
 
-  return { runs, runsLoading, exports, exportsLoading };
+  return { runs, runsLoading, runsUnread, exports, exportsLoading };
 }

@@ -46,6 +46,8 @@
  * with fake timers, and so is the fetch.
  */
 
+import { TRAINING_CALL_TIMEOUT_MS, withCallBound } from './callBound';
+
 export interface PollerOptions<T> {
   /** One poll. Rejecting is expected and is what the retry exists for. */
   fetchSessions: () => Promise<T>;
@@ -73,6 +75,25 @@ export interface PollerOptions<T> {
   /** First retry delay. Doubles per consecutive failure, capped. */
   retryBaseMs?: number;
   retryMaxMs?: number;
+  /**
+   * Bound on ONE poll, after which the call is treated as having failed.
+   *
+   * This is the difference between a slow service and a page with no way out.
+   * `retryBaseMs` and `retryMaxMs` govern the delay AFTER a rejection, so they
+   * do nothing for a call that neither resolves nor rejects: such a call
+   * reaches neither `onResult` nor `onError`, no retry is queued, and the
+   * loading state it left behind is permanent. Measured on the published page:
+   * ten minutes on "Loading runs..." with no error and no further polls. See
+   * `callBound.ts` for where the default number comes from.
+   *
+   * Bounding it here rather than inside `fetchSessions` is deliberate: both
+   * training pages get it, and the expiry arrives through the retry path that
+   * already exists instead of needing a second recovery mechanism.
+   *
+   * Pass 0 to run unbounded, which is the old behaviour and is what the cases
+   * covering the pre-bound loop use.
+   */
+  callTimeoutMs?: number;
 }
 
 export interface Poller {
@@ -96,6 +117,7 @@ export function createSessionPoller<T>(options: PollerOptions<T>): Poller {
     maxConsecutiveFailures = 5,
     retryBaseMs = 5000,
     retryMaxMs = 60000,
+    callTimeoutMs = TRAINING_CALL_TIMEOUT_MS,
   } = options;
 
   let handle: any = null;
@@ -125,7 +147,11 @@ export function createSessionPoller<T>(options: PollerOptions<T>): Poller {
     if (!active) return;
     inFlight = true;
     try {
-      const result = await fetchSessions();
+      // The poller's OWN clock is handed to the bound, not a second one, so a
+      // test driving this loop with fake timers drives the bound too. A bound
+      // on a real `setTimeout` while the loop runs on a fake one would be
+      // untestable and, worse, would look tested.
+      const result = await withCallBound(fetchSessions, callTimeoutMs, { schedule, cancel });
       if (!active) return;
       consecutiveFailures = 0;
       onResult(result);
