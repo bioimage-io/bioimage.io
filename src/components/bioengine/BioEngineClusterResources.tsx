@@ -1,5 +1,16 @@
 import React, { useMemo, useState } from 'react';
 
+/** Ray's sentinel for "this node reports no value". It arrives from
+ *  `get_status` as the literal string, not as null, so a plain truthiness
+ *  check would render it. */
+const NOT_AVAILABLE = 'NA';
+
+/** Whether a node actually reported a value, as opposed to omitting it (an
+ *  older worker, or a field Ray never filled) or returning the `NA` sentinel
+ *  (a CPU-only node with no accelerator to describe). */
+const isReported = (value?: string | null): value is string =>
+  typeof value === 'string' && value.length > 0 && value !== NOT_AVAILABLE;
+
 interface ClusterData {
   head_address?: string;
   start_time?: number | "N/A";
@@ -42,8 +53,33 @@ interface ClusterData {
     available_object_store_memory?: number;
     used_object_store_memory?: number;
     accelerator_type?: string | null;
+    /** Full GPU device name as the driver reports it, e.g. "NVIDIA A40-16C".
+     *  Returned by BioEngine 0.16.11 and newer; absent on older workers. */
+    gpu_device_name?: string | null;
     slurm_job_id?: string | null;
   }>;
+  // bioengine 0.16.134+, gaining `scope` in 0.16.135. Absent on older workers,
+  // so every read is optional and the cell renders nothing at all when the
+  // object is missing.
+  //
+  // `state` and `detail` are the worker's own words and are displayed verbatim
+  // rather than re-derived here: the worker knows which nodes the cap reached
+  // and the dashboard does not. `scope` is the machine-readable companion, a
+  // closed set of "cluster" | "head-only" | "none" that the worker documents as
+  // switchable; a fourth value is to be shown raw rather than blank, which is
+  // what rendering `state` verbatim already does.
+  //
+  // `size_gb` is what this worker was CONFIGURED with. It is the cap in force
+  // only where `scope` is "cluster", which is why the cell labels it as
+  // configured rather than presenting it as the cluster's cap.
+  runtime_env_pip_cache?: {
+    size_gb?: number;
+    requested?: number | null;
+    applied?: boolean;
+    scope?: string;
+    state?: string;
+    detail?: string | null;
+  };
   slurm_jobs?: {
     queued?: Array<{
       job_id: string;
@@ -98,6 +134,12 @@ const BioEngineClusterResources: React.FC<BioEngineClusterResourcesProps> = ({ r
   const [nodesExpanded, setNodesExpanded] = useState(false);
   const [pendingExpanded, setPendingExpanded] = useState(false);
   const [slurmJobsExpanded, setSlurmJobsExpanded] = useState(false);
+
+  // Present only from bioengine 0.16.134. An object with no usable field in it
+  // is treated as absent, so a worker that ships the key as {} does not cost a
+  // grid column to say nothing.
+  const pipCache = rayCluster.runtime_env_pip_cache;
+  const hasPipCache = !!pipCache && (typeof pipCache.size_gb === 'number' || !!pipCache.state);
 
   // Build a {node_id -> [{appId, state}, ...]} index by inverting the per-app
   // replica placements. All replica states contribute so STARTING /
@@ -291,11 +333,55 @@ const BioEngineClusterResources: React.FC<BioEngineClusterResourcesProps> = ({ r
           )}
           {/* Head Address */}
           {rayCluster.head_address && (
-            <div className="md:col-span-3">
+            <div className={hasPipCache ? 'md:col-span-2' : 'md:col-span-3'}>
               <span className="text-xs font-medium text-gray-500 block">Head Address</span>
               <span className="text-sm font-mono text-gray-900 truncate block" title={rayCluster.head_address}>
                 {rayCluster.head_address}
               </span>
+            </div>
+          )}
+          {/* Pip cache cap. Only rendered when the worker reports it, so an
+              older worker loses the cell rather than showing a blank one.
+
+              The size is labelled CONFIGURED rather than presented as the cap
+              in force. Those are the same thing only where `scope` is
+              "cluster". On a SLURM worker the cap reaches the head node and the
+              compute-node raylets keep Ray's default, which the worker reports
+              as scope "head-only". Saying "configured" is true in every mode
+              and on every worker version, including the 0.16.134 workers whose
+              `applied` could not distinguish SLURM at all, and it costs the
+              reader nothing. */}
+          {hasPipCache && pipCache && (
+            <div>
+              <span className="text-xs font-medium text-gray-500 block">Pip Cache</span>
+              <span className="text-sm font-semibold text-gray-900">
+                {typeof pipCache.size_gb === 'number'
+                  ? `${pipCache.size_gb} GB configured`
+                  : 'size not reported'}
+              </span>
+              {/* The state is shown in EVERY case, not only when something is
+                  wrong, so "applied" is stated rather than inferred from the
+                  absence of a chip. It is muted when the cap is in force across
+                  the cluster and highlighted otherwise, and the text is always
+                  the worker's own, including a value this build has never seen. */}
+              {pipCache.state && (
+                <span
+                  className={
+                    pipCache.applied === true
+                      ? 'mt-1 inline-block rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600'
+                      : 'mt-1 inline-block rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800'
+                  }
+                >
+                  {pipCache.state}
+                </span>
+              )}
+              {/* The reason is the most useful text this field carries, so it is
+                  visible rather than a title attribute. A title is unreachable
+                  by keyboard and by touch, and nothing on the page hints that it
+                  is there. */}
+              {pipCache.detail && (
+                <span className="mt-1 block text-xs leading-snug text-gray-600">{pipCache.detail}</span>
+              )}
             </div>
           )}
         </div>
@@ -406,9 +492,29 @@ const BioEngineClusterResources: React.FC<BioEngineClusterResourcesProps> = ({ r
                               <span className="text-gray-900 font-mono">{node.node_ip}</span>
                             </div>
                           )}
-                          {node.accelerator_type && (
+                          {/* The real device name first, because that is what
+                              tells a reader which card they actually get.
+                              `accelerator_type` is Ray's schedulable label and
+                              is truncated to a single letter on consumer cards
+                              ("G" for a GeForce), so it cannot stand in for
+                              the device name. Both are shown, matching
+                              `_format_gpu_label` in the BioEngine CLI. A worker
+                              older than 0.16.11 omits the device name and
+                              degrades to the label alone. */}
+                          {isReported(node.gpu_device_name) && (
                             <div className="flex justify-between">
-                              <span className="text-gray-600">Accelerator Type:</span>
+                              <span className="text-gray-600">GPU:</span>
+                              <span className="text-gray-900 font-semibold text-right">{node.gpu_device_name}</span>
+                            </div>
+                          )}
+                          {isReported(node.accelerator_type) && (
+                            <div className="flex justify-between">
+                              <span
+                                className="text-gray-600"
+                                title="The label Ray schedules on, which you pass as accelerator_type when requesting a GPU. Ray shortens it for consumer cards."
+                              >
+                                Accelerator Type:
+                              </span>
                               <span className="text-gray-900 font-semibold">{node.accelerator_type}</span>
                             </div>
                           )}

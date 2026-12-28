@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useId } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { hyphaWebsocketClient } from 'hypha-rpc';
 import { useHyphaStore } from '../../store/hyphaStore';
@@ -6,10 +6,11 @@ import { HYPHA_SERVER_URL } from '../../config/hypha';
 import DeploymentConfigModal from './DeploymentConfigModal';
 import BioEngineGitHubLink from './BioEngineGitHubLink';
 import InfoPopover from './InfoPopover';
+import { useNewestWorkerVersion } from './newestWorkerVersion';
+import { WIZARD_BOUNDS, boundedInputValue, commitBoundedInt, commitOffOrBoundedInt, commitOptionalBoundedInt } from './numberInputBounds';
 import { buildAgentPrompt } from './agentPrompt';
 import { requestLogin } from '../../utils/loginRequest';
-import { useNewestWorkerVersion } from './newestWorkerVersion';
-import { attachedFlag } from './slurmArgs';
+import { attachedFlag, slurmAccountsProblem, slurmSiteArgs } from './slurmArgs';
 
 /**
  * What the setup command needs when there is no token yet. Not a warning: no
@@ -45,7 +46,11 @@ const TagInput: React.FC<{
   onChange: (tags: string[]) => void;
   placeholder?: string;
   allowWildcard?: boolean;
-}> = ({ tags, onChange, placeholder, allowWildcard = true }) => {
+  // Lets a visible label name this component's inner input, by giving that input
+  // an id the label can point at. Without it the control has no accessible name,
+  // since the label is a sibling of the wrapper div and not of the input itself.
+  inputId?: string;
+}> = ({ tags, onChange, placeholder, allowWildcard = true, inputId }) => {
   const [inputValue, setInputValue] = useState('');
   const [focusedIdx, setFocusedIdx] = useState<number | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -124,6 +129,7 @@ const TagInput: React.FC<{
       ))}
       <input
         ref={inputRef}
+        id={inputId}
         type="text"
         value={inputValue}
         placeholder={tags.length === 0 ? placeholder : ''}
@@ -144,6 +150,28 @@ type ContainerRuntimeType = 'docker' | 'podman' | 'apptainer' | 'singularity';
 const DEFAULT_IMAGE_VERSION = '0.16.207';
 const workerImage = (version: string) => `ghcr.io/aicell-lab/bioengine-worker:${version}`;
 const DEFAULT_RAY_VERSION = '2.55.1';
+// First worker release with --slurm-accounts and --gpu-min-power-watts. The SLURM
+// start script runs the newest release, so this matters only for a chosen image.
+const SLURM_SITE_FLAGS_VERSION = '0.16.185';
+
+// The host resource census is NOT a worker argument, which is why none of this
+// is pushed into `args`. Measured against worker 0.16.92:
+// `python -m bioengine.worker --help` lists 56 flags and none of them match
+// census or host, while `bioengine worker start --help` lists --census,
+// --census-dir and --no-census. Those CLI options are a launcher convenience:
+// bioengine/cli/worker.py turns them into a bind mount plus two environment
+// variables, and bioengine/utils/host_census.py reads the directory from the
+// environment (`census_dir()` returns None when the variable is unset, so the
+// census is simply inert without it).
+//
+// Consequence for the wizard, which emits `docker run ... python -m
+// bioengine.worker` rather than going through the launcher: the census is OFF
+// today, not on, so this is an opt-IN control. It is also version-safe at any
+// image, because an unknown environment variable is ignored where an unknown
+// argv flag would abort argparse.
+const CONTAINER_CENSUS_DIR = '/.bioengine-hosts';
+const CENSUS_DIR_ENV = 'BIOENGINE_HOST_CENSUS_DIR';
+const CENSUS_WORKER_ID_ENV = 'BIOENGINE_WORKER_ID';
 
 const PREBUILT_MODEL_RUNNER_VERSION = '2.11.13';
 const PREBUILT_MODEL_RUNNER_IMAGE = `ghcr.io/aicell-lab/model-runner:${PREBUILT_MODEL_RUNNER_VERSION}`;
@@ -159,7 +187,7 @@ const IMAGE_PRESETS = [
   {
     label: 'Prebuilt model runner',
     image: PREBUILT_MODEL_RUNNER_IMAGE,
-    hint: 'model-runner dependencies preinstalled, so there is no environment build on first deploy',
+    hint: `model-runner dependencies preinstalled, so there is no environment build on first deploy`,
   },
 ];
 
@@ -191,6 +219,10 @@ const SUGGESTED_STARTUP_APPS: SuggestedStartupApp[] = [
     prebuiltImage: null,
   },
 ];
+
+// The SLURM start script looks the newest release up when it runs, so there an
+// empty image field does not name one.
+const NEWEST_IMAGE_LABEL = 'the newest BioEngine worker';
 
 const ImagePresetPicker: React.FC<{ value: string; onChange: (v: string) => void; defaultImage: string }> = ({ value, onChange, defaultImage }) => (
   <div className="flex flex-wrap gap-2 mb-2">
@@ -256,12 +288,33 @@ const StartupApplicationRow: React.FC<{
   config: Record<string, any> | null;
   onOpenSettings: () => void;
   onRemove: () => void;
-}> = ({ config, onOpenSettings, onRemove }) => {
+  /** Whether THIS row's warning text is the one showing. Owned by the list. */
+  warningOpen: boolean;
+  onShowWarning: () => void;
+  onHideWarning: () => void;
+}> = ({ config, onOpenSettings, onRemove, warningOpen, onShowWarning, onHideWarning }) => {
   const applicationId = (config?.application_id || '').trim();
   const artifactId = (config?.artifact_id || '').trim();
   const version = (config?.version || '').trim();
   const warnings = getStartupAppWarnings(config);
   const hasWarning = warnings.length > 0;
+
+  // Which warning text is visible is ONE value on the list (see
+  // `activeWarningUid`), not a CSS coincidence and not a flag per row.
+  //
+  // `group-hover:block group-focus-within:block` was the earlier spelling and
+  // it leaks: clicking the icon focuses it, so focus-within keeps the text up
+  // after the pointer has moved to another row, and two rows then show their
+  // warnings at once. `:focus-visible` does not fix it either, because it is
+  // not a record of how focus arrived: Chromium turns it on for the
+  // already-focused element as soon as any key is pressed.
+  //
+  // A boolean per row was the first fix and it was not enough: with one icon
+  // keyboard-focused, hovering another showed both, since each had its own
+  // reason to be visible. One active row makes "exactly one" hold however the
+  // two inputs are mixed. The site footer carries the same fix for the same
+  // reason.
+  const warningTipId = useId();
 
   return (
     <div
@@ -270,10 +323,17 @@ const StartupApplicationRow: React.FC<{
       }`}
     >
       {hasWarning && (
-        <span className="relative group flex-shrink-0">
+        <span
+          className="relative flex-shrink-0"
+          onMouseEnter={onShowWarning}
+          onMouseLeave={onHideWarning}
+          onFocus={onShowWarning}
+          onBlur={onHideWarning}
+        >
           <button
             type="button"
             aria-label="Incomplete startup application"
+            aria-describedby={warningTipId}
             className="flex items-center text-amber-600 focus:outline-none focus:ring-2 focus:ring-amber-400 rounded"
           >
             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -281,8 +341,9 @@ const StartupApplicationRow: React.FC<{
             </svg>
           </button>
           <span
+            id={warningTipId}
             role="tooltip"
-            className="pointer-events-none absolute left-0 top-6 z-20 hidden group-hover:block group-focus-within:block w-72 p-2 rounded-lg bg-gray-900 text-white text-xs shadow-lg"
+            className={`pointer-events-none absolute left-0 top-6 z-20 ${warningOpen ? 'block' : 'hidden'} w-72 p-2 rounded-lg bg-gray-900 text-white text-xs shadow-lg`}
           >
             {warnings.map((warning, i) => (
               <span key={i} className="block first:mt-0 mt-1.5">{warning}</span>
@@ -348,6 +409,8 @@ function parseAudienceParam(raw: string | null): 'human' | 'agent' {
   return (raw || '').trim().toLowerCase() === AUDIENCE_HUMAN ? 'human' : 'agent';
 }
 
+type BoundedFieldName = keyof typeof WIZARD_BOUNDS;
+
 const BioEngineGuide: React.FC<{ onScrollToWorkers?: () => void }> = ({ onScrollToWorkers }) => {
   const workerVersion = useNewestWorkerVersion(DEFAULT_IMAGE_VERSION);
   const defaultImage = workerImage(workerVersion);
@@ -406,6 +469,7 @@ const BioEngineGuide: React.FC<{ onScrollToWorkers?: () => void }> = ({ onScroll
   const [agentPromptCopied, setAgentPromptCopied] = useState(false);
   const [includeAgentToken, setIncludeAgentToken] = useState(false);
   const [containerRuntime, setContainerRuntime] = useState<ContainerRuntimeType>('docker');
+  const [dockerUseCdi, setDockerUseCdi] = useState(false);
   const [cpus, setCpus] = useState(4);
   const [gpus, setGpus] = useState(1);
   const [memory, setMemory] = useState(24);
@@ -422,6 +486,10 @@ const BioEngineGuide: React.FC<{ onScrollToWorkers?: () => void }> = ({ onScroll
   // Startup applications (--startup-applications)
   const [startupApps, setStartupApps] = useState<StartupApplication[]>([]);
   const [editingStartupUid, setEditingStartupUid] = useState<string | null>(null);
+  // The row whose warning text is showing, at most one, whether it got there by
+  // pointer or by keyboard. One value rather than a flag per row, so two rows
+  // cannot each have their own reason to be visible.
+  const [activeWarningUid, setActiveWarningUid] = useState<string | null>(null);
   const startupUidCounter = useRef(0);
 
   // Prebuilt-image offer: the suggestion awaiting a yes/no, then the image to
@@ -438,6 +506,10 @@ const BioEngineGuide: React.FC<{ onScrollToWorkers?: () => void }> = ({ onScroll
   const [adminUsers, setAdminUsers] = useState<string[]>([]);
   const [workerName, setWorkerName] = useState('');
   const [workspaceDir, setWorkspaceDir] = useState('');
+  // Off by default, which is what the wizard's command already does today, so
+  // leaving these alone keeps the generated command byte-identical.
+  const [censusEnabled, setCensusEnabled] = useState(false);
+  const [censusDir, setCensusDir] = useState('');
   const [shmSizeGb, setShmSizeGb] = useState(8);
   const [customImage, setCustomImage] = useState('');
   const [platformOverride, setPlatformOverride] = useState('');
@@ -472,10 +544,82 @@ const BioEngineGuide: React.FC<{ onScrollToWorkers?: () => void }> = ({ onScroll
   const [slurmMaxWorkers, setSlurmMaxWorkers] = useState<number | ''>('');
   const [slurmGpuFlag, setSlurmGpuFlag] = useState('--gpus={n}');
   const [slurmFurtherArgs, setSlurmFurtherArgs] = useState('');
+  const [slurmAccounts, setSlurmAccounts] = useState('');
+  const [slurmMinGpuPower, setSlurmMinGpuPower] = useState<number | ''>('');
   const [slurmApptainerArgs, setSlurmApptainerArgs] = useState('');
   const [slurmWorkerWorkspaceDir, setSlurmWorkerWorkspaceDir] = useState('');
   const [copiedSlurmStep1, setCopiedSlurmStep1] = useState(false);
   const [copiedSlurmStep2, setCopiedSlurmStep2] = useState(false);
+
+  /**
+   * The raw text of whichever number boxes are being edited right now.
+   *
+   * One map rather than a draft state per field, because there are nine of them
+   * and the alternative is eighteen `useState` calls that all do the same
+   * thing. A field is absent from the map exactly when it is not being edited,
+   * which is what `boundedInputValue` reads `undefined` as.
+   */
+  const [numberDrafts, setNumberDrafts] = useState<Record<string, string>>({});
+
+  const clearNumberDraft = (field: BoundedFieldName) =>
+    setNumberDrafts(drafts => {
+      if (!(field in drafts)) return drafts;
+      const next = { ...drafts };
+      delete next[field];
+      return next;
+    });
+
+  /**
+   * Everything a bounded number box needs, so a field cannot be wired up with
+   * the clamp left off. That is the failure this replaces: the bounds were on
+   * the element and the handler ignored them, which no reader of either line
+   * alone could see.
+   *
+   * `commit` takes the already-clamped value, so a caller cannot forget.
+   */
+  const boundedNumberProps = (
+    field: BoundedFieldName,
+    committed: number | '',
+    commit: (value: number) => void,
+  ) => {
+    const bounds = WIZARD_BOUNDS[field];
+    return {
+      type: 'number' as const,
+      min: String(bounds.min),
+      max: String(bounds.max),
+      value: boundedInputValue(numberDrafts[field], committed),
+      onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
+        const raw = e.target.value;
+        setNumberDrafts(drafts => ({ ...drafts, [field]: raw }));
+        commit(commitBoundedInt(raw, bounds));
+      },
+      // Dropping the draft on blur is what makes the clamp and the rounding
+      // VISIBLE: the box snaps to the number the command actually carries,
+      // instead of keeping a `999` on screen beside a command that says 64.
+      onBlur: () => clearNumberDraft(field),
+    };
+  };
+
+  /**
+   * The same for the two fields whose empty box is a committed value in its own
+   * right: empty leaves the flag out of the command and lets the worker choose.
+   */
+  const optionalBoundedNumberProps = (
+    field: BoundedFieldName,
+    committed: number | '',
+    commit: (value: number | '') => void,
+    read = commitOptionalBoundedInt,
+  ) => {
+    const base = boundedNumberProps(field, committed, () => {});
+    return {
+      ...base,
+      onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
+        const raw = e.target.value;
+        setNumberDrafts(drafts => ({ ...drafts, [field]: raw }));
+        commit(read(raw, WIZARD_BOUNDS[field]));
+      },
+    };
+  };
 
   // Token lifetime follows how the token is stored. Container and SLURM commands
   // carry it on the command line, where it is only needed until the worker
@@ -586,6 +730,7 @@ const BioEngineGuide: React.FC<{ onScrollToWorkers?: () => void }> = ({ onScroll
     if (gpus <= 0) return '';
     if (containerRuntime === 'podman') return '--device nvidia.com/gpu=all ';
     if (containerRuntime === 'apptainer' || containerRuntime === 'singularity') return '--nv ';
+    if (dockerUseCdi) return '--device nvidia.com/gpu=all ';
     return '--gpus=all ';
   };
 
@@ -656,6 +801,9 @@ const BioEngineGuide: React.FC<{ onScrollToWorkers?: () => void }> = ({ onScroll
     .map(app => app.config)
     .filter((config): config is Record<string, any> => Boolean(config?.artifact_id));
 
+  const accountsProblem = slurmAccountsProblem(slurmAccounts, slurmFurtherArgs);
+  const usesSlurmSiteFlags = slurmAccounts.trim() !== '' || slurmMinGpuPower !== '';
+
   const getCommand = () => {
     let args: string[] = [];
 
@@ -711,9 +859,15 @@ const BioEngineGuide: React.FC<{ onScrollToWorkers?: () => void }> = ({ onScroll
       if (slurmDefaultTimeLimit && slurmDefaultTimeLimit !== '4:00:00') args.push(`--default-time-limit ${slurmDefaultTimeLimit}`);
       if (slurmMaxWorkers !== '' && Number(slurmMaxWorkers) > 0) args.push(`--max-workers ${slurmMaxWorkers}`);
       if (slurmGpuFlag !== '--gpus={n}') {
-        // Empty string is a valid value meaning "omit the GPU directive entirely".
+        // Empty string is a valid value meaning "omit the GPU directive entirely",
+        // and the attached form carries it as well as it carries a real template.
         args.push(attachedFlag('--gpu-slurm-flag', slurmGpuFlag));
       }
+      args.push(...slurmSiteArgs({
+        accounts: slurmAccounts,
+        furtherArgs: slurmFurtherArgs,
+        minGpuPowerWatts: slurmMinGpuPower,
+      }));
       if (slurmFurtherArgs.trim()) {
         args.push(attachedFlag('--further-slurm-args', slurmFurtherArgs.trim()));
       }
@@ -749,23 +903,60 @@ const BioEngineGuide: React.FC<{ onScrollToWorkers?: () => void }> = ({ onScroll
     // Linux/macOS: $HOME is safe inside -v flags (unlike ~ which doesn't expand in quoted strings)
     const hostPath = workspaceDir || '$HOME/.bioengine';
 
+    const isSif = containerRuntime === 'apptainer' || containerRuntime === 'singularity';
+
+    // Where the census directory lives on the HOST. The container side is
+    // always CONTAINER_CENSUS_DIR, because that is what the environment
+    // variable points at and what every worker on the host has to agree on.
+    const censusHostPath = censusDir
+      || (os === 'windows' && !isSif ? '%USERPROFILE%\\.bioengine-hosts' : '$HOME/.bioengine-hosts');
+
     const mounts: string[] = [];
-    if (containerRuntime === 'apptainer' || containerRuntime === 'singularity') {
+    if (isSif) {
       mounts.push(`--bind ${hostPath}:/.bioengine`);
+      if (censusEnabled) mounts.push(`--bind ${censusHostPath}:${CONTAINER_CENSUS_DIR}`);
     } else if (os === 'windows') {
       const winPath = workspaceDir || '%USERPROFILE%\\.bioengine';
       mounts.push(`-v ${winPath}:/.bioengine`);
+      if (censusEnabled) mounts.push(`-v ${censusHostPath}:${CONTAINER_CENSUS_DIR}`);
     } else {
       mounts.push(`-v ${hostPath}:/.bioengine`);
+      if (censusEnabled) mounts.push(`-v ${censusHostPath}:${CONTAINER_CENSUS_DIR}`);
     }
     const volumeMounts = mounts.join(' ');
 
+    // apptainer and singularity do not take -e; they read host variables whose
+    // names carry a runtime-specific prefix, which is the same mapping the
+    // launcher uses (_SIF_ENV_PREFIX in bioengine/cli/worker.py).
+    const sifEnvPrefix = containerRuntime === 'singularity' ? 'SINGULARITYENV_' : 'APPTAINERENV_';
+    // BIOENGINE_WORKER_ID is what an operator recognises in a co-tenancy
+    // warning. Without it the worker falls back to its hostname, which inside a
+    // container is the container id: unique, but not legible. Only emitted when
+    // the user actually named the worker, so it cannot invent a label.
+    const censusEnvPairs: Array<[string, string]> = censusEnabled
+      ? [
+          [CENSUS_DIR_ENV, CONTAINER_CENSUS_DIR],
+          ...(workerName ? [[CENSUS_WORKER_ID_ENV, workerName] as [string, string]] : []),
+        ]
+      : [];
+    const censusDockerEnv = censusEnvPairs
+      .map(([name, value]) => `-e ${name}="${value}"`)
+      .join(' ');
+    const censusSifEnv = censusEnvPairs
+      .map(([name, value]) => `${sifEnvPrefix}${name}="${value}"`)
+      .join(' ');
+
+    // The census directory has to exist before the runtime binds it, or docker
+    // creates it root-owned and the worker cannot write its own entry. The
+    // launcher does this itself (_create_option_dir in bioengine/cli/worker.py);
+    // the wizard has to say it, because the user runs the mount by hand.
     let createDirCmd = '';
     if (os === 'windows') {
       const winPath = workspaceDir || '%USERPROFILE%\\.bioengine';
-      createDirCmd = `cmd /c "mkdir "${winPath}" 2>nul || echo Directory already exists"`;
+      const winDirs = censusEnabled ? `${winPath}" "${censusHostPath}` : winPath;
+      createDirCmd = `cmd /c "mkdir "${winDirs}" 2>nul || echo Directory already exists"`;
     } else {
-      createDirCmd = `mkdir -p ${hostPath}`;
+      createDirCmd = `mkdir -p ${hostPath}${censusEnabled ? ` ${censusHostPath}` : ''}`;
     }
 
     const nl = ' \\\n  ';
@@ -773,7 +964,7 @@ const BioEngineGuide: React.FC<{ onScrollToWorkers?: () => void }> = ({ onScroll
     if (containerRuntime === 'apptainer' || containerRuntime === 'singularity') {
       const cacheEnv = getContainerCacheDir() ? `${containerRuntime.toUpperCase()}_CACHEDIR=${getContainerCacheDir()} ` : '';
       const parts = [
-        `${cacheEnv}${containerRuntime} exec`,
+        `${cacheEnv}${censusSifEnv ? `${censusSifEnv} ` : ''}${containerRuntime} exec`,
         ...(gpuFlag ? [gpuFlag.trim()] : []),
         volumeMounts,
         `docker://${imageToUse}`,
@@ -782,7 +973,7 @@ const BioEngineGuide: React.FC<{ onScrollToWorkers?: () => void }> = ({ onScroll
       ].filter(Boolean);
       dockerCmd = parts.join(nl);
     } else if (os === 'windows') {
-      dockerCmd = `cmd /c "${containerRuntime} run ${gpuFlag}${platformFlag}--rm ${shmFlag}${homeEnvFlag}${gpuEnvFlag}${volumeMounts} ${imageToUse} python -m bioengine.worker ${argsString}"`;
+      dockerCmd = `cmd /c "${containerRuntime} run ${gpuFlag}${platformFlag}--rm ${shmFlag}${homeEnvFlag}${gpuEnvFlag}${censusDockerEnv ? `${censusDockerEnv} ` : ''}${volumeMounts} ${imageToUse} python -m bioengine.worker ${argsString}"`;
     } else {
       const parts = [
         `${containerRuntime} run`,
@@ -793,6 +984,7 @@ const BioEngineGuide: React.FC<{ onScrollToWorkers?: () => void }> = ({ onScroll
         ...(userFlag ? [userFlag.trim()] : []),
         ...(homeEnvFlag ? [homeEnvFlag.trim()] : []),
         ...(gpuEnvFlag ? [gpuEnvFlag.trim()] : []),
+        ...(censusDockerEnv ? [censusDockerEnv] : []),
         volumeMounts,
         imageToUse,
         'python -m bioengine.worker',
@@ -844,6 +1036,9 @@ DOCKERFILE`;
     const rv = rayVersion || '<ray-version>';
     return `docker push \${DOCKERHUB_USERNAME}/bioengine-worker:${workerVersion}-ray${rv}`;
   };
+
+  // With a Ray version set, the deployment runs the image built in the step above it.
+  const k8sDefaultImage = rayVersion ? `${dockerHubUsername || '<your-dockerhub-username>'}/bioengine-worker:${workerVersion}-ray${rayVersion}` : defaultImage;
 
   const getKubernetesWorkerYaml = () => {
     const serverUrlVal = serverUrl || HYPHA_SERVER_URL;
@@ -916,7 +1111,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: bioengine-worker
-        image: ${customImage || (rayVersion ? `${dockerHubUsername || '<your-dockerhub-username>'}/bioengine-worker:${workerVersion}-ray${rayVersion}` : defaultImage)}
+        image: ${customImage || k8sDefaultImage}
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
@@ -1005,6 +1200,15 @@ spec:
             config={app.config}
             onOpenSettings={() => setEditingStartupUid(app.uid)}
             onRemove={() => removeStartupApp(app.uid)}
+            warningOpen={activeWarningUid === app.uid}
+            onShowWarning={() => setActiveWarningUid(app.uid)}
+            // Only clear if this row is still the one showing. Pointer order
+            // is not the reason: `mouseleave` on one row fires BEFORE
+            // `mouseenter` on the next, measured in Chromium with these icons
+            // 36 px apart. The reason is the mix of the two inputs. With row 2
+            // keyboard-focused and row 1 hovered, row 2 blurring would blank
+            // the tooltip the pointer is sitting on.
+            onHideWarning={() => setActiveWarningUid(current => (current === app.uid ? null : current))}
           />
         ))}
 
@@ -1224,11 +1428,17 @@ spec:
                   onClick={() => !disabled && setMode(value as ModeType)}
                 >
                   <div className="flex items-center mb-2">
-                    <input type="radio" name="deployment-mode" value={value} checked={mode === value}
+                    {/* The visible mode name is the radio's accessible name, so it is a
+                        <label> pointing at the input rather than a bare <span>. Without
+                        the association a screen reader announces three unnamed radios.
+                        One id per mode value, so the three rendered cards stay distinct. */}
+                    <input id={`bw-deployment-mode-${value}`}
+                      type="radio" name="deployment-mode" value={value} checked={mode === value}
                       disabled={disabled}
                       onChange={(e) => !disabled && setMode(e.target.value as ModeType)}
                       className={`w-4 h-4 text-${color}-600`} />
-                    <span className="ml-2 font-medium text-gray-800">{label}</span>
+                    <label htmlFor={`bw-deployment-mode-${value}`}
+                      className="ml-2 font-medium text-gray-800">{label}</label>
                   </div>
                   <p className="text-sm text-gray-600 ml-6">{desc}</p>
                   <div className="mt-2 ml-6">
@@ -1268,16 +1478,16 @@ spec:
                 <h5 className="text-sm font-semibold text-gray-700 mb-3">Configuration</h5>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="md:col-span-2">
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Worker Name</label>
-                    <input type="text" value={workerName} onChange={(e) => setWorkerName(e.target.value)}
+                    <label htmlFor="bw-worker-name" className="block text-sm font-medium text-gray-700 mb-1">Worker Name</label>
+                    <input id="bw-worker-name" type="text" value={workerName} onChange={(e) => setWorkerName(e.target.value)}
                       placeholder="BioEngine Worker"
                       className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
                     <p className="text-xs text-gray-500 mt-1">Display name for this worker in the Hypha service registry.</p>
                   </div>
 
                   <div className="md:col-span-2">
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Ray Cluster Address</label>
-                    <input
+                    <label htmlFor="bw-ray-cluster-address" className="block text-sm font-medium text-gray-700 mb-1">Ray Cluster Address</label>
+                    <input id="bw-ray-cluster-address"
                       type="text"
                       value={rayAddress}
                       onChange={(e) => setRayAddress(e.target.value)}
@@ -1290,8 +1500,8 @@ spec:
                   </div>
 
                   <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Ray Workspace Directory</label>
-                    <input
+                    <label htmlFor="bw-ray-workspace-directory" className="block text-sm font-medium text-gray-700 mb-1">Ray Workspace Directory</label>
+                    <input id="bw-ray-workspace-directory"
                       type="text"
                       value={rayWorkspaceDir}
                       onChange={(e) => setRayWorkspaceDir(e.target.value)}
@@ -1302,8 +1512,8 @@ spec:
                   </div>
 
                   <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Kubernetes Namespace</label>
-                    <input
+                    <label htmlFor="bw-kubernetes-namespace" className="block text-sm font-medium text-gray-700 mb-1">Kubernetes Namespace</label>
+                    <input id="bw-kubernetes-namespace"
                       type="text"
                       value={k8sNamespace}
                       onChange={(e) => setK8sNamespace(e.target.value)}
@@ -1362,8 +1572,8 @@ spec:
                 {showAdvanced && (
                   <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Admin Users</label>
-                      <TagInput
+                      <label htmlFor="bw-admin-users" className="block text-sm font-medium text-gray-700 mb-1">Admin Users</label>
+                      <TagInput inputId="bw-admin-users"
                         tags={adminUsers}
                         onChange={setAdminUsers}
                         placeholder="user@example.com"
@@ -1374,7 +1584,7 @@ spec:
 
                     <div className="md:col-span-2">
                       <div className="flex items-center justify-between mb-1">
-                        <label className="block text-sm font-medium text-gray-700">Authentication Token</label>
+                        <label htmlFor="bw-authentication-token" className="block text-sm font-medium text-gray-700">Authentication Token</label>
                         {isLoggedIn && (
                           <button
                             type="button"
@@ -1393,7 +1603,7 @@ spec:
                           </button>
                         )}
                       </div>
-                      <input
+                      <input id="bw-authentication-token"
                         type="password"
                         value={token}
                         onChange={(e) => { setToken(e.target.value); setTokenIsManual(true); }}
@@ -1409,8 +1619,8 @@ spec:
                     </div>
 
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Server URL</label>
-                      <input type="text" value={serverUrl} onChange={(e) => setServerUrl(e.target.value)}
+                      <label htmlFor="bw-server-url" className="block text-sm font-medium text-gray-700 mb-1">Server URL</label>
+                      <input id="bw-server-url" type="text" value={serverUrl} onChange={(e) => setServerUrl(e.target.value)}
                         placeholder={HYPHA_SERVER_URL}
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
                       <p className="text-xs text-gray-500 mt-1">Hypha server URL. Leave empty to use {HYPHA_SERVER_URL}.</p>
@@ -1418,7 +1628,7 @@ spec:
 
                     <div>
                       <div className="flex items-center justify-between mb-1">
-                        <label className="block text-sm font-medium text-gray-700">Hypha Workspace</label>
+                        <label htmlFor="bw-hypha-workspace" className="block text-sm font-medium text-gray-700">Hypha Workspace</label>
                         {workspaceResolved && workspace && (
                           <span className="flex items-center text-xs text-green-600">
                             <svg className="w-3 h-3 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1428,26 +1638,26 @@ spec:
                           </span>
                         )}
                       </div>
-                      <input type="text" value={workspace} onChange={(e) => { setWorkspace(e.target.value); setWorkspaceResolved(false); }}
+                      <input id="bw-hypha-workspace" type="text" value={workspace} onChange={(e) => { setWorkspace(e.target.value); setWorkspaceResolved(false); }}
                         autoComplete="off"
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
                       <p className="text-xs text-gray-500 mt-1">Hypha workspace for service registration. Resolved from the token if left empty.</p>
                     </div>
 
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Container Image</label>
-                      <ImagePresetPicker value={customImage} onChange={setCustomImage} defaultImage={defaultImage} />
-                      <input type="text" ref={imageInputRef} value={customImage} onChange={(e) => setCustomImage(e.target.value)}
-                        placeholder={defaultImage}
+                      <label htmlFor="bw-container-image" className="block text-sm font-medium text-gray-700 mb-1">Container Image</label>
+                      <ImagePresetPicker value={customImage} onChange={setCustomImage} defaultImage={k8sDefaultImage} />
+                      <input id="bw-container-image" type="text" ref={imageInputRef} value={customImage} onChange={(e) => setCustomImage(e.target.value)}
+                        placeholder={k8sDefaultImage}
                         className={`w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all duration-300 ${
                           imageFieldFlash ? 'border-blue-500 ring-2 ring-blue-400 bg-blue-50' : 'border-gray-300'
                         }`} />
-                      <p className="text-xs text-gray-500 mt-1">Container image used to run the BioEngine worker. Leave empty to use {defaultImage}. The prebuilt model runner ships the model-runner dependencies, so a model serves without waiting for an environment build on first deploy.</p>
+                      <p className="text-xs text-gray-500 mt-1">Container image used to run the BioEngine worker. Leave empty to use {k8sDefaultImage}. The prebuilt model runner ships the model-runner dependencies, so a model serves without waiting for an environment build on first deploy.</p>
                     </div>
 
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Ray Version</label>
-                      <input type="text" value={rayVersion} onChange={(e) => setRayVersion(e.target.value)}
+                      <label htmlFor="bw-ray-version" className="block text-sm font-medium text-gray-700 mb-1">Ray Version</label>
+                      <input id="bw-ray-version" type="text" value={rayVersion} onChange={(e) => setRayVersion(e.target.value)}
                         placeholder={DEFAULT_RAY_VERSION}
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
                       <p className="text-xs text-gray-500 mt-1">
@@ -1456,16 +1666,16 @@ spec:
                     </div>
 
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Ray Client Server Port</label>
-                      <input type="number" value={clientServerPort} onChange={(e) => setClientServerPort(e.target.value)}
+                      <label htmlFor="bw-ray-client-server-port" className="block text-sm font-medium text-gray-700 mb-1">Ray Client Server Port</label>
+                      <input id="bw-ray-client-server-port" {...optionalBoundedNumberProps('clientServerPort', clientServerPort === '' ? '' : Number(clientServerPort), v => setClientServerPort(v === '' ? '' : String(v)))}
                         placeholder="10001"
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
                       <p className="text-xs text-gray-500 mt-1">Port exposed by the Ray head service</p>
                     </div>
 
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Ray Cluster Auth Token</label>
-                      <input
+                      <label htmlFor="bw-ray-cluster-auth-token" className="block text-sm font-medium text-gray-700 mb-1">Ray Cluster Auth Token</label>
+                      <input id="bw-ray-cluster-auth-token"
                         type="password"
                         value={rayAuthToken}
                         onChange={(e) => setRayAuthToken(e.target.value)}
@@ -1497,8 +1707,8 @@ spec:
                   </p>
 
                   <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Docker Hub Username</label>
-                    <input type="text" value={dockerHubUsername} onChange={(e) => setDockerHubUsername(e.target.value)}
+                    <label htmlFor="bw-docker-hub-username" className="block text-sm font-medium text-gray-700 mb-1">Docker Hub Username</label>
+                    <input id="bw-docker-hub-username" type="text" value={dockerHubUsername} onChange={(e) => setDockerHubUsername(e.target.value)}
                       placeholder="<your-dockerhub-username>"
                       className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
                     <p className="text-xs text-gray-500 mt-1">Registry namespace for your custom image, filled into the build script, push command, and deployment YAML below.</p>
@@ -1709,40 +1919,37 @@ spec:
                   <h5 className="text-sm font-semibold text-gray-700 mb-3">Worker Defaults & Cluster Configuration</h5>
                   <p className="text-xs text-gray-500 mb-3">Defaults used when BioEngine submits a SLURM job to start a new Ray worker. Individual deployments can override these per-app.</p>
                   <div className="mb-4">
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Worker Name</label>
-                    <input type="text" value={workerName} onChange={(e) => setWorkerName(e.target.value)}
+                    <label htmlFor="bw-worker-name-2" className="block text-sm font-medium text-gray-700 mb-1">Worker Name</label>
+                    <input id="bw-worker-name-2" type="text" value={workerName} onChange={(e) => setWorkerName(e.target.value)}
                       placeholder="BioEngine Worker"
                       className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
                     <p className="text-xs text-gray-500 mt-1">Display name for this worker in the Hypha service registry.</p>
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">CPU Cores per Worker</label>
-                      <input type="number" min="1" max="128" value={slurmDefaultNumCpus}
-                        onChange={(e) => setSlurmDefaultNumCpus(parseInt(e.target.value) || 1)}
+                      <label htmlFor="bw-cpu-cores-per-worker" className="block text-sm font-medium text-gray-700 mb-1">CPU Cores per Worker</label>
+                      <input id="bw-cpu-cores-per-worker" {...boundedNumberProps('slurmDefaultNumCpus', slurmDefaultNumCpus, setSlurmDefaultNumCpus)}
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
                       <p className="text-xs text-gray-500 mt-1">Requested with <code className="bg-gray-100 px-1 rounded">--cpus-per-task</code> per worker</p>
                     </div>
 
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">GPUs per Worker</label>
-                      <input type="number" min="0" max="16" value={slurmDefaultNumGpus}
-                        onChange={(e) => setSlurmDefaultNumGpus(parseInt(e.target.value) || 0)}
+                      <label htmlFor="bw-gpus-per-worker" className="block text-sm font-medium text-gray-700 mb-1">GPUs per Worker</label>
+                      <input id="bw-gpus-per-worker" {...boundedNumberProps('slurmDefaultNumGpus', slurmDefaultNumGpus, setSlurmDefaultNumGpus)}
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
                       <p className="text-xs text-gray-500 mt-1">Set to 0 for CPU-only worker jobs</p>
                     </div>
 
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Memory per CPU (GB)</label>
-                      <input type="number" min="1" max="128" value={slurmDefaultMemPerCpu}
-                        onChange={(e) => setSlurmDefaultMemPerCpu(parseInt(e.target.value) || 1)}
+                      <label htmlFor="bw-memory-per-cpu-gb" className="block text-sm font-medium text-gray-700 mb-1">Memory per CPU (GB)</label>
+                      <input id="bw-memory-per-cpu-gb" {...boundedNumberProps('slurmDefaultMemPerCpu', slurmDefaultMemPerCpu, setSlurmDefaultMemPerCpu)}
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
                       <p className="text-xs text-gray-500 mt-1">Total RAM = CPUs × this value</p>
                     </div>
 
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Worker Time Limit</label>
-                      <input type="text" value={slurmDefaultTimeLimit}
+                      <label htmlFor="bw-worker-time-limit" className="block text-sm font-medium text-gray-700 mb-1">Worker Time Limit</label>
+                      <input id="bw-worker-time-limit" type="text" value={slurmDefaultTimeLimit}
                         onChange={(e) => setSlurmDefaultTimeLimit(e.target.value)}
                         placeholder="4:00:00"
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
@@ -1750,18 +1957,16 @@ spec:
                     </div>
 
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Max Workers</label>
-                      <input type="number" min="1" max="64"
-                        value={slurmMaxWorkers}
-                        onChange={(e) => setSlurmMaxWorkers(e.target.value === '' ? '' : Math.max(1, parseInt(e.target.value) || 1))}
+                      <label htmlFor="bw-max-workers" className="block text-sm font-medium text-gray-700 mb-1">Max Workers</label>
+                      <input id="bw-max-workers" {...optionalBoundedNumberProps('slurmMaxWorkers', slurmMaxWorkers, setSlurmMaxWorkers)}
                         placeholder="10"
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
                       <p className="text-xs text-gray-500 mt-1">Upper bound on concurrent Ray worker jobs.</p>
                     </div>
 
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">GPU sbatch directive</label>
-                      <select value={slurmGpuFlag} onChange={(e) => setSlurmGpuFlag(e.target.value)}
+                      <label htmlFor="bw-gpu-sbatch-directive" className="block text-sm font-medium text-gray-700 mb-1">GPU sbatch directive</label>
+                      <select id="bw-gpu-sbatch-directive" value={slurmGpuFlag} onChange={(e) => setSlurmGpuFlag(e.target.value)}
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500">
                         <option value="--gpus={n}">--gpus=&#123;n&#125;</option>
                         <option value="--gres=gpu:{n}">--gres=gpu:&#123;n&#125;</option>
@@ -1769,7 +1974,40 @@ spec:
                       </select>
                       <p className="text-xs text-gray-500 mt-1">How GPUs are requested in <code className="bg-gray-100 px-1 rounded">sbatch</code>. Use gres if your cluster requires it.</p>
                     </div>
+
+                    <div className="md:col-span-2">
+                      <label htmlFor="slurm-accounts" className="block text-sm font-medium text-gray-700 mb-1">SLURM Accounts</label>
+                      <input id="slurm-accounts" type="text" value={slurmAccounts}
+                        onChange={(e) => setSlurmAccounts(e.target.value)}
+                        autoComplete="off" spellCheck={false}
+                        placeholder="project-a, project-b"
+                        aria-invalid={accountsProblem !== null}
+                        aria-describedby="slurm-accounts-help"
+                        className={`w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono text-sm ${accountsProblem ? 'border-amber-500' : 'border-gray-300'}`} />
+                      <p id="slurm-accounts-help" className={`text-xs mt-1 ${accountsProblem ? 'text-amber-800 font-medium' : 'text-gray-500'}`}>
+                        {accountsProblem === 'set-twice'
+                          ? 'Further SLURM Args (under Advanced Options) already sets an account, so this field is not in the command. Remove the account there to use this list.'
+                          : accountsProblem === 'invalid-name'
+                            ? 'One of these is not an account name, so this field is not in the command. Use names separated by commas.'
+                            : 'Optional. In order of preference. When a worker job has waited 30 minutes on one account, new jobs go to the next.'}
+                      </p>
+                    </div>
+
+                    <div>
+                      <label htmlFor="slurm-min-gpu-power" className="block text-sm font-medium text-gray-700 mb-1">Minimum GPU Power (W)</label>
+                      <input id="slurm-min-gpu-power" {...optionalBoundedNumberProps('slurmMinGpuPower', slurmMinGpuPower, setSlurmMinGpuPower, commitOffOrBoundedInt)}
+                        placeholder="Off"
+                        aria-describedby="slurm-min-gpu-power-help"
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                      <p id="slurm-min-gpu-power-help" className="text-xs text-gray-500 mt-1">Only if your site cancels GPU jobs that draw too little power (NSC Berzelius: 100). The worker then releases such a job before the site does.</p>
+                    </div>
                   </div>
+
+                  {usesSlurmSiteFlags && customImage && (
+                    <p data-testid="slurm-image-version-note" className="text-xs text-amber-800 mt-3">
+                      SLURM Accounts and Minimum GPU Power need BioEngine worker {SLURM_SITE_FLAGS_VERSION} or newer. You chose your own container image: with an older worker inside, it refuses to start. Leave Container Image empty to use the newest worker.
+                    </p>
+                  )}
 
                 </div>
               )}
@@ -1779,16 +2017,16 @@ spec:
                 <div className="p-4 bg-gray-50 rounded-xl border border-gray-200">
                   <h5 className="text-sm font-semibold text-gray-700 mb-3">Container & Compute</h5>
                   <div className="mb-4">
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Worker Name</label>
-                    <input type="text" value={workerName} onChange={(e) => setWorkerName(e.target.value)}
+                    <label htmlFor="bw-worker-name-3" className="block text-sm font-medium text-gray-700 mb-1">Worker Name</label>
+                    <input id="bw-worker-name-3" type="text" value={workerName} onChange={(e) => setWorkerName(e.target.value)}
                       placeholder="BioEngine Worker"
                       className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
                     <p className="text-xs text-gray-500 mt-1">Display name for this worker in the Hypha service registry.</p>
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Operating System</label>
-                      <select value={os} onChange={(e) => setOS(e.target.value as OSType)}
+                      <label htmlFor="bw-operating-system" className="block text-sm font-medium text-gray-700 mb-1">Operating System</label>
+                      <select id="bw-operating-system" value={os} onChange={(e) => setOS(e.target.value as OSType)}
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500">
                         <option value="macos">macOS</option>
                         <option value="linux">Linux</option>
@@ -1798,12 +2036,12 @@ spec:
 
                     <div>
                       <div className="flex items-center gap-1 mb-1">
-                        <label className="block text-sm font-medium text-gray-700">Container Runtime</label>
+                        <label htmlFor="bw-container-runtime" className="block text-sm font-medium text-gray-700">Container Runtime</label>
                         <InfoPopover label="Container runtime info">
                           BioEngine runs inside a container. Make sure the selected container runtime is installed on this machine. The latest image is ~1.1 GB and will be pulled automatically on first run.
                         </InfoPopover>
                       </div>
-                      <select value={containerRuntime} onChange={(e) => setContainerRuntime(e.target.value as ContainerRuntimeType)}
+                      <select id="bw-container-runtime" value={containerRuntime} onChange={(e) => setContainerRuntime(e.target.value as ContainerRuntimeType)}
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500">
                         <option value="docker">Docker</option>
                         <option value="podman">Podman</option>
@@ -1822,13 +2060,12 @@ spec:
                       {(containerRuntime === 'apptainer' || containerRuntime === 'singularity') ? null : (
                         <>
                           <div className="flex items-center gap-1 mb-1">
-                            <label className="block text-sm font-medium text-gray-700">Shared Memory Size (GB)</label>
+                            <label htmlFor="bw-shared-memory-size-gb" className="block text-sm font-medium text-gray-700">Shared Memory Size (GB)</label>
                             <InfoPopover label="Shared memory size info">
                               Ray's object store lives in <code className="bg-gray-100 px-1 rounded">/dev/shm</code>, which Docker and Podman default to just 64 MB, too small for Ray. This sets that limit. Independent of the Workspace Directory mount below, which is for persistent files on the host.
                             </InfoPopover>
                           </div>
-                          <input type="number" min="1" max="256" value={shmSizeGb}
-                            onChange={(e) => setShmSizeGb(parseInt(e.target.value) || 1)}
+                          <input id="bw-shared-memory-size-gb" {...boundedNumberProps('shmSizeGb', shmSizeGb, setShmSizeGb)}
                             className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
                           <p className="text-xs text-gray-500 mt-1">
                             Size of /dev/shm for Ray's object store.
@@ -1838,48 +2075,69 @@ spec:
                     </div>
 
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">CPU Cores</label>
-                      <input type="number" min="1" max="64" value={cpus}
-                        onChange={(e) => setCpus(parseInt(e.target.value) || 1)}
+                      <label htmlFor="bw-cpu-cores" className="block text-sm font-medium text-gray-700 mb-1">CPU Cores</label>
+                      <input id="bw-cpu-cores" {...boundedNumberProps('cpus', cpus, setCpus)}
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
                       <p className="text-xs text-gray-500 mt-1">CPUs allocated to Ray head node</p>
                     </div>
 
                     <div>
                       <div className="flex items-center gap-1 mb-1">
-                        <label className="block text-sm font-medium text-gray-700">GPUs</label>
+                        <label htmlFor="bw-gpus" className="block text-sm font-medium text-gray-700">GPUs</label>
                         <InfoPopover label="GPU info">
                           <strong>GPU support</strong> requires the <strong>NVIDIA Container Toolkit</strong> to be installed on the host. See the <a href="https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html" target="_blank" rel="noopener noreferrer" className="underline hover:text-blue-900">installation guide</a>.
                           {/* Only surfaced for Docker, and only once GPUs are actually
-                              requested. The fault is real but narrow (it needs a worker
-                              up for days), and the fix has a prerequisite a plain
-                              toolkit install does not provide, so it stays behind the
-                              popover instead of changing the generated command. */}
+                              requested. This is the WHY; the checkbox below is the HOW,
+                              and its own popover carries the prerequisites. Keep those
+                              two apart: a reader who has not hit this fault does not
+                              need the setup steps, and a reader who has should be sent
+                              to the toggle rather than told to edit the command by
+                              hand. */}
                           {containerRuntime === 'docker' && gpus > 0 && (
                             <>
                               <br /><br />
-                              <strong>Workers that stay up for days:</strong> <code className="font-mono">--gpus=all</code> attaches the GPU after the container is created, so a later cgroup reconcile can drop access while the device files still look present. To pin it at creation time instead, generate a CDI spec on the host:
-                              {/* Its own line, wrapping only at the space: the default
-                                  break-after-hyphen splits `--output` down the middle,
-                                  which is easy to mistype when copying by hand. */}
-                              <code className="font-mono block bg-gray-50 rounded px-2 py-1 my-1">sudo nvidia-ctk cdi generate <span className="whitespace-nowrap">--output=/etc/cdi/nvidia.yaml</span></code>
-                              then swap the flag for <code className="font-mono">--device nvidia.com/gpu=all</code>. Not the default, because installing the toolkit does not write that spec.
+                              <strong>Workers that stay up for days:</strong> <code className="font-mono">--gpus=all</code> attaches the GPU after the container is created, so a later cgroup reconcile can drop access while the device files still look present. CDI pins it at creation time instead. If your host is set up for CDI, tick the box below and the command will use it.
                             </>
                           )}
                         </InfoPopover>
                       </div>
-                      <input type="number" min="0" max="16" value={gpus}
-                        onChange={(e) => setGpus(parseInt(e.target.value) || 0)}
+                      <input id="bw-gpus" {...boundedNumberProps('gpus', gpus, setGpus)}
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
                       <p className="text-xs text-gray-500 mt-1">
                         {gpus > 0 ? `Requires NVIDIA ${containerRuntime === 'docker' ? 'Docker runtime' : containerRuntime === 'podman' ? 'container toolkit' : `drivers (--nv flag)`}` : 'CPU-only mode, no GPU access'}
                       </p>
+                      {gpus > 0 && containerRuntime === 'docker' && (
+                        <div className="flex items-start gap-1 mt-2">
+                          <label className="flex items-start cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={dockerUseCdi}
+                              onChange={(e) => setDockerUseCdi(e.target.checked)}
+                              className="mt-0.5 w-4 h-4 text-blue-600 border-gray-300 rounded"
+                            />
+                            <span className="ml-2 text-xs text-gray-600">
+                              Use CDI (<code className="font-mono">--device nvidia.com/gpu=all</code>) instead of <code className="font-mono">--gpus=all</code>
+                            </span>
+                          </label>
+                          <InfoPopover label="CDI info">
+                            <strong>Only tick this if you already use CDI.</strong> <code>--gpus=all</code> is the default because it works on any host with the NVIDIA Container Toolkit installed. CDI needs two more things that installing the toolkit does not give you:
+                            <br />
+                            1. A <strong>CDI spec on the host</strong>. Check what you already have with <code>nvidia-ctk cdi list</code>. Toolkit 1.18+ may have written one to <code>/var/run/cdi</code> for you, but that directory does not survive a reboot, so for a long-running worker generate a persistent one:
+                            {/* Its own line, wrapping only at the space: the default
+                                break-after-hyphen splits `--output` down the middle,
+                                which is easy to mistype when copying by hand. */}
+                            <code className="font-mono block bg-gray-50 rounded px-2 py-1 my-1">sudo nvidia-ctk cdi generate <span className="whitespace-nowrap">--output=/etc/cdi/nvidia.yaml</span></code>
+                            2. <strong>CDI enabled in Docker</strong>. This is on by default from Docker Engine 28.3.0. On older versions add <code>{'"features": { "cdi": true }'}</code> to <code>/etc/docker/daemon.json</code> and restart the daemon. Check with <code>docker info</code>.
+                            <br />
+                            Without both, the container fails to start. See the <a href="https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/cdi-support.html" target="_blank" rel="noopener noreferrer" className="underline hover:text-blue-900">CDI support guide</a>.
+                          </InfoPopover>
+                        </div>
+                      )}
                     </div>
 
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Memory (GB)</label>
-                      <input type="number" min="0" max="512" value={memory}
-                        onChange={(e) => setMemory(parseInt(e.target.value) || 0)}
+                      <label htmlFor="bw-memory-gb" className="block text-sm font-medium text-gray-700 mb-1">Memory (GB)</label>
+                      <input id="bw-memory-gb" {...boundedNumberProps('memory', memory, setMemory)}
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
                       <p className="text-xs text-gray-500 mt-1">Total RAM available to Ray on this machine (0 = auto-detect).</p>
                     </div>
@@ -1913,8 +2171,8 @@ spec:
 
                   {/* ── Worker identity ── */}
                   <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Admin Users</label>
-                    <TagInput
+                    <label htmlFor="bw-admin-users-2" className="block text-sm font-medium text-gray-700 mb-1">Admin Users</label>
+                    <TagInput inputId="bw-admin-users-2"
                       tags={adminUsers}
                       onChange={setAdminUsers}
                       placeholder="user@example.com"
@@ -1925,8 +2183,8 @@ spec:
 
                   {/* ── BioEngine data directory ── */}
                   <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">BioEngine Workspace Directory</label>
-                    <input type="text" value={workspaceDir}
+                    <label htmlFor="bw-bioengine-workspace-directory" className="block text-sm font-medium text-gray-700 mb-1">BioEngine Workspace Directory</label>
+                    <input id="bw-bioengine-workspace-directory" type="text" value={workspaceDir}
                       onChange={(e) => setWorkspaceDir(e.target.value)}
                       placeholder={os === 'windows' ? '%USERPROFILE%\\.bioengine' : '$HOME/.bioengine'}
                       className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
@@ -1935,10 +2193,51 @@ spec:
                     </p>
                   </div>
 
+                  {/* ── Host resource census ──
+                      Opt-in, not opt-out: the wizard emits a plain container run
+                      rather than going through `bioengine worker start`, and the
+                      census is driven by an environment variable the wizard does
+                      not set today. Leaving this off keeps the command unchanged.
+                      Not for SLURM: its start script has no option for it. */}
+                  {mode !== 'slurm' && <div>
+                    <div className="flex items-center gap-1 mb-1">
+                      <label className="block text-sm font-medium text-gray-700">Host Resource Census</label>
+                      <InfoPopover label="Host resource census info">
+                        Workers on one machine write what they reserved into a shared directory, so each can warn when the host has been promised more memory than it has, or the same GPU twice. Advisory only: it adds startup warnings and one status field, and changes nothing about scheduling.
+                        <br /><br />
+                        Off here because the wizard generates a plain <code className="bg-gray-100 px-1 rounded">{containerRuntime} run</code> command. The census travels as the <code className="bg-gray-100 px-1 rounded">{CENSUS_DIR_ENV}</code> environment variable plus a mount, so a worker started this way does not join it unless you tick this.
+                        <br /><br />
+                        Worth turning on when more than one worker shares a machine. On a machine running a single worker it has nothing to compare against.
+                      </InfoPopover>
+                    </div>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input type="checkbox" checked={censusEnabled}
+                        onChange={(e) => setCensusEnabled(e.target.checked)}
+                        className="w-4 h-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500" />
+                      <span className="text-sm text-gray-700">Join the host resource census</span>
+                    </label>
+                    {censusEnabled && (
+                      <>
+                        <input type="text" aria-label="Census directory on the host" value={censusDir}
+                          onChange={(e) => setCensusDir(e.target.value)}
+                          placeholder={os === 'windows' ? '%USERPROFILE%\\.bioengine-hosts' : '$HOME/.bioengine-hosts'}
+                          className="w-full mt-2 px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                        <p className="text-xs text-gray-500 mt-1">
+                          Census directory on the host. Every worker on this machine has to use the same one, so change it only if the default is not writable.
+                        </p>
+                      </>
+                    )}
+                    {!censusEnabled && (
+                      <p className="text-xs text-gray-500 mt-1">
+                        Not joined, so this worker will not warn about others on the same host.
+                      </p>
+                    )}
+                  </div>}
+
                   {/* ── Hypha connection ── */}
                   <div className="md:col-span-2">
                     <div className="flex items-center justify-between mb-1">
-                      <label className="block text-sm font-medium text-gray-700">
+                      <label htmlFor="bw-authentication-token-2" className="block text-sm font-medium text-gray-700">
                         Authentication Token
                       </label>
                       {isLoggedIn && (
@@ -1960,6 +2259,7 @@ spec:
                       )}
                     </div>
                     <input
+                      id="bw-authentication-token-2"
                       type="password"
                       value={token}
                       onChange={(e) => { setToken(e.target.value); setTokenIsManual(true); }}
@@ -1977,8 +2277,8 @@ spec:
                   </div>
 
                   <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Server URL</label>
-                    <input type="text" value={serverUrl} onChange={(e) => setServerUrl(e.target.value)}
+                    <label htmlFor="bw-server-url-2" className="block text-sm font-medium text-gray-700 mb-1">Server URL</label>
+                    <input id="bw-server-url-2" type="text" value={serverUrl} onChange={(e) => setServerUrl(e.target.value)}
                       placeholder={HYPHA_SERVER_URL}
                       className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
                     <p className="text-xs text-gray-500 mt-1">Hypha server URL. Leave empty to use {HYPHA_SERVER_URL}.</p>
@@ -1986,7 +2286,7 @@ spec:
 
                   <div>
                     <div className="flex items-center justify-between mb-1">
-                      <label className="block text-sm font-medium text-gray-700">Hypha Workspace</label>
+                      <label htmlFor="bw-hypha-workspace-2" className="block text-sm font-medium text-gray-700">Hypha Workspace</label>
                       {workspaceResolved && workspace && (
                         <span className="flex items-center text-xs text-green-600">
                           <svg className="w-3 h-3 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1996,15 +2296,15 @@ spec:
                         </span>
                       )}
                     </div>
-                    <input type="text" value={workspace} onChange={(e) => { setWorkspace(e.target.value); setWorkspaceResolved(false); }}
+                    <input id="bw-hypha-workspace-2" type="text" value={workspace} onChange={(e) => { setWorkspace(e.target.value); setWorkspaceResolved(false); }}
                       autoComplete="off"
                       className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
                     <p className="text-xs text-gray-500 mt-1">Hypha workspace name for service registration. Resolved from the token if left empty.</p>
                   </div>
 
                   <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Client ID</label>
-                    <input type="text" value={clientId} onChange={(e) => setClientId(e.target.value)}
+                    <label htmlFor="bw-client-id" className="block text-sm font-medium text-gray-700 mb-1">Client ID</label>
+                    <input id="bw-client-id" type="text" value={clientId} onChange={(e) => setClientId(e.target.value)}
                       className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
                     <p className="text-xs text-gray-500 mt-1">Auto-generated by BioEngine if left empty.</p>
                   </div>
@@ -2012,8 +2312,8 @@ spec:
                   {/* ── GPU indices ── */}
                   {mode === 'single-machine' && gpus > 0 && (
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">GPU Indices</label>
-                      <input type="text" value={gpuIndices} onChange={(e) => setGpuIndices(e.target.value)}
+                      <label htmlFor="bw-gpu-indices" className="block text-sm font-medium text-gray-700 mb-1">GPU Indices</label>
+                      <input id="bw-gpu-indices" type="text" value={gpuIndices} onChange={(e) => setGpuIndices(e.target.value)}
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
                       <p className="text-xs text-gray-500 mt-1">CUDA_VISIBLE_DEVICES: comma-separated GPU indices (e.g. 0,1). Leave empty to use all GPUs.</p>
                     </div>
@@ -2021,20 +2321,20 @@ spec:
 
                   {/* ── Container / runtime ── */}
                   <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Container Image</label>
-                    <ImagePresetPicker value={customImage} onChange={setCustomImage} defaultImage={defaultImage} />
-                    <input type="text" ref={imageInputRef} value={customImage} onChange={(e) => setCustomImage(e.target.value)}
-                      placeholder={defaultImage}
+                    <label htmlFor="bw-container-image-2" className="block text-sm font-medium text-gray-700 mb-1">Container Image</label>
+                    <ImagePresetPicker value={customImage} onChange={setCustomImage} defaultImage={mode === 'slurm' ? NEWEST_IMAGE_LABEL : defaultImage} />
+                    <input id="bw-container-image-2" type="text" ref={imageInputRef} value={customImage} onChange={(e) => setCustomImage(e.target.value)}
+                      placeholder={mode === 'slurm' ? 'Newest worker' : defaultImage}
                       className={`w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all duration-300 ${
                         imageFieldFlash ? 'border-blue-500 ring-2 ring-blue-400 bg-blue-50' : 'border-gray-300'
                       }`} />
-                    <p className="text-xs text-gray-500 mt-1">Container image used to run the BioEngine worker. Leave empty to use {defaultImage}. The prebuilt model runner ships the model-runner dependencies, so a model serves without waiting for an environment build on first deploy.</p>
+                    <p className="text-xs text-gray-500 mt-1">Container image used to run the BioEngine worker. Leave empty to use {mode === 'slurm' ? NEWEST_IMAGE_LABEL : defaultImage}. The prebuilt model runner ships the model-runner dependencies, so a model serves without waiting for an environment build on first deploy.</p>
                   </div>
 
                   {mode === 'single-machine' && (
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Platform Override</label>
-                      <select value={platformOverride} onChange={(e) => setPlatformOverride(e.target.value)}
+                      <label htmlFor="bw-platform-override" className="block text-sm font-medium text-gray-700 mb-1">Platform Override</label>
+                      <select id="bw-platform-override" value={platformOverride} onChange={(e) => setPlatformOverride(e.target.value)}
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500">
                         <option value="">Auto-detect</option>
                         <option value="linux/amd64">linux/amd64</option>
@@ -2048,8 +2348,8 @@ spec:
                   {mode === 'slurm' && (
                     <>
                       <div className="md:col-span-2">
-                        <label className="block text-sm font-medium text-gray-700 mb-1">Worker Workspace Directory</label>
-                        <input type="text" value={slurmWorkerWorkspaceDir}
+                        <label htmlFor="bw-worker-workspace-directory" className="block text-sm font-medium text-gray-700 mb-1">Worker Workspace Directory</label>
+                        <input id="bw-worker-workspace-directory" type="text" value={slurmWorkerWorkspaceDir}
                           onChange={(e) => setSlurmWorkerWorkspaceDir(e.target.value)}
                           placeholder={workspaceDir || '$HOME/.bioengine'}
                           className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
@@ -2057,17 +2357,17 @@ spec:
                       </div>
 
                       <div className="md:col-span-2">
-                        <label className="block text-sm font-medium text-gray-700 mb-1">Further SLURM Args</label>
-                        <input type="text" value={slurmFurtherArgs}
+                        <label htmlFor="bw-further-slurm-args" className="block text-sm font-medium text-gray-700 mb-1">Further SLURM Args</label>
+                        <input id="bw-further-slurm-args" type="text" value={slurmFurtherArgs}
                           onChange={(e) => setSlurmFurtherArgs(e.target.value)}
-                          placeholder='--account=<your-project> --partition=gpu'
+                          placeholder='--partition=gpu --qos=<name>'
                           className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono text-sm" />
-                        <p className="text-xs text-gray-500 mt-1">Extra <code className="bg-gray-100 px-1 rounded">sbatch</code> directives appended to every worker job, as a single shell-style string (e.g. <code className="bg-gray-100 px-1 rounded">--account=...</code>, <code className="bg-gray-100 px-1 rounded">--partition=...</code>, <code className="bg-gray-100 px-1 rounded">-C thin</code>, <code className="bg-gray-100 px-1 rounded">--qos=...</code>).</p>
+                        <p className="text-xs text-gray-500 mt-1">Extra <code className="bg-gray-100 px-1 rounded">sbatch</code> directives appended to every worker job, as a single shell-style string (e.g. <code className="bg-gray-100 px-1 rounded">--partition=...</code>, <code className="bg-gray-100 px-1 rounded">-C thin</code>, <code className="bg-gray-100 px-1 rounded">--qos=...</code>). Set the account under SLURM Accounts instead.</p>
                       </div>
 
                       <div className="md:col-span-2">
-                        <label className="block text-sm font-medium text-gray-700 mb-1">Further Apptainer Args</label>
-                        <input type="text" value={slurmApptainerArgs}
+                        <label htmlFor="bw-further-apptainer-args" className="block text-sm font-medium text-gray-700 mb-1">Further Apptainer Args</label>
+                        <input id="bw-further-apptainer-args" type="text" value={slurmApptainerArgs}
                           onChange={(e) => setSlurmApptainerArgs(e.target.value)}
                           placeholder="--bind /path/on/host:/path/in/container"
                           className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono text-sm" />

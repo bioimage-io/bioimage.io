@@ -19,3 +19,49 @@
  */
 export const attachedFlag = (flag: string, value: string): string =>
   `${flag}="${value.replace(/[\\"]/g, '\\$&')}"`;
+
+/** The account names typed into the field, split on commas, spaces and newlines. */
+export const parseSlurmAccounts = (raw: string): string[] =>
+  Array.from(new Set(raw.split(/[\s,]+/).filter(Boolean)));
+
+/** Names SLURM accounts use. Anything else would need shell quoting. */
+export const isSlurmAccountName = (name: string): boolean => /^[A-Za-z0-9_][A-Za-z0-9_.@:+-]*$/.test(name);
+
+/**
+ * Whether `--further-slurm-args` already picks an account. Same rule as the
+ * worker, which refuses to start when it gets that together with
+ * `--slurm-accounts`.
+ */
+export const furtherArgsSetAccount = (furtherArgs: string): boolean =>
+  (furtherArgs.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) || [])
+    .map(token => token.replace(/["']/g, ''))
+    .some(token => token.startsWith('--account') || token.startsWith('-A'));
+
+export type SlurmAccountsProblem = 'set-twice' | 'invalid-name' | null;
+
+/** Why the accounts field is left out of the command, or null when it is fine. */
+export const slurmAccountsProblem = (raw: string, furtherArgs: string): SlurmAccountsProblem => {
+  const accounts = parseSlurmAccounts(raw);
+  if (accounts.length === 0) return null;
+  if (!accounts.every(isSlurmAccountName)) return 'invalid-name';
+  return furtherArgsSetAccount(furtherArgs) ? 'set-twice' : null;
+};
+
+export interface SlurmSiteOptions {
+  accounts: string;
+  furtherArgs: string;
+  minGpuPowerWatts: number | '';
+}
+
+/** `--slurm-accounts` and `--gpu-min-power-watts`, each only when set and valid. */
+export const slurmSiteArgs = ({ accounts, furtherArgs, minGpuPowerWatts }: SlurmSiteOptions): string[] => {
+  const args: string[] = [];
+  const names = parseSlurmAccounts(accounts);
+  if (names.length > 0 && slurmAccountsProblem(accounts, furtherArgs) === null) {
+    args.push(`--slurm-accounts ${names.join(',')}`);
+  }
+  if (minGpuPowerWatts !== '' && minGpuPowerWatts > 0) {
+    args.push(`--gpu-min-power-watts ${minGpuPowerWatts}`);
+  }
+  return args;
+};

@@ -1,5 +1,23 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ErrorDialog from '../ErrorDialog';
+import {
+  LOG_TAIL_MIN,
+  N_PREVIOUS_MIN,
+  countInputValue,
+  readCountInput,
+  shouldCommitDraft,
+} from './logControlBounds';
+import {
+  AUTOSCALING_TARGET_KEY,
+  MAX_REPLICAS_MIN,
+  MIN_REPLICAS_MIN,
+  NUM_REPLICAS_MIN,
+  TARGET_FLOOR_EXCLUSIVE,
+  TARGET_STEP,
+  readFloatInput,
+  readIntInput,
+  shouldCommitFloatDraft,
+} from './scalingBounds';
 
 interface AppDeploymentsStatusDialogProps {
   isOpen: boolean;
@@ -57,6 +75,13 @@ type DeploymentScalingState = {
   downscale_delay_s: number | null;
 };
 
+// The four numeric scaling fields a user types into, and so the four that need
+// a draft string alongside the committed number. The two delay knobs are not
+// here: they are nullable and already render an empty box as empty, because
+// `null` is a legitimate value for them ("auto") rather than a missing one.
+type ScalingDraftField = 'num_replicas' | 'min_replicas' | 'max_replicas' | 'target';
+type ScalingDrafts = Record<string, Partial<Record<ScalingDraftField, string>>>;
+
 const DEFAULT_AUTOSCALE: Pick<
   DeploymentScalingState,
   'min_replicas' | 'max_replicas' | 'target' | 'upscale_delay_s' | 'downscale_delay_s'
@@ -80,10 +105,14 @@ const entryToState = (entry?: any): DeploymentScalingState => {
         num_replicas: 1,
         min_replicas: typeof ascRaw.min_replicas === 'number' ? ascRaw.min_replicas : DEFAULT_AUTOSCALE.min_replicas,
         max_replicas: typeof ascRaw.max_replicas === 'number' ? ascRaw.max_replicas : DEFAULT_AUTOSCALE.max_replicas,
-        // Ray retired the second name. It is read, for a worker that still
-        // reports it, and never sent: the worker refuses a deploy that has it.
-        target: [ascRaw.target_ongoing_requests, ascRaw.target_num_ongoing_requests_per_replica]
-          .find((value) => typeof value === 'number') ?? DEFAULT_AUTOSCALE.target,
+        // Read the live key first, then the name Ray retired, so a config
+        // written by an older build still shows its real target rather than
+        // silently reverting to the default. Only the live key is ever WRITTEN.
+        target: typeof ascRaw[AUTOSCALING_TARGET_KEY] === 'number'
+          ? ascRaw[AUTOSCALING_TARGET_KEY]
+          : typeof ascRaw.target_num_ongoing_requests_per_replica === 'number'
+            ? ascRaw.target_num_ongoing_requests_per_replica
+            : DEFAULT_AUTOSCALE.target,
         upscale_delay_s: typeof ascRaw.upscale_delay_s === 'number' ? ascRaw.upscale_delay_s : null,
         downscale_delay_s: typeof ascRaw.downscale_delay_s === 'number' ? ascRaw.downscale_delay_s : null,
       };
@@ -107,7 +136,7 @@ const stateToEntry = (state: DeploymentScalingState): Record<string, any> => {
   const asc: Record<string, any> = {
     min_replicas: state.min_replicas,
     max_replicas: state.max_replicas,
-    target_ongoing_requests: state.target,
+    [AUTOSCALING_TARGET_KEY]: state.target,
   };
   if (state.upscale_delay_s !== null && state.upscale_delay_s !== undefined) {
     asc.upscale_delay_s = state.upscale_delay_s;
@@ -136,6 +165,18 @@ const meetsVersion = (actual: string | undefined, required: string): boolean => 
   }
   return true;
 };
+
+/**
+ * Whether a value in the `logs` map is a replica's stream record.
+ *
+ * Everything the worker means as a replica is an object with `stdout` and
+ * `stderr`; the two things it sends through the same map that are NOT replicas
+ * are a string (the retrieval error) and a number (a count). Arrays are
+ * excluded because `typeof [] === 'object'` and a list of lines in that
+ * position would be a shape nobody has produced.
+ */
+const isReplicaRecord = (value: unknown): boolean =>
+  !!value && typeof value === 'object' && !Array.isArray(value);
 
 const AppDeploymentsStatusDialog: React.FC<AppDeploymentsStatusDialogProps> = ({
   isOpen,
@@ -299,12 +340,25 @@ const AppDeploymentsStatusDialog: React.FC<AppDeploymentsStatusDialogProps> = ({
   // each block with the default (30 lines, 0 previous) on open. Each
   // block has its own Refresh button so users can drill into one
   // deployment's logs without disturbing the others' last-loaded buffer.
-  // See the feature request to bioengine session 96b34abe for the
-  // native per-deployment API ask that would let us drop the interim
+  // There is an open feature request to the worker for a native
+  // per-deployment log API, which would let us drop the interim
   // "fetch-all-then-merge-one" workaround.
   type LogControls = { logsTail: number; nPrevious: number };
   const DEFAULT_LOG_CONTROLS: LogControls = { logsTail: 30, nPrevious: 0 };
+
+  // The floors and the input reader live in `logControlBounds`, which carries
+  // the measurement that forced them: neither 0 nor -1 does what it reads
+  // like, and this dialog can reach workers on either side of the fix.
   const [logControls, setLogControls] = useState<Record<string, LogControls>>({});
+  // THE RAW STRING IN EACH BOX WHILE IT IS BEING EDITED, separate from the
+  // committed number above. A review caught why this is needed: handing a
+  // controlled numeric input back an UNCHANGED value makes React write the old
+  // number straight into the box, so clearing it was impossible. Measured by
+  // rendering this dialog, reading 30 out of the box and firing change(''),
+  // which left box.value at "30". An empty draft is a legitimate state and
+  // only the DISPLAY follows it; the number that gets sent stays the last one
+  // the user actually chose.
+  const [logDrafts, setLogDrafts] = useState<Record<string, Partial<Record<keyof LogControls, string>>>>({});
   const [refreshingDeployment, setRefreshingDeployment] = useState<string | null>(null);
 
   // Scaling form state: keyed by user @bioengine.app class name (i.e. the
@@ -317,6 +371,14 @@ const AppDeploymentsStatusDialog: React.FC<AppDeploymentsStatusDialogProps> = ({
   const [scalingSubmitError, setScalingSubmitError] = useState<string | null>(null);
   const [scalingSubmitOk, setScalingSubmitOk] = useState<boolean>(false);
   const [advancedOpen, setAdvancedOpen] = useState<Record<string, boolean>>({});
+  // THE RAW STRING IN EACH SCALING BOX WHILE IT IS BEING EDITED, for exactly
+  // the reason `logDrafts` above exists: a controlled numeric input handed back
+  // an unchanged value gets the old number written straight into it by React,
+  // so without this layer clearing a scaling box is impossible. The committed
+  // numbers in `scalingForm` are what gets SENT and they only move when a draft
+  // parses, so an empty box keeps the last value the user actually chose rather
+  // than substituting a literal.
+  const [scalingDrafts, setScalingDrafts] = useState<ScalingDrafts>({});
 
   // Two-step undeploy confirm state. First click flips the button into
   // "Confirm undeploy" + a Cancel; second click fires the callback. The
@@ -463,18 +525,24 @@ const AppDeploymentsStatusDialog: React.FC<AppDeploymentsStatusDialogProps> = ({
     const errors: Record<string, string> = {};
     for (const [name, s] of Object.entries(scalingForm)) {
       if (s.mode === 'fixed') {
-        if (!Number.isFinite(s.num_replicas) || s.num_replicas < 0) {
-          errors[name] = 'Replicas must be 0 or more.';
+        if (!Number.isFinite(s.num_replicas) || s.num_replicas < NUM_REPLICAS_MIN) {
+          errors[name] = 'Replicas must be 1 or more. To idle an app, turn on autoscaling and set min replicas to 0.';
+        } else if (!Number.isInteger(s.num_replicas)) {
+          errors[name] = 'Replicas must be a whole number.';
         }
       } else {
-        if (!Number.isFinite(s.min_replicas) || s.min_replicas < 0) {
+        if (!Number.isFinite(s.min_replicas) || s.min_replicas < MIN_REPLICAS_MIN) {
           errors[name] = 'Min replicas must be 0 or more.';
-        } else if (!Number.isFinite(s.max_replicas) || s.max_replicas < 1) {
+        } else if (!Number.isInteger(s.min_replicas)) {
+          errors[name] = 'Min replicas must be a whole number.';
+        } else if (!Number.isFinite(s.max_replicas) || s.max_replicas < MAX_REPLICAS_MIN) {
           errors[name] = 'Max replicas must be at least 1.';
+        } else if (!Number.isInteger(s.max_replicas)) {
+          errors[name] = 'Max replicas must be a whole number.';
         } else if (s.max_replicas < s.min_replicas) {
           errors[name] = 'Max replicas must be greater than or equal to min replicas.';
-        } else if (!Number.isFinite(s.target) || s.target < 1) {
-          errors[name] = 'Target ongoing requests must be at least 1.';
+        } else if (!Number.isFinite(s.target) || s.target <= TARGET_FLOOR_EXCLUSIVE) {
+          errors[name] = 'Target ongoing requests must be greater than 0. Fractions are allowed.';
         }
       }
     }
@@ -523,9 +591,59 @@ const AppDeploymentsStatusDialog: React.FC<AppDeploymentsStatusDialogProps> = ({
     setScalingSubmitOk(false);
   };
 
+  /**
+   * One keystroke in a scaling box.
+   *
+   * Same shape as `editLogControl`, and deliberately so: the draft follows what
+   * was typed so the box shows exactly that, including nothing, while the
+   * number that would be SENT only moves when the draft parses.
+   *
+   * `target` is the one field that takes fractions (the worker accepts 0.5 and
+   * refuses 0), so it reads through the float pair. Routing it through the
+   * integer reader would truncate 0.8 to 0 and then reject it for being 0,
+   * which is how the old `parseInt` lost those values.
+   */
+  const editScaling = (
+    name: string,
+    field: ScalingDraftField,
+    raw: string,
+    floor: number,
+  ) => {
+    setScalingDrafts(prev => ({ ...prev, [name]: { ...(prev[name] ?? {}), [field]: raw } }));
+    const current = scalingForm[name];
+    if (!current) return;
+    if (field === 'target') {
+      if (shouldCommitFloatDraft(raw)) {
+        updateForm(name, { target: readFloatInput(raw, TARGET_FLOOR_EXCLUSIVE, current.target) });
+      }
+      return;
+    }
+    // The same completeness test as the fractional box, not the log controls'
+    // `shouldCommitDraft`, which accepts anything `parseInt` can read and so
+    // committed "2.5" as if it were a whole number.
+    if (shouldCommitFloatDraft(raw)) {
+      updateForm(name, { [field]: readIntInput(raw, floor, current[field]) } as Partial<DeploymentScalingState>);
+    }
+  };
+
+  /**
+   * Leaving a scaling box. Dropping the draft hands the display back to the
+   * committed number. A complete number is committed as typed, even an invalid
+   * one, so a typed 0 in max replicas stays 0 after blur with its error showing
+   * and Save disabled, rather than being silently coerced to Ray's default.
+   * Only an empty or half-typed box falls back to the last committed number.
+   */
+  const commitScaling = (name: string, field: ScalingDraftField) => {
+    setScalingDrafts(prev => {
+      const forDep = { ...(prev[name] ?? {}) };
+      delete forDep[field];
+      return { ...prev, [name]: forDep };
+    });
+  };
+
   // Refresh logs for a single deployment. Until the worker accepts
-  // per-deployment log params (see feature request to bioengine session
-  // 96b34abe), we call get_app_status with this block's params and merge
+  // per-deployment log params (an open feature request), we call
+  // get_app_status with this block's params and merge
   // only the matching deployment's data back into state — leaving other
   // deployments' last-loaded buffers untouched. Slightly wasteful at the
   // backend (full fan-out) but right at the UI level.
@@ -534,10 +652,13 @@ const AppDeploymentsStatusDialog: React.FC<AppDeploymentsStatusDialogProps> = ({
     setRefreshingDeployment(depName);
     setError(null);
     try {
+      // Clamped AGAIN at the point of use, not only where the box is read.
+      // The input is one way into this state and not a guarantee about it, and
+      // this is the call that actually leaves the browser.
       const result = await fetchApplicationStatus({
         application_ids: [applicationId],
-        logs_tail: cfg.logsTail,
-        n_previous_replica: cfg.nPrevious,
+        logs_tail: Math.max(LOG_TAIL_MIN, cfg.logsTail),
+        n_previous_replica: Math.max(N_PREVIOUS_MIN, cfg.nPrevious),
       });
       const newDeployment = result?.deployments?.[depName];
       if (!newDeployment) {
@@ -567,6 +688,35 @@ const AppDeploymentsStatusDialog: React.FC<AppDeploymentsStatusDialogProps> = ({
       ...prev,
       [depName]: { ...(prev[depName] ?? DEFAULT_LOG_CONTROLS), ...patch },
     }));
+  };
+
+  /**
+   * One keystroke in a count box.
+   *
+   * The draft always follows what was typed, so the box shows exactly what the
+   * user put in it, including nothing. The committed number only moves when the
+   * draft parses, so an empty or half-typed box leaves the value that would be
+   * SENT where it was.
+   */
+  const editLogControl = (depName: string, field: keyof LogControls, raw: string, min: number) => {
+    setLogDrafts(prev => ({ ...prev, [depName]: { ...(prev[depName] ?? {}), [field]: raw } }));
+    if (shouldCommitDraft(raw)) {
+      const current = (logControls[depName] ?? DEFAULT_LOG_CONTROLS)[field];
+      updateLogControl(depName, { [field]: readCountInput(raw, min, current) } as Partial<LogControls>);
+    }
+  };
+
+  /**
+   * Leaving a count box. Dropping the draft hands the display back to the
+   * committed number, which is where the clamp becomes visible: a typed 0 on
+   * the log field shows as 0 while being typed and settles to the floor here.
+   */
+  const commitLogControl = (depName: string, field: keyof LogControls) => {
+    setLogDrafts(prev => {
+      const forDep = { ...(prev[depName] ?? {}) };
+      delete forDep[field];
+      return { ...prev, [depName]: forDep };
+    });
   };
 
   // Undeploy button label depends on the app's lifecycle phase: while
@@ -768,6 +918,9 @@ const AppDeploymentsStatusDialog: React.FC<AppDeploymentsStatusDialogProps> = ({
               advancedOpen={advancedOpen}
               setAdvancedOpen={setAdvancedOpen}
               updateForm={updateForm}
+              drafts={scalingDrafts}
+              editScaling={editScaling}
+              commitScaling={commitScaling}
               validation={scalingValidation}
               isDirty={isScalingDirty}
               hasErrors={scalingHasErrors}
@@ -778,6 +931,10 @@ const AppDeploymentsStatusDialog: React.FC<AppDeploymentsStatusDialogProps> = ({
               onReset={() => {
                 try {
                   setScalingForm(JSON.parse(scalingInitial));
+                  // Drop the drafts too. A draft left behind would keep showing
+                  // what the user typed over a value that has just been reset,
+                  // so Reset would look like it had not worked.
+                  setScalingDrafts({});
                   setScalingSubmitError(null);
                   setScalingSubmitOk(false);
                 } catch {
@@ -792,7 +949,27 @@ const AppDeploymentsStatusDialog: React.FC<AppDeploymentsStatusDialogProps> = ({
           ) : hasLoaded ? (
             <div className="space-y-4">
               {deployments.map(({ name, data }) => {
-                const logs = data?.logs && typeof data.logs === 'object' ? Object.entries(data.logs) : [];
+                // `logs` is contracted as replica id -> stream record, and the
+                // worker sends two other things through the same field:
+                //
+                //   - when log retrieval throws, the whole map is replaced by
+                //     `{"error": "..."}`, so the value is a string. Iterating it
+                //     as replicas rendered a card headed "Replica: error" with
+                //     two empty panes and dropped the message.
+                //   - a non-record value can arrive from a worker whose manager
+                //     does not lift it out (the deliberate-stop COUNT is an int).
+                //     Current workers lift it, so this is a guard against being
+                //     silent rather than a filter for a key we expect.
+                const rawLogs = data?.logs && typeof data.logs === 'object' ? (data.logs as Record<string, any>) : null;
+                const logsError = typeof rawLogs?.error === 'string' ? rawLogs.error : null;
+                const logKeys = rawLogs && !logsError ? Object.keys(rawLogs) : [];
+                const logs: Array<[string, any]> = logKeys
+                  .filter(k => isReplicaRecord(rawLogs![k]))
+                  .map(k => [k, rawLogs![k]]);
+                const nonReplicaLogKeys = logKeys.filter(k => !isReplicaRecord(rawLogs![k]));
+                const stoppedOnPurpose = typeof data?.deliberately_stopped_replicas === 'number'
+                  ? data.deliberately_stopped_replicas
+                  : null;
                 const cfg = logControls[name] ?? DEFAULT_LOG_CONTROLS;
                 const isRefreshing = refreshingDeployment === name;
 
@@ -877,19 +1054,33 @@ const AppDeploymentsStatusDialog: React.FC<AppDeploymentsStatusDialogProps> = ({
                             <span className="text-xs font-medium text-gray-700">Log Lines</span>
                             <input
                               type="number"
-                              value={cfg.logsTail}
-                              onChange={(e) => updateLogControl(name, { logsTail: parseInt(e.target.value || '0', 10) })}
+                              min={LOG_TAIL_MIN}
+                              value={countInputValue(logDrafts[name]?.logsTail, cfg.logsTail)}
+                              aria-describedby={`log-lines-hint-${name} log-lines-floor-${name}`}
+                              onChange={(e) => editLogControl(name, 'logsTail', e.target.value, LOG_TAIL_MIN)}
+                              onBlur={() => commitLogControl(name, 'logsTail')}
                               className="w-28 px-2.5 py-1.5 border border-gray-300 rounded-md text-sm tabular-nums"
                             />
+                            <span id={`log-lines-floor-${name}`} className="text-[11px] text-gray-500">
+                              At least {LOG_TAIL_MIN}, counting back from the newest line.
+                            </span>
                           </label>
                           <label className="flex flex-col gap-1 min-w-0">
                             <span className="text-xs font-medium text-gray-700">Previous Replicas</span>
                             <input
                               type="number"
-                              value={cfg.nPrevious}
-                              onChange={(e) => updateLogControl(name, { nPrevious: parseInt(e.target.value || '0', 10) })}
+                              min={N_PREVIOUS_MIN}
+                              value={countInputValue(logDrafts[name]?.nPrevious, cfg.nPrevious)}
+                              aria-describedby={`prev-replicas-hint-${name}`}
+                              onChange={(e) => editLogControl(name, 'nPrevious', e.target.value, N_PREVIOUS_MIN)}
+                              onBlur={() => commitLogControl(name, 'nPrevious')}
                               className="w-28 px-2.5 py-1.5 border border-gray-300 rounded-md text-sm tabular-nums"
                             />
+                            <span id={`prev-replicas-hint-${name}`} className="text-[11px] text-gray-500">
+                              0 asks for replicas that died unexpectedly and why, without their log
+                              lines, and counts the ones stopped on purpose. Use -1 for every
+                              stopped replica, with logs.
+                            </span>
                           </label>
                           <button
                             type="button"
@@ -914,33 +1105,134 @@ const AppDeploymentsStatusDialog: React.FC<AppDeploymentsStatusDialogProps> = ({
                               </>
                             )}
                           </button>
-                          <span className="text-xs text-gray-500 ml-1">
-                            Use -1 for all available logs or all previous replicas.
+                          {/* WAS: "Use -1 for all available logs or all
+                              previous replicas." That is the one value the
+                              worker's own maintainer measured as broken: on
+                              `logs_tail` it read only the first chunk of the
+                              file, from the start, so it returned the OLDEST
+                              output and silently dropped the rest, and on a
+                              large log it failed with a decode error and no
+                              metadata at all. The dialog was not merely
+                              allowing -1, it was recommending it. */}
+                          <span id={`log-lines-hint-${name}`} className="text-xs text-gray-500 ml-1">
+                            Lines per replica. Each field says below it what its lowest value does.
                           </span>
                         </div>
                       </div>
 
-                      {logs.length > 0 ? (
+                      {/* A replica the worker could not query is not the same as
+                          one that died quietly, and neither is the same as a
+                          deployment that was scaled down on purpose. Each gets
+                          its own line, because an absence here is read as
+                          "nothing happened" otherwise. */}
+                      {/* The worker could not look up why replicas died. At 0 previous
+                          replicas it then leaves every dead one out; at any other
+                          value it lists them without a reason. The sentence is true
+                          in both cases. */}
+                      {data?.death_causes_unavailable === true && (
+                        <p className="text-xs text-amber-700">
+                          The worker could not look up why replicas died. Replicas that died may be
+                          missing from the list below, or listed without a reason. An empty list here
+                          does not mean nothing died.
+                        </p>
+                      )}
+                      {stoppedOnPurpose !== null && stoppedOnPurpose > 0 && (
+                        <p className="text-xs text-gray-600">
+                          {stoppedOnPurpose === 1
+                            ? '1 replica was stopped deliberately, by a scale down or a redeploy, and is not a failure.'
+                            : `${stoppedOnPurpose} replicas were stopped deliberately, by a scale down or a redeploy, and are not failures.`}
+                        </p>
+                      )}
+                      {nonReplicaLogKeys.length > 0 && (
+                        <p className="text-xs text-gray-600">
+                          This worker also returned {nonReplicaLogKeys.length === 1 ? 'an entry' : 'entries'} that
+                          {nonReplicaLogKeys.length === 1 ? ' is' : ' are'} not replica logs and
+                          {nonReplicaLogKeys.length === 1 ? ' is' : ' are'} not shown:{' '}
+                          <span className="font-mono">{nonReplicaLogKeys.join(', ')}</span>.
+                        </p>
+                      )}
+
+                      {logsError ? (
+                        <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2.5">
+                          <p className="text-sm font-medium text-red-800">Logs could not be retrieved</p>
+                          <p className="text-xs text-red-700 mt-1 break-words">{logsError}</p>
+                        </div>
+                      ) : logs.length > 0 ? (
                         <div className="space-y-3">
                           <p className="text-sm font-medium text-gray-700">Logs</p>
-                          {logs.map(([replicaId, replicaData]: any) => (
-                            <div key={replicaId} className="border border-gray-200 rounded-lg bg-white">
-                              <div className="px-3 py-2 border-b border-gray-100 text-xs text-gray-600 flex justify-between">
-                                <span>Replica: {replicaId}</span>
-                                <span>{replicaData?.timezone || 'UTC'}</span>
+                          {logs.map(([replicaId, replicaData]: any) => {
+                            // `death_cause` present at all means this replica is
+                            // gone. Its VALUE may be null, which means the cause
+                            // is no longer available rather than that it is
+                            // alive, so the key's presence is what decides.
+                            const isDead = !!replicaData && 'death_cause' in replicaData;
+                            const cause = replicaData?.death_cause;
+                            // RAY_KILL is a deliberate stop: a scale down or a
+                            // redeploy. At the default previous-replica setting
+                            // the worker summarises those as a count and lists
+                            // only abnormal deaths, but ask for previous replicas
+                            // and they are listed individually like any other
+                            // dead one. Marking them as failures would turn
+                            // routine autoscaling into a page of warnings.
+                            const deliberate = !!cause && typeof cause === 'object' && cause.reason === 'RAY_KILL';
+                            const logsOmitted = replicaData?.logs_omitted === true;
+                            // No fallback. The worker adds `timezone` only when
+                            // it has one, and these timestamps are in the
+                            // replica's local zone, so guessing UTC mislabels
+                            // them by the offset in the direction that makes old
+                            // lines look recent.
+                            const zone = typeof replicaData?.timezone === 'string' ? replicaData.timezone.trim() : '';
+                            return (
+                            <div key={replicaId} className={`border rounded-lg bg-white ${isDead && !deliberate ? 'border-amber-300' : 'border-gray-200'}`}>
+                              <div className={`px-3 py-2 border-b text-xs flex flex-wrap justify-between gap-2 ${isDead && !deliberate ? 'border-amber-100 bg-amber-50 text-amber-900' : 'border-gray-100 text-gray-600'}`}>
+                                <span className="flex items-center gap-2">
+                                  <span>Replica: {replicaId}</span>
+                                  {isDead && (
+                                    <span className={`inline-flex items-center px-1.5 py-0.5 rounded border bg-white font-medium ${deliberate ? 'border-gray-300 text-gray-700' : 'border-amber-300 text-amber-800'}`}>
+                                      {deliberate ? 'Stopped on purpose' : 'Dead replica'}
+                                    </span>
+                                  )}
+                                </span>
+                                {zone ? <span>{zone}</span> : null}
                               </div>
-                              <div className="p-3 grid grid-cols-1 xl:grid-cols-2 gap-3">
-                                <div>
-                                  <p className="text-xs font-semibold text-gray-600 mb-1">stdout</p>
-                                  <pre className="text-xs bg-gray-900 text-green-200 rounded p-2 overflow-auto max-h-48 whitespace-pre-wrap break-words">{Array.isArray(replicaData?.stdout) ? replicaData.stdout.join('\n') : ''}</pre>
+
+                              {isDead && (
+                                <div className="px-3 py-2 border-b border-gray-100 text-xs text-gray-700">
+                                  {deliberate ? (
+                                    <span>Scaled down or redeployed, not a failure.</span>
+                                  ) : cause && typeof cause === 'object' ? (
+                                    <>
+                                      <span className="font-medium">{String(cause.reason ?? 'Died')}</span>
+                                      {cause.message ? <span className="break-words">: {String(cause.message)}</span> : null}
+                                    </>
+                                  ) : (
+                                    <span>This replica died. The cause is no longer available.</span>
+                                  )}
                                 </div>
-                                <div>
-                                  <p className="text-xs font-semibold text-gray-600 mb-1">stderr</p>
-                                  <pre className="text-xs bg-gray-900 text-red-200 rounded p-2 overflow-auto max-h-48 whitespace-pre-wrap break-words">{Array.isArray(replicaData?.stderr) ? replicaData.stderr.join('\n') : ''}</pre>
+                              )}
+
+                              {logsOmitted ? (
+                                <div className="p-3">
+                                  <p className="text-xs text-gray-600">
+                                    Logs for this replica exist but were not fetched. Raise Previous Replicas above, then
+                                    refresh, to include them.
+                                  </p>
                                 </div>
-                              </div>
+                              ) : (
+                                <div className="p-3 grid grid-cols-1 xl:grid-cols-2 gap-3">
+                                  <div>
+                                    <p className="text-xs font-semibold text-gray-600 mb-1">stdout</p>
+                                    <pre className="text-xs bg-gray-900 text-green-200 rounded p-2 overflow-auto max-h-48 whitespace-pre-wrap break-words">{Array.isArray(replicaData?.stdout) ? replicaData.stdout.join('\n') : ''}</pre>
+                                  </div>
+                                  <div>
+                                    <p className="text-xs font-semibold text-gray-600 mb-1">stderr</p>
+                                    <pre className="text-xs bg-gray-900 text-red-200 rounded p-2 overflow-auto max-h-48 whitespace-pre-wrap break-words">{Array.isArray(replicaData?.stderr) ? replicaData.stderr.join('\n') : ''}</pre>
+                                  </div>
+                                </div>
+                              )}
                             </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       ) : (
                         <p className="text-xs text-gray-500">No logs returned for this deployment. Click Refresh logs to fetch.</p>
@@ -976,6 +1268,9 @@ interface ScalingSectionProps {
   advancedOpen: Record<string, boolean>;
   setAdvancedOpen: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
   updateForm: (name: string, patch: Partial<DeploymentScalingState>) => void;
+  drafts: ScalingDrafts;
+  editScaling: (name: string, field: ScalingDraftField, raw: string, floor: number) => void;
+  commitScaling: (name: string, field: ScalingDraftField) => void;
   validation: Record<string, string>;
   isDirty: boolean;
   hasErrors: boolean;
@@ -995,6 +1290,9 @@ const ScalingSection: React.FC<ScalingSectionProps> = ({
   advancedOpen,
   setAdvancedOpen,
   updateForm,
+  drafts,
+  editScaling,
+  commitScaling,
   validation,
   isDirty,
   hasErrors,
@@ -1049,17 +1347,19 @@ const ScalingSection: React.FC<ScalingSectionProps> = ({
                     <span className="w-32">Replicas</span>
                     <input
                       type="number"
-                      min={0}
-                      value={Number.isFinite(state.num_replicas) ? state.num_replicas : 0}
-                      onChange={(e) =>
-                        updateForm(name, { num_replicas: parseInt(e.target.value || '0', 10) })
-                      }
+                      min={NUM_REPLICAS_MIN}
+                      value={countInputValue(
+                        drafts[name]?.num_replicas,
+                        Number.isFinite(state.num_replicas) ? state.num_replicas : NUM_REPLICAS_MIN,
+                      )}
+                      onChange={(e) => editScaling(name, 'num_replicas', e.target.value, NUM_REPLICAS_MIN)}
+                      onBlur={() => commitScaling(name, 'num_replicas')}
                       className={numericInputClass}
                     />
                   </label>
-                  {state.num_replicas === 0 && (
-                    <p className="mt-1.5 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1 inline-block">
-                      Setting 0 frees all replicas and pauses the app.
+                  {state.num_replicas === NUM_REPLICAS_MIN && (
+                    <p className="mt-1.5 text-xs text-gray-600 bg-gray-50 border border-gray-200 rounded px-2 py-1 inline-block">
+                      To idle an app instead, turn on autoscaling and set min replicas to 0. A fixed count of 0 is refused.
                     </p>
                   )}
                 </div>
@@ -1070,11 +1370,13 @@ const ScalingSection: React.FC<ScalingSectionProps> = ({
                       <span>Min replicas</span>
                       <input
                         type="number"
-                        min={0}
-                        value={Number.isFinite(state.min_replicas) ? state.min_replicas : 0}
-                        onChange={(e) =>
-                          updateForm(name, { min_replicas: parseInt(e.target.value || '0', 10) })
-                        }
+                        min={MIN_REPLICAS_MIN}
+                        value={countInputValue(
+                          drafts[name]?.min_replicas,
+                          Number.isFinite(state.min_replicas) ? state.min_replicas : MIN_REPLICAS_MIN,
+                        )}
+                        onChange={(e) => editScaling(name, 'min_replicas', e.target.value, MIN_REPLICAS_MIN)}
+                        onBlur={() => commitScaling(name, 'min_replicas')}
                         className={numericInputClass}
                       />
                     </label>
@@ -1082,11 +1384,13 @@ const ScalingSection: React.FC<ScalingSectionProps> = ({
                       <span>Max replicas</span>
                       <input
                         type="number"
-                        min={1}
-                        value={Number.isFinite(state.max_replicas) ? state.max_replicas : 1}
-                        onChange={(e) =>
-                          updateForm(name, { max_replicas: parseInt(e.target.value || '1', 10) })
-                        }
+                        min={MAX_REPLICAS_MIN}
+                        value={countInputValue(
+                          drafts[name]?.max_replicas,
+                          Number.isFinite(state.max_replicas) ? state.max_replicas : MAX_REPLICAS_MIN,
+                        )}
+                        onChange={(e) => editScaling(name, 'max_replicas', e.target.value, MAX_REPLICAS_MIN)}
+                        onBlur={() => commitScaling(name, 'max_replicas')}
                         className={numericInputClass}
                       />
                     </label>
@@ -1117,11 +1421,13 @@ const ScalingSection: React.FC<ScalingSectionProps> = ({
                         <span>Target ongoing requests / replica</span>
                         <input
                           type="number"
-                          min={1}
-                          value={Number.isFinite(state.target) ? state.target : 1}
-                          onChange={(e) =>
-                            updateForm(name, { target: parseInt(e.target.value || '1', 10) })
-                          }
+                          step={TARGET_STEP}
+                          value={countInputValue(
+                            drafts[name]?.target,
+                            Number.isFinite(state.target) ? state.target : DEFAULT_AUTOSCALE.target,
+                          )}
+                          onChange={(e) => editScaling(name, 'target', e.target.value, TARGET_FLOOR_EXCLUSIVE)}
+                          onBlur={() => commitScaling(name, 'target')}
                           className={numericInputClass}
                         />
                       </label>
