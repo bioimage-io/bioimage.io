@@ -521,6 +521,9 @@ with tempfile.TemporaryDirectory() as td:
         async def list_children(self, *a, **kw):
             return []
 
+        async def get_file(self, artifact_id=None, file_path=None):
+            return f"http://example.invalid/{file_path}"
+
         async def list_files(self, artifact_id=None, dir_path=None, stage=False, limit=None):
             # The post-upload verification reads this. Replays what the stub "stored", and
             # presents a nested path as a DIRECTORY entry so the recursive walk is exercised
@@ -611,6 +614,47 @@ with tempfile.TemporaryDirectory() as td:
     finally:
         CORRUPT.clear()
 
+    # A RUN WITH --verify-sha256, which reads every weight file back. The files have to be asked for as
+    # they are: httpx by itself asks for a compressed answer, and the server then compresses all of them
+    # on its one core. What counts is how the client was made that does the reading.
+    import hashlib
+
+    downloads = []
+
+    class _ReadingClient(_Client):
+        def __init__(self, *a, **kw):
+            self.made_with = kw
+
+        def stream(self, method, url):
+            downloads.append((method, url, self.made_with.get("headers")))
+
+            class _Answer(_Client):
+                def raise_for_status(self):
+                    pass
+
+                async def aiter_bytes(self, n):
+                    yield b"not really a weight"
+
+            return _Answer()
+
+    without_sha256 = yaml_mod.safe_load
+    yaml_mod.safe_load = lambda f: {
+        "name": "weight rule probe",
+        "type": "model",
+        "weights": {"pytorch_state_dict": {
+            "source": "weights/model.pt", "sha256": hashlib.sha256(b"not really a weight").hexdigest(),
+        }},
+    }
+    httpx.AsyncClient = _ReadingClient
+    try:
+        run(um.upload_model(str(pkg), "token-not-used", verify_hashes=True))
+        read_back_why = ""
+    except Exception as exc:                                        # noqa: BLE001
+        read_back_why = f"{type(exc).__name__}: {exc}"
+    finally:
+        yaml_mod.safe_load = without_sha256
+        httpx.AsyncClient = _Client
+
     # THIRD RUN: the transfer itself dies part way through.
     #
     # This is the case --artifact-id exists for, and the one that used to lose the only thing a
@@ -659,6 +703,11 @@ with tempfile.TemporaryDirectory() as td:
             sys.modules["yaml"] = real_yaml
 
     chk("the real upload loop ran", ran, why)
+    chk("--verify-sha256 reads the weight file back, and it is the right one",
+        read_back_why == "" and [d[:2] for d in downloads] == [("GET", "http://example.invalid/weights/model.pt")],
+        read_back_why or str(downloads))
+    chk("and it asks for the file as it is, not compressed",
+        [(d[2] or {}).get("Accept-Encoding") for d in downloads] == ["identity"], str(downloads))
     chk("the declared weight file gets download_weight 1",
         recorded.get("weights/model.pt") == 1, str(recorded))
     chk("a sample input with a weight extension gets 0",

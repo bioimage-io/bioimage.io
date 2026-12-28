@@ -573,6 +573,18 @@ async def verify_upload(am, artifact_id: str, expected: dict) -> list:
     return problems
 
 
+def _download_client():
+    """A client for reading files back.
+
+    By itself httpx asks for a compressed answer. The server then compresses every weight file on its
+    one core, and everybody else waits for that long. So the files are asked for as they are.
+    """
+    import httpx
+
+    return httpx.AsyncClient(timeout=_timeout_for(PART_SIZE), follow_redirects=True,
+                             headers={"Accept-Encoding": "identity"})
+
+
 async def verify_sha256(am, artifact_id: str, declared: dict, client) -> list:
     """Download each weight file back and hash it against the descriptor. Returns problems.
 
@@ -1023,8 +1035,7 @@ async def upload_model(
                     f"\nVerifying {len(declared)} weight file(s) by sha256, "
                     f"{total / (1024 * 1024):.1f} MiB to download back..."
                 )
-                async with httpx.AsyncClient(timeout=_timeout_for(PART_SIZE),
-                                             follow_redirects=True) as client:
+                async with _download_client() as client:
                     hash_problems = await verify_sha256(am, artifact_id, declared, client)
                 for path in unchecked:
                     print(f"  NOT CHECKED: {path} has no sha256 in the descriptor")
