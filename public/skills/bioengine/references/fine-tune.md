@@ -45,7 +45,7 @@ report = await ft.preflight_training_dataset(
 
 A bad pair does not raise: `report["pairs"]` lists each with `ok`, shapes, `n_instances` and `error`, and `report["ok"]` is false if any failed. Drop or fix the failed pairs. A pair fails when the label is not 2-D, its size differs from the image's, or it has no object. The staged URLs (`report["train_images"]`, `report["train_labels"]`) expire about an hour after staging, so start training straight away.
 
-Local files: call `get_upload_url(file_type=".tif")` (or `.npy`, `.png`), PUT the file to the returned `upload_url` within the hour, and pass the returned `file_path`. Or pass numpy arrays directly to `start_training`.
+Local files: call `get_upload_url(file_type=".tif")` (or `.npy`, `.png`), PUT the file to the returned `upload_url` within the hour, and pass the returned `file_path`. Pass a numpy array directly only below about 2 MB; `send(ft, arr)` from [run-models.md § 4](run-models.md#4-send-the-input-url-by-default) uploads a larger one and returns what to pass, for training and for `infer`.
 
 ## 3. Start, watch, stop
 
@@ -79,8 +79,9 @@ The in-app `instance_metrics` are a progress signal. The verdict comes from the 
 ```python
 import numpy as np
 for name, img in held_out.items():
-    tuned = (await ft.infer(input_arrays=[img], session_id=sid))[0]["output"]
-    base  = (await ft.infer(input_arrays=[img], model_type="cpsam"))[0]["output"]
+    x = await send(ft, img)                     # run-models.md, section 4
+    tuned = (await ft.infer(input_arrays=[x], session_id=sid))[0]["output"]
+    base  = (await ft.infer(input_arrays=[x], model_type="cpsam"))[0]["output"]
     np.save(f"pred_tuned/{name}.npy", tuned)
     np.save(f"pred_base/{name}.npy", base)
 ```

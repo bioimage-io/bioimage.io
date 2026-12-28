@@ -96,7 +96,9 @@ request_id = await app.infer(model_id="affable-shark", inputs="<url-or-tensor>")
 
 Hypha expands `<workspace>/X` into `<workspace>/*:X`: a service called `X` on **any** client in the workspace. With two matches it answers `AssertionError: Multiple services found for <workspace>/*:X`; with none, `KeyError: Service not found`. So `<workspace>/bioengine-worker` fails in every workspace with more than one worker, `bioimage-io` included.
 
-Name the client instead of picking the first match. (Only among the replicas of ONE app does it not matter which one answers.) Two workers are different machines with different GPUs and different apps, and a short form that resolves today stops working when somebody registers a second instance. Resolve the worker with the star form above or with `worker_service_id()` below, which both refuse an ambiguous match, and then ask that worker for the app's `websocket_service_id`.
+**Model Runner can run at two sites for a while.** Ask for it with `get_service("bioimage-io/model-runner", {"mode": "random"})`, which takes one of them, and use that one object for submitting and polling. Over HTTP and in the CLI every call looks the id up again, so while two run, take one full id for all calls of a job. Do not use the mode for Model Fine-tune, whose runs exist only at the site that trained them, nor for workers.
+
+For these, name the client instead of picking the first match. (Only among the replicas of ONE app does it not matter which one answers.) Two workers are different machines with different GPUs and different apps, and a short form that resolves today stops working when somebody registers a second instance. Resolve the worker with the star form above or with `worker_service_id()` below, which both refuse an ambiguous match, and then ask that worker for the app's `websocket_service_id`.
 
 ## Step 1's helper: resolve the worker over HTTP, never by RPC listing
 

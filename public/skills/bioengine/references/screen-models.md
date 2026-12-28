@@ -55,7 +55,7 @@ GENERAL = {"idealistic-eagle", "famous-sheep", "passionate-bug", "famous-fish",
 async def general_masks(mr, ft, model, img, **kwargs):
     """img: (H, W), one channel, any size (famous-fish: at most 565x807). Returns (H, W) labels."""
     if model.startswith("vit_"):                                # micro-SAM, in Model Fine-tune
-        return (await ft.infer(input_arrays=[img], model_type=model))[0]["output"]
+        return (await ft.infer(input_arrays=[await send(ft, img)], model_type=model))[0]["output"]
     h, w = img.shape
     if model == "famous-fish":                                  # one fixed size, no preprocessing of its own
         if h > 565 or w > 807:
@@ -67,11 +67,11 @@ async def general_masks(mr, ft, model, img, **kwargs):
         H, W, channels = max(256, h + -h % 8), max(256, w + -w % 8), 3
     x = np.pad(img, ((0, H - h), (0, W - w)), mode="reflect")
     x = np.repeat(x[None, None], channels, axis=1).astype("float32")
-    res = await run_infer(mr, model, x, **kwargs)
+    res = await run_infer(mr, model, await send(mr, x), **kwargs)
     return np.squeeze(next(iter(res.values())))[:h, :w].astype("int32")
 ```
 
-Send a large image as an upload, not inline ([run-models.md § 4](run-models.md#4-send-the-input-url-by-default)), with `get_upload_url` of the app you call. In the report and in `run_record.json`, write a Model Fine-tune model as `model-finetune:vit_l_lm`.
+`send` is the function from [run-models.md § 4](run-models.md#4-send-the-input-url-by-default): it uploads an image above about 2 MB to the app you call. In the report and in `run_record.json`, write a Model Fine-tune model as `model-finetune:vit_l_lm`.
 
 **When you do search the zoo** (another task, a specialist, or a wide search the user asked for):
 
@@ -117,9 +117,9 @@ for model_id in models:                             # models OUTSIDE
             if general:                             # returns labels already
                 labels = await general_masks(mr, ft, model_id, inputs, cache="reuse")
             else:
-                res = await run_infer(mr, model_id, {in_key: inputs}, cache="reuse")
+                res = await run_infer(mr, model_id, {in_key: await send(mr, inputs)}, cache="reuse")
                 labels = to_instance_labels(model_id, res[out_key])   # see below
-        except Exception as e:                      # an incompatible model is normal
+        except Exception as e:                      # an incompatible model, or a fault in to_instance_labels
             skipped[(model_id, stem)] = (str(e).strip() or repr(e)).splitlines()[-1]
             continue
         np.save(f"screen/pred/{model_id}/{stem}.npy", labels)

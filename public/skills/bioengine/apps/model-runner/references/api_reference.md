@@ -490,6 +490,8 @@ Over RPC these surface as the raised `ValueError` wrapped in the transport's rem
 
 **`result`'s value type is either an array or a presigned URL string, and from app version 2.11.25 the runner decides for you when it has to.** With `return_download_url=True` every output is a URL. With the default `false` an output comes back as the array itself **when the whole status payload still fits in one transport message**, and is converted to a URL automatically when it does not. So a large result no longer breaks the status read — it arrives as a URL you fetch.
 
+**Exception: a Model Runner deployed without a token** (`is_anonymous` in `get_status`; the public one has a token) cannot give download links. There a result over about 260 kB makes the request `failed`, `return_download_url=True` is refused, and over plain HTTP no array can be fetched.
+
 The threshold is a property of the transport, not of the model: a single Hypha RPC message is sent in one piece only up to 263,168 bytes, and the runner reserves a little of that for the message frame, leaving a **262,656-byte** budget.
 
 **That budget applies to the encoded status payload, not to the arrays alone** — it counts the outputs' bytes *plus* each array's header *plus* the surrounding status envelope. So the outputs' raw size (`sum(a.nbytes)`) settles only one side of the question:
@@ -514,7 +516,7 @@ Measured on the live app at 2.11.25, `affable-shark`, **no `return_download_url`
 
 for any result that stays inline, while the same job read over Hypha RPC returns normally. Measured anonymously on the live app at 2.11.25: `ambitious-ant`'s 262,144-byte output, which stays inline, gave HTTP `500` and RPC `completed`; `affable-shark`'s 663,552-byte output, which converts to a URL, gave HTTP `200 completed`. Note the shape of the trap — **the bigger result is the one HTTP can read.**
 
-**So over HTTP, keep passing `return_download_url=True`.** It is only on Hypha RPC that the flag became optional.
+**So over HTTP, keep passing `return_download_url=True`** (it is refused only by a Model Runner without a token, see above). It is only on Hypha RPC that the flag became optional.
 
 **What this means for you as a caller.** On Hypha RPC you no longer have to pass `return_download_url=True` to avoid a hang. But you must **branch on the value's type**, because the default path can hand you either:
 
@@ -546,7 +548,7 @@ Pass `return_download_url=True` when you want **one** shape unconditionally — 
 | `weights_format` | `str \| null` | No | `null` | Preferred weights format |
 | `default_blocksize_parameter` | `int \| null` | No | `null` | Override tiling block size |
 | `sample_id` | `str` | No | `"sample"` | Request identifier for logging |
-| `cache` | `"skip" \| "check" \| "reuse"` | No | `"check"` | Model-cache policy. `check` (default) does a freshness round-trip to the model artifact and reloads only if it changed; `skip` forces a full re-download/reload even if warm; `reuse` trusts the local cache / warm model with no round-trip. Reload timing surfaces in the `model_download` stage of `get_infer_status`. |
+| `cache` | `"skip" \| "check" \| "reuse"` | No | `"check"` | Model-cache policy. `check` (default) compares a published model with the zoo at most once a minute and reloads only if it changed, so for up to one minute after a new version is published the answer may still come from the version before; `skip` forces a full re-download/reload even if warm, and is the way to be sure of the newest version; `reuse` trusts the local cache / warm model with no round-trip. Reload timing surfaces in the `model_download` stage of `get_infer_status`. |
 
 ### Input Types
 
@@ -667,6 +669,8 @@ Shared progress dict — terminal when `completed_at` is not `null`, or equivale
   }
 }
 ```
+
+A result that cannot be stored for download makes the request `failed`, with the reason in `result["error"]`.
 
 **`queue_position` is `null` on a finished job, and `0` does NOT mean done.** It is non-`null` only
 while the job is in that stage, and there `0` means the job is EXECUTING, not that it is finished.
@@ -864,7 +868,9 @@ print(f"Valid: {result['success']}")
 |-----------|--------|----------|-------|
 | `.npy` | NumPy binary | All cases | Preserves exact shape and dtype; preferred format |
 | `.png` | PNG image | 2D uint8 images | Lossless; single-channel (grayscale) or 3-channel (RGB) |
-| `.tiff` / `.tif` | TIFF image | 2D/3D scientific images | Supports float32; larger file sizes |
+| `.tiff` / `.tif` | TIFF image | 2D/3D scientific images | Supports float32. All pages are read, see below |
 | `.jpeg` / `.jpg` | JPEG image | 2D RGB previews | Lossy compression; not recommended for analysis |
+
+**TIFF, by upload or by URL (from 2.11.39).** All pages are read. Two to eight channels arrive as `(height, width, channels)`, a stack as `(slices, height, width)`; colours of 16 bits stay `uint16`. A stack that no label marks as one and that has at most 8 slices may be taken for channels. Exception: several pages with a colour palette or inverted grey give the first page.
 
 **Recommendation**: Use `.npy` for all programmatic workflows. Use `.png`/`.tiff` only when the input is already in that format.

@@ -107,8 +107,8 @@ Supported `file_type` values for `get_upload_url`: `.npy`, `.png`, `.tiff`/`.tif
 | `inputs` | ndarray \| str \| dict | — | HTTPS URL, `get_upload_url` file path, raw array, or `{input_id: url/path/array}` for multi-input. |
 | `weights_format` | str \| null | null | `pytorch_state_dict` / `torchscript` / `onnx` / `tensorflow_saved_model`; auto if null. |
 | `default_blocksize_parameter` | int \| null | null | Override tiling block size (tiled models only). |
-| `return_download_url` | bool | false | Return presigned S3 URLs instead of raw arrays. |
-| `cache` | `skip`\|`check`\|`reuse` | `check` | Model-cache policy. `check` re-downloads only if the artifact changed; `skip` forces a full re-download/reload; `reuse` trusts the local cache / warm model. |
+| `return_download_url` | bool | false | Return presigned S3 URLs instead of raw arrays. Refused by a Model Runner deployed without a token. |
+| `cache` | `skip`\|`check`\|`reuse` | `check` | Model-cache policy. `check` looks for a new version at most once a minute and re-downloads only then; `skip` forces a full re-download/reload; `reuse` trusts the local cache / warm model. |
 
 ## `test` parameters
 

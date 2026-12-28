@@ -75,7 +75,8 @@ def declared_flags():
                 if isinstance(p, click.Option):
                     if getattr(p, "hidden", False):
                         continue
-                    opts |= set(p.opts) | set(p.secondary_opts)
+                    # Every command has --help; `call` declares its own, the others get click's.
+                    opts |= (set(p.opts) | set(p.secondary_opts)) - {"-h", "--help"}
                 elif isinstance(p, click.Argument):
                     # the metavar, because that is what the page prints
                     try:

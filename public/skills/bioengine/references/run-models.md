@@ -20,12 +20,12 @@ import asyncio
 from hypha_rpc import connect_to_server
 
 server = await connect_to_server({"server_url": "https://hypha.aicell.io"})
-mr = await server.get_service("bioimage-io/model-runner")
+mr = await server.get_service("bioimage-io/model-runner", {"mode": "random"})   # works also while it runs at two sites
 ```
 
 From the shell the same id works: `bioengine call bioimage-io/model-runner <method> --args '{...}' --json`. The CLI does not poll for you.
 
-If `get_service` raises `Multiple services found`, a second Model Runner is registered in the workspace. Resolve one worker's registration as shown in [model-runner.md § Service ID — discover before calling](../apps/model-runner/model-runner.md#service-id--discover-before-calling).
+Submit and poll through the same `mr`: a request is known only at the site that took it. If you leave out the mode and `get_service` raises `Multiple services found`, a second Model Runner is registered in the workspace. To name one of them, see [model-runner.md § Service ID — discover before calling](../apps/model-runner/model-runner.md#service-id--discover-before-calling).
 
 ## 2. Choose the model
 
@@ -93,22 +93,31 @@ Full input table, multi-input dict form and the error strings: [model-runner.md 
 | How | When |
 |---|---|
 | an `https://` URL the worker can fetch | default |
-| `get_upload_url` + HTTP PUT, then pass the returned `file_path` | a local file, any size over a few MB |
-| an inline `np.ndarray` | a single small tile or a shape check; keep it under 16 MB |
+| `get_upload_url` + HTTP PUT, then pass the returned `file_path` | a local file, and **every array above about 2 MB** |
+| an inline `np.ndarray` | a small tile or a shape check, below about 2 MB |
 
-The upload contract. The names are not guessable, so copy them:
+An array inside the call costs the shared server more than twice the work of an upload. This function decides by size, and works for Model Runner and Model Fine-tune. The names are not guessable, so copy it:
 
 ```python
 import io, urllib.request, numpy as np
-slot = await mr.get_upload_url(file_type=".npy")   # one of .npy .png .tif .tiff .jpg .jpeg
-buf = io.BytesIO(); np.save(buf, arr)               # -> {"upload_url": ..., "file_path": ...}
-urllib.request.urlopen(urllib.request.Request(
-    slot["upload_url"], data=buf.getvalue(), method="PUT",
-    headers={"Content-Type": "application/octet-stream"}))
-inputs = slot["file_path"]                          # pass the PATH, not the URL
+
+async def send(app, arr):
+    """What to pass as input: a small array as it is, a larger one as an uploaded file."""
+    if isinstance(arr, str) or arr.nbytes < 2_000_000:      # a string is a URL or a file_path
+        return arr
+    slot = await app.get_upload_url(file_type=".npy")   # one of .npy .png .tif .tiff .jpg .jpeg
+    buf = io.BytesIO(); np.save(buf, arr)                # -> {"upload_url": ..., "file_path": ...}
+    urllib.request.urlopen(urllib.request.Request(
+        slot["upload_url"], data=buf.getvalue(), method="PUT",
+        headers={"Content-Type": "application/octet-stream"}))
+    return slot["file_path"]                             # the PATH, not the URL
+
+inputs = await send(mr, arr)
 ```
 
 A slot expires after one hour, so request it just before the upload. Uploading works anonymously when the runner itself has storage access: `(await mr.get_status())["s3_upload_available"]` says so. The shell version with `curl` is in [model-runner.md § Uploading a local image — the full contract](../apps/model-runner/model-runner.md#uploading-a-local-image--the-full-contract).
+
+**A TIFF by URL or upload** is read whole, with all pages: two to eight channels arrive as `(height, width, channels)`, a stack as `(slices, height, width)`. Bring it into the model's axes yourself, best as `.npy`. Details: [api_reference.md § `get_upload_url` — Supported File Formats](../apps/model-runner/references/api_reference.md#get_upload_url--supported-file-formats).
 
 Inputs larger than a few hundred MB: tile or use a pyramid level. A single call into the app is capped at 600 s, including fetching the input.
 
@@ -153,11 +162,11 @@ prob = result[out_key]
 What the helper relies on:
 
 - **`infer` can raise instead of returning an id.** It checks the input against the model before it queues anything, so a wrong size or channel count raises from the submit and no job exists. Wrap the submit, and also check the polled state: the size pre-check is skipped for the Cellpose 4 models and when you pass `default_blocksize_parameter`, and both pre-checks were skipped when the status carries a top-level `checks_skipped`.
-- **`return_download_url=True` returns each output as a presigned `.npy` URL.** It makes the result type predictable and is required on the HTTP route. With `curl`, pass `--compressed` and quote the URL, or you save the gzip body instead of the array.
+- **`return_download_url=True` returns each output as a presigned `.npy` URL.** It makes the result type predictable and is required on the HTTP route. A Model Runner deployed without a token refuses it (`is_anonymous` in `get_status`; the public one has a token). With `curl`, pass `--compressed` and quote the URL, or you save the gzip body instead of the array.
 - **The status fields.** The stage timestamps and the queue position are under `st["stages"]`, not at the top level. The result is `{output_key: value}` or `{"error": "..."}`.
 - **Abandoning a request.** Call `cancel_request(request_id=...)` whenever you stop waiting, so the queued job does not run for nobody.
 - **Expiry.** A finished request is kept for 1 hour. Poll it through to completion. A later `get_infer_status` raises `KeyError`.
-- **Many images, one model.** Pass `cache="reuse"` after the first successful run. The default `"check"` re-verifies the model package on every call.
+- **Many images, one model.** Pass `cache="reuse"` after the first successful run. The default `"check"` compares a published model with the zoo at most once a minute, so for up to a minute after a new version is published the answer may come from the old one. `cache="skip"` takes the newest for sure.
 
 How busy the service is: `(await mr.get_status())["queue"]["unfinished"]`. Field-by-field reference: [model-runner.md § `get_status()["queue"]` — how busy the service is, without polling every job](../apps/model-runner/model-runner.md#get_statusqueue--how-busy-the-service-is-without-polling-every-job) (fetch that section only).
 

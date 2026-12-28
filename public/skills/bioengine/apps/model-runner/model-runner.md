@@ -80,7 +80,7 @@ from hypha_rpc import connect_to_server
 
 async def main():
     server = await connect_to_server({"server_url": "https://hypha.aicell.io"})
-    mr = await server.get_service("bioimage-io/model-runner")
+    mr = await server.get_service("bioimage-io/model-runner", {"mode": "random"})
 
     hits = await mr.search_models(keywords=["nuclei segmentation"], limit=5)
 
@@ -130,7 +130,7 @@ The model-runner is deployed on one or more BioEngine workers in the `bioimage-i
 
 **`bioimage-io/model-runner` is callable.** On app 2.11.25 the short id exposes all 15 service methods (`infer`, `get_infer_status`, `search_models`, `get_model_rdf`, `get_status`, …) over Hypha RPC, over `bioengine call`, and as the HTTP base `https://hypha.aicell.io/bioimage-io/services/model-runner/…`. There is **no** `offer` key on it. Use it for any method, from Python, from `bioengine call`, or over HTTP.
 
-⚠ **The short id resolves while exactly ONE model-runner is registered in the workspace.** The short form asks for `<workspace>/*:model-runner`, so a *second registration* makes it raise `AssertionError: Multiple services found` (see [references/service_ids.md](../../references/service_ids.md#multiple-services-found-what-the-short-form-actually-asks-for)). What does **not** create one is scaling: measured on app 2.11.25 with **3 Ray Serve replicas serving, there is still exactly 1 Hypha registration**, because the app registers once and Ray load-balances behind it. A second *worker* running model-runner, or a second deployment of the app under another `application_id`, is what adds one. If you ever see `Multiple services found`, resolve the per-replica id with the recipe below.
+⚠ **The short id resolves while exactly ONE model-runner is registered in the workspace.** The short form asks for `<workspace>/*:model-runner`, so a *second registration* makes it raise `AssertionError: Multiple services found` (see [references/service_ids.md](../../references/service_ids.md#multiple-services-found-what-the-short-form-actually-asks-for)). What does **not** create one is scaling: measured on app 2.11.25 with **3 Ray Serve replicas serving, there is still exactly 1 Hypha registration**, because the app registers once and Ray load-balances behind it. A second *worker* running model-runner, or a second deployment of the app under another `application_id`, is what adds one. If you ever see `Multiple services found`, ask with `{"mode": "random"}` as the second argument of `get_service` and keep that one object for the whole job, or resolve the per-replica id with the recipe below.
 
 **No credential is needed for any of this.** Every model-runner call on this page — `search_models`, `get_model_rdf`, `get_model_documentation`, `infer`, `get_infer_status`, `get_status` — works **anonymously** on app 2.11.25. Connect with no `token` key at all; a *stale* token is worse than none, because it fails with `Authentication error: Signature verification failed` and a hint pointing at the service rather than at your shell. (A token is needed to *deploy* an app or write to a workspace, not to call this one.)
 
@@ -229,15 +229,15 @@ source: the only `MAX_*` ceiling anywhere in it governs the conda environment ca
 (`CONDA_ENV_CACHE_MAX_GB`), not your data. So an oversized input does **not** come back as a clean
 "too large" error — it degrades instead: a slow call, a saturated admission slot, a result you
 cannot read, or a replica under memory pressure that every other caller is sharing. The numbers
-below are **advisory ceilings, not limits the service will enforce for you** — and the 16 MB /
-64 MB figures are a judgement with a safety margin, **not measured**. The size at which `infer`
-actually fails has not been established.
+below are **advisory ceilings, not limits the service will enforce for you**. The 2 MB line is about
+cost: above it an array inside the call costs the shared server more than twice as much as an upload.
+The size at which `infer` actually fails has not been established.
 
 | how you pass `inputs` | how the bytes travel | advisory ceiling |
 |---|---|---|
-| `get_upload_url()` + HTTP PUT, then `inputs="<file_path>"` | **straight to object storage over HTTP, bypassing the Hypha websocket** — the presigned URL is Hypha's own S3 proxy (`https://hypha.aicell.io/s3/...`), so it bypasses the websocket and the app, not Hypha | **the go-to way for anything over ~16 MB** — but it ends in the SAME place as a direct URL: `infer` resolves a `file_path` through the same loader, which fetches it and reads the whole response into memory. So the binding bound is the **entry replica's 4 GiB, shared by every caller**, not the size of the PUT. Not measured; tile or pyramid rather than relying on a single large object |
+| `get_upload_url()` + HTTP PUT, then `inputs="<file_path>"` | **straight to object storage over HTTP, bypassing the Hypha websocket** — the presigned URL is Hypha's own S3 proxy (`https://hypha.aicell.io/s3/...`), so it bypasses the websocket and the app, not Hypha | **the go-to way for anything over about 2 MB** — but it ends in the SAME place as a direct URL: `infer` resolves a `file_path` through the same loader, which fetches it and reads the whole response into memory. So the binding bound is the **entry replica's 4 GiB, shared by every caller**, not the size of the PUT. Not measured; tile or pyramid rather than relying on a single large object |
 | a direct `https://` URL | fetched **during your call, by the entry replica**: `infer` resolves a URL synchronously before it queues anything, reads the whole response into memory and decodes it | bounded by the **entry replica's 4 GiB, shared by every caller** — this path avoids the queued-proxy cost but NOT the shared-memory constraint below. Not measured; treat a few hundred MB as the point to tile or pyramid instead |
-| `inputs=<np.ndarray>` inline | across the **one** Hypha websocket that app's proxy owns, in 256 KB chunks | keep under **16 MB**; do not exceed **64 MB** |
+| `inputs=<np.ndarray>` inline | across the **one** Hypha websocket that app's proxy owns, in 256 KB chunks | keep under about **2 MB** |
 
 `get_upload_url` depends on **the runner's** credentials, not yours. It is refused when that
 model-runner was deployed without a token — the refusal says so, naming
@@ -447,7 +447,11 @@ that `result`'s value type is **no longer predictable from the flag alone** — 
 helper below does the latter and fetches the array for you, which is still the simplest thing to
 write.
 
-⛔ **Over the HTTP route, keep passing `return_download_url=True`.** An inline (under-budget) result
+**Exception: a Model Runner deployed without a token** (`is_anonymous` in `get_status`; the public one has
+a token) cannot give download links. There a result over about 260 kB makes the request `failed`,
+`return_download_url=True` is refused, and over plain HTTP no array can be fetched.
+
+⛔ **Over the HTTP route, keep passing `return_download_url=True`** (except there). An inline (under-budget) result
 is raw bytes, which have no JSON encoding at any length, so `get_infer_status` over HTTP still
 answers `500 {"detail":"TypeError: Object of type bytes is not JSON serializable"}` — while the same
 job read over RPC returns normally. Measured anonymously at 2.11.25, polling the same job on both
@@ -653,6 +657,16 @@ out, and the right one depends on how many jobs you have:
   `bioimage-io/model-runner`.
 
 Nothing in a client can make the public queue shorter. Those two can.
+
+### What a model may do while it runs
+
+A model's code runs with fewer rights: no network connection, one hour at most, 8 GB of results at
+most. `get_status()["limits"]` says `in force`, or the reason why not.
+
+- **A model cannot download files while it runs.** Name each file in `rdf.yaml` with its https address
+  and `sha256`. Model Runner fetches it before the start.
+- **The first test in a model's own environment** (`custom_environment=True`) builds that environment
+  anew, so it takes longer than before.
 
 ### `get_status()["queue"]` — how busy the service is, without polling every job
 
@@ -1250,9 +1264,10 @@ bioengine call bioimage-io/model-runner get_test_status --args "{\"test_run_id\"
 bioengine call bioimage-io/model-runner test --args '{"model_id": "ambitious-ant", "cache": "skip"}' --json
 ```
 
-> **`cache` matters more on repeated `infer` than on `test`.** The default `"check"` re-verifies
-> the cached model package against upstream on EVERY call, which is paid per call when you drive
-> one model over many tiles or many images. Measured on a tiled 768x1024 run: `cache="reuse"`,
+> **`cache` matters more on repeated `infer` than on `test`.** For `infer` the default `"check"`
+> compares a published model with the zoo at most once a minute (from 2.11.39; before, on EVERY call).
+> For up to one minute after a new version is published, the answer may still come from the version
+> before: use `cache="skip"` to be sure of the newest one. `test` looks every time by default. Measured before 2.11.39 on a tiled 768x1024 run: `cache="reuse"`,
 > plus a bounded fan-out of 4 concurrent tiles, took one image from about 30 s per 256x256 tile to
 > 277 s for the whole image. Use `"reuse"` once you have run the model successfully at least once.
 

@@ -40,16 +40,19 @@ Arguments:
 Options:
   --args JSON          Arguments as a JSON object: '{"key": "val", "n": 10}'
   --arg KEY=VALUE      Individual argument (auto-typed: int/float/bool/str). Repeat for multiple.
-  --list-methods       List available methods without calling one
+  --list-methods       List the methods, with the first sentence of each
   --json               Output as JSON (auto-enabled when stdout is not a TTY)
   --token TOKEN        Auth token (or HYPHA_TOKEN env var)
 ```
 
+**Read a method's help before the first call:** `bioengine call <id> <method> --help` prints its description, parameters, types and defaults, with `--json` its schema (from 0.16.207; an older version prints only the general help). Some methods return a request id to ask with, not the result.
+
 **Examples:** (`get_status` and `search_models` are real model-runner methods. There is no `ping` and no `search` — both exit 1 with `Method '…' not found`. `--list-methods` is the authority.)
 
 ```bash
-# Discover methods
+# Discover methods, then read one
 bioengine call bioimage-io/model-runner --list-methods
+bioengine call bioimage-io/model-runner infer --help
 
 # Call with no arguments
 bioengine call bioimage-io/model-runner get_status --json
