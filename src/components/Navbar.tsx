@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import LoginButton from './LoginButton';
 import { BiCube } from 'react-icons/bi';
@@ -12,6 +12,9 @@ const Navbar: React.FC = () => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
+
+  // Whatever led to another page, such as Logout or the logo, the menu does not cover it.
+  useEffect(() => { setIsMobileMenuOpen(false); }, [location.pathname]);
 
   const isActivePath = (path: string): boolean => {
     return location.pathname.startsWith(path);
@@ -185,7 +188,11 @@ const Navbar: React.FC = () => {
             <div className="border-t border-blue-200/50 my-4"></div>
 
             {/* Add Login button to mobile menu */}
-            <div className="px-4 py-2">
+            <div
+              className="px-4 py-2"
+              // A link to the page that is open already changes nothing in the address.
+              onClick={(event) => { if ((event.target as Element).closest('a[href]')) setIsMobileMenuOpen(false); }}
+            >
               <LoginButton variant="menu" />
             </div>
           </div>
