@@ -146,3 +146,47 @@ describe('a login requested by another part of the page', () => {
     expect(login).toHaveBeenCalledTimes(1);
   });
 });
+
+it('a login that ends with a failure after a later one went through takes nothing away', async () => {
+  const ends: Array<{ fail: () => void; succeed: () => void }> = [];
+  mockStore = {
+    ...baseStore(),
+    client: { login: ({ login_callback }: any) => {
+      login_callback({ login_url: 'https://example.org/login?key=1' });
+      return new Promise((resolve, reject) => { ends.push({ fail: () => reject(new Error('Login timeout')), succeed: () => resolve('a-token') }); });
+    } },
+  };
+  const open = jest.spyOn(window, 'open').mockReturnValue(null);
+  renderMenu();
+  await userEvent.click(within(await openMenu()).getByRole('button', { name: 'Login' }));
+  await userEvent.click(within(await openMenu()).getByRole('button', { name: 'Log in again' }));
+  expect(ends).toHaveLength(2);
+  ends[1].succeed();
+  await waitFor(() => expect(localStorage.getItem('token')).toBe('a-token'));
+  ends[0].fail();
+  await new Promise((done) => { setTimeout(done, 50); });
+  expect(localStorage.getItem('token')).toBe('a-token');
+  open.mockRestore();
+});
+
+it('says nothing of a switch that failed once somebody is logged in, whichever button they used', async () => {
+  mockStore = { ...loggedIn('first@example.org'), client: { login: () => Promise.reject(new Error('Login timeout')) } };
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+  const open = jest.spyOn(window, 'open').mockReturnValue({ location: {}, close: () => {} } as any);
+  const both = () => <MemoryRouter initialEntries={['/models']}><LoginButton variant="menu" /><LoginButton /></MemoryRouter>;
+  const page = render(both());
+  await userEvent.click(screen.getAllByRole('button', { name: /User profile menu/ })[0]);
+  const { client } = mockStore;
+  const switchEntry = within(document.getElementById('user-dropdown') as HTMLElement).getByRole('button', { name: /^Switch account/ });
+  mockStore.logout = jest.fn(async () => { mockStore = { ...baseStore(), client }; page.rerender(both()); });
+  await userEvent.click(switchEntry);
+  expect(await screen.findByRole('alert')).toHaveTextContent('You are logged out.');
+
+  // The login of the other button.
+  mockStore = loggedIn('second@example.org');
+  page.rerender(both());
+  if (!document.getElementById('user-dropdown')) await openMenu();
+  expect(within(document.getElementById('user-dropdown') as HTMLElement).getByText('second@example.org')).toBeInTheDocument();
+  expect(screen.queryByRole('alert')).toBeNull();
+  open.mockRestore();
+});
