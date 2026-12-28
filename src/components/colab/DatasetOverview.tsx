@@ -2822,10 +2822,15 @@ print("Service registered successfully", end='')
           {selectedStem && !statsViewOpen && imageRows.find((r) => r.stem === selectedStem)?.isCloud && (
             <div className="mt-3 flex items-center justify-between gap-3">
               <p className="text-xs text-gray-500 truncate" title={selectedStem}>{selectedStem}</p>
+              {labels?.length === 0 && (
+                <p className="ml-auto text-xs text-gray-500 shrink-0">Add a label first.</p>
+              )}
+              {/* The annotate page cannot open without a label, so the button
+                  waits for one, also while the labels are still being read. */}
               <button
                 onClick={() => navigateToAnnotate(navigate, artifactId, selectedLabel, selectedStem)}
                 data-testid="annotate-image"
-                disabled={isSavingSplit}
+                disabled={isSavingSplit || !selectedLabel}
                 className="disabled:opacity-50 disabled:cursor-not-allowed shrink-0 px-3.5 py-1.5 border border-gray-200 bg-white text-gray-700 rounded-lg hover:border-purple-300 hover:bg-purple-50 active:scale-[0.97] text-sm font-medium transition-[background-color,border-color,transform] duration-150"
               >
                 Annotate this image

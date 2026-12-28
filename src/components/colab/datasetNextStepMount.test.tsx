@@ -220,6 +220,28 @@ describe('pressing it does what it says', () => {
   });
 });
 
+describe('annotating one image needs a label', () => {
+  const select = async () => userEvent.click((await screen.findAllByTitle('a'))[0]);
+
+  it('cannot be pressed without a label, and says why', async () => {
+    world({ images: ['a', 'b'], labels: [], collaborators: 1, annotated: [] });
+    mountIt();
+    await screen.findByTestId('dataset-next-step-add-labels');
+    await select();
+    expect(screen.getByTestId('annotate-image')).toBeDisabled();
+    expect(screen.getByText('Add a label first.')).toBeInTheDocument();
+  });
+
+  it('can be pressed once there is one', async () => {
+    world({ images: ['a', 'b'], labels: ['cells'], collaborators: 0, annotated: [] });
+    mountIt();
+    await screen.findByTestId('dataset-next-step-annotate');
+    await select();
+    await waitFor(() => expect(screen.getByTestId('annotate-image')).toBeEnabled());
+    expect(screen.queryByText('Add a label first.')).toBeNull();
+  });
+});
+
 describe('what the strip does NOT do', () => {
   it('stays away until the page knows enough to say something', async () => {
     // Every call left pending, so every count is absent. The rule answers
