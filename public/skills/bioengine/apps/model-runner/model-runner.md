@@ -1699,12 +1699,14 @@ ch = next((a for a in rdf["inputs"][0]["axes"] if a.get("type") == "channel"), N
 need = len(ch.get("channel_names") or []) if ch else None     # 3 for Cellpose-SAM
 ```
 
-**What to put into the other channels depends on the model.** For a grayscale image use the first channel and leave the other two empty, as Cellpose itself does. On most images it makes no difference; on some unstained cells copying the channel cost 0.03 to 0.13 F1.
+**What to put into the other channels depends on the model.** For Cellpose-SAM: for a grayscale image use the first channel and leave the other two empty, as Cellpose itself does. On most images it makes no difference; on some unstained cells copying the channel cost 0.03 to 0.13 F1.
 
 ```python
 g = arr1.astype("float32")                             # 2-D, (y, x)
-x = np.stack([g, 0 * g, 0 * g])[None]                  # Cellpose-SAM: idealistic-eagle
-x = np.repeat(g[None, None], 3, axis=1)                # Cellpose-DINO: famous-sheep, passionate-bug, as they say themselves
+if model_id == "idealistic-eagle":                     # Cellpose-SAM
+    x = np.stack([g, 0 * g, 0 * g])[None]
+elif model_id in ("famous-sheep", "passionate-bug"):   # Cellpose-DINO, as their descriptions say
+    x = np.repeat(g[None, None], 3, axis=1)
 ```
 
 For another model with three channels, its description decides. Record which one you used beside the result.

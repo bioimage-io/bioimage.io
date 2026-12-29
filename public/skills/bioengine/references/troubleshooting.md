@@ -266,7 +266,7 @@ Testing, running and deploying use the published version. Do not pass `stage=Tru
 The model's output extent is fixed. Tile the image to the declared input size yourself.
 
 ### A single-channel image is refused by a Cellpose-SAM model
-These models declare exactly 3 channels. Repeat the grey channel three times before sending; the runner does not reshape.
+It declares exactly 3 channels. Put the image into the first one and leave the other two empty: `np.stack([g, 0 * g, 0 * g])[None]`. The Cellpose-DINO models want the channel copied instead. Both, with the reason: [run-models.md § 3](run-models.md#3-shape-the-input-to-what-the-model-declares).
 
 ### Job `state: failed` with `result.error` starting `Runtime busy, retry later:`
 The runner is saturated. Retry later; nothing is wrong with the model or input.
