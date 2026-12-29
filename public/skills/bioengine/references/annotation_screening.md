@@ -149,7 +149,7 @@ One generic label is all a screening needs. Label names must match `^[a-z0-9._-]
 https://bioimage.io/#/colab/annotate?session_id=<alias>&label=screening
 ```
 
-Give the user that URL (with their `<alias>` substituted) and ask them to annotate every object in each image and press **Save Annotation** per image. Annotation quality directly becomes screening ground truth, so completeness matters more than speed.
+Give the user that URL (with their `<alias>` substituted) and ask them to annotate every object in each image and press **Save Annotation** per image. Annotation quality directly becomes screening ground truth, so completeness matters more than speed. If the same images will train a model, a half annotated one can make it worse than no training: see [fine-tune.md § Before you start](fine-tune.md#before-you-start).
 
 To check progress without nagging the user, list the label folder (annotations appear as timestamped files as each image is saved):
 

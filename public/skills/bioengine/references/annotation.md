@@ -26,7 +26,7 @@ Follow [annotation_screening.md](annotation_screening.md) step by step; it has t
 2. Create a staged `dataset` artifact in `bioimage-io/colab-annotations` with the user's token, alias `annotation-<base36 time>-<4 random>`, `manifest.owner` set to the user, and a description holding the task and the start date and time (that is how the user tells two datasets apart). Never commit it, and never make it public: the user shares it from the page if they want to.
 3. Upload each PNG to `images/<stem>.png` with `put_file`.
 4. Register it with the `annotation-broker` service (`register_dataset`, then `create_label` with one lower-case label name such as `screening`).
-5. Give the user `https://bioimage.io/#/colab/annotate?session_id=<alias>&label=<label>` and ask them to annotate every object in each image and press **Save Annotation** per image.
+5. Give the user `https://bioimage.io/#/colab/annotate?session_id=<alias>&label=<label>` and ask them to annotate every object in each image and press **Save Annotation** per image. For images that will train a model: a half annotated image can make the model worse than no training. If time is short, have the user finish a small region completely, then crop image and mask to it before training ([numbers](fine-tune.md#before-you-start)).
 6. Read the masks back (below).
 
 ## Index route: annotate images where they live

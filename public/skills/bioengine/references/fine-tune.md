@@ -8,6 +8,16 @@ Read this when: the user wants a better segmentation model than an off-the-shelf
 - **From 10 annotated images on, hold out** 20 %, at least 3, as the intake says. Keep them out of `start_training` entirely: not in `train_images`, and not in `val_images` either. Train on the rest; score on the held-out images only. (Below 10 images in `train_images` the app holds none back for validation. The comparison on your held-out images still stands.)
 - **Fewer than 10: train on all of them**, and compare as in [Few annotated images](#few-annotated-images).
 - **Labels are dense instance masks**: a 2-D integer map, one id per object, every object in the image annotated. `.tif`, `.png`, `.npy`, or a `.geojson` FeatureCollection of polygons in image pixels `(x, y)` with the origin at the top-left and y increasing downward. A y-up GeoJSON rasterises mirrored and trains on wrong masks without any error: flip y before uploading. Masks from the browser annotation page are RGB-packed PNGs, not label images: decode them with `decode_mask` ([annotation.md § Read the masks back](annotation.md#read-the-masks-back)) and pass the arrays. Passed as they are, preflight refuses them with `label is not 2-D`.
+- **Outline every cell in the region that trains. If time is short, outline a small region completely and crop the image (and its mask) to it.** A blank part with cells in it teaches the model to miss them. Look at each image with its mask before you train, and ask the user about blank parts that hold cells. Measured as F1 at IoU 0.5 with Cellpose-SAM, three training images and simulated faults, mean of 14 image sets:
+
+  | Training images | Result |
+  |---|---|
+  | A quarter of each annotated, the rest left blank | 0.43 **below the untouched model** |
+  | The same quarter, image cropped to it | 0.02 below complete annotation |
+  | 10 % of the cells without an outline, at random | 0.03 below complete annotation |
+  | 30 % of the cells without an outline, at random | 0.14 below complete annotation, nearly the whole gain of the training |
+
+  Not tested: other models, more images, and the cells people really overlook (faint, small, crowded).
 - No annotations yet: see [annotation.md](annotation.md) to have the user annotate in the browser.
 - A model family this app does not train: see [add-trainer.md](add-trainer.md).
 - Several sites training one model without sharing their images: see [community-training.md](community-training.md).
