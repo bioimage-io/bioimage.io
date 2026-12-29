@@ -5,11 +5,22 @@ Read this when: the user wants a better segmentation model than an off-the-shelf
 
 ## Before you start
 
-- **The intake decides the held-out images.** Keep them out of `start_training` entirely: not in `train_images`, and not in `val_images` either, because the validation split picks the checkpoint. Train and validate on the rest; score on the held-out images only.
+- **From 10 annotated images on, hold out** 20 %, at least 3, as the intake says. Keep them out of `start_training` entirely: not in `train_images`, and not in `val_images` either. Train and validate on the rest; score on the held-out images only.
+- **Fewer than 10: train on all of them**, and compare as in [Few annotated images](#few-annotated-images).
 - **Labels are dense instance masks**: a 2-D integer map, one id per object, every object in the image annotated. `.tif`, `.png`, `.npy`, or a `.geojson` FeatureCollection of polygons in image pixels `(x, y)` with the origin at the top-left and y increasing downward. A y-up GeoJSON rasterises mirrored and trains on wrong masks without any error: flip y before uploading. Masks from the browser annotation page are RGB-packed PNGs, not label images: decode them with `decode_mask` ([annotation.md § Read the masks back](annotation.md#read-the-masks-back)) and pass the arrays. Passed as they are, preflight refuses them with `label is not 2-D`.
 - No annotations yet: see [annotation.md](annotation.md) to have the user annotate in the browser.
 - A model family this app does not train: see [add-trainer.md](add-trainer.md).
 - Several sites training one model without sharing their images: see [community-training.md](community-training.md).
+
+## Few annotated images
+
+With fewer than 10 images the app trains on every one and measures no quality; its reply says so in `quality_note`. Holding out 3 of 3 leaves nothing to train on. Choose one way to compare the tuned model with the untouched one, best first, and write it into the intake:
+
+1. **A further image.** The user annotates one or two more, which are never trained on.
+2. **Leave one out in turn.** Train once without each image and score that run on the image it did not see. Average the scores for both models, then train on all images for the model you hand over. With 3 images that is 4 trainings.
+3. **By eye.** Show the user the outlines of both models on images that did not train. This is no measurement: report it as the user's judgement.
+
+**Keep the untouched model when the tuned one is not better.** Trained on ONE image, a model can get worse. From three images on, training helped on most of the image sets we tried, not on all, and it brings little where the untouched model already does well. Say how few images the comparison rests on.
 
 ## Connect
 
@@ -52,19 +63,20 @@ Local files: call `get_upload_url(file_type=".tif")` (or `.npy`, `.png`), PUT th
 ```python
 run = await ft.start_training(
     train_images=train_imgs, train_labels=train_lbls,
-    val_images=val_imgs, val_labels=val_lbls,   # optional; else val_fraction=0.2 of train
     model_type="cpsam",
-    n_epochs=20,
     diam_mean=30.0,             # cellpose only: mean object diameter in pixels
-    metrics=["loss", "instance"],  # cellpose only; "instance" needs val images
     label="nuclei-run-1",
-)
+)                               # no n_epochs: the app sets the length
 sid = run["session_id"]
+print(run.get("n_steps"), run.get("expected_minutes"), run.get("length_warning"), run.get("quality_note"))
 st = await ft.get_training_status(session_id=sid)
 ```
 
+- **Leave `n_epochs` out.** The app then trains 5 epochs, but at least 500 steps, however few the images are. A number you give is used as it is: 20 epochs on 3 images are 60 steps, which hardly change the model. Set it only for a very large set, to repeat a published run, or when `st["length_warning"]` or the comparison shows that a run was too short. The reply and the status name the steps (`n_steps`) and, for Cellpose-SAM, the minutes to expect (`expected_minutes`).
+- **Validation:** from 10 images on the app holds a fifth back by itself. Give `val_images` and `val_labels` to choose them; `metrics=["loss", "instance"]` (cellpose only) then measures on them.
 - `status` is one of `PREPARING`, `QUEUED` (another run holds the one training slot), `TRAINING`, `COMPLETED`, `FAILED`, `STOPPED`. Poll every 30 to 60 s, with a deadline: a run that was `QUEUED` when the app restarted stays `QUEUED` for ever, so stop it and start again. A bounded loop to copy: [model-finetune.md § Train, watch, serve](../apps/model-finetune.md#train-watch-serve).
 - micro-SAM knobs: `n_objects_per_batch` (the main GPU-memory knob, default 8) and `patch_size` (default 512). The cellpose knobs are `diam_mean` and, for `cpdino` and `cpdino-vitb` only, `train_tile_size` (`cpsam` accepts 256 and nothing else).
+- From app version 0.30.94 a Cellpose training starts from the exact weights and no longer from rounded ones, so results differ slightly from those of earlier versions.
 - A COMPLETED micro-SAM run may show `n_epochs_completed < n_epochs`. That is early stopping, not truncation.
 - `val_reused_train: true` in the status means no validation set could be split off, so the in-app metrics were measured on training data.
 - `stop_training(session_id=sid)` requests cancellation. The current epoch may finish first.
@@ -72,9 +84,9 @@ st = await ft.get_training_status(session_id=sid)
 
 The trained model is used through its `session_id`. Give it to the user with your report, and say that it works like a key: whoever has it can run the model, and it cannot be taken back. Do not write it into anything that is published. Do not train again to use the model or to pass it on (section 5).
 
-## 4. Compare with zero-shot on the held-out images
+## 4. Compare with zero-shot on images that did not train
 
-The in-app `instance_metrics` are a progress signal. The verdict comes from the held-out images, scored the same way for both models (`send` is in [run-models.md § 4](run-models.md#4-send-the-input-url-by-default)):
+The in-app `instance_metrics` are a progress signal. The verdict comes from the held-out images (or the further image, or the one left out), scored the same way for both models (`send` is in [run-models.md § 4](run-models.md#4-send-the-input-url-by-default)):
 
 ```python
 import numpy as np
@@ -93,7 +105,7 @@ python scripts/score.py masks --pred pred_base  --truth truth --iou 0.5
 python scripts/score.py masks --pred pred_tuned --truth truth --iou 0.5 --goal <base F1> --beat --planned <n held out>
 ```
 
-Report by the [check before reporting success](../SKILL.md): the fine-tuned F1, the zero-shot F1, "n run of n planned" and the goal. `--beat` makes a tie with zero-shot count as not met. Take `<base F1>` from the JSON line score.py prints for the zero-shot run, not from the rounded report line: a rounded-down baseline can turn a tie into a pass. When the fine-tuned model does not beat zero-shot, the goal is not met. Say so, with both numbers.
+Report by the [check before reporting success](../SKILL.md): the fine-tuned F1, the zero-shot F1, "n run of n planned" and the goal. `--beat` makes a tie with zero-shot count as not met. Take `<base F1>` from the JSON line score.py prints for the zero-shot run, not from the rounded report line: a rounded-down baseline can turn a tie into a pass. When the fine-tuned model does not beat zero-shot, the goal is not met. Say so, with both numbers, and hand over the untouched model.
 
 ## 5. Use or ship the model
 

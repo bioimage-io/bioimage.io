@@ -31,7 +31,7 @@ Scoring needs one instance-label array per held-out image: `0` is background and
 1. Score **Cellpose-SAM** on about three annotated images.
 2. If it meets the threshold, keep it. Do not search further.
 3. If it scores poorly, look at its outlines and at the channels you sent ([run-models.md § 3](run-models.md#3-shape-the-input-to-what-the-model-declares)): a wrong channel mix looks like a bad model. Then score the other general models below on the same images.
-4. If none meets the threshold, fine-tune on the user's annotated images ([fine-tune.md](fine-tune.md)). Keep the held-out images out of the training, so more images need annotating.
+4. If none meets the threshold, fine-tune on the user's annotated images ([fine-tune.md](fine-tune.md)). With fewer than 10, all of them train, and the comparison needs a further one or another way: [fine-tune.md § Few annotated images](fine-tune.md#few-annotated-images).
 
 Searching the whole zoo is **not** the default. Add a specialist only when its description names exactly the user's structure (and image type), or when the user asks for a wide search. Restoration and denoising have no general model here: search for those.
 

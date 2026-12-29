@@ -3,7 +3,7 @@ name: bioengine
 description: Run, screen, fine-tune and build bioimage analysis on BioEngine. Use when asked to segment, count, restore or track cells (also live, during acquisition) in images with BioImage Model Zoo models, to rank models on annotated images or by eye in a gallery of raw images, to fine-tune a model, to build and deploy a BioEngine app, or to set up a BioEngine worker.
 license: MIT
 metadata:
-  version: "1.9.15"
+  version: "1.9.16"
   cli-package: bioengine[cli] (pip install "bioengine[cli] @ git+https://github.com/aicell-lab/bioengine.git")
 ---
 
@@ -44,7 +44,7 @@ If the request already states them, copy them into the block: it is still requir
 | Metric, denoising | PSNR or SSIM |
 | Metric, counting | count within 10 % of a reference |
 | Done | meets the user's threshold on the held-out images (none given: propose one here). A fine-tuned model also beats the general model it started from |
-| Images | hold out 20 % of the annotated images, at least 3 |
+| Images | hold out 20 % of the annotated images, at least 3. Fine-tuning with fewer than 10: see [fine-tune.md](references/fine-tune.md#few-annotated-images) |
 
 **Ground truth is optional for a model screen.** With none, offer two equal options and ask which, pushing neither: annotate 3 or more images for a scored screen, or a **visual gallery** of the candidates on a few raw images, judged by eye. Gallery intake: **Output** an HTML gallery, **Done** "the user picks a model from it", **Images** 3 to 6 raw images spanning the conditions, **Metric** "visual inspection by the user". Unattended: build it, report "no model chosen: awaiting the user's pick".
 
@@ -89,7 +89,7 @@ Metric:  instance F1 at IoU 0.5
 - **Service ids**: check what an id reaches with `bioengine call <id> --list-methods` before calling. Resolve per-worker ids at run time, never hardcode them. **Never build one id from another**: the worker name inside an app's id can be an old one. A worker: its stable part and a star, `'bioimage-io/bioengine-worker-kth-*:bioengine-worker'` (in quotes in a shell). An app: its short id, or `get_app_status`. More: [service_ids.md](references/service_ids.md).
 - **Description and parameters of one method: read them before the first call.** Command line: `bioengine call <id> <method> --help` (from 0.16.207; an older one prints only its general help: install again). Python: `svc = await server.get_service("<id>")`, then `print(svc.<method>.__schema__)`. `__doc__` and `help()` can be empty. With `get_service_info`, call `.toDict()` on the result before `json.dumps`, which otherwise can fail with `'ObjectProxy' object is not callable`.
 
-- **Download files from Hypha uncompressed**: send the header `Accept-Encoding: identity` (`curl -H 'Accept-Encoding: identity'`, `httpx.get(url, headers={"Accept-Encoding": "identity"})`). `requests`, `httpx` and `curl --compressed` ask for gzip, and the shared server then spends its one core on files that hardly shrink. Python's `urllib` already does it right.
+- **Download large files past the shared Hypha server.** A file of a published model or a public artifact above about 1 MB: add `?use_proxy=false` to its address (`curl -L`, `httpx.get(url, follow_redirects=True)`; `get_file(..., use_proxy=False)`), and it comes straight from the store. For everything else, and where the store cannot be reached, send the header `Accept-Encoding: identity`: `requests`, `httpx` and `curl --compressed` ask for gzip, and the server then spends its one core on files that hardly shrink. Python's `urllib` sends it by itself.
 
 ### Token
 

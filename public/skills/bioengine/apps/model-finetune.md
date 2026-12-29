@@ -103,8 +103,7 @@ run = await svc.start_training(
     train_images=report["train_images"],   # from preflight above, or URLs / get_upload_url paths
     train_labels=report["train_labels"],   # dense instance masks, paired 1:1
     model_type="cpsam",                    # must be in `trainable`
-    n_epochs=5,
-)
+)                                          # no n_epochs: at least 500 steps, however few the images are
 sid = run["session_id"]                    # start_training returns at once
 
 deadline = time.monotonic() + 6 * 3600     # always bound the wait, see below

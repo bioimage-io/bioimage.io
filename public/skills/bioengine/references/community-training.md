@@ -16,7 +16,7 @@ Write the [intake](../SKILL.md#1-intake-every-analysis-request) first. Defaults 
 - **Output:** one Cellpose-SAM checkpoint trained on every site's data.
 - **Images:** a held-out test set from every site, never trained on, scored centrally by the coordinator. Each site that cannot share its test images scores them itself and reports only the numbers.
 - **Metric:** instance F1 at IoU 0.5, per site and pooled.
-- **Done:** the averaged model beats the zero-shot base (`cpsam`) on the pooled held-out set, and each site's held-out F1 is no worse than zero-shot. Fix the number of rounds and epochs in advance (for example 5 rounds of 20 epochs).
+- **Done:** the averaged model beats the zero-shot base (`cpsam`) on the pooled held-out set, and each site's held-out F1 is no worse than zero-shot. Fix the number of rounds in advance (for example 5), and leave the length of a round to the app.
 
 Settle with the sites:
 
@@ -35,7 +35,7 @@ The coordinator holds the round's starting checkpoint `init.pt`. Round 1 starts 
    run = await ft.start_training(train_images=train_urls, train_labels=train_label_urls,
                                  val_images=val_urls, val_labels=val_label_urls,
                                  model_type="cpsam", init_checkpoint=init_url,
-                                 n_epochs=20, label=f"community-r{k}-{site}")
+                                 label=f"community-r{k}-{site}")   # no n_epochs: at least 500 steps
    # poll get_training_status(session_id=...) every 30 to 60 s until COMPLETED (fine-tune.md section 3)
    c = await ft.contribute(run["session_id"], pool_id, pool_token, dataset_fingerprint=f"community-r{k}-{site}")
    ```

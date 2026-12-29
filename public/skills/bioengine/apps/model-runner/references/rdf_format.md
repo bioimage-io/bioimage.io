@@ -219,7 +219,8 @@ rdf = await mr.get_model_rdf(model_id="affable-shark")
 import requests
 import yaml
 
-resp = requests.get("https://hypha.aicell.io/bioimage-io/artifacts/affable-shark/files/rdf.yaml")
+resp = requests.get("https://hypha.aicell.io/bioimage-io/artifacts/affable-shark/files/rdf.yaml",
+                    headers={"Accept-Encoding": "identity"})
 rdf = yaml.safe_load(resp.text)
 ```
 

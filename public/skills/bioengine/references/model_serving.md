@@ -337,6 +337,7 @@ class FineTuningDeployment:
             train_data=[np.array(i, dtype=np.float32) for i in images],
             train_labels=[np.array(m, dtype=np.int32) for m in masks],
             n_epochs=n_epochs,
+            nimg_per_epoch=max(len(images), -(-500 // n_epochs)),   # at least 500 steps: 3 images x 10 epochs are 30
             min_train_masks=1,          # the default leaves out images with fewer than 5 masks
             save_path=tempfile.mkdtemp(),   # 1.2 GB per run: copy the file at `path` elsewhere, or delete it
         )

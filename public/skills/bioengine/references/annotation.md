@@ -7,7 +7,7 @@ Read this when: the intake needs annotated images and fewer than 3 exist, or the
 
 The annotation page (`https://bioimage.io/#/colab`) produces **instance label masks**, so it is ground truth for **segmentation** only. For other tasks ask the user for the reference itself: ground-truth tracks for tracking, clean target images for denoising or restoration, reference counts for counting.
 
-Ask for at least 3 annotated images: that is the hold-out minimum of the intake in SKILL.md. More is fine, but the user annotates every one by hand, so do not upload fifty.
+Ask for at least 3 annotated images, enough to score models on. To fine-tune on them, ask for one or two more to compare the result on ([fine-tune.md § Few annotated images](fine-tune.md#few-annotated-images)). More is fine, but the user annotates every one by hand, so do not upload fifty.
 
 All of it runs as the user, with the user's own `HYPHA_TOKEN`. The dataset is private to them.
 
