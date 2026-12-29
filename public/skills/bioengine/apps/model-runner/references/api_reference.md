@@ -488,37 +488,26 @@ So do not write a caller that *depends* on getting the raise, and do not read on
 
 Over RPC these surface as the raised `ValueError` wrapped in the transport's remote-exception type, with the original message as the final line of the traceback; the HTTP path was not measured here.
 
-**`result`'s value type is either an array or a presigned URL string, and from app version 2.11.25 the runner decides for you when it has to.** With `return_download_url=True` every output is a URL. With the default `false` an output comes back as the array itself **when the whole status payload still fits in one transport message**, and is converted to a URL automatically when it does not. So a large result no longer breaks the status read — it arrives as a URL you fetch.
+**A value in `result` is an array or a presigned URL string, and the size decides.** With `return_download_url=True` every output is a URL. With the default `false`:
 
-**Exception: a Model Runner deployed without a token** (`is_anonymous` in `get_status`; the public one has a token) cannot give download links. There a result over about 260 kB makes the request `failed`, `return_download_url=True` is refused, and over plain HTTP no array can be fetched.
-
-The threshold is a property of the transport, not of the model: a single Hypha RPC message is sent in one piece only up to 263,168 bytes, and the runner reserves a little of that for the message frame, leaving a **262,656-byte** budget.
-
-**That budget applies to the encoded status payload, not to the arrays alone** — it counts the outputs' bytes *plus* each array's header *plus* the surrounding status envelope. So the outputs' raw size (`sum(a.nbytes)`) settles only one side of the question:
-
-- raw size **above** 262,656 bytes — always converted to a URL;
-- raw size **at or below** it — the runner encodes the payload and measures it, so a result sitting just under the line can still convert once headers and envelope are counted.
-
-**Do not predict the value's type from the output size. Branch on the type** (see below). Size tells you only that a big result will certainly be a URL.
-
-Measured on the live app at 2.11.25, `affable-shark`, **no `return_download_url` passed on either call**:
-
-| input | output | `result` value |
+| How the image was sent | Result comes back as arrays | Larger result |
 |---|---|---|
-| `(1,1,176,176)` | `(1,2,176,176)` f32 = 247,808 B | the array, inline — completed in 10.1 s |
-| `(1,1,288,288)` | `(1,2,288,288)` f32 = 663,552 B | a presigned URL (361 chars), fetched back to the full array — completed in 10.4 s |
+| as an array, over Hypha RPC | up to 4 MB (from model-runner 2.11.41; before, about 260 kB) | download links |
+| as an address or a file path | up to about 260 kB | download links |
 
-⛔ **Over HTTP this is only half fixed, and the half that remains is the small-result one.** An output that stays inline is still an ndarray encoded as raw bytes, and bytes have no JSON encoding at any length — so `get_infer_status` over the HTTP route still answers
+**Exception: a Model Runner deployed without a token** (`is_anonymous` in `get_status`; the public one has a token) cannot give download links. There a result above these limits makes the request `failed`, `return_download_url=True` is refused, and over plain HTTP no array can be fetched.
+
+The limits count the whole status answer: the arrays plus a header for each and the status fields. **Do not predict the value's type from the output size. Branch on the type** (see below).
+
+⛔ **Over HTTP, pass `return_download_url=True`** (it is refused only by a Model Runner without a token, see above). An array has no JSON encoding, so `get_infer_status` over HTTP answers
 
 ```
 500 {"detail":"TypeError: Object of type bytes is not JSON serializable"}
 ```
 
-for any result that stays inline, while the same job read over Hypha RPC returns normally. Measured anonymously on the live app at 2.11.25: `ambitious-ant`'s 262,144-byte output, which stays inline, gave HTTP `500` and RPC `completed`; `affable-shark`'s 663,552-byte output, which converts to a URL, gave HTTP `200 completed`. Note the shape of the trap — **the bigger result is the one HTTP can read.**
+for a small result, while a larger one arrives as a link.
 
-**So over HTTP, keep passing `return_download_url=True`** (it is refused only by a Model Runner without a token, see above). It is only on Hypha RPC that the flag became optional.
-
-**What this means for you as a caller.** On Hypha RPC you no longer have to pass `return_download_url=True` to avoid a hang. But you must **branch on the value's type**, because the default path can hand you either:
+Over Hypha RPC the flag is optional with hypha-rpc 0.20.47 or newer. An older client may wait for ever for an answer above 260 kB: pass the flag there too. Without the flag, **branch on the value's type**:
 
 ```python
 import io, urllib.request
@@ -532,11 +521,7 @@ else:                               # already the array
     array = value
 ```
 
-Pass `return_download_url=True` when you want **one** shape unconditionally — that is still the simplest thing to write, and it is unchanged. A reader who documents one shape as "the" shape of `result` is wrong for the other call.
-
-> **Before 2.11.25** the default path never converted, so both routes failed and the two failures looked nothing alike. Over HTTP *every* inline array output answered `500 {"detail":"TypeError: Object of type bytes is not JSON serializable"}` at any size. Over Hypha RPC it was size-dependent: a large or server-tiled result failed to marshal and `get_infer_status` never returned.
->
-> What 2.11.25 changed is the **RPC** half, by converting an over-budget result to a URL. The HTTP half changed only as a side effect: a converted result is a string, so it serialises. An under-budget result is still bytes and still `500`s over HTTP, which is why the warning above tells HTTP callers to keep passing the flag. If you are talking to an older deployment, pass it on either route.
+Pass `return_download_url=True` when you want **one** shape always. That is the simplest thing to write.
 
 ### Parameters
 

@@ -260,18 +260,9 @@ with no token of its own can upload there.
   for as long as the request is queued; a submit holds an admission slot for **0.74–2.8 s** and a
   large array lengthens that; and model-runner runs on a **single replica** whose memory and GPU
   every concurrent caller shares.
-- The **result** has its own, separate failure, and it is not about size: when a result is tiled
-  server-side the assembled array fails to marshal back and `get_infer_status` never returns — a
-  320x320 Cellpose-SAM result, far under a few MB, never returns. Ask for
-  `return_download_url=True` whenever the input may be tiled, **regardless of size**, and note
-  this applies however the input was sent. See the `return_download_url` warning in
+- The **result** has its own limits: a large one comes back as a download link, and over plain HTTP
+  a small one cannot be read unless you pass `return_download_url=True`. See
   [§ Async job API](#async-job-api--infer-and-test-return-job-ids).
-- A second, separate reason to ask for the URL, observed on the public KTH app (2026-11-30): when a
-  completed job's outputs are raw arrays, **its status is unreadable by both transports** — the
-  HTTP route answers `500 TypeError: Object of type bytes is not JSON serializable`, and the RPC
-  route times out on the size. The job itself succeeded; only reading it fails, so the GPU work is
-  spent and then discarded. With `return_download_url=True` each output comes back as a presigned
-  URL string and the status answers normally.
 
 **So: send a URL by default.** Reach for an inline `np.ndarray` only for small arrays — a single
 tile, a thumbnail, a quick shape check — and never as the way you move a dataset.
@@ -425,47 +416,28 @@ and when the RDF declares a FIXED input size, tile client-side rather than relyi
 to do it. The Cellpose 4 models (Cellpose-SAM, Cellpose-DINO) are the exception: the runner tiles
 them, so send the whole image. A failed assertion costs one run; a silently cropped measurement is wrong and looks fine.
 
-✅ **From app version 2.11.25 the runner converts an oversized result to a presigned URL by itself,
-so the hang below is fixed** — but **still bound every status call**, because a per-call timeout is
-what turns any future stall into an error instead of a wait for ever.
+**A result is an array or a download link, and the size decides.** The runner converts a large
+result to a link by itself:
 
-A result is sent inline while the **encoded status payload** fits the transport's single-message
-budget of **262,656 bytes**, and is converted to a URL when it does not. That payload is the
-outputs' bytes plus each array's header plus the status envelope — so the outputs' raw size is not
-the test. Raw size above 262,656 bytes always converts; raw size just below it may convert too,
-once headers and envelope are counted. **Never predict the type from the size — branch on it.**
-Measured on the live KTH app at 2.11.25 with `affable-shark`, **no `return_download_url` passed**:
+| How the image was sent | Result comes back as arrays | Larger result |
+|---|---|---|
+| as an array, over Hypha RPC | up to 4 MB (from model-runner 2.11.41; before, about 260 kB) | download links |
+| as an address or a file path | up to about 260 kB | download links |
 
-| input | output raw size | `result` value | wall clock |
-|---|---|---|---|
-| 176x176 | 247,808 B (under budget) | the array, inline | completed 10.1 s |
-| 288x288 | 663,552 B (over budget) | a presigned URL, fetched back to the full array | completed 10.4 s |
-
-So **over Hypha RPC** the default path no longer hangs on a large or server-tiled result. The cost is
-that `result`'s value type is **no longer predictable from the flag alone** — branch on
-`isinstance(value, str)`, or pass `return_download_url=True` to get one shape unconditionally. The
-helper below does the latter and fetches the array for you, which is still the simplest thing to
-write.
+Never predict the type from the size: branch on `isinstance(value, str)`, or pass
+`return_download_url=True` to get links always. The helper below does the latter and fetches the
+array for you. Pass it in any case with a client older than hypha-rpc 0.20.47, which may wait for ever
+for an answer above 260 kB. **Still bound every status call** with a timeout: it turns a stall
+into an error.
 
 **Exception: a Model Runner deployed without a token** (`is_anonymous` in `get_status`; the public one has
-a token) cannot give download links. There a result over about 260 kB makes the request `failed`,
+a token) cannot give download links. There a result above these limits makes the request `failed`,
 `return_download_url=True` is refused, and over plain HTTP no array can be fetched.
 
-⛔ **Over the HTTP route, keep passing `return_download_url=True`** (except there). An inline (under-budget) result
-is raw bytes, which have no JSON encoding at any length, so `get_infer_status` over HTTP still
-answers `500 {"detail":"TypeError: Object of type bytes is not JSON serializable"}` — while the same
-job read over RPC returns normally. Measured anonymously at 2.11.25, polling the same job on both
-routes: `ambitious-ant`'s 262,144-byte output, which stays inline, gave HTTP
-`500` and RPC `completed`, while the 663,552-byte case above, which converts to a URL, gave HTTP
-`200 completed`. The **bigger** result is the one HTTP can read, so do not diagnose this as "my
-array was too big".
-
-> **Before 2.11.25**, with Cellpose-SAM on the same upload path: 256x256 (native) completed ~3 s
-> inline, while 320x320, 512x512 and 640x480 **never returned** inline and completed in 4.3-5.0 s
-> with `return_download_url=True`; 192x192 failed server-side either way (smaller than one tile, a
-> separate defect). In a 100-client run with mixed sizes only 27 of 100 completed on the inline path.
-> Those figures are why the flag was mandatory before 2.11.25. If you are talking to an older deployment,
-> pass it.
+⛔ **Over the HTTP route, keep passing `return_download_url=True`** (except there). An array has no JSON
+encoding, so `get_infer_status` over HTTP answers
+`500 {"detail":"TypeError: Object of type bytes is not JSON serializable"}` for a small result,
+while a larger one arrives as a link. So do not diagnose this as "my array was too big".
 
 ```python
 import asyncio, io, random, time, urllib.request

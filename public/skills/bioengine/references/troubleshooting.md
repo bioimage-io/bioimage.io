@@ -281,7 +281,7 @@ The runner's environment lacks a package the model needs. Pick another model.
 A local `bioimageio.core` install that resolved `pydantic` 2.14 or newer; every model load then fails. Reinstall with `pydantic<2.14`. The model is fine.
 
 ### `500 TypeError: Object of type bytes is not JSON serializable` reading a completed job, or an RPC timeout on it
-Raw array outputs are too large for the status reply. Submit with `return_download_url=True` and download the outputs.
+The outputs are arrays: plain HTTP cannot carry them at any size, and a client older than hypha-rpc 0.20.47 may wait for ever for an answer above 260 kB. Submit with `return_download_url=True` and download the outputs.
 
 ### `"ValueError: Out of range float values are not JSON compliant"` from the RDF HTTP endpoint
 Fetch the RDF as YAML instead: [api_reference.md § `get_model_rdf`](../apps/model-runner/references/api_reference.md#get_model_rdf) (fetch that section only).
