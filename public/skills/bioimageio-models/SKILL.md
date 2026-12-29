@@ -1406,10 +1406,11 @@ TorchScript/ONNX export if it must be runnable via `infer()`.
 If the remote test fails, update the staged artifact (no need to re-create it):
 
 ```python
-import asyncio, yaml, hashlib, httpx
+import asyncio, yaml, httpx
 from pathlib import Path
 from hypha_rpc import connect_to_server
-from upload_model import set_rdf_ids  # scripts/upload_model.py: run from that folder or add it to sys.path
+# scripts/upload_model.py: run from that folder or add it to sys.path
+from upload_model import set_rdf_ids, _upload_file, _timeout_for, _weight_file_paths, PART_SIZE
 
 async def reupload_files(artifact_id: str, token: str, package_dir: str):
     package = Path(package_dir)
@@ -1439,13 +1440,12 @@ async def reupload_files(artifact_id: str, token: str, package_dir: str):
         # retried on its own, and a failure raises instead of printing a tick. That matters
         # most for weights, which are usually what you are re-uploading after a failed test
         # and are usually the largest file in the package.
-        from upload_model import _upload_file, _timeout_for, PART_SIZE, WEIGHT_EXTS
-
+        weight_files = _weight_file_paths(rdf)  # the files the descriptor names as weights
         async with httpx.AsyncClient(timeout=_timeout_for(PART_SIZE)) as client:
             for file_path in package.rglob("*"):
                 if not file_path.is_file() or "__pycache__" in file_path.parts:
                     continue
-                rel = str(file_path.relative_to(package))
+                rel = file_path.relative_to(package).as_posix()
                 if rel == "rdf.yaml" and current.get("id"):
                     # Keep the id / id_emoji that upload_model.py set: the web editor
                     # rejects RDF edits when the uploaded rdf.yaml lacks them.
@@ -1455,9 +1455,7 @@ async def reupload_files(artifact_id: str, token: str, package_dir: str):
                     await _upload_file(client, am, artifact_id, rel, patched, 0)
                 else:
                     # Weight files are marked as the download, the same as a first upload.
-                    # WEIGHT_EXTS is imported rather than retyped, so this cannot drift from
-                    # the uploader's own list.
-                    weight = 1 if rel.endswith(WEIGHT_EXTS) else 0
+                    weight = 1 if rel in weight_files else 0
                     await _upload_file(client, am, artifact_id, rel, file_path, weight)
                 print(f"  ✓ re-uploaded {rel}")
 

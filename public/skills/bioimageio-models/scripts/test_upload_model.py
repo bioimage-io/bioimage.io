@@ -1374,6 +1374,34 @@ with tempfile.TemporaryDirectory() as td:
         if _gate_saved_rpc is not None:
             sys.modules["hypha_rpc"] = _gate_saved_rpc
 
+# The examples of this skill import from these scripts, and nobody runs them here. One that imports a name
+# which is gone stops an agent in the middle of its work. READ from the text, nothing is imported.
+print("\nwhat the examples import from the scripts")
+import ast
+import re
+
+_scripts = Path(__file__).resolve().parent
+_wanted = []
+for _page in sorted(_scripts.parent.rglob("*.md")):
+    for _block in re.findall(r"```python\n(.*?)```", re.sub(r"(?m)^> ?", "", _page.read_text("utf-8")), re.S):
+        for _module, _names in re.findall(r"(?m)^\s*from (\w+) import ([\w, ]+)", _block):
+            if (_scripts / f"{_module}.py").is_file():
+                _wanted += [(_page.name, _module, _name.strip()) for _name in _names.split(",")]
+_defined = {
+    _module: {
+        _name
+        for _node in ast.parse((_scripts / f"{_module}.py").read_text("utf-8")).body
+        for _name in (
+            [_node.name] if hasattr(_node, "name")
+            else [_t.id for _t in getattr(_node, "targets", []) if isinstance(_t, ast.Name)]
+        )
+    }
+    for _module in {_w[1] for _w in _wanted}
+}
+chk("CONTROL there are examples that import from the scripts", len(_wanted) > 0, f"{len(_wanted)} names")
+_gone = [f"{_p}: {_m}.{_n}" for _p, _m, _n in _wanted if _n not in _defined[_m]]
+chk("every name they import is there", _gone == [], str(_gone))
+
 print(f"\n{len(PASS)} passed, {len(FAIL)} failed, {len(PASS)+len(FAIL)} cases ran")
 if FAIL:
     print("FAILED: " + "; ".join(FAIL))
