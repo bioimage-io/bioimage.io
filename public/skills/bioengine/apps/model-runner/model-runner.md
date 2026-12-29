@@ -13,7 +13,7 @@ Inference and discovery service for [BioImage.IO Model Zoo](https://bioimage.io)
 > x = np.stack([g, 0 * g, 0 * g])[None].astype("float32")   # (1, 3, y, x) for Cellpose-SAM and Cellpose-DINO
 > ```
 >
-> **The same for Cellpose-DINO** (`famous-sheep`, `passionate-bug`), even where their descriptions still say to copy the channel: measured with the weights of `famous-sheep`, copies did worse on the same kind of images. `passionate-bug`, its smaller sister, was not measured. **The opposite for micro-SAM**, which was trained on copies: send one plane to Model Fine-tune and the app copies it. For any other model with three channels read its description. The runner's refusal may still suggest `np.repeat`: do not follow that for the Cellpose models. The runner does not fill channels for you, because a mask is used as a measurement: record what you sent.
+> **The same for Cellpose-DINO** (`famous-sheep`, `passionate-bug`), even where their descriptions still say to copy the channel. **The opposite for micro-SAM**, which was trained on copies: send one plane to Model Fine-tune and the app copies it. Measured with the weights of `idealistic-eagle` and `famous-sheep` and with micro-SAM `vit_l_lm`. Not measured, taken to follow their family: `passionate-bug` and the other sizes of micro-SAM. For any other model with three channels read its description. The runner's refusal may still suggest `np.repeat`: do not follow that for the Cellpose models. The runner does not fill channels for you, because a mask is used as a measurement: record what you sent.
 >
 > Four Cellpose-3 models declare a **fixed** size for input and output. A smaller and a larger array are both refused before inference starts, which looks like a loading failure but is not: `famous-fish` accepts exactly 565x807, `happy-elephant` 1024x1024, `merry-gorilla` 1440x1920, `thoughtful-chipmunk` 1680x1475. Pad or tile to that size.
 
@@ -1706,7 +1706,7 @@ g = arr1.astype("float32")                             # 2-D, (y, x)
 x = np.stack([g, 0 * g, 0 * g])[None]                  # idealistic-eagle, famous-sheep, passionate-bug
 ```
 
-micro-SAM wants the opposite, the channel copied; Model Fine-tune does that for you when you send one plane.
+micro-SAM wants the opposite, the channel copied; Model Fine-tune does that for you when you send one plane. Which models this was measured with: [run-models.md § 3](../../references/run-models.md#3-shape-the-input-to-what-the-model-declares).
 For another model with three channels, its description decides. Record which one you used beside the result.
 
 If your single channel means something specific — one stain, one wavelength — a model that wants
