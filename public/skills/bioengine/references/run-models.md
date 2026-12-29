@@ -179,7 +179,7 @@ Read the **last line** of a remote error. The head is truncated transport noise.
 | a `failed` job whose error starts with `Runtime busy, retry later:` | the service is saturated. Nothing ran. Retry later, not immediately |
 | out of memory (`OutOfMemoryError`, `CUDA out of memory`, `unpickle serialized`) | transient. Retry the same call after 15, 30, then 45 s. Retry only on these |
 | `not on the model's grid ... Nearest valid size: N` | resize or pad to N |
-| `axis 'c' is 1 but the model declares a fixed 3` | fill the three channels as this model wants it (section 3) |
+| `has no axis with the 3 channels that the model declares`, or `axis 'c' is 1 but the model declares a fixed 3` | fill the three channels as this model wants it (section 3) |
 | `This model's output ... is declared at a fixed y=...` | tile to the model's declared input size |
 | no answer for minutes on a fixed-size model | the input shape is wrong. Conform to the RDF |
 | `ModuleNotFoundError` from the inference child | the model needs a package the runner lacks. Choose another model |

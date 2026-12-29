@@ -2,8 +2,8 @@ import fs from 'fs';
 import path from 'path';
 
 /**
- * A link such as `file.md#heading` in the published skills must name a heading that
- * exists. scripts/check_doc_links.py does not read the skills' anchors.
+ * A link such as `file.md#heading` in the published skills must name a page and a
+ * heading that exist. scripts/check_doc_links.py does not read the skills' anchors.
  */
 const ROOT = path.join(__dirname, '../../public/skills');
 // Built from strings: the compiler target of this repository knows no `s` and `u` flags.
@@ -33,18 +33,19 @@ const anchorsOf = (markdown: string): Set<string> => {
 };
 
 const brokenAnchors = (file: string, markdown: string): string[] =>
-  Array.from(markdown.replace(FENCE, '').matchAll(/\]\(([^)\s]*)#([^)\s]+)\)/g))
+  Array.from(markdown.replace(FENCE, '').matchAll(/\]\(([^)\s#]*)(?:#([^)\s]+))?\)/g))
     .filter(([, target]) => target === '' || (target.endsWith('.md') && !/^[a-z]+:/.test(target)))
     .filter(([, target, id]) => {
       const page = target ? path.join(path.dirname(file), target) : file;
-      return !fs.existsSync(page) || !anchorsOf(target ? fs.readFileSync(page, 'utf8') : markdown).has(id);
+      return !fs.existsSync(page) || (id !== undefined && !anchorsOf(target ? fs.readFileSync(page, 'utf8') : markdown).has(id));
     })
-    .map(([, target, id]) => `${path.relative(ROOT, file)} -> ${target}#${id}`);
+    .map(([, target, id]) => `${path.relative(ROOT, file)} -> ${target}${id ? `#${id}` : ''}`);
 
 it('sees a missing heading, and knows how GitHub names one', () => {
   const page = path.join(ROOT, 'bioengine/SKILL.md');
   expect(brokenAnchors(page, '## `a()` & b: 1.2\n[x](#a--b-12) [y](#nosuch)')).toEqual(['bioengine/SKILL.md -> #nosuch']);
   expect(brokenAnchors(page, '[x](references/run-models.md#nosuch)')).toHaveLength(1);
+  expect(brokenAnchors(page, '[x](references/nosuch.md) [y](references/run-models.md)')).toHaveLength(1);
 });
 
 it('finds every heading that the skills link to', () => {
