@@ -146,46 +146,18 @@ bioimage-io/bioengine-worker-<site>-<hash>-<replica>:model-runner
 
 Check either form for yourself with `bioengine call <id> --list-methods`.
 
-Find the concrete ID via the worker:
+**Do not tie your code to a site.** Model Runner moves between the public workers (KTH, de.NBI) when one of them is down, so ask for it without a worker:
 
 ```python
 from hypha_rpc import connect_to_server
-# No "token": these calls are anonymous. And NO "workspace" key either — a token
+# No "token": these calls are anonymous. And NO "workspace" key either: a token
 # minted without `&workspace=` is bound to your own workspace and connecting as
 # bioimage-io is refused; reach its services by exact id.
 s = await connect_to_server({"server_url": "https://hypha.aicell.io"})
-
-# 1. Pick a worker. model-runner runs on the KTH worker; the deNBI one does NOT
-#    have it (measured 2026-11-30: deNBI reported 16 applications, none of them
-#    model-runner, while KTH reported annotation-broker, model-runner and
-#    omezarr-view). Treat that as a SNAPSHOT and let step 2 be the check: a
-#    worker that is not running the app answers with the app absent from
-#    get_app_status, which is the only reliable way to know.
-#    Do NOT use `list_services` in a script: it hangs against a busy workspace,
-#    with no upper bound, and a hung script looks exactly like a dead worker.
-#    `worker_service_id()` is the ready-to-paste HTTP helper in
-#    references/service_ids.md § "Step 1's helper: resolve the worker over HTTP, never by RPC listing".
-#    It also refuses rather than guessing when your match hits both sites.
-worker_sid = worker_service_id("bioimage-io", "bioengine-worker-kth")
-
-# 2. Get the concrete app service ID from the worker:
-worker = await s.get_service(worker_sid)
-status = await worker.get_app_status(None)
-# ⚠ worker 0.16.167+: an entry the worker could not READ has no service_ids,
-#   so reaching straight into them raises KeyError on an app that may be running
-#   fine. A KeyError here is NOT evidence the app is stopped.
-info = status["model-runner"]
-if info["status"] == "STATUS_UNAVAILABLE":
-    raise RuntimeError(f"the worker could not read model-runner: {info['message']}")
-mr_sid = info["service_ids"]["websocket_service_id"]
-if not mr_sid:                                          # RUNNING, but Hypha has lost its registration
-    raise RuntimeError("model-runner is not registered with Hypha right now: ask again in a minute")
-#   → "bioimage-io/bioengine-worker-kth-<hash>-<replica>:model-runner"
-#   (<hash> can differ from the one in worker_sid)
-
-# 3. Get the actual model-runner service:
-mr = await s.get_service(mr_sid)
+mr = await s.get_service("bioimage-io/model-runner", {"mode": "random"})   # one of them, while two run
 ```
+
+Submit and poll with this one object: a request id is known only where it was given. To learn the concrete id, ask the worker that runs it ([service_ids.md](../../references/service_ids.md)).
 
 The **CLI form `bioengine call bioimage-io/model-runner <method>`** works as written — the short id needs no resolution and no `BIOENGINE_WORKER_SERVICE_ID`. Set that variable, or pass a per-replica id, only when you want a specific replica.
 
@@ -797,17 +769,16 @@ Nothing is hidden on these grounds: a model that does not fit is flagged and sti
 There is no `bioengine runner` command group — everything is `bioengine call <svc> <method>`. Inference is asynchronous: `infer` returns a `request_id`, then you poll `get_infer_status`.
 
 ```bash
-# Full example (CLI form — assumes BIOENGINE_WORKER_SERVICE_ID is set
-# to a concrete worker like bioimage-io/bioengine-worker-kth-<hash>:bioengine-worker):
-bioengine call <model-runner-concrete-svc-id> search_models \
+# Full example (CLI form)
+bioengine call bioimage-io/model-runner search_models \
     --args '{"keywords": ["nuclei", "segmentation"], "limit": 5}' --json
-bioengine call <model-runner-concrete-svc-id> get_model_rdf \
+bioengine call bioimage-io/model-runner get_model_rdf \
     --args '{"model_id": "affable-shark"}' --json
 
 # Inference: submit → get a request_id → poll until completed_at is set.
-REQ=$(bioengine call <model-runner-concrete-svc-id> infer \
+REQ=$(bioengine call bioimage-io/model-runner infer \
     --args '{"model_id": "affable-shark", "inputs": "<url>"}' --json)
-bioengine call <model-runner-concrete-svc-id> get_infer_status \
+bioengine call bioimage-io/model-runner get_infer_status \
     --args "{\"request_id\": $REQ}" --json     # repeat until "result" is populated
 ```
 
@@ -823,23 +794,11 @@ Submit-and-poll `infer()` is the API — use the `run_infer` helper from [§ Asy
 from hypha_rpc import connect_to_server
 import asyncio, time, httpx, numpy as np, io
 
-# 1. Resolve the concrete model-runner service ID (see "Service ID — discover before calling" above)
+# 1. Get Model Runner, at whichever site it runs
 # No "token" — model-runner calls are anonymous. NO "workspace" key either, for
 # the same reason as above.
 s = await connect_to_server({"server_url": "https://hypha.aicell.io"})
-# worker_service_id() resolves over HTTP instead of enumerating by RPC, because
-# `list_services` hangs against a busy workspace — see references/service_ids.md.
-worker = await s.get_service(worker_service_id("bioimage-io", "bioengine-worker-kth"))
-# ⚠ worker 0.16.167+: an entry the worker could not READ has no service_ids,
-#   so reaching straight into them raises KeyError on an app that may be running
-#   fine. A KeyError here is NOT evidence the app is stopped.
-info = (await worker.get_app_status(None))["model-runner"]
-if info["status"] == "STATUS_UNAVAILABLE":
-    raise RuntimeError(f"the worker could not read model-runner: {info['message']}")
-mr_sid = info["service_ids"]["websocket_service_id"]
-if not mr_sid:                                          # RUNNING, but Hypha has lost its registration
-    raise RuntimeError("model-runner is not registered with Hypha right now: ask again in a minute")
-mr = await s.get_service(mr_sid)
+mr = await s.get_service("bioimage-io/model-runner", {"mode": "random"})
 
 # 2. (Optional) inspect the RDF — returns an ObjectProxy, json.dumps with default=str if you want to print it.
 rdf = await mr.get_model_rdf(model_id="affable-shark")
@@ -1257,7 +1216,7 @@ bioengine call bioimage-io/model-runner test --args '{"model_id": "ambitious-ant
 > **`cache` matters more on repeated `infer` than on `test`.** For `infer` the default `"check"`
 > compares a published model with the zoo at most once a minute (from 2.11.39; before, on EVERY call).
 > For up to one minute after a new version is published, the answer may still come from the version
-> before: use `cache="skip"` to be sure of the newest one. `test` looks every time by default. Measured before 2.11.39 on a tiled 768x1024 run: `cache="reuse"`,
+> before: use `cache="skip"` to be sure of the newest one, but only for a model that nobody else is running: it takes the files away from a running job, which then fails. `test` looks every time by default. Measured before 2.11.39 on a tiled 768x1024 run: `cache="reuse"`,
 > plus a bounded fan-out of 4 concurrent tiles, took one image from about 30 s per 256x256 tile to
 > 277 s for the whole image. Use `"reuse"` once you have run the model successfully at least once.
 

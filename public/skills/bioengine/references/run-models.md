@@ -166,7 +166,7 @@ What the helper relies on:
 - **The status fields.** The stage timestamps and the queue position are under `st["stages"]`, not at the top level. The result is `{output_key: value}` or `{"error": "..."}`.
 - **Abandoning a request.** Call `cancel_request(request_id=...)` whenever you stop waiting, so the queued job does not run for nobody.
 - **Expiry.** A finished request is kept for 1 hour. Poll it through to completion. A later `get_infer_status` raises `KeyError`.
-- **Many images, one model.** Pass `cache="reuse"` after the first successful run. The default `"check"` compares a published model with the zoo at most once a minute, so for up to a minute after a new version is published the answer may come from the old one. `cache="skip"` takes the newest for sure.
+- **Many images, one model.** Pass `cache="reuse"` after the first successful run. The default `"check"` compares a published model with the zoo at most once a minute, so for up to a minute after a new version is published the answer may come from the old one. `cache="skip"` takes the newest for sure, but use it only for a model that nobody else is running: it takes the files away from a running job, which then fails.
 
 How busy the service is: `(await mr.get_status())["queue"]["unfinished"]`. Field-by-field reference: [model-runner.md § `get_status()["queue"]` — how busy the service is, without polling every job](../apps/model-runner/model-runner.md#get_statusqueue--how-busy-the-service-is-without-polling-every-job) (fetch that section only).
 

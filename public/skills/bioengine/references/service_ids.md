@@ -12,7 +12,7 @@ BioEngine service IDs follow `<workspace>/<client_id>:<service_name>`. There are
   ```
   <workspace>/<client id of a worker>-<replica_id>:<application_id>
   ```
-  e.g. `bioimage-io/bioengine-worker-kth-<hash>-<replica>:model-runner`, and it is the KTH worker in that example because that is the one running model-runner (as of 2026-11-30 the deNBI worker reported 16 applications, none of them model-runner).
+  e.g. `bioimage-io/bioengine-worker-kth-<hash>-<replica>:model-runner`. Which worker runs an app can change: Model Runner has moved from KTH to de.NBI, for example. So do not tie code to a site.
 
   ⚠ **Never build one id from the other.** The front part is the name the worker had when the app's proxy started. From worker 0.16.201 apps can keep running while their worker is replaced, and then they keep the old name. Seen on 2026-12-27: the KTH worker was `…-kth-6f59d68bc4-fqnst` while its model-runner was still `…-kth-b55979546-q44xs-4dcbe5dc`. A worker id cut out of that app id answers `Service not found`, and so does an app id put together from the worker's id. Take the worker from the star form above and the app from its short id or `get_app_status`.
 
@@ -55,8 +55,8 @@ s = await connect_to_server({"server_url": "https://hypha.aicell.io"})  # no tok
 # 1. Resolve a worker. Use the HTTP helper `worker_service_id()` defined in the next
 #    section of this file -- NOT `list_services`, which hangs against a busy workspace
 #    with no upper bound and makes a healthy worker look dead.
-worker_sid = worker_service_id("bioimage-io", "bioengine-worker-kth")
-#   → "bioimage-io/bioengine-worker-kth-<hash>:bioengine-worker"
+worker_sid = worker_service_id("bioimage-io", "bioengine-worker-denbi")
+#   → "bioimage-io/bioengine-worker-denbi-<hash>:bioengine-worker"
 #   Workers do not all run the same apps: step 2 tells you which app runs where.
 
 # 2. For a chosen worker, ask which apps it has running AND get their concrete service IDs:
@@ -76,7 +76,7 @@ for app_id, info in status.items():                   # print what is running
 # whichever RUNNING app came last, so `infer` below would go to that one —
 # omezarr-view, say — purely because of dict order.
 WANT = "model-runner"
-info    = status[WANT]                                # KeyError if the worker is not tracking it
+info    = status[WANT]                                # KeyError if this worker does not run it: ask the other one
 # Worker 0.16.167+: an entry the worker could not READ has no service_ids, so the
 # two lines below raise KeyError without this guard. That KeyError does NOT mean the
 # app is stopped — nothing about the app has been established, and it may be healthy.
@@ -88,7 +88,7 @@ if not ws_sid:                                         # RUNNING, but Hypha has 
     raise RuntimeError(f"{WANT} is not registered with Hypha right now: ask again in a minute")
 
 # 3. Call the app:
-app = await s.get_service(ws_sid)                     # e.g. "...-kth-<hash>-<replica>:model-runner"
+app = await s.get_service(ws_sid)                     # e.g. "...-denbi-<hash>-<replica>:model-runner"
 # model-runner's infer() is async: returns a request_id, then poll get_infer_status
 # (see apps/model-runner/model-runner.md § Async job API).
 request_id = await app.infer(model_id="affable-shark", inputs="<url-or-tensor>")
