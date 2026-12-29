@@ -6,16 +6,14 @@ Inference and discovery service for [BioImage.IO Model Zoo](https://bioimage.io)
 >
 > On **older workers** (before 2.11.2) this runner's runtime shipped Cellpose 4 only and rejected Cellpose-3 models. Workers are pinned and roll independently, so check the worker's deployed version before assuming which behaviour you get.
 >
-> **A grayscale image is refused by Cellpose-SAM — replicate the channel before sending.** Cellpose-4 / Cellpose-SAM declares its channel axis as `min=3, max=3`, so a single-channel array is rejected before inference starts, at any image size. A large share of real microscopy is single-channel, so this is the most common input failure, and it is a *different* axis from the size gotcha below — the size can be perfectly fine. Fix it on your side, because the runner will not reshape your array for you:
+> **A grayscale image is refused by Cellpose-SAM: put it in the first of three channels.** Cellpose-SAM (`idealistic-eagle`) declares its channel axis as `min=3, max=3`, so a single-channel array is rejected before inference starts, at any image size. A large share of real microscopy is single-channel, so this is the most common input failure, and it is a *different* axis from the size gotcha below. For a grayscale image use the first channel and leave the other two empty, as Cellpose itself does. On most images it makes no difference; on some unstained cells copying the channel cost 0.03 to 0.13 F1.
 >
 > ```python
-> # arr is (y, x) or (1, 1, y, x) grayscale; Cellpose-SAM wants 3 channels
-> import numpy as np
-> arr = np.atleast_3d(arr)                      # -> (y, x, 1) if it was 2-D
-> rgb = np.repeat(arr, 3, axis=-1)              # -> (y, x, 3)
+> import numpy as np                               # g: a 2-D grayscale image (y, x)
+> x = np.stack([g, 0 * g, 0 * g])[None].astype("float32")   # (1, 3, y, x) for Cellpose-SAM
 > ```
 >
-> That replication is a deliberate choice you are making about your data, which is why the runner does not do it silently: it returns segmentations people treat as measurements, and a caller who sent one channel because their data IS one channel would otherwise get a plausible result computed on an array they never supplied. From the version carrying that fix the error names the axis, the required count and this remedy instead of reprinting bioimageio's raw `AxisInfo` objects.
+> **It depends on the model.** The Cellpose-DINO models `famous-sheep` and `passionate-bug` ask in their descriptions for the channel copied three times: `np.repeat(g[None, None], 3, axis=1)`. For any other model with three channels read its description. The runner does not fill channels for you, because a mask is used as a measurement: record what you sent.
 >
 > Four Cellpose-3 models declare a **fixed** size for input and output. A smaller and a larger array are both refused before inference starts, which looks like a loading failure but is not: `famous-fish` accepts exactly 565x807, `happy-elephant` 1024x1024, `merry-gorilla` 1440x1920, `thoughtful-chipmunk` 1680x1475. Pad or tile to that size.
 
@@ -1701,17 +1699,15 @@ ch = next((a for a in rdf["inputs"][0]["axes"] if a.get("type") == "channel"), N
 need = len(ch.get("channel_names") or []) if ch else None     # 3 for Cellpose-SAM
 ```
 
-**The remedy is yours to choose, and it is not free.** Stacking one channel into three lets the model
-run, but the extra channels are *invented*: the mask you get back was computed partly on data you did
-not supply. For a model whose channels carry no declared meaning — Cellpose-SAM's are named
-`channel0/1/2` — two obvious fabrications (repeat the channel; put it in channel 0 and zero the rest)
-agree to 0.9997 per pixel on the same image, so neither is obviously better than the other. That
-agreement says they are *similarly* wrong, not that either is faithful. Decide deliberately, and
-record which you used alongside the result:
+**What to put into the other channels depends on the model.** For a grayscale image use the first channel and leave the other two empty, as Cellpose itself does. On most images it makes no difference; on some unstained cells copying the channel cost 0.03 to 0.13 F1.
 
 ```python
-arr3 = np.repeat(arr1, 3, axis=channel_axis)     # explicit, and worth noting in your provenance
+g = arr1.astype("float32")                             # 2-D, (y, x)
+x = np.stack([g, 0 * g, 0 * g])[None]                  # Cellpose-SAM: idealistic-eagle
+x = np.repeat(g[None, None], 3, axis=1)                # Cellpose-DINO: famous-sheep, passionate-bug, as they say themselves
 ```
+
+For another model with three channels, its description decides. Record which one you used beside the result.
 
 If your single channel means something specific — one stain, one wavelength — a model that wants
 three is arguably the wrong model for it, and that is worth knowing before the mask informs a
