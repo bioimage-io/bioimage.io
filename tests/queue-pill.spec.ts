@@ -80,7 +80,7 @@ test.describe('queue #N pill', () => {
     }, injectToken(token));
 
     await page.goto(`/#/edit/${MODEL_URL_ID}`);
-    await expect(page.getByRole('button', { name: 'Test Model' })).toBeVisible({ timeout: 60000 });
+    await expect(page.getByRole('button', { name: 'Test model' })).toBeVisible({ timeout: 60000 });
 
     // KTH is the default runner site (RUNNER_SITES[0]) and now carries 1.15.32
     // with the stages{} API + cache.py fix, so we leave the site toggle alone.
@@ -89,11 +89,11 @@ test.describe('queue #N pill', () => {
     // Skip cache so the run really executes (no instant cache return), giving a
     // stable in-progress window; no custom env so env_setup is skipped and the
     // job reaches the contended run step quickly.
-    await page.getByRole('button', { name: 'Test Model' }).click();
-    const optionsDialog = page.getByRole('dialog').filter({ hasText: 'Run Model Test' });
-    await expect(optionsDialog.getByRole('heading', { name: 'Run Model Test' })).toBeVisible({ timeout: 5000 });
+    await page.getByRole('button', { name: 'Model testing: options' }).click();
+    const optionsDialog = page.getByRole('dialog', { name: 'Model testing' });
+    await expect(optionsDialog).toBeVisible({ timeout: 5000 });
     await optionsDialog.locator('input[type="checkbox"]').nth(1).check();
-    await optionsDialog.getByRole('button', { name: 'Run Test' }).click();
+    await optionsDialog.getByRole('button', { name: 'Test model' }).click();
 
     await expect(page.getByText('Model Testing in Progress')).toBeVisible({ timeout: 15000 });
 

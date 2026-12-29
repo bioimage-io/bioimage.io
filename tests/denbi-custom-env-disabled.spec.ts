@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { hyphaToken } from './hyphaToken';
 
-// Verifies the deNBI clock-skew guard in the "Run Model Test" options dialog:
+// Verifies the deNBI clock-skew guard in the options dialog of Test model:
 // when the deNBI runner site is selected, the "Custom environment" option is
 // disabled (its conda env builds fail on deNBI's unfixable clock skew), while
 // on the default KTH site it stays enabled.
@@ -35,25 +35,23 @@ test.describe('deNBI disables custom environment', () => {
     }, injectToken(token));
 
     await page.goto(`/#/edit/${MODEL_URL_ID}`);
-    await expect(page.getByRole('button', { name: 'Test Model' })).toBeVisible({ timeout: 60000 });
+    await expect(page.getByRole('button', { name: 'Test model' })).toBeVisible({ timeout: 60000 });
 
     // The custom-environment checkbox is the first checkbox in the dialog; skip
     // cache is the second. Target by its label text to stay robust.
     const openDialog = async () => {
-      await page.getByRole('button', { name: 'Test Model' }).click();
-      const dlg = page.getByRole('dialog').filter({ hasText: 'Run Model Test' });
-      await expect(dlg.getByRole('heading', { name: 'Run Model Test' })).toBeVisible({ timeout: 5000 });
+      await page.getByRole('button', { name: 'Model testing: options' }).click();
+      const dlg = page.getByRole('dialog', { name: 'Model testing' });
+      await expect(dlg).toBeVisible({ timeout: 5000 });
       return dlg;
     };
 
     // --- KTH (default): custom-env enabled ---
-    let dlg = await openDialog();
+    const dlg = await openDialog();
     const kthCustomEnv = dlg.locator('input[type="checkbox"]').first();
     await expect(kthCustomEnv).toBeEnabled();
-    await dlg.getByRole('button', { name: 'Cancel' }).click();
 
-    // --- Switch to deNBI via Advanced Options ---
-    await page.getByRole('button', { name: 'Advanced Options' }).click();
+    // --- Switch to deNBI in the same dialog ---
     const denbi = page.getByRole('radio', { name: 'deNBI' });
     await expect(denbi).toBeVisible({ timeout: 30000 });
 
@@ -72,15 +70,12 @@ test.describe('deNBI disables custom environment', () => {
 
     await denbi.click();
     await expect(denbi).toHaveAttribute('aria-checked', 'true');
-    // Close the popover so it does not overlap the dialog trigger.
-    await page.keyboard.press('Escape');
 
     // --- deNBI: custom-env disabled + explanation visible ---
-    dlg = await openDialog();
     const denbiCustomEnv = dlg.locator('input[type="checkbox"]').first();
     await expect(denbiCustomEnv).toBeDisabled();
     await expect(denbiCustomEnv).not.toBeChecked();
-    await expect(dlg.getByText(/Not available on the deNBI site right now/)).toBeVisible();
+    await expect(dlg.getByText(/Not available at deNBI right now/)).toBeVisible();
 
     await page.screenshot({ path: 'outputs/pw/denbi-custom-env-disabled.png', fullPage: false });
   });

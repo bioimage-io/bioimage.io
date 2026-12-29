@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { Comment, CommentsData } from '../types/comments';
 import { useHyphaStore } from '../store/hyphaStore';
+import { beginSending } from '../utils/sending';
 import { v4 as uuidv4 } from 'uuid';
 import ReviewWriter from './ReviewWriter';
 import { ReviewChecklistState } from '../hooks/useReviewChecklist';
@@ -384,13 +385,15 @@ interface Underway {
   draft: string;
   /** Replies and edits, see `replyKey` and `editKey`. */
   texts: Record<string, string>;
+  /** What stood in each of them when it was opened. An edit begins with the comment as it was posted. */
+  opened: Record<string, string>;
   replyTo: string | null;
   isSubmitting: boolean;
   /** A failed save, which used to be logged only, so a comment vanished silently. */
   saveError: string | null;
 }
 
-const NOTHING_UNDERWAY: Underway = { draft: '', texts: {}, replyTo: null, isSubmitting: false, saveError: null };
+const NOTHING_UNDERWAY: Underway = { draft: '', texts: {}, opened: {}, replyTo: null, isSubmitting: false, saveError: null };
 
 /**
  * All that the comments hold: the thread, what is under way about each model, and which load counts.
@@ -417,7 +420,8 @@ export function useCommentsHeld() {
 
 /** Whether there is text of a comment, a reply or an edit that has not been posted, about any model. */
 export const hasTextUnderway = ({ underway }: Pick<ReturnType<typeof useCommentsHeld>, 'underway'>): boolean =>
-  Object.values(underway).some(({ draft, texts }) => [draft, ...Object.values(texts)].some((text) => text.trim() !== ''));
+  Object.values(underway).some(({ draft, texts, opened }) => draft.trim() !== ''
+    || Object.entries(texts).some(([key, text]) => text.trim() !== '' && text !== opened[key]));
 
 /** Given by a page that stays while the comments under it come and go. Without it they hold their own. */
 export const CommentsHeldContext = createContext<ReturnType<typeof useCommentsHeld> | null>(null);
@@ -443,8 +447,11 @@ const Comments: React.FC<CommentsProps> = ({
     });
   const setReplyTo = (id: string | null) => update({ replyTo: id });
   const setText = (key: string, text: string | null) => update((now) => {
-    const { [key]: _before, ...others } = now.texts;
-    return { texts: text === null ? others : { ...others, [key]: text } };
+    const { [key]: before, ...others } = now.texts;
+    return {
+      texts: text === null ? others : { ...others, [key]: text },
+      ...(before === undefined && text !== null && key.startsWith('edit ') ? { opened: { ...now.opened, [key]: text } } : {}),
+    };
   });
   const dropSavedText = (key: string, saved: string) => update((now) => {
     const { [key]: text, ...others } = now.texts;
@@ -578,7 +585,7 @@ const Comments: React.FC<CommentsProps> = ({
 
   /** Whether the save landed. A verdict rather than a throw, because both callers plain-await
    *  it with no try, so a throw would leave `isSubmitting` stuck and the button dead. */
-  const saveComments = async (updatedComments: Comment[]): Promise<boolean> => {
+  const writeComments = async (updatedComments: Comment[]): Promise<boolean> => {
     if (!artifactManager) {
       update({ saveError: 'Your comment was not saved, because this page is not connected to the '
         + 'server. Reload the page and try again.' });
@@ -642,6 +649,15 @@ const Comments: React.FC<CommentsProps> = ({
       console.error('Error saving comments:', error);
       update({ saveError: uploadFailedMessage });
       return false;
+    }
+  };
+
+  const saveComments = async (updatedComments: Comment[]): Promise<boolean> => {
+    const endSending = beginSending();
+    try {
+      return await writeComments(updatedComments);
+    } finally {
+      endSending();
     }
   };
 
@@ -776,7 +792,11 @@ const Comments: React.FC<CommentsProps> = ({
                   comment={comment} 
                   onReply={(commentId) => setReplyTo(commentId)}
                   replyTo={replyTo}
-                  onCancelReply={() => setReplyTo(null)}
+                  onCancelReply={() => {
+                    // The text goes with the box. Nobody could see any more what the page asks about.
+                    if (replyTo) setText(replyKey(replyTo), null);
+                    setReplyTo(null);
+                  }}
                   onAddComment={addComment}
                   onEditComment={editComment}
                   texts={texts}

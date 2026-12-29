@@ -124,7 +124,7 @@ async function retype(page: Page, name: string, text: string, before = 'As it wa
 /** Presses everything a contributor has to press. */
 async function startUpload(page: Page, updatesReference: boolean) {
   await page.getByRole('button', { name: /^Validate/ }).click({ timeout: 30000 });
-  await expect(page.getByText(/validation successful/i)).toBeVisible({ timeout: 30000 });
+  await expect(page.getByText('Format validation passed')).toBeVisible({ timeout: 30000 });
   await page.getByRole('button', { name: /^Upload$/ }).click();
   await page.getByRole('button', { name: /i agree and continue upload/i }).click();
   // The page asks before it changes a checksum in the manifest.
@@ -194,6 +194,35 @@ test('during the upload the editor shows the edited text, and takes no more', as
   await expect.poll(() => stored('weights.pt')?.size, { timeout: 20000 }).toBe(7);
   expect(stored('README.md')!.bytes!.toString()).toBe('Edited on the page');
 });
+
+test('a license given as a file is shown in the form, and is uploaded as it is given', async ({ page }) => {
+  const terms = Buffer.from('MY TERMS\n');
+  const license = { source: 'LICENSE.txt', sha256: sha256(terms) };
+  await open(page, 'single files', {
+    ...PACKAGE, 'LICENSE.txt': terms,
+    'rdf.yaml': Buffer.from(MANIFEST.toString().replace('license: MIT', `license:\n  source: ${license.source}\n  sha256: ${license.sha256}`)),
+  });
+  await expect(page.getByRole('combobox', { name: 'License' })).toHaveValue('Custom license: LICENSE.txt', { timeout: 30000 });
+  await page.getByRole('textbox', { name: /^Description/ }).first().fill('changed in the form');
+  await upload(page, false);
+  const manifest = yaml.load(stored('bioimageio.yaml')!.bytes!.toString()) as any;
+  expect(manifest).toMatchObject({ description: 'changed in the form', license });
+});
+
+for (const as of ['a ZIP', 'single files'] as const) {
+  test(`${as}: the yaml is stored with its comments and its layout, and with what the upload adds`, async ({ page }) => {
+    const byHand = `# written by hand\n${MANIFEST.toString().replace('name: made', 'tags: [one, two]  # two of them\nname: made')}`;
+    await open(page, as, { ...PACKAGE, 'rdf.yaml': Buffer.from(byHand) });
+    await retype(page, 'README.md', 'Edited on the page');
+    await upload(page, true);
+    const lines = stored('bioimageio.yaml')!.bytes!.toString().split('\n');
+    const checksum = `  sha256: ${sha256(README)}`;
+    const gone = byHand.split('\n').filter((line) => !lines.includes(line));
+    expect(gone, 'only the checksum of the edited file goes').toEqual([checksum]);
+    const added = lines.filter((line) => !byHand.split('\n').includes(line));
+    expect(added.map((line) => line.trim().split(':')[0]).sort()).toEqual(['email', 'id', 'id_emoji', 'sha256', 'uploader']);
+  });
+}
 
 test('after a failed upload the edits are still there, and the next one goes on with the same draft', async ({ page }) => {
   await open(page, 'single files', PACKAGE);

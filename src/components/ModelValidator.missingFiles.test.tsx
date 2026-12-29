@@ -31,17 +31,21 @@ const RDF_WITH_MISSING_WEIGHTS = [
   '    source: weights.pt',
 ].join('\n');
 
-function fakeRunners(validate: jest.Mock) {
-  return {
+const reportAway = jest.fn();
+
+function fakeConnection(validate: jest.Mock, hasAny = true) {
+  const modelRunners = {
     kth: { available: true } as any,
     denbi: { available: false } as any,
     selected: 'kth' as any,
     setSelected: () => {},
     activeRunner: { validate },
     activeServiceId: 'fake',
-    hasAny: true,
+    hasAny,
     loading: false,
-  } as any;
+    reportAway,
+  };
+  return { modelRunners, baseRunners: modelRunners, serverUrl: '', serviceIdOverride: '' } as any;
 }
 
 describe('validation refuses a package that is missing a file its descriptor names', () => {
@@ -61,13 +65,12 @@ describe('validation refuses a package that is missing a file its descriptor nam
       <ModelValidator
         rdfContent={RDF_WITH_MISSING_WEIGHTS}
         availableFiles={['doc.md', 'rdf.yaml']}
-        modelRunners={fakeRunners(validate)}
+        connection={fakeConnection(validate)}
         onValidationComplete={onValidationComplete}
-        hideRunnerToggle
       />
     );
 
-    await userEvent.click(screen.getByRole('button', { name: /validate/i }));
+    await userEvent.click(screen.getByRole('button', { name: 'Validate format' }));
 
     await waitFor(() => expect(onValidationComplete).toHaveBeenCalled());
     const result = onValidationComplete.mock.calls[0][0];
@@ -84,13 +87,32 @@ describe('validation refuses a package that is missing a file its descriptor nam
       <ModelValidator
         rdfContent={RDF_WITH_MISSING_WEIGHTS}
         availableFiles={['doc.md', 'weights.pt', 'rdf.yaml']}
-        modelRunners={fakeRunners(validate)}
+        connection={fakeConnection(validate)}
         onValidationComplete={onValidationComplete}
-        hideRunnerToggle
       />
     );
 
-    await userEvent.click(screen.getByRole('button', { name: /validate/i }));
+    await userEvent.click(screen.getByRole('button', { name: 'Validate format' }));
+
+    await waitFor(() => expect(onValidationComplete).toHaveBeenCalled());
+    expect(validate).toHaveBeenCalled();
+    expect(onValidationComplete.mock.calls[0][0].success).toBe(true);
+  });
+
+  test('a chosen folder or ZIP may have its own name in front of the paths', async () => {
+    const validate = jest.fn(async () => ({ success: true, details: 'all good' }));
+    const onValidationComplete = jest.fn();
+
+    render(
+      <ModelValidator
+        rdfContent={RDF_WITH_MISSING_WEIGHTS}
+        availableFiles={['my-model/rdf.yaml', 'my-model/doc.md', 'my-model/weights.pt']}
+        connection={fakeConnection(validate)}
+        onValidationComplete={onValidationComplete}
+      />
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'Validate format' }));
 
     await waitFor(() => expect(onValidationComplete).toHaveBeenCalled());
     expect(validate).toHaveBeenCalled();
@@ -105,16 +127,135 @@ describe('validation refuses a package that is missing a file its descriptor nam
     render(
       <ModelValidator
         rdfContent={RDF_WITH_MISSING_WEIGHTS}
-        modelRunners={fakeRunners(validate)}
+        connection={fakeConnection(validate)}
         onValidationComplete={onValidationComplete}
-        hideRunnerToggle
       />
     );
 
-    await userEvent.click(screen.getByRole('button', { name: /validate/i }));
+    await userEvent.click(screen.getByRole('button', { name: 'Validate format' }));
 
     await waitFor(() => expect(onValidationComplete).toHaveBeenCalled());
     expect(validate).toHaveBeenCalled();
     expect(onValidationComplete.mock.calls[0][0].success).toBe(true);
   });
+});
+
+describe('a page that has to ask for its files', () => {
+  const validateWith = async (availableFiles: () => Promise<string[]>) => {
+    useHyphaStore.setState({
+      server: { id: 'fake-server' } as any,
+      isLoggedIn: true,
+      user: { email: 'someone@example.com' } as any,
+    });
+    const validate = jest.fn(async () => ({ success: true, details: 'all good' }));
+    const onValidationComplete = jest.fn();
+    render(
+      <ModelValidator
+        rdfContent={RDF_WITH_MISSING_WEIGHTS}
+        connection={fakeConnection(validate)}
+        availableFiles={availableFiles}
+        onValidationComplete={onValidationComplete}
+      />,
+    );
+    await userEvent.click(screen.getByText('Validate format'));
+    await waitFor(() => expect(onValidationComplete).toHaveBeenCalled());
+    return { validate, result: onValidationComplete.mock.calls[0][0] };
+  };
+
+  test('names the file that is missing, and does not ask the runner', async () => {
+    const { validate, result } = await validateWith(async () => ['rdf.yaml', 'doc.md']);
+    expect(result).toMatchObject({ success: false, details: expect.stringContaining('weights.pt') });
+    expect(validate).not.toHaveBeenCalled();
+  });
+
+  test('takes no file of the same name in a folder for the missing one', async () => {
+    const { validate, result } = await validateWith(async () => ['rdf.yaml', 'doc.md', 'old/weights.pt']);
+    expect(result).toMatchObject({ success: false, details: expect.stringContaining('weights.pt') });
+    expect(validate).not.toHaveBeenCalled();
+  });
+
+  test('passes a complete one on to the runner', async () => {
+    const { validate, result } = await validateWith(async () => ['rdf.yaml', 'doc.md', 'weights.pt']);
+    expect(validate).toHaveBeenCalledTimes(1);
+    expect(result.success).toBe(true);
+  });
+
+  test('does not pass when the files could not be listed', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const { validate, result } = await validateWith(async () => { throw new Error('connection lost'); });
+    expect(result).toMatchObject({ success: false, details: expect.stringContaining('could not be listed') });
+    expect(validate).not.toHaveBeenCalled();
+  });
+});
+
+test('cannot be pressed before there is a yaml to validate', () => {
+  useHyphaStore.setState({
+    server: { id: 'fake-server' } as any,
+    isLoggedIn: true,
+    user: { email: 'someone@example.com' } as any,
+  });
+  const props = { connection: fakeConnection(jest.fn()) };
+  const { rerender } = render(<ModelValidator {...props} rdfContent="" />);
+  const button = () => screen.getByText('Validate format').closest('button');
+  expect(button()).toBeDisabled();
+  rerender(<ModelValidator {...props} rdfContent={RDF_WITH_MISSING_WEIGHTS} />);
+  expect(button()).toBeEnabled();
+});
+
+describe('a service that does not answer', () => {
+  beforeEach(() => {
+    reportAway.mockClear();
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    useHyphaStore.setState({
+      server: { id: 'fake-server' } as any,
+      isLoggedIn: true,
+      user: { email: 'someone@example.com' } as any,
+    });
+  });
+
+  test('is said on the button, and nothing looks like an error', () => {
+    render(<ModelValidator rdfContent="name: a" connection={fakeConnection(jest.fn(), false)} />);
+    expect(screen.getByRole('button', { name: 'Format validation unavailable' })).toBeDisabled();
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Format validation is temporarily unavailable and will be back soon. Please check again later.');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  test('after the press gives no result, neither here nor to the page', async () => {
+    const onValidationComplete = jest.fn();
+    const validate = jest.fn().mockRejectedValue(new Error('Method call timed out: validate'));
+    render(<ModelValidator rdfContent="name: a" connection={fakeConnection(validate)} onValidationComplete={onValidationComplete} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Validate format' }));
+    await waitFor(() => expect(reportAway).toHaveBeenCalledTimes(1));
+    expect(onValidationComplete).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('run-state')).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  test('CONTROL an error from a service that did answer stays a failure', async () => {
+    const onValidationComplete = jest.fn();
+    const validate = jest.fn().mockRejectedValue(new Error('Traceback: FileNotFoundError: weights.pt not found'));
+    render(<ModelValidator rdfContent="name: a" connection={fakeConnection(validate)} onValidationComplete={onValidationComplete} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Validate format' }));
+    await waitFor(() => expect(onValidationComplete).toHaveBeenCalledWith(expect.objectContaining({ success: false })));
+    expect(reportAway).not.toHaveBeenCalled();
+    expect(screen.getByTestId('run-state-text')).toHaveTextContent('Failed');
+  });
+});
+
+test('a result is out of date as soon as the yaml is another one', async () => {
+  useHyphaStore.setState({ server: { id: 'fake-server' } as any, isLoggedIn: true, user: { email: 'someone@example.com' } as any });
+  const props = { connection: fakeConnection(jest.fn(async () => ({ success: true, details: 'fine' }))) };
+  const { rerender } = render(<ModelValidator {...props} rdfContent="name: a" />);
+  await userEvent.click(screen.getByRole('button', { name: 'Validate format' }));
+  await waitFor(() => expect(screen.getByTestId('run-state-text')).toHaveTextContent('Passed'));
+  rerender(<ModelValidator {...props} rdfContent="name: b" />);
+  expect(screen.getByTestId('run-state-text')).toHaveTextContent('Out of date');
+
+  // Nobody has looked at the new text either, so it stays that way.
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  props.connection.modelRunners.activeRunner.validate.mockRejectedValue(new Error('Method call timed out: validate'));
+  reportAway.mockClear();
+  await userEvent.click(screen.getByRole('button', { name: 'Validate format' }));
+  await waitFor(() => expect(reportAway).toHaveBeenCalled());
+  expect(screen.getByTestId('run-state-text')).toHaveTextContent('Out of date');
 });

@@ -368,3 +368,10 @@ describe('the last two places the format can name a file in', () => {
     expect(missingReferencedFiles(manifest as never, ['w.pt']).map((file) => file.path)).toEqual(['notes.txt']);
   });
 });
+
+test('a file in a folder stands in for one beside the descriptor only where the folder may be the package', () => {
+  const manifest = { weights: { torchscript: { source: 'weights.pt' } } } as never;
+  const files = ['a-model/rdf.yaml', 'a-model/weights.pt'];
+  expect(missingReferencedFiles(manifest, files)).toEqual([]);
+  expect(missingReferencedFiles(manifest, files, { exactPaths: true }).map((file) => file.path)).toEqual(['weights.pt']);
+});

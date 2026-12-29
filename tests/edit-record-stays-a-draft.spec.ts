@@ -1,6 +1,7 @@
 /**
  * What this file covers: Save Changes in the Advanced Artifact Editor of the review tab changes the record of the
- * draft and leaves it a draft. Nothing is published by it, and Publish after it publishes what was saved.
+ * draft and leaves it a draft. Publish after it publishes what was saved. A model that was
+ * published has no such editor.
  *
  * SIDE EFFECTS: makes one small model in the workspace of the signed-in account and deletes it again, also
  * after a failure. Nothing is written into a collection.
@@ -54,8 +55,8 @@ test.afterEach(async ({ page }) => {
   model = '';
 });
 
-/** Makes a small model, opens its review tab and shows the record of it in the editor. */
-async function openRecord(page: Page, { publishFirst, stageAs }: { publishFirst: boolean; stageAs: { version?: string } | null }) {
+/** Makes a small model and opens its review tab. */
+async function makeAndOpen(page: Page, { publishFirst, stageAs }: { publishFirst: boolean; stageAs: { version?: string } | null }) {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${BASE_URL}/`);
   await page.waitForFunction(() => !!(window as any).__hyphaStore, null, { timeout: 60000 });
@@ -69,6 +70,11 @@ async function openRecord(page: Page, { publishFirst, stageAs }: { publishFirst:
     return id as string;
   }, { alias: `edit-record-e2e-${Date.now()}`, publishFirst, stageAs });
   await page.evaluate((hash) => { window.location.hash = hash; }, `/edit/${encodeURIComponent(model)}/stage?tab=review`);
+}
+
+/** And shows the record of it in the editor. */
+async function openRecord(page: Page, of: Parameters<typeof makeAndOpen>[1]) {
+  await makeAndOpen(page, of);
   await page.getByText('Advanced Artifact Editor').click({ timeout: 60000 });
   await expect(editor(page)).toContainText('made and deleted by a test', { timeout: 60000 });
   // The page may read the record once more just after it was opened, and what is typed then is lost.
@@ -98,60 +104,41 @@ const onRecord = (page: Page) => onServer(page, async (am, { id }) => {
   };
 }, { id: model });
 
-const drafts = [
-  { of: 'a model that was never published', publishFirst: false, stageAs: {}, stagedAs: 'new_version' },
-  { of: 'changes of a published model', publishFirst: true, stageAs: {}, stagedAs: 'edit_version' },
-  { of: 'a new version that is being prepared', publishFirst: true, stageAs: { version: 'new' }, stagedAs: 'new_version' },
-];
-for (const { of, publishFirst, stageAs, stagedAs } of drafts) {
-  test(`a record saved in the Advanced Artifact Editor stays a draft, for ${of}`, async ({ page }) => {
-    await openRecord(page, { publishFirst, stageAs });
-    await typeAfter(page, 'made and deleted by a test', ' AND MINE');
-    await save(page);
-    await isSaved(page);
-    expect(await onRecord(page)).toEqual({
-      versions: publishFirst ? 1 : 0, stagedAs, draft: 'made and deleted by a test AND MINE', published: 'made and deleted by a test',
-    });
-  });
-}
-
-/** Types into the record of a published model that has no draft, and saves it. */
-async function saveWithoutADraft(page: Page) {
-  await openRecord(page, { publishFirst: true, stageAs: null });
+test('a record saved in the Advanced Artifact Editor stays a draft, for a model that was never published', async ({ page }) => {
+  await openRecord(page, { publishFirst: false, stageAs: {} });
   await typeAfter(page, 'made and deleted by a test', ' AND MINE');
   await save(page);
   await isSaved(page);
   expect(await onRecord(page)).toEqual({
-    versions: 1, stagedAs: 'edit_version', draft: 'made and deleted by a test AND MINE', published: 'made and deleted by a test',
+    versions: 0, stagedAs: 'new_version', draft: 'made and deleted by a test AND MINE', published: 'made and deleted by a test',
   });
-}
+});
 
-test('a record saved for a published model without a draft is shown again after a visit to a file', async ({ page }) => {
-  await saveWithoutADraft(page);
+test('a saved record is shown again after a visit to a file, and is published by Publish', async ({ page }) => {
+  await openRecord(page, { publishFirst: false, stageAs: {} });
+  await typeAfter(page, 'made and deleted by a test', ' AND MINE');
+  await save(page);
+  await isSaved(page);
   const goTo = (tab: string) => page.evaluate((to) => { window.location.hash = `${window.location.hash.split('?')[0]}?tab=${to}`; }, tab);
   await goTo('@notes.txt');
   await expect(page.getByRole('heading', { name: 'Review & Actions' })).toHaveCount(0);
   await goTo('review');
   await page.getByText('Advanced Artifact Editor').click({ timeout: 60000 });
   await expect(editor(page)).toContainText('made and deleted by a test AND MINE', { timeout: 60000 });
-});
-
-test('a record saved for a published model without a draft is published by Publish', async ({ page }) => {
-  await saveWithoutADraft(page);
   await page.getByRole('button', { name: 'Publish Artifact' }).click();
   await page.getByRole('button', { name: 'Confirm & Publish' }).click();
-  await expect.poll(() => onRecord(page), { timeout: 60000 }).toEqual({
-    versions: 1, stagedAs: undefined, draft: 'made and deleted by a test AND MINE', published: 'made and deleted by a test AND MINE',
-  });
+  await expect.poll(async () => (await onRecord(page)).published, { timeout: 60000 }).toBe('made and deleted by a test AND MINE');
+  expect((await onRecord(page)).versions).toBe(1);
 });
 
-test('the editor of the record is not at the address of the published model, because it saves into the draft', async ({ page }) => {
-  await openRecord(page, { publishFirst: true, stageAs: null });
-  await page.evaluate((id) => { window.location.hash = `/edit/${encodeURIComponent(id)}?tab=review`; }, model);
-  await page.waitForTimeout(8000);
-  await expect(page.getByText('as it was').first()).toBeVisible();
-  await expect(page.getByText('Advanced Artifact Editor')).toHaveCount(0);
-});
+for (const [what, stageAs] of [['a published model', null], ['changes of a published model', {}], ['a new version that is being prepared', { version: 'new' }]] as const) {
+  test(`the record of ${what} is not offered for editing`, async ({ page }) => {
+    await makeAndOpen(page, { publishFirst: true, stageAs });
+    await expect(page.getByRole('heading', { name: 'Admin Review Area' })).toBeVisible({ timeout: 60000 });
+    await page.waitForTimeout(3000);
+    await expect(page.getByText('Advanced Artifact Editor')).toHaveCount(0);
+  });
+}
 
 test('a permission code that does not exist is not saved, because it would stop the publish half way', async ({ page }) => {
   await openRecord(page, { publishFirst: false, stageAs: {} });
@@ -188,4 +175,19 @@ test('what is typed while a save is running stays, and can be saved', async ({ p
   await expect(editor(page)).toContainText('made and deleted by a test ONE TWO');
   await save(page);
   await expect.poll(async () => (await onRecord(page)).draft, { timeout: 60000 }).toBe('made and deleted by a test ONE TWO');
+});
+
+test('a record that is not saved asks before leaving, and one that is saved does not', async ({ page }) => {
+  await openRecord(page, { publishFirst: false, stageAs: {} });
+  await typeAfter(page, 'made and deleted by a test', ' AND MINE');
+  await page.locator('a[href="#/models"]').first().click();
+  const question = page.getByRole('alertdialog');
+  await expect(question).toContainText('what you have written in the review tab will be lost');
+  await question.getByRole('button', { name: 'Stay' }).click();
+  await expect(editor(page)).toContainText('made and deleted by a test AND MINE');
+  await save(page);
+  await isSaved(page);
+  await page.locator('a[href="#/models"]').first().click();
+  await expect.poll(() => page.url()).toContain('#/models');
+  await expect(question).toHaveCount(0);
 });

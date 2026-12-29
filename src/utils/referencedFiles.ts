@@ -204,10 +204,14 @@ export interface MissingFile {
  *
  * `available` is compared after the same `./` normalisation, and case-sensitively, because object
  * storage is: a package with `Weights.pt` really does not satisfy a descriptor naming `weights.pt`.
+ *
+ * `exactPaths` is for a list that comes from the storage. Its paths are what a reference has to be, so
+ * a `weights.pt` in some folder is no stand-in for the one that is gone.
  */
 export function missingReferencedFiles(
   manifest: ReferencingManifest | null | undefined,
   available: Iterable<string> | null | undefined,
+  { exactPaths = false }: { exactPaths?: boolean } = {},
 ): MissingFile[] {
   const have: string[] = [];
   for (const name of Array.from(available || [])) {
@@ -224,7 +228,7 @@ export function missingReferencedFiles(
     // block every directory and zip upload, which is a far worse failure than the one this
     // check exists to catch. So a reference is satisfied by an exact path or by any file whose
     // path ends with it after a slash, at any depth.
-    const satisfied = exact.has(path) || have.some(name => name.endsWith(`/${path}`));
+    const satisfied = exact.has(path) || (!exactPaths && have.some(name => name.endsWith(`/${path}`)));
     if (!satisfied) missing.push({ path, field });
   }
   return missing;

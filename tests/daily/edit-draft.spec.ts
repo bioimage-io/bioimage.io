@@ -92,10 +92,7 @@ test('a BioEngine test run on a draft produces a report', async ({ page }) => {
   test.setTimeout(900000);
   await openEditor(page);
 
-  await page.getByRole('button', { name: 'Test Model' }).click();
-  const dialog = page.locator('[role="dialog"]').filter({ hasText: 'Run Model Test' });
-  await expect(dialog).toBeVisible();
-  await dialog.getByRole('button', { name: 'Run Test' }).click();
+  await page.getByRole('button', { name: 'Test model' }).click();
 
   // The run reports per-step progress: model download, environment setup, then the run itself,
   // each able to queue behind other work on the cluster. Wait on the dialog's own TERMINAL TITLE

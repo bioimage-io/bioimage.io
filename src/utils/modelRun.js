@@ -14,6 +14,7 @@ import {
 } from "./imgProcess";
 import { BIOIMAGEIO_MODEL_RUNNER_SERVICE_ID } from "./bioengineService";
 import { resolveResultMember } from "./npyResult";
+import { AnsweredError } from "./runAvailability";
 import { describeUnusableOutput } from "./runnerErrors";
 import { HYPHA_SERVER_URL } from "../config/hypha";
 import { BIOIMAGEIO_YAML, RDF_YAML } from "./rdfFile";
@@ -397,11 +398,18 @@ class BioEngineExecutor {
   }
 
   async execute(modelId, inputs = null, progressCallback = null) {
-    const ret = await this.runner.infer({
-      model_id: modelId,
-      inputs: inputs,
-      _rkwargs: true,
-    });
+    let ret;
+    try {
+      ret = await this.runner.infer({
+        model_id: modelId,
+        inputs: inputs,
+        _rkwargs: true,
+      });
+    } catch (error) {
+      // The id that is still here belongs to the tile before, which is done.
+      this.currentRequestId = null;
+      throw error;
+    }
 
     // Only the v1.15+ async API is supported: infer() returns a request_id
     // string (format: ij-<hex12>). A runner that returns a result dict directly
@@ -434,8 +442,11 @@ class BioEngineExecutor {
       }
 
       if (status.result != null) {
+        if (typeof status.result !== 'object') {
+          throw new AnsweredError(describeUnusableOutput(status.result, 'result'));
+        }
         if ('error' in status.result) {
-          throw new Error(status.result.error);
+          throw new AnsweredError(status.result.error);
         }
         return status.result;
       }
@@ -891,6 +902,11 @@ export class ModelRunnerEngine {
   /** The most recent in-flight infer request id (for persistence / resume). */
   get currentRequestId() {
     return this.bioengineExecutor?.currentRequestId ?? null;
+  }
+
+  /** Before a new run, so that nothing of an earlier one is taken for it. */
+  forgetRequest() {
+    if (this.bioengineExecutor) this.bioengineExecutor.currentRequestId = null;
   }
 
   /** Whether the connected runner supports cancel_request (v1.15.36+). */

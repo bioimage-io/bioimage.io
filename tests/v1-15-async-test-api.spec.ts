@@ -9,11 +9,11 @@ import { hyphaToken } from './hyphaToken';
 //   Dev server running: pnpm start
 //
 // What this tests:
-//   - The KTH runner site is selected in the Advanced Options popover. The async
+//   - The KTH runner site is selected in the options of Test model. The async
 //     API was first shipped on deNBI, but is not specific to it; deNBI stopped
 //     hosting a model-runner on 2026-09-25, so this exercises KTH instead.
-//   - The shared "Run Model Test" options dialog opens when "Test Model" is clicked.
-//   - After "Run Test", the TestDetailsDialog title is "Model Testing in Progress".
+//   - The arrow beside "Test model" opens its options.
+//   - After "Test model" there, the TestDetailsDialog title is "Model Testing in Progress".
 //   - The overall test start time sits on TOP. Per-step queue state is shown
 //     inline in each step's right-hand cell as an amber "#N" pill while queued
 //     (queue_position > 0), not as a separate always-on queue-position row.
@@ -57,24 +57,22 @@ test.describe('v1.15.2 async model test API (KTH)', () => {
 
     await page.goto(`/#/edit/${MODEL_URL_ID}`);
 
-    // Step 1: artifact load — "Test Model" only appears once the artifact type
+    // Step 1: artifact load — "Test model" only appears once the artifact type
     // resolves to 'model' via a successful Hypha artifact-manager RPC call.
-    await expect(page.getByRole('button', { name: 'Test Model' })).toBeVisible({ timeout: 60000 });
+    await expect(page.getByRole('button', { name: 'Test model' })).toBeVisible({ timeout: 60000 });
 
     // Step 2: Select the KTH runner site (which serves the v1.15.2 async API) in the
-    // Advanced Options popover — runner-site selection lives there, not in the
-    // Run Model Test dialog.
-    await page.getByRole('button', { name: 'Advanced Options' }).click();
+    // options of Test model.
+    await page.getByRole('button', { name: 'Model testing: options' }).click();
+    const optionsDialog = page.getByRole('dialog', { name: 'Model testing' });
+    await expect(optionsDialog).toBeVisible({ timeout: 5000 });
     const siteRadio = page.getByRole('radio', { name: 'KTH' });
     await expect(siteRadio).toBeEnabled({ timeout: 30000 });
     await siteRadio.click();
     await expect(siteRadio).toHaveAttribute('aria-checked', 'true');
 
-    // Step 3: Open the shared options dialog and start the test with defaults.
-    await page.getByRole('button', { name: 'Test Model' }).click();
-    const optionsDialog = page.getByRole('dialog').filter({ hasText: 'Run Model Test' });
-    await expect(optionsDialog.getByRole('heading', { name: 'Run Model Test' })).toBeVisible({ timeout: 5000 });
-    await optionsDialog.getByRole('button', { name: 'Run Test' }).click();
+    // Step 3: Start the test from the same dialog, with defaults.
+    await optionsDialog.getByRole('button', { name: 'Test model' }).click();
 
     // Step 4: TestDetailsDialog opens automatically; title changes while loading.
     await expect(page.getByText('Model Testing in Progress')).toBeVisible({ timeout: 15000 });

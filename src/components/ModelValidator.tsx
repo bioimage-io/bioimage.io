@@ -1,12 +1,14 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState } from 'react';
+import { Dialog as MuiDialog } from '@mui/material';
+import { ClipboardDocumentCheckIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import { useHyphaStore } from '../store/hyphaStore';
-import { useModelRunners, UseModelRunnersResult } from '../hooks/useModelRunners';
+import { ModelRunnerConnection } from '../hooks/useModelRunnerConnection';
 import { missingReferencedFiles, describeMissingFiles } from '../utils/referencedFiles';
-import RunnerSiteToggle from './RunnerSiteToggle';
-import HintTooltip from './HintTooltip';
+import { FORMAT_VALIDATION_AWAY, isServiceAway, ServiceAwayError } from '../utils/runAvailability';
+import RunSplitButton from './RunSplitButton';
+import RunLocationSettings from './RunLocationSettings';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Menu } from '@headlessui/react';
 import yaml from 'js-yaml';
 
 interface ValidationResult {
@@ -21,18 +23,13 @@ interface RdfWithUploader {
 }
 
 interface ModelValidatorProps {
-  rdfContent?: string;
+  /** The yaml, or how to get it when it is not on the page yet. */
+  rdfContent?: string | (() => Promise<string>);
   isDisabled?: boolean;
   className?: string;
   onValidationComplete?: (result: ValidationResult) => void;
-  /**
-   * When provided, use this caller-owned runner state instead of the
-   * component's internal `useModelRunners()` instance. Lets a parent share
-   * one runner selection across multiple sibling components.
-   */
-  modelRunners?: UseModelRunnersResult;
-  /** Hide the inline runner toggle. Use when a parent renders a shared toggle. */
-  hideRunnerToggle?: boolean;
+  /** Where it runs. The page's one connection, shared with Test model. */
+  connection: ModelRunnerConnection;
   /**
    * The files the package actually contains, as package-relative paths.
    *
@@ -42,9 +39,11 @@ interface ModelValidatorProps {
    * file loaded passed with a green tick and enabled the Upload button, and the contributor
    * learned about it from a reviewer or from a failed test run minutes later.
    *
-   * Callers that do not have a file list omit this, and validation behaves exactly as before.
+   * Callers that do not have a file list omit this, and validation behaves exactly as before. One
+   * that has to ask the storage for the list gives a function, called at each validation. Its paths
+   * are compared exactly, while those of a chosen folder or zip may start with its name.
    */
-  availableFiles?: string[];
+  availableFiles?: string[] | (() => Promise<string[]>);
 }
 
 const ModelValidator: React.FC<ModelValidatorProps> = ({
@@ -52,55 +51,33 @@ const ModelValidator: React.FC<ModelValidatorProps> = ({
   isDisabled,
   className = '',
   onValidationComplete,
-  modelRunners,
-  hideRunnerToggle = false,
+  connection,
   availableFiles,
 }) => {
   const { server, isLoggedIn, user } = useHyphaStore();
-  const internalRunners = useModelRunners({ skip: !!modelRunners });
-  const { kth, denbi, selected, setSelected, activeRunner, hasAny, loading: runnersLoading } = modelRunners ?? internalRunners;
+  const { activeRunner, hasAny, loading: runnersLoading, reportAway } = connection.modelRunners;
+  /** The text the result is about. */
+  const [validatedText, setValidatedText] = useState<string | null>(null);
   const [validationResult, setValidationResult] = useState<ValidationResult | null>(null);
   const [isLoading, setIsLoading] = useState(false);
-  const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const [isMobile, setIsMobile] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        setIsMenuOpen(false);
-      }
-    };
-
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-    };
-  }, []);
-
-  useEffect(() => {
-    const checkMobile = () => {
-      setIsMobile(window.innerWidth < 1024);
-    };
-    
-    checkMobile();
-    window.addEventListener('resize', checkMobile);
-    return () => window.removeEventListener('resize', checkMobile);
-  }, []);
+  const [isResultOpen, setIsResultOpen] = useState(false);
 
   const handleValidate = async () => {
     if (!rdfContent || !server || !user?.email) return;
 
     setIsLoading(true);
-    setIsMenuOpen(false);
+    setIsResultOpen(false);
     
+    let text: string | null = null;
     try {
       const runner = activeRunner;
       if (!runner) {
-        throw new Error('No model-runner service is currently available. Both KTH and deNBI failed to respond.');
+        throw new ServiceAwayError();
       }
+      text = typeof rdfContent === 'string' ? rdfContent : await rdfContent();
+      const show = (result: ValidationResult) => { setValidationResult(result); setValidatedText(text); };
       // Parse the RDF content and assert its type
-      let rdfDict = yaml.load(rdfContent) as RdfWithUploader | null;
+      let rdfDict = yaml.load(text) as RdfWithUploader | null;
       
       // Ensure rdfDict is an object before modifying
       if (typeof rdfDict === 'object' && rdfDict !== null) {
@@ -117,8 +94,8 @@ const ModelValidator: React.FC<ModelValidatorProps> = ({
           success: false,
           details: 'Invalid RDF format: Could not parse content.'
         };
-        setValidationResult(errorResult);
-        setIsMenuOpen(true);
+        show(errorResult);
+        setIsResultOpen(true);
         onValidationComplete?.(errorResult);
         setIsLoading(false);
         return; // Stop validation if RDF is invalid
@@ -129,11 +106,19 @@ const ModelValidator: React.FC<ModelValidatorProps> = ({
       // called at all when something is missing: sending a package known to be incomplete to a
       // service and waiting for its verdict wastes the contributor's time either way.
       if (availableFiles) {
-        const missing = missingReferencedFiles(rdfDict, availableFiles);
+        const fromStorage = typeof availableFiles === 'function';
+        const files = typeof availableFiles === 'function'
+          ? await availableFiles().catch((error: unknown) => {
+            console.error('Could not list the files:', error);
+            // Not passed over: a pass would then say more than was checked.
+            throw new Error('The files of this artifact could not be listed, so nobody can say whether one is missing. Please try again.');
+          })
+          : availableFiles;
+        const missing = missingReferencedFiles(rdfDict, files, { exactPaths: fromStorage });
         if (missing.length > 0) {
           const missingResult = { success: false, details: describeMissingFiles(missing) };
-          setValidationResult(missingResult);
-          setIsMenuOpen(true);
+          show(missingResult);
+          setIsResultOpen(true);
           onValidationComplete?.(missingResult);
           setIsLoading(false);
           return;
@@ -143,144 +128,92 @@ const ModelValidator: React.FC<ModelValidatorProps> = ({
       const result = await runner.validate({rdf_dict: rdfDict, _rkwargs: true}); // Pass the modified dictionary
       console.log("Validation result:", result);
       
-      setValidationResult(result);
-      setIsMenuOpen(true);
+      show(result);
+      // A pass is said on the button and stands in nobody's way.
+      setIsResultOpen(!result.success);
       onValidationComplete?.(result);
     } catch (err) {
+      if (isServiceAway(err)) {
+        // No verdict, so nothing to show: the button says that nobody answers.
+        console.warn('Nobody answered the format validation:', err);
+        reportAway();
+        return;
+      }
       const errorResult = {
         success: false,
-        details: err instanceof Error ? err.message : 'Validation failed due to an unknown error'
+        details: err instanceof Error ? err.message : 'Format validation failed due to an unknown error'
       };
       setValidationResult(errorResult);
-      setIsMenuOpen(true);
+      setValidatedText(text);
+      setIsResultOpen(true);
       onValidationComplete?.(errorResult);
     } finally {
       setIsLoading(false);
     }
   };
 
-  const renderContent = () => (
-    <div className="p-6 relative">
-      <button
-        onClick={() => setIsMenuOpen(false)}
-        className="absolute top-2 right-2 text-gray-400 hover:text-gray-600"
-        title="Close validation results"
-      >
-        <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-        </svg>
-      </button>
-      {validationResult && (
-        <ReactMarkdown 
-          className="prose prose-sm max-w-none"
-          remarkPlugins={[remarkGfm]}
-        >
-          {`# ${validationResult.success ? '✅ Validation Passed' : '❌ Validation Failed'}\n\n## Details\n\n${validationResult.details}`}
-        </ReactMarkdown>
-      )}
-    </div>
-  );
-
-  const noRunner = !runnersLoading && !hasAny;
-  const buttonDisabled = isDisabled || isLoading || !isLoggedIn || noRunner;
-
-  const buttonLabel = !isLoggedIn
-    ? 'Login to Validate'
-    : noRunner
-      ? 'Runners unavailable'
-      : 'Validate';
+  const isAway = isLoggedIn && !runnersLoading && !hasAny;
+  // The edit page draws this button before the yaml has arrived. A press did nothing then.
+  const buttonDisabled = isDisabled || isLoading || !isLoggedIn || runnersLoading || isAway || !rdfContent;
+  const outcome = validationResult?.success ? 'passed' : 'failed';
+  const isOutdated = typeof rdfContent === 'string' && rdfContent !== validatedText;
 
   return (
-    <div className={`relative ${className}`}>
-      <div className="flex items-center gap-2">
-        <div className="flex h-[40px]">
-        <HintTooltip
-          hint={noRunner ? 'Both KTH and deNBI model-runner services failed to respond.' : undefined}
-          className="h-full"
-        >
-        <button
-          onClick={handleValidate}
-          disabled={buttonDisabled}
-          className={`inline-flex items-center gap-2 px-4 h-full rounded-l-md font-medium transition-colors
-            ${buttonDisabled
-              ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
-              : 'bg-gray-50 text-gray-700 hover:bg-gray-100 border border-gray-300'
-            }`}
-        >
-          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
-              d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
-              d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
-          <span className="hidden sm:inline">{buttonLabel}</span>
-        </button>
-        </HintTooltip>
+    <div className={className}>
+      <RunSplitButton
+        icon={<ClipboardDocumentCheckIcon />}
+        label={!isLoggedIn ? 'Log in to validate' : isAway ? 'Format validation unavailable' : 'Validate format'}
+        onRun={() => { void handleValidate(); }}
+        disabled={buttonDisabled}
+        hint={isAway ? FORMAT_VALIDATION_AWAY : 'Checks that bioimageio.yaml follows the format.'}
+        state={isLoading
+          ? { kind: 'running', text: 'Running', label: 'Format validation running' }
+          : validationResult && {
+            kind: isOutdated ? 'old' : outcome,
+            text: isOutdated ? 'Out of date' : validationResult.success ? 'Passed' : 'Failed',
+            label: `Format validation ${outcome}${isOutdated ? ', and the file has changed since' : ''}. Open the result.`,
+            onOpen: () => setIsResultOpen(true),
+          }}
+        dialogTitle="Format validation"
+        runLabel="Validate format"
+      >
+        <RunLocationSettings connection={connection} />
+      </RunSplitButton>
 
-        <Menu as="div" className="relative h-full">
-          <Menu.Button
-            onClick={() => validationResult && setIsMenuOpen(!isMenuOpen)}
-            className={`inline-flex items-center px-2 h-full rounded-r-md font-medium transition-colors border-l border-white/20
-              ${buttonDisabled && !validationResult
-                ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                : validationResult
-                  ? validationResult.success
-                    ? 'bg-green-600 text-white hover:bg-green-700'
-                    : 'bg-red-600 text-white hover:bg-red-700'
-                  : isLoading
-                    ? 'bg-gray-200 text-gray-700'
-                    : 'bg-gray-200 text-gray-400 cursor-not-allowed'
-              }`}
-            disabled={buttonDisabled || !validationResult}
+      <MuiDialog
+        open={isResultOpen && !!validationResult}
+        onClose={() => setIsResultOpen(false)}
+        maxWidth="md"
+        fullWidth
+        aria-labelledby="validation-result-title"
+        PaperProps={{ sx: { borderRadius: '12px', m: { xs: 1.5, sm: 4 }, width: { xs: 'calc(100% - 24px)', sm: undefined } } }}
+      >
+        <div className="flex items-center justify-between gap-4 border-b border-gray-100 px-5 py-4">
+          <h2 id="validation-result-title" className="flex items-center gap-2 text-base font-semibold text-gray-900">
+            <span aria-hidden="true" className={`flex h-6 w-6 items-center justify-center rounded-full ${outcome === 'passed' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+              <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.25} d={outcome === 'passed' ? 'M5 13l4 4L19 7' : 'M6 18L18 6M6 6l12 12'} />
+              </svg>
+            </span>
+            {`Format validation ${outcome}`}
+          </h2>
+          <button
+            type="button"
+            onClick={() => setIsResultOpen(false)}
+            aria-label="Close validation results"
+            className="-mr-1.5 rounded-md p-1.5 text-gray-400 transition-colors duration-150 hover:bg-gray-100 hover:text-gray-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
           >
-            {isLoading ? (
-              <svg className="animate-spin w-4 h-4" viewBox="0 0 24 24">
-                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-              </svg>
-            ) : validationResult ? (
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} 
-                  d={validationResult.success
-                    ? "M5 13l4 4L19 7"
-                    : "M6 18L18 6M6 6l12 12"} />
-              </svg>
-            ) : null}
-            {validationResult && (
-              <svg className="w-5 h-5 ml-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-              </svg>
-            )}
-          </Menu.Button>
-
-          {validationResult && isMenuOpen && (
-            isMobile ? (
-              <div className="fixed inset-0 bg-black bg-opacity-50 z-[100]">
-                <div ref={menuRef} className="fixed inset-4 bg-white rounded-lg overflow-auto">
-                  {renderContent()}
-                </div>
-              </div>
-            ) : (
-              <Menu.Items
-                static
-                ref={menuRef}
-                className="absolute right-0 mt-2 w-[calc(100vw-2rem)] sm:w-[600px] max-w-[600px] max-h-[80vh] overflow-y-auto origin-top-right bg-white rounded-md shadow-lg ring-1 ring-black ring-opacity-5 focus:outline-none z-[100]"
-              >
-                {renderContent()}
-              </Menu.Items>
-            )
-          )}
-        </Menu>
+            <XMarkIcon className="h-5 w-5" aria-hidden="true" />
+          </button>
         </div>
-        {isLoggedIn && !hideRunnerToggle && (
-          <RunnerSiteToggle
-            selected={selected}
-            onSelect={setSelected}
-            available={{ kth: kth.available, denbi: denbi.available }}
-            loading={runnersLoading}
-          />
-        )}
-      </div>
+        <div className="overflow-auto px-5 py-4">
+          {validationResult && (
+            <ReactMarkdown className="prose prose-sm max-w-none" remarkPlugins={[remarkGfm]}>
+              {validationResult.details}
+            </ReactMarkdown>
+          )}
+        </div>
+      </MuiDialog>
     </div>
   );
 };

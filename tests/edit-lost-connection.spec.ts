@@ -175,7 +175,8 @@ for (const what of ['mark', 'text'] as const) {
   });
 }
 
-test('the record of the model that is being edited survives it, and can be saved', async ({ page }) => {
+/** Opens the Advanced Artifact Editor and types into the description. */
+async function typeIntoTheRecord(page: Page) {
   await openDraft(page, 'review');
   await page.getByText('Advanced Artifact Editor').click({ timeout: 60000 });
   const editor = page.locator('.monaco-editor .view-lines').first();
@@ -185,11 +186,28 @@ test('the record of the model that is being edited survives it, and can be saved
   await page.keyboard.press('End');
   await page.keyboard.type(' AND MINE', { delay: 60 });
   await expect(editor).toContainText('made and deleted by a test AND MINE');
+  return editor;
+}
+
+test('the record of the model that is being edited survives it, and can be saved', async ({ page }) => {
+  const editor = await typeIntoTheRecord(page);
   await loseTheConnection(page, 13);
   await expect(editor).toContainText('made and deleted by a test AND MINE');
   await page.getByRole('button', { name: 'Save Changes' }).click();
   await expect.poll(() => onServer(page, async (am, { id }) => (await am.read({ artifact_id: id, version: 'stage', _rkwargs: true })).manifest.description, { id: model }), { timeout: 60000 })
     .toBe('made and deleted by a test AND MINE');
+});
+
+test('a record that was changed elsewhere meanwhile replaces the text, and the page says so', async ({ page }) => {
+  const editor = await typeIntoTheRecord(page);
+  await onServer(page, async (am, { id }) => {
+    const { manifest } = await am.read({ artifact_id: id, version: 'stage', _rkwargs: true });
+    await am.edit({ artifact_id: id, stage: true, manifest: { ...manifest, description: 'changed elsewhere' }, _rkwargs: true });
+  }, { id: model });
+  await loseTheConnection(page, 1.5);
+  await expect(editor).toContainText('changed elsewhere', { timeout: 30000 });
+  await expect(page.getByText('This record was changed elsewhere, so what you typed here was replaced.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
 });
 
 for (const then of ['nothing more', 'a second save while offline', 'a second save that is refused', 'the same text saved again while offline'] as const) {

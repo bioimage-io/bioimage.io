@@ -70,7 +70,7 @@ async function withTwoModels(page: Page, work: (first: string, second: string) =
 }
 
 /** From here on the server answers this call for this model only when it is let go. */
-const holdBack = (page: Page, call: 'commit' | 'list_files', id: string) => page.evaluate(({ name, only }) => {
+const holdBack = (page: Page, call: 'list_files', id: string) => page.evaluate(({ name, only }) => {
   const store = (window as any).__hyphaStore;
   const real = store.getState().artifactManager;
   const held = { asked: 0, ended: 0, letGo: () => {} };
@@ -104,24 +104,6 @@ test('what was typed for one model is not offered for another', async ({ page })
     await expect(editor(page)).not.toContainText('OF THE FIRST');
     // Saved for one model only when it was typed for it.
     await expect(page.getByRole('button', { name: 'Save', exact: true }).and(page.locator(':enabled'))).toHaveCount(0);
-  });
-});
-
-test('a commit that ends after the change to another model does not lead back to the first one', async ({ page }) => {
-  await withTwoModels(page, async (first, second) => {
-    await holdBack(page, 'commit', first);
-    await go(page, first);
-    await page.getByRole('button', { name: /^Commit/ }).click({ timeout: 60000 });
-    await wasAsked(page);
-    await go(page, second);
-    await shows(page, second);
-    await notes(page).click({ timeout: 60000 });
-    await expect(editor(page)).toContainText('THEIRS', { timeout: 30000 });
-    await typeAtEnd(page, ' MINE');
-    const here = page.url();
-    await letGo(page);
-    expect(page.url()).toBe(here);
-    await expect(editor(page)).toContainText('MINE');
   });
 });
 

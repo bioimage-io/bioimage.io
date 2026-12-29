@@ -31,17 +31,22 @@ export function useFillToWindowBottom<T extends HTMLElement>(
 ) {
   const ref = useRef<T>(null);
   const [height, setHeight] = useState<number | undefined>(undefined);
+  const measured = useRef<number | undefined>(undefined);
 
   const measure = useCallback(() => {
     const el = ref.current;
     if (!el) return;
     // Measured from the top of the PAGE, so a page that happens to be scrolled does not grow it.
     const reserved = below?.current?.offsetHeight ?? 0;
-    setHeight(fillHeight(el.getBoundingClientRect().top + window.scrollY, window.innerHeight - reserved));
+    const next = fillHeight(el.getBoundingClientRect().top + window.scrollY, window.innerHeight - reserved);
+    // Compared here and not left to React, which renders for the same number too while another update waits.
+    if (next === measured.current) return;
+    measured.current = next;
+    setHeight(next);
   }, [below]);
 
-  // After every render, because what sits above can appear or disappear with one. Setting the
-  // same number again does not render, so this settles rather than loops.
+  // After every render, because what sits above can appear or disappear with one. The same number again
+  // is not set, so this settles rather than loops.
   useLayoutEffect(() => {
     measure();
     window.addEventListener('resize', measure);

@@ -55,11 +55,11 @@ test.describe('Cancel button (model-test progress dialog)', () => {
 
     await page.goto(`/#/edit/${MODEL_URL_ID}`);
 
-    // Step 1: artifact load — "Test Model" appears once the artifact type
+    // Step 1: artifact load — "Test model" appears once the artifact type
     // resolves to 'model' via a successful Hypha artifact-manager RPC.
-    await expect(page.getByRole('button', { name: 'Test Model' })).toBeVisible({ timeout: 60000 });
+    await expect(page.getByRole('button', { name: 'Test model' })).toBeVisible({ timeout: 60000 });
 
-    // Step 2: Pick the runner site in the Advanced Options popover.
+    // Step 2: Pick the site in the options of Test model.
     // cancel_request lands per site independently, so the site under test is
     // configurable via RUNNER_SITE. The default is KTH because deNBI no longer
     // hosts a model-runner (2026-09-25), which leaves its radio permanently
@@ -67,20 +67,19 @@ test.describe('Cancel button (model-test progress dialog)', () => {
     // change rather than on the cancel behaviour it exists to cover.
     const site = (process.env.RUNNER_SITE || 'kth').toLowerCase();
     const siteLabel = site === 'kth' ? 'KTH' : 'deNBI';
-    await page.getByRole('button', { name: 'Advanced Options' }).click();
+    await page.getByRole('button', { name: 'Model testing: options' }).click();
+    const optionsDialog = page.getByRole('dialog', { name: 'Model testing' });
+    await expect(optionsDialog).toBeVisible({ timeout: 5000 });
     const siteRadio = page.getByRole('radio', { name: siteLabel });
     await expect(siteRadio).toBeEnabled({ timeout: 30000 });
     await siteRadio.click();
     await expect(siteRadio).toHaveAttribute('aria-checked', 'true');
 
-    // Step 3: Open the options dialog, enable "Skip cache" so the run actually
+    // Step 3: In the same dialog, enable "Skip cache" so the run actually
     // downloads + runs (a cache hit returns instantly, leaving no window to
     // cancel), then start the test.
-    await page.getByRole('button', { name: 'Test Model' }).click();
-    const optionsDialog = page.getByRole('dialog').filter({ hasText: 'Run Model Test' });
-    await expect(optionsDialog.getByRole('heading', { name: 'Run Model Test' })).toBeVisible({ timeout: 5000 });
     await optionsDialog.locator('input[type="checkbox"]').nth(1).check();
-    await optionsDialog.getByRole('button', { name: 'Run Test' }).click();
+    await optionsDialog.getByRole('button', { name: 'Test model' }).click();
 
     // Step 4: The progress dialog opens.
     await expect(page.getByText('Model Testing in Progress')).toBeVisible({ timeout: 15000 });

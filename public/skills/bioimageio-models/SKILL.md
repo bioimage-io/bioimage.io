@@ -4,7 +4,7 @@ description: Finds, inspects and downloads models, datasets, applications and no
 compatibility: Designed for Claude Code, Gemini CLI, or any agentic AI assistant with file system and bash access. Finding, inspecting and downloading models (Part 1) needs only an HTTP client, with no install and no token. Contributing a model (Part 2) requires Python 3.9+ and internet access; to reproduce the BioEngine runtime's own pins when testing locally, use Python 3.10 to 3.12, ideally 3.11.
 metadata:
   author: bioimage-io
-  version: "1.13"
+  version: "1.14"
 ---
 
 # BioImage Model Zoo — Agent Guide
@@ -972,18 +972,14 @@ stored = await am.list_files(artifact_id=artifact_id, dir_path=None, stage=True)
 ⚠ **Do not use the artifact's `file_count` for this.** It reads `0` for a staged draft that holds
 several files and megabytes of data, measured on the deployed service.
 
-### Multipart upload is available to you and not to the website
+### Large files go up in parts
 
-Worth knowing because it explains an asymmetry you will otherwise trip over. The service exposes
+`upload_model.py` does this for you, and so do the upload page and the edit page of the website. If
+you write your own upload: the service has
 `put_file_start_multipart(artifact_id, file_path, part_count, expires_in=3600)`, which returns
 `{"upload_id", "parts": [{"part_number", "url"}]}` with parts numbered from 1, and
 `put_file_complete_multipart(artifact_id, upload_id, parts)` taking `[{"part_number", "etag"}]`.
-
-The etag of each part comes back in the part PUT's `ETag` **response header**. A Python client reads
-that header normally. **A browser cannot**, because the deployment does not list `ETag` in
-`Access-Control-Expose-Headers`, so page JavaScript has no etags to complete an upload with. That
-was measured against the live service with a real part upload, not inferred. It is why the website's
-upload page sends each file in a single request while this script uses multipart.
+The etag of each part comes back in the `ETag` **response header** of its PUT.
 
 Three limits interact, and every one of them fails late:
 
@@ -1254,8 +1250,8 @@ failures, then submit for curator review. Do not skip review — without it, the
 >    artifact in a different collection. Never on a model.)
 > 2. **Never change a published model's weights or content in place.** Publish a **new version**
 >    instead. Editing the bytes behind an already-published model silently breaks reproducibility and
->    every citation, DOI, and download link pointing at the existing version. (The website enforces
->    this in the UI; the API does not, so it is on you.)
+>    every citation, DOI, and download link pointing at the existing version. (The website asks for
+>    a new version when a weight file changed; the API does not, so it is on you.)
 > 3. **Never delete a published model.** Deletion destroys provenance and breaks every downstream user
 >    and DOI resolving to it. If a published model genuinely must be withdrawn, set the
 >    `request_deletion` field on the manifest and let a curator handle it. Do not call `am.delete(...)`.
@@ -1822,8 +1818,8 @@ Everything above gets a model published. This section is about its life afterwar
 
 Every `curl` below was run against the live collection, read-only, on 2026-11-30, and its real
 output is shown. The write calls (`edit`, `put_file`, `commit`, `discard`) are NOT run against
-the collection anywhere in this file: they are shown as the shape of the call. Where a
-write was measured, it used a throwaway in a personal workspace.
+the collection anywhere in this file: they are shown as the shape of the call. The probes
+that wrote something used a throwaway in a personal workspace.
 
 ### Two version numbers, and which one moves
 
@@ -1857,20 +1853,17 @@ not universal: v2 above was named `v2`, not `1.2`. Models released before that k
 
 ### Changing weight files means a new release
 
-**Bump `version` in the descriptor first, and do not rely on being stopped if you forget.** Through
-the website, publishing a release can be refused with `This model already has a published version
-<v>. Bump the version field in the RDF before publishing a new one`. Two releases claiming one
-version number cannot be told apart afterwards, which is what the guard is for.
+**Bump `version` in the descriptor first.** On the website the version in the yaml decides what
+Publish does. Raised, it makes a new version. Unchanged, it changes the published version, and when
+a weight file changed Publish refuses and asks for a raised version. A version that is the name of
+an existing release is refused as well. One that is lower than the latest is not refused, because a
+wrong version may need correcting, but the page says so before it publishes.
 
-⚠ **That guard fires far less often than it reads.** It refuses only when the descriptor's version
-string EQUALS the name of an existing release. Releases made before the naming change are called
-`v0`, `v1` and so on, so for most of the collection a version like `1.3` is never in that list and
-an unbumped publish is not refused at all. It compares equality and never order, so it also permits
-a version that goes DOWN: measured on 2026-11-30, a release took a published model from `1.3` to
-`'1.2'` and nothing objected. Bump deliberately; the guard is a backstop for one narrow case, not a
-check that your version makes sense.
+⚠ **The number in the yaml and the name of a release are two things.** Releases made before the
+naming change are called `v0`, `v1` and so on, so do not compare the two to find out whether a
+version is taken. Two releases claiming one version number cannot be told apart afterwards.
 
-**That guard lives in the website, not in the service.** A direct `commit()` is not refused, so an agent publishing through the API gets no warning at all and has to bump the version itself.
+**These checks live in the website, not in the service.** A direct `commit()` is not refused, so an agent publishing through the API gets no warning at all and has to bump the version itself.
 
 **Changing a weight file obliges you to update its `sha256` in the descriptor.** The descriptor declares `weights.<fmt>.sha256` for its own source file, so a new weight with the old hash fails the model's own declared check. Measured on a model published this way: the descriptor declared `c155a21c9c0c...` while the new weight file hashed to `32b92ab64959...`. The architecture entry's `sha256` covers a different file and stays valid as long as you do not touch that file.
 
@@ -1880,7 +1873,7 @@ Then publish a **new release**, not an edit of the old one. Editing an already-p
 
 **A new release inherits nothing, and this is the one that silently publishes a broken model.** `commit` copies no files, and the service has no copy method, so a release contains exactly what was uploaded into it. Measured while publishing six models this way: each one needed all 13 of its files re-uploaded, not just the 2 weights that had changed. Upload only the changed weight and you publish a model with no documentation, no covers and no test tensors, and every call returns success.
 
-The website does the copying for you, with a "Copy existing files to new version" option that is on by default and that names any file it could not copy. Through the API it is your job.
+The website does the copying for you: raise `version` in the yaml on the edit page, and Publish makes the new version and carries every file you did not change over. Through the API it is your job.
 
 ### The release cycle through the API
 
@@ -2024,11 +2017,16 @@ that matter are the same either way, and it is worth knowing them before you cho
 - **From a script, always publish a new release.** People have downloaded and cited the one that is
   there.
 
-Where the website's edit page differs is in how it gets there, not in what it guarantees: it holds
-your changes in the browser until you save, so nothing reaches the server while you are still
-working. A script has no equivalent. Every `put_file` you make is a write, so sequence your uploads
-so the descriptor goes last and the model is never published referring to files that are not there
-yet.
+Where the website's edit page differs is in how it gets there. What you change on the page stays in
+the browser until you press Publish, which first shows what will change. Discard Changes throws it
+away and leaves the published model as it is.
+
+A model that already has a draft on the server is opened with that draft. Publish publishes the
+draft as well, and the page cannot list what is in it. Discard Changes drops the draft too, and then
+the model should be checked. So do not leave a draft behind and send somebody to the website.
+
+A script has no equivalent. Every `put_file` you make is a write, so sequence your uploads so the
+descriptor goes last and the model is never published referring to files that are not there yet.
 
 ### Changes that need no new release
 

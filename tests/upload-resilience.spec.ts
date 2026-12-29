@@ -535,7 +535,7 @@ async function startUpload(page: Page) {
   await expectFakesStillInstalled(page);
   const validate = page.getByRole('button', { name: /validate/i }).first();
   await validate.click();
-  await expect(page.getByText(/validation successful/i)).toBeVisible({ timeout: 60000 });
+  await expect(page.getByText('Format validation passed')).toBeVisible({ timeout: 60000 });
 
   const upload = page.getByRole('button', { name: /^upload$/i }).first();
   await expect(upload).toBeEnabled({ timeout: 30000 });

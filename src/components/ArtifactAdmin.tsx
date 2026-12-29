@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import Editor from '@monaco-editor/react';
+import Editor from './CodeEditor';
 import yaml from 'js-yaml';
 import { useHyphaStore } from '../store/hyphaStore';
 import { ArtifactInfo } from '../types/artifact';
@@ -48,6 +48,8 @@ const ArtifactAdmin: React.FC<ArtifactAdminProps> = ({ artifactId, artifactInfo,
   // To see what was typed while a save was running.
   const textNow = useRef(yamlContent);
   textNow.current = yamlContent;
+  const hasTyped = useRef(false);
+  hasTyped.current = unsavedChanges;
 
   useEffect(() => {
     if (artifactInfo) {
@@ -65,6 +67,9 @@ const ArtifactAdmin: React.FC<ArtifactAdminProps> = ({ artifactId, artifactInfo,
           }
           sent.current = sentAfter(sent.current, fromHere);
           return;
+        }
+        if (hasTyped.current) {
+          setStatus({ message: 'This record was changed elsewhere, so what you typed here was replaced.', severity: 'error' });
         }
         setUnsavedChanges(false);
         // Convert artifact info to YAML

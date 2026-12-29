@@ -28,35 +28,22 @@ type: model
 # No weights, no inputs, no outputs, no authors: this must NOT validate.
 `;
 
+/** The button says so when nobody answers. That is no verdict on the package. */
+const away = (page: Page) => page.getByRole('button', { name: 'Format validation unavailable' });
+
 /**
- * Separate "the validator refused this package" from "there was no validator".
+ * Separate "the validator refused this package" from "there was no validator", so that an outage of the
+ * service is not read as the site refusing a package it should have accepted.
  *
- * The page renders the SAME "❌ Validation Failed" heading for both, and puts the reason in the
- * Details paragraph underneath. So a backend outage reads, to every assertion below, as the site
- * refusing a package it should have accepted. Measured on production while this check was being
- * written: three consecutive runs, two of which came back
- *
- *   Validation Failed / Details / No model-runner service is currently available.
- *   Both KTH and deNBI failed to respond.
- *
- * while the KTH model-runner answered get_status over HTTP in 36 ms. Without this, the first run
- * reported "the refusal does not name the field it is refusing on, so the manifest may not have
- * been read" and the second "a valid package did not pass validation, so the validator may be
- * refusing everything". Both accuse the upload page. Neither was about the upload page.
- *
- * Call it after a verdict is on screen and BEFORE asserting anything about the verdict's content.
  * It is a hard failure rather than a skip on purpose: a validator the site cannot reach is a real
  * outage that someone should see, and the wording is what tells the daily runner to label the run
  * backend rather than site.
  */
 async function assertValidatorWasReachable(page: Page) {
-  const unavailable = page.getByText(/No model-runner service is currently available/i);
   await expect(
-    unavailable,
-    'BACKEND, NOT THE SITE. The upload page reached its validator and the validator had no '
-      + 'model-runner to use, so it answered "Validation Failed" for a reason that has nothing to '
-      + 'do with the package or with this page. Check the model-runner deployment before reading '
-      + 'any other assertion in this spec.',
+    away(page),
+    'BACKEND, NOT THE SITE. Nobody answered the validation, which has nothing to do with the package '
+      + 'or with this page. Check the model-runner deployment before reading any other assertion in this spec.',
   ).toHaveCount(0);
 }
 
@@ -102,7 +89,7 @@ test('the upload page lists chosen files and validation reaches a verdict', asyn
   // refusal that names which field is missing can only come from the validator having read
   // the manifest.
   await expect(
-    page.getByText(/Validation Failed/i).first(),
+    page.getByText(/Validation Failed/i).or(away(page)).first(),
     'validation never reached a verdict on an incomplete package',
   ).toBeVisible({ timeout: 180000 });
   await assertValidatorWasReachable(page);
@@ -174,7 +161,7 @@ test('the upload page validates a package that is actually valid', async ({ page
   const passed = page.getByText(/Validation Passed/i).first();
   const refused = page.getByText(/Validation Failed/i).first();
   await expect(
-    passed.or(refused),
+    passed.or(refused).or(away(page)).first(),
     'validation never reached a verdict on a valid package',
   ).toBeVisible({ timeout: 180000 });
   await assertValidatorWasReachable(page);
@@ -182,10 +169,14 @@ test('the upload page validates a package that is actually valid', async ({ page
     passed,
     'a valid package did not pass validation, so the validator may be refusing everything',
   ).toBeVisible({ timeout: 180000 });
+  // The details of a pass are one press away.
+  await page.getByRole('button', { name: /^Format validation passed/ }).click();
   await expect(
     page.getByText(/valid-format/).first(),
     'the pass does not carry the validator format status, so it may not have read the manifest',
   ).toBeVisible({ timeout: 60000 });
+
+  await page.getByRole('button', { name: 'Close validation results' }).click();
 
   // AND THE GATE OPENS. The complement of the refusal case: once validation has passed, the
   // control becomes usable. It is never clicked. The upload page creates its child under

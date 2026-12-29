@@ -22,6 +22,25 @@ export function requireFile(response: Response): Response {
   return response;
 }
 
+/**
+ * The text of the first of these files that exists.
+ *
+ * Only a file that is not there leads on to the next name. After any other failure the next one could
+ * be an old file beside the real one, or its absence would hide the reason.
+ */
+export async function loadFirstOf(urls: string[]): Promise<string> {
+  let missing: unknown;
+  for (const url of urls) {
+    try {
+      return await requireFile(await fetch(url)).text();
+    } catch (error) {
+      if (!(error instanceof FileLoadError && error.status === 404)) throw error;
+      missing = error;
+    }
+  }
+  throw missing;
+}
+
 /** The size of a file, from the answer to a request for its first bytes. */
 export function sizeFromFirstBytes(response: Response): number {
   // There is no first byte to give: the file is there and empty. The length in the headers is that
@@ -33,12 +52,20 @@ export function sizeFromFirstBytes(response: Response): number {
   return parseInt(total?.[1] ?? response.headers.get('content-length') ?? '0', 10);
 }
 
-/** Why a file could not be loaded, for the person looking at the page. */
-export function describeLoadFailure(error: unknown, online: boolean = navigator.onLine): string {
+/**
+ * Why a file could not be loaded, for the person looking at the page.
+ *
+ * In a draft a missing file is usually one still to come. In something published it is just missing.
+ */
+export function describeLoadFailure(
+  error: unknown,
+  online: boolean = navigator.onLine,
+  published: boolean = false,
+): string {
   const text = error instanceof Error ? error.message : String(error);
   const status = error instanceof FileLoadError ? error.status : undefined;
   if (status === 404 || /FileNotFoundError|does not exist|Not Found/.test(text)) {
-    return 'It is not in this version. It may not have been uploaded yet.';
+    return published ? 'The file is missing.' : 'It is not in this version. It may not have been uploaded yet.';
   }
   if (!online) return 'You are offline. Try again when the connection is back.';
   if (status === 401 || status === 403 || /PermissionError/.test(text)) {

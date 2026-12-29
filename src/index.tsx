@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 import './index.css';
 import App from './App';
 import reportWebVitals from './reportWebVitals';
+import { loadMonacoForEveryEditor } from './utils/monacoForEveryEditor';
 
 // The benign "ResizeObserver loop completed with undelivered notifications"
 // error is eliminated at the source by an inline patch in public/index.html
@@ -24,6 +25,8 @@ window.addEventListener(
   },
   true,
 );
+
+loadMonacoForEveryEditor();
 
 const root = ReactDOM.createRoot(
   document.getElementById('root') as HTMLElement

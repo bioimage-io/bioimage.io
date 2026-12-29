@@ -1,12 +1,16 @@
 import React, { useState, useEffect, useImperativeHandle, forwardRef } from 'react';
 import { useHyphaStore } from '../store/hyphaStore';
-import { useModelRunners, UseModelRunnersResult } from '../hooks/useModelRunners';
+import { BeakerIcon } from '@heroicons/react/24/outline';
+import { ModelRunnerConnection } from '../hooks/useModelRunnerConnection';
 import TestDetailsDialog, { ProgressInfo } from './TestDetailsDialog';
-import TestOptionsDialog from './TestOptionsDialog';
-import HintTooltip from './HintTooltip';
+import TestOptions from './TestOptions';
+import RunSplitButton from './RunSplitButton';
+import RunLocationSettings from './RunLocationSettings';
 import { resolveTestReportUrl } from '../utils/urlHelpers';
-import { buildTestFailure, buildLostContact, isRunnerErrorResult } from '../utils/testRunOutcome';
+import { buildTestFailure, isRunnerErrorResult } from '../utils/testRunOutcome';
+import { isServiceAway, isUnknownRun, MODEL_TESTING_AWAY, ServiceAwayError, TEST_RUN_GONE, TEST_RUN_OUT_OF_SIGHT } from '../utils/runAvailability';
 import { saveRunId, loadRunId, clearRunId } from '../utils/runPersistence';
+import { isRuntimeStartingError } from '../utils/runnerErrors';
 import { logFailure } from '../utils/failureLog';
 
 interface TestResult {
@@ -36,6 +40,8 @@ interface TestResult {
 }
 
 interface ModelTesterProps {
+  /** What is tested, when it is not what the page shows: a test gets the files of the server. */
+  notTested?: string;
   artifactId?: string;
   isStaged?: boolean;
   isDisabled?: boolean;
@@ -46,14 +52,8 @@ interface ModelTesterProps {
    * can record that the user has run Test Model at least once this session.
    */
   onTestStart?: () => void;
-  /**
-   * When provided, use this caller-owned runner state instead of the
-   * component's internal `useModelRunners()` instance. Lets a parent share
-   * one runner selection across multiple sibling components (e.g. the
-   * Edit page sharing one selection with ModelValidator). Runner-site
-   * selection lives in the shared Advanced Options popover, not here.
-   */
-  modelRunners?: UseModelRunnersResult;
+  /** Where it runs. The page's one connection, shared with Validate format. */
+  connection: ModelRunnerConnection;
   /**
    * Existing test report fetched from the test-report collection (model-runner
    * v1.13.2+). Shown in the result pill before the user runs a fresh test.
@@ -82,13 +82,13 @@ const ModelTester = forwardRef<ModelTesterHandle, ModelTesterProps>(({
   onTestComplete,
   onTestStart,
   className = '',
-  modelRunners,
+  connection,
+  notTested,
   storedTestReport,
   isStoredReportOutdated = false,
 }, ref) => {
   const { server, isLoggedIn } = useHyphaStore();
-  const internalRunners = useModelRunners({ skip: !!modelRunners });
-  const { activeRunner, hasAny, loading: runnersLoading, selected, activeServiceId } = modelRunners ?? internalRunners;
+  const { activeRunner, hasAny, loading: runnersLoading, selected, activeServiceId, reportAway } = connection.modelRunners;
   // deNBI's conda env builds currently fail on an unfixable clock skew, so the
   // custom-environment test option is disabled while that site is selected.
   const customEnvDisabled = selected === 'denbi';
@@ -101,9 +101,8 @@ const ModelTester = forwardRef<ModelTesterHandle, ModelTesterProps>(({
   // report explicitly. `showReport` flips to true on that click (and is true by
   // default so opening a stored report via the pill goes straight to it).
   const [showReport, setShowReport] = useState(true);
-  // Options dialog (custom environment + skip cache) is owned here so every
-  // Test Model button opens the same dialog with the same defaults.
-  const [showOptionsDialog, setShowOptionsDialog] = useState(false);
+  // Why a run has ended without a result, while its dialog is open.
+  const [endedWithout, setEndedWithout] = useState<string | null>(null);
   const [customEnvironment, setCustomEnvironment] = useState(false);
   // Whether the user has flipped the custom-environment toggle themselves. Once
   // true, the report-derived default (below) stops seeding it so an explicit
@@ -156,6 +155,23 @@ const ModelTester = forwardRef<ModelTesterHandle, ModelTesterProps>(({
         ? { ...prev, completedAt: Date.now() / 1000 }
         : prev
     );
+
+  // Nobody answers. That is no result: the run may well go on, and it can be picked up again. Only when the
+  // service says that it does not have the run is there nothing to come back to.
+  const stopWithoutResult = (error?: unknown) => {
+    if (error === undefined || isServiceAway(error)) {
+      reportAway();
+      setEndedWithout(MODEL_TESTING_AWAY);
+    } else if (isUnknownRun(error)) {
+      if (modelId) clearRunId('test', modelId);
+      setEndedWithout(TEST_RUN_GONE);
+    } else {
+      setEndedWithout(TEST_RUN_OUT_OF_SIGHT);
+    }
+    setLoadingStep('');
+    setIsLoading(false);
+    setResumableRunId(modelId ? loadRunId('test', modelId) : null);
+  };
 
   // Poll an existing test_run_id to completion, updating the timeline each tick,
   // then finalize the result. Shared by a fresh run (runTest) and a resumed run
@@ -219,8 +235,8 @@ const ModelTester = forwardRef<ModelTesterHandle, ModelTesterProps>(({
               version: isStaged ? 'stage' : undefined,
               serviceId: activeServiceId ?? undefined,
             });
-            finalResult = buildLostContact(pollErr);
-            break;
+            stopWithoutResult(pollErr);
+            return; // the finally below still runs
           }
           await sleep(3000);
           continue;
@@ -284,6 +300,10 @@ const ModelTester = forwardRef<ModelTesterHandle, ModelTesterProps>(({
           // Value check, not key presence: `'error' in result` is true for
           // `{error: null}` too, which would render a passing run as failed.
           if (isRunnerErrorResult(result)) {
+            if (isRuntimeStartingError(result.error)) {
+              stopWithoutResult();
+              return;
+            }
             finalResult = buildTestFailure(result.error as string);
           } else {
             setProgressInfo(prev => prev?.version === 'v2'
@@ -306,7 +326,7 @@ const ModelTester = forwardRef<ModelTesterHandle, ModelTesterProps>(({
           details: [{
             name: 'Timeout',
             status: 'failed',
-            errors: [{ msg: 'Test did not complete within the expected time. Check the runner logs.', loc: ['test'] }],
+            errors: [{ msg: 'Test did not complete within the expected time. It may still be running. Reload the page later to see the result.', loc: ['test'] }],
             warnings: [],
           }],
         };
@@ -322,6 +342,11 @@ const ModelTester = forwardRef<ModelTesterHandle, ModelTesterProps>(({
       }
     } catch (err) {
       logFailure(err, { operation: 'bioengine', step: 'test', artifactId, version: isStaged ? 'stage' : undefined, serviceId: activeServiceId ?? undefined });
+      if (isServiceAway(err)) {
+        stopWithoutResult();
+        freezeTimeline();
+        return;
+      }
       const failureResult = buildTestFailure(err, `Failed to run model test: ${err}`);
       setTestResult(failureResult);
       if (onTestComplete) {
@@ -366,7 +391,8 @@ const ModelTester = forwardRef<ModelTesterHandle, ModelTesterProps>(({
     setIsLoading(true);
     setTestResult(null);
     setShowReport(false);
-    setLoadingStep('Connecting to model runner...');
+    setEndedWithout(null);
+    setLoadingStep('Connecting...');
     setProgressInfo(null);
     setIsDialogOpen(true);
     setResumableRunId(null); // a fresh run supersedes any resumable one
@@ -374,7 +400,7 @@ const ModelTester = forwardRef<ModelTesterHandle, ModelTesterProps>(({
     try {
       const runner = activeRunner;
       if (!runner) {
-        throw new Error('No model-runner service is currently available. Both KTH and deNBI failed to respond.');
+        throw new ServiceAwayError();
       }
 
       // deNBI cannot build custom conda environments right now (clock skew);
@@ -400,8 +426,8 @@ const ModelTester = forwardRef<ModelTesterHandle, ModelTesterProps>(({
       // string test_run_id. A result dict is an older API and is rejected.
       if (typeof testResponse !== 'string') {
         throw new Error(
-          'This model-runner uses an unsupported API. Select a runner on v1.15 ' +
-          'or newer (e.g. the deNBI site via Advanced Options).'
+          'This service is too old for this page. Choose another one under "Where it runs", ' +
+          'in the options of Test model.'
         );
       }
 
@@ -414,6 +440,11 @@ const ModelTester = forwardRef<ModelTesterHandle, ModelTesterProps>(({
     } catch (err) {
       // Failure before we obtained a run id (runner unavailable / unsupported API).
       logFailure(err, { operation: 'bioengine', step: 'test', artifactId, version: isStaged ? 'stage' : undefined, serviceId: activeServiceId ?? undefined });
+      if (isServiceAway(err)) {
+        stopWithoutResult();
+        freezeTimeline();
+        return;
+      }
       const failureResult = buildTestFailure(err, `Failed to run model test: ${err}`);
       setTestResult(failureResult);
       if (onTestComplete) {
@@ -437,6 +468,7 @@ const ModelTester = forwardRef<ModelTesterHandle, ModelTesterProps>(({
     setIsLoading(true);
     setTestResult(null);
     setShowReport(false);
+    setEndedWithout(null);
     setLoadingStep('Reconnecting to the running test...');
     setProgressInfo(null);
     setIsDialogOpen(true);
@@ -444,11 +476,16 @@ const ModelTester = forwardRef<ModelTesterHandle, ModelTesterProps>(({
     try {
       const runner = activeRunner;
       if (!runner) {
-        throw new Error('No model-runner service is currently available. Both KTH and deNBI failed to respond.');
+        throw new ServiceAwayError();
       }
       await driveTestRun(runner, test_run_id);
     } catch (err) {
       logFailure(err, { operation: 'bioengine', step: 'resume', artifactId, version: isStaged ? 'stage' : undefined, serviceId: activeServiceId ?? undefined });
+      if (isServiceAway(err)) {
+        stopWithoutResult();
+        freezeTimeline();
+        return;
+      }
       setTestResult(buildTestFailure(err, `Failed to resume model test: ${err}`));
       setLoadingStep('');
       setIsLoading(false);
@@ -458,8 +495,8 @@ const ModelTester = forwardRef<ModelTesterHandle, ModelTesterProps>(({
 
   useImperativeHandle(ref, () => ({ runTest }), [runTest]);
 
-  const noRunner = !runnersLoading && !hasAny;
-  const buttonDisabled = isDisabled || isLoading || !isLoggedIn || noRunner;
+  const isAway = isLoggedIn && !runnersLoading && !hasAny;
+  const buttonDisabled = isDisabled || isLoading || !isLoggedIn || runnersLoading || isAway;
   // Feature-detect: only offer Cancel when the active runner exposes
   // cancel_request (model-runner v1.15.36+). Older prod workers omit it.
   // Also require a live run id: the progress dialog opens (isLoading) the moment
@@ -469,130 +506,55 @@ const ModelTester = forwardRef<ModelTesterHandle, ModelTesterProps>(({
   const canCancelTest =
     !!activeTestRunId && typeof (activeRunner as any)?.cancel_request === 'function';
 
-  const buttonLabel = !isLoggedIn
-    ? 'Login to Test'
-    : noRunner
-      ? 'Runners unavailable'
-      : 'Test Model';
-
   // The "display result" is either a fresh test result or the stored one.
   // A fresh result (just run) always takes precedence.
   const displayResult = testResult ?? storedTestReport ?? null;
   const showingStoredResult = testResult === null && !isLoading && storedTestReport != null;
   const isOutdated = showingStoredResult && isStoredReportOutdated;
 
-  const getPillClass = () => {
-    const base = `inline-flex items-center px-2 h-full font-medium transition-colors
-      rounded-r-md border-l border-white/20`;
-
-    if (isLoading) return `${base} bg-gray-200 text-gray-700 cursor-pointer`;
-
-    if (!displayResult) {
-      return `${base} ${buttonDisabled
-        ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
-        : 'bg-gray-200 text-gray-400 cursor-not-allowed'}`;
-    }
-
-    if (isOutdated) {
-      return `${base} bg-gray-300 text-gray-600 hover:bg-gray-400 cursor-pointer`;
-    }
-
-    return `${base} ${displayResult.status === 'passed'
-      ? 'bg-green-600 text-white hover:bg-green-700 cursor-pointer'
-      : 'bg-red-600 text-white hover:bg-red-700 cursor-pointer'}`;
+  const openResult = () => {
+    // Straight to the report. The steps are for the run that was just started.
+    setShowReport(true);
+    setEndedWithout(null);
+    setIsDialogOpen(true);
   };
-
-  const pillClickable = isLoading || displayResult != null;
+  const outcome = displayResult?.status === 'passed' ? 'passed' : 'failed';
 
   return (
     <div className={`relative ${className}`}>
-      <div className="flex items-center gap-2">
-        <div className="flex h-[40px]">
-          <HintTooltip
-            hint={noRunner ? 'Both KTH and deNBI model-runner services failed to respond.' : undefined}
-            className="h-full"
-          >
-            <button
-              onClick={() => setShowOptionsDialog(true)}
-              disabled={buttonDisabled}
-              className={`inline-flex items-center gap-2 px-4 h-full rounded-l-md font-medium transition-colors
-                ${buttonDisabled
-                  ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                  : 'bg-gray-50 text-gray-700 hover:bg-gray-100 border border-gray-300'
-                }`}
-            >
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
-                  d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
-                  d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
-              <span className="hidden sm:inline">{buttonLabel}</span>
-            </button>
-          </HintTooltip>
-
-          {/* Result pill: spinner while running, pass/fail when done, stored result when available */}
-          <HintTooltip
-            hint={isOutdated ? 'Test report is outdated. The model has changed since this report was generated.' : undefined}
-            className="h-full"
-          >
-            <button
-              onClick={() => {
-                if (!pillClickable) return;
-                // The pill represents the finished result → open the report
-                // directly (the timeline+button flow is for a fresh run).
-                if (!isLoading && displayResult) setShowReport(true);
-                setIsDialogOpen(true);
-              }}
-              // AN ACCESSIBLE NAME AND VISIBLE TEXT. This was a tick or a cross and nothing
-              // else, so a screen reader announced an unlabelled button, and a sighted reader had
-              // a red mark sitting next to a red Withdraw button with nothing to tell them apart.
-              aria-label={
-                isLoading
-                  ? 'Model test running. Open the test report.'
-                  : displayResult
-                    ? `Model test ${displayResult.status === 'passed' ? 'passed' : 'failed'}`
-                      + `${isOutdated ? ', and the report is out of date' : ''}`
-                      + '. Open the test report.'
-                    : 'No test report yet'
-              }
-              className={getPillClass()}
-            >
-              {isLoading ? (
-                <svg className="animate-spin w-4 h-4" viewBox="0 0 24 24">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                </svg>
-              ) : displayResult ? (
-                <>
-                  {isOutdated ? (
-                    /* Clock icon for outdated report */
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                    </svg>
-                  ) : (
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
-                        d={displayResult.status === 'passed' ? "M5 13l4 4L19 7" : "M6 18L18 6M6 6l12 12"} />
-                    </svg>
-                  )}
-                  <span className="ml-1 text-xs font-medium" data-testid="test-pill-text">
-                    {isOutdated
-                      ? 'Out of date'
-                      : displayResult.status === 'passed' ? 'Passed' : 'Failed'}
-                  </span>
-                  <svg className="w-4 h-4 ml-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-                  </svg>
-                </>
-              ) : null}
-            </button>
-          </HintTooltip>
-        </div>
+      <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+        <RunSplitButton
+          icon={<BeakerIcon />}
+          label={!isLoggedIn ? 'Log in to test' : isAway ? 'Model testing unavailable' : 'Test model'}
+          onRun={() => { void runTest(); }}
+          disabled={buttonDisabled}
+          hint={isAway ? MODEL_TESTING_AWAY : `Runs the whole model on its test data and compares the results.${notTested ? ` ${notTested}` : ''}`}
+          state={isLoading
+            ? { kind: 'running', text: 'Running', label: 'Model test running. Open its steps.', onOpen: () => setIsDialogOpen(true) }
+            : displayResult && {
+              kind: isOutdated ? 'old' : outcome,
+              text: isOutdated ? 'Out of date' : outcome === 'passed' ? 'Passed' : 'Failed',
+              label: `Model test ${outcome}${isOutdated ? ', and the model has changed since' : ''}. Open the test report.`,
+              hint: isOutdated ? 'Test report is outdated. The model has changed since this report was generated.' : undefined,
+              onOpen: openResult,
+            }}
+          dialogTitle="Model testing"
+          runLabel="Test model"
+        >
+          <TestOptions
+            customEnvironment={customEnvironment}
+            onCustomEnvironmentChange={(v) => { setCustomEnvUserSet(true); setCustomEnvironment(v); }}
+            customEnvDisabled={customEnvDisabled}
+            skipCache={skipCache}
+            onSkipCacheChange={setSkipCache}
+          />
+          <hr className="border-gray-100" />
+          <RunLocationSettings connection={connection} />
+        </RunSplitButton>
 
         {/* Resume badge: a test for this model was still running before the page
             reloaded. Click to reconnect to it (we don't auto-open the dialog). */}
-        {resumableRunId && !isLoading && (
+        {resumableRunId && !isLoading && !isAway && (
           <button
             type="button"
             onClick={() => { void resumeTest(); }}
@@ -607,17 +569,6 @@ const ModelTester = forwardRef<ModelTesterHandle, ModelTesterProps>(({
         )}
       </div>
 
-      <TestOptionsDialog
-        open={showOptionsDialog}
-        onClose={() => setShowOptionsDialog(false)}
-        onRun={() => { void runTest(); }}
-        customEnvironment={customEnvironment}
-        onCustomEnvironmentChange={(v) => { setCustomEnvUserSet(true); setCustomEnvironment(v); }}
-        customEnvDisabled={customEnvDisabled}
-        skipCache={skipCache}
-        onSkipCacheChange={setSkipCache}
-      />
-
       <TestDetailsDialog
         open={isDialogOpen}
         onClose={() => setIsDialogOpen(false)}
@@ -631,6 +582,8 @@ const ModelTester = forwardRef<ModelTesterHandle, ModelTesterProps>(({
         onCancel={() => { void cancelTest(); }}
         isCancelling={isCancelling}
         canCancel={canCancelTest}
+        note={notTested}
+        awayText={endedWithout ?? undefined}
       />
     </div>
   );

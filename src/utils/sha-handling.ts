@@ -1,5 +1,6 @@
 
 import yaml from 'js-yaml';
+import { changeYaml } from './changeYaml';
 
 // Helper to normalize paths (remove ./ prefix)
 const normalizePath = (path: string): string => {
@@ -8,12 +9,6 @@ const normalizePath = (path: string): string => {
   }
   return path;
 };
-
-interface RdfUpdateResult {
-  updated: boolean;
-  newRdfContent: string;
-  count: number;
-}
 
 /**
  * Updates SHA256 values in the RDF content for a specific file.
@@ -75,10 +70,7 @@ export function updateRdfFileReference(
     traverse(manifest);
 
     if (updated) {
-      // Dump back to YAML string
-      // Note: This will reformat the YAML. 
-      const newContent = yaml.dump(manifest);
-      return { updated: true, newRdfContent: newContent, oldSha256, found };
+      return { updated: true, newRdfContent: changeYaml(rdfContent, manifest), oldSha256, found };
     }
 
     return { updated: false, newRdfContent: rdfContent, oldSha256, found };
@@ -86,68 +78,6 @@ export function updateRdfFileReference(
   } catch (e) {
     console.error('Failed to parse or update RDF', e);
     return { updated: false, newRdfContent: rdfContent, found: false };
-  }
-}
-
-/**
- * Synchronizes all file SHA256 values in the RDF content against a trusted map of file hashes.
- * Logic for Case 3 (Edit rdf.yaml).
- * 
- * @param rdfContent The string content of rdf.yaml
- * @param fileShaMap A map of filename -> sha256 (trusted source)
- * @returns Object with result and count of updates
- */
-export function synchronizeRdfSha256(
-  rdfContent: string,
-  fileShaMap: Record<string, string>
-): RdfUpdateResult {
-  try {
-    const manifest = yaml.load(rdfContent) as any;
-    if (!manifest || typeof manifest !== 'object') {
-      return { updated: false, newRdfContent: rdfContent, count: 0 };
-    }
-
-    let updateCount = 0;
-
-    const traverse = (obj: any) => {
-      if (!obj || typeof obj !== 'object') return;
-
-      if (Array.isArray(obj)) {
-        obj.forEach(traverse);
-        return;
-      }
-
-      if ('source' in obj && typeof obj.source === 'string') {
-        const sourcePath = normalizePath(obj.source);
-        const trustedSha = fileShaMap[sourcePath];
-        
-        if (trustedSha) {
-          if (obj.sha256 !== trustedSha) {
-            obj.sha256 = trustedSha;
-            updateCount++;
-          }
-        }
-      }
-
-      Object.keys(obj).forEach(key => {
-        if (typeof obj[key] === 'object') {
-          traverse(obj[key]);
-        }
-      });
-    };
-
-    traverse(manifest);
-
-    if (updateCount > 0) {
-      const newContent = yaml.dump(manifest);
-      return { updated: true, newRdfContent: newContent, count: updateCount };
-    }
-
-    return { updated: false, newRdfContent: rdfContent, count: 0 };
-
-  } catch (e) {
-    console.error('Failed to synchronize RDF', e);
-    return { updated: false, newRdfContent: rdfContent, count: 0 };
   }
 }
 
@@ -202,49 +132,4 @@ export function updateManifestSha256(
 
   traverse(manifest);
   return { updated, count, updatedPaths };
-}
-
-/**
- * Updates SHA256 for a single source file in the manifest object.
- * 
- * @param manifest The manifest object
- * @param fileName The file name
- * @param sha256 The new SHA256
- * @returns Object indicating if update happened
- */
-export function updateManifestFileSha256(
-    manifest: any,
-    fileName: string,
-    sha256: string
-): { updated: boolean } {
-    let updated = false;
-    const normalizedFileName = normalizePath(fileName);
-
-    const traverse = (obj: any) => {
-        if (!obj || typeof obj !== 'object') return;
-
-        if (Array.isArray(obj)) {
-            obj.forEach(traverse);
-            return;
-        }
-
-        if ('source' in obj && typeof obj.source === 'string') {
-            const sourcePath = normalizePath(obj.source);
-            if (sourcePath === normalizedFileName) {
-                if (obj.sha256 !== sha256) {
-                    obj.sha256 = sha256;
-                    updated = true;
-                }
-            }
-        }
-
-        Object.keys(obj).forEach(key => {
-            if (typeof obj[key] === 'object') {
-                traverse(obj[key]);
-            }
-        });
-    };
-
-    traverse(manifest);
-    return { updated };
 }

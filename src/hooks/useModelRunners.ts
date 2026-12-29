@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useHyphaStore } from '../store/hyphaStore';
 import { RUNNER_SITES, RunnerSite } from '../utils/bioengineService';
 
@@ -40,6 +40,39 @@ export interface UseModelRunnersResult {
   loading: boolean;
   /** Re-probe both sites. Useful when login state changes or the user clicks "retry". */
   refresh: () => void;
+  /**
+   * Say that a request met nobody. The service counts as away from now on, and is asked for again until it
+   * answers.
+   */
+  reportAway: () => void;
+}
+
+/** How long to wait before a service that does not answer is asked for again. The last one goes on. */
+export const ASK_AGAIN_MS = [20_000, 40_000, 60_000];
+
+/**
+ * Asks again for a service that is away, less and less often: many open pages would only add to the load of a
+ * server that struggles. A page nobody looks at does not ask. What was due in the meantime is asked when
+ * somebody comes back to it. `answer` is another object after each answer.
+ */
+export function useAskAgain(isAway: boolean, ask: () => void, answer: unknown): void {
+  const asked = useRef({ times: 0, dueAt: 0 });
+  useEffect(() => {
+    if (!isAway) { asked.current = { times: 0, dueAt: 0 }; return undefined; }
+    const wait = ASK_AGAIN_MS[Math.min(asked.current.times, ASK_AGAIN_MS.length - 1)];
+    asked.current = { times: asked.current.times + 1, dueAt: Date.now() + wait };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const settle = () => {
+      if (timer) clearTimeout(timer);
+      timer = document.visibilityState === 'visible' ? setTimeout(ask, Math.max(0, asked.current.dueAt - Date.now())) : undefined;
+    };
+    settle();
+    document.addEventListener('visibilitychange', settle);
+    return () => {
+      if (timer) clearTimeout(timer);
+      document.removeEventListener('visibilitychange', settle);
+    };
+  }, [isAway, ask, answer]);
 }
 
 export interface UseModelRunnersOptions {
@@ -67,13 +100,19 @@ export function useModelRunners({ skip = false }: UseModelRunnersOptions = {}): 
   const [selected, setSelectedState] = useState<RunnerSite>('kth');
   const [hasPerformedInitialFallback, setHasPerformedInitialFallback] = useState(false);
   const [probeNonce, setProbeNonce] = useState(0);
+  // A request met nobody, though the last probe had found somebody.
+  const [isAway, setIsAway] = useState(false);
 
   const refresh = useCallback(() => {
     setKth(initialRunnerState);
     setDenbi(initialRunnerState);
     setHasPerformedInitialFallback(false);
+    setIsAway(false);
     setProbeNonce(n => n + 1);
   }, []);
+  const reportAway = useCallback(() => setIsAway(true), []);
+  // Without the loading state: what is on the page stays there until there is an answer.
+  const askAgain = useCallback(() => setProbeNonce(n => n + 1), []);
 
   useEffect(() => {
     if (skip) {
@@ -114,6 +153,7 @@ export function useModelRunners({ skip = false }: UseModelRunnersOptions = {}): 
 
       setKth(next.kth);
       setDenbi(next.denbi);
+      if (next.kth.available || next.denbi.available) setIsAway(false);
 
       // One-shot fallback: if the user-chosen default (KTH) is unavailable
       // on the very first probe and deNBI works, switch silently. We do
@@ -152,8 +192,11 @@ export function useModelRunners({ skip = false }: UseModelRunnersOptions = {}): 
     return site?.serviceId ?? null;
   }, [effectiveSite]);
 
-  const hasAny = kth.available || denbi.available;
   const loading = kth.loading || denbi.loading;
+  const answered = kth.available || denbi.available;
+  const hasAny = answered && !isAway;
+  // Every probe gives a new object, and with it the next wait begins.
+  useAskAgain(!skip && !!server && isLoggedIn && !loading && !hasAny, askAgain, kth);
 
-  return { kth, denbi, selected, setSelected, activeRunner, activeServiceId, hasAny, loading, refresh };
+  return { kth, denbi, selected, setSelected, activeRunner, activeServiceId, hasAny, loading, refresh, reportAway };
 }

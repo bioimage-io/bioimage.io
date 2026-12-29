@@ -1,19 +1,29 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import Editor from '@monaco-editor/react';
-import { CommentsHeldContext, hasTextUnderway, useCommentsHeld } from './Comments';
+import Editor from './CodeEditor';
+import { useKeepPlace } from '../hooks/useKeepPlace';
+import { CommentsHeldContext, hasTextUnderway, isMissingFileError, useCommentsHeld } from './Comments';
 import KeepSession from './KeepSession';
+import { endLogin } from '../utils/endLogin';
 import { useHyphaStore } from '../store/hyphaStore';
-import { LinearProgress, Dialog as MuiDialog, TextField, FormControlLabel, Checkbox, Tooltip } from '@mui/material';
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { LinearProgress, Dialog as MuiDialog } from '@mui/material';
+import UnsavedChangesDialog from './UnsavedChangesDialog';
+import {
+  EditSession, emptySession, applyChange, revertPath, undo, redo, hasChanges,
+  discardAll, textContents, typeText, withFoldersOpened, resultingPaths,
+} from '../utils/editSession';
+import { matchesShortcut } from '../utils/keyboardShortcut';
+import { useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom';
 import { ArtifactInfo } from '../types/artifact';
 import { useDropzone } from 'react-dropzone';
 import { useFillToWindowBottom } from '../hooks/useFillToWindowBottom';
 import ModelTester, { TestResult } from './ModelTester';
 import ModelValidator from './ModelValidator';
-import AdvancedOptions from './AdvancedOptions';
 import HintTooltip from './HintTooltip';
 import FileNotice from './FileNotice';
 import { describeLoadFailure, requireFile, sizeFromFirstBytes } from '../utils/fileLoad';
+import ReviewChanges from './ReviewChanges';
+import { Spinner } from './Spinner';
+import { CHECKSUM_AT_ONCE_BYTES, CHECKSUM_LATER, ReviewFile, reviewFiles } from '../utils/publishReview';
 import { useModelRunnerConnection } from '../hooks/useModelRunnerConnection';
 import ReviewPublishArtifact from './ReviewPublishArtifact';
 import { useReviewChecklist } from '../hooks/useReviewChecklist';
@@ -21,24 +31,41 @@ import yaml from 'js-yaml';
 import RDFEditor from './RDFEditor';
 import { uploadFile } from '../utils/uploadInParts';
 import { createUploadLog, describeError, scrubbedError } from '../utils/uploadLog';
-import { keepTrying } from '../utils/serverPatience';
-import { holdSession } from '../utils/sessionHold';
+import { answerWithin, AskForSave, gotNoAnswer, keepTrying, patienceOfASave, SAVE_PATIENCE } from '../utils/serverPatience';
+import { beginSending } from '../utils/sending';
+import { useFollowLogin } from '../hooks/useFollowLogin';
 import { showToast } from '../store/toastStore';
 import { testAfterPublishing } from '../utils/publishedModelTest';
 import { shortenWords } from '../utils/shortenWords';
+import { changedFiles, FileStates, listArtifactFiles, listFileStates, sizeOfArtifactFile } from '../utils/listArtifactFiles';
+import { isMac, isSaveShortcut } from '../utils/saveShortcut';
+import { publishRecord } from '../utils/publishRecord';
+import { ExpectedFile } from '../utils/uploadVerification';
+import { remoteFile } from '../utils/remoteFile';
 import { UploadHttpError } from '../utils/uploadRetry';
 import { previewContent, storedFileProblem, waitingMessage, wholePercent } from '../utils/editPageUpload';
 import { calculateSHA256, calculateFileSHA256 } from '../utils/sha256';
 import { getArtifactRights, getIsReviewer, buildContributorPermissions } from '../utils/roles';
-import { canRemoveFile } from '../utils/preparedVersion';
+import { canRemoveFile, isInPreparedVersion } from '../utils/preparedVersion';
 import { isInternalArtifactFile } from '../utils/internalFiles';
-import { BIOIMAGEIO_YAML, RDF_YAML, isRdfFileName, endsWithRdfFileName, detectRdfFileName } from '../utils/rdfFile';
+import { BIOIMAGEIO_YAML, RDF_YAML, isRdfFileName, endsWithRdfFileName, detectRdfFileName, findRdfFile } from '../utils/rdfFile';
 import { HYPHA_SERVER_URL } from '../config/hypha';
 import { resolveTestReportUrl, extractFilePath } from '../utils/urlHelpers';
+import { changeYaml } from '../utils/changeYaml';
 import { updateManifestSha256, updateRdfFileReference } from '../utils/sha-handling';
 import { logFailure } from '../utils/failureLog';
 import { mintZenodoVersion } from '../utils/zenodoMint';
 import { emojiFieldError } from '../utils/idEmoji';
+
+import { publishDecision, PublishDecision } from '../utils/publishDecision';
+import { Compared, compareFiles } from '../utils/compareFiles';
+import { publishSummary, PublishSummary } from '../utils/publishSummary';
+import { weightsChange } from '../utils/weightsChange';
+import { extractWeightFilePaths, ZIP_DOWNLOAD_KEY } from '../utils/downloadWeights';
+import { savePlan, saveBlockedBecause } from '../utils/savePlan';
+import { runSavePlan, describeFailure } from '../utils/runSavePlan';
+import { makeHyphaSaveOps } from '../utils/hyphaSaveOps';
+import { formatLastUpdated, lastUpdatedMoved } from '../utils/lastUpdated';
 
 // Helper function to extract weight file paths from manifest
 const extractWeightFiles = (manifest: any): string[] => {
@@ -63,6 +90,57 @@ const extractWeightFiles = (manifest: any): string[] => {
 // Helper function to find and update sha256 for a specific source file in manifest - Removed (replaced by updateRdfFileReference)
 
 
+/**
+ * What the confirmation dialog is showing, and what pressing its confirm button will do.
+ *
+ * The three fields answer three different questions and none of them can be derived from another:
+ * the DECISION says whether this publish goes in place or into a new version and what the heading
+ * says, the SUMMARY lists the files, and `leaveTo` records that the user reached this dialog by
+ * trying to navigate away, so a successful publish continues to where they were going.
+ */
+interface PublishConfirmState {
+  decision: PublishDecision;
+  /**
+   * Null when nothing is held in the browser. That is not "nothing to publish": it is the model
+   * found already staged, whose unpublished changes were made somewhere else and so cannot be
+   * listed here. The dialog says that rather than showing an empty list.
+   */
+  summary: PublishSummary | null;
+  /** Every file as it is and as it would be. */
+  files: ReviewFile[];
+  /** The lines of the texts, worked out before the dialog opens. */
+  compared: Record<string, Compared>;
+  /** Where to go after publishing, when Publish was chosen from the leave dialog. */
+  leaveTo?: string | null;
+  /** The version this publish creates, or null when it changes the published one. */
+  newVersion: string | null;
+  /** The changes as they are listed, a deleted folder as the files in it. */
+  session: EditSession;
+  /** Every published file, those in folders too. */
+  publishedPaths: string[];
+  /** How those files were when Publish was pressed. */
+  states: FileStates;
+  /** The held changes the question is about. With others in the meantime it has to be asked again. */
+  held: EditSession;
+  /** The server already had unpublished changes. They are published as well. */
+  hadUnpublished: boolean;
+  /** These are a new version that is being prepared. */
+  preparesNew: boolean;
+}
+
+/** How the published model looked when editing began. A publish checks that nobody else has changed it. */
+interface EditBaseline {
+  artifactId: string;
+  mtime: number | null;
+  version: string | null;
+}
+
+const CHANGED_ELSEWHERE = 'The unpublished version of this model was changed elsewhere, so nothing was published. '
+  + 'Reload the page to see what is there now.';
+
+/** A text larger than this is not opened in the editor. */
+const LARGEST_TEXT = 20 * 1024 * 1024;
+
 // Add this interface for size-only file info
 interface SizeInfo {
   fileSize: number;
@@ -77,6 +155,8 @@ interface FileNode {
   children?: FileNode[];
   edited?: boolean;
   fileSize?: number;
+  /** The version in the address when it had been read. */
+  readAt?: string;
 }
 
 // Add this interface for the tab type
@@ -87,14 +167,6 @@ interface ContentTab {
 }
 
 
-
-// Add this type definition near other interfaces
-interface KeyboardShortcut {
-  key: string;
-  ctrlKey?: boolean;
-  metaKey?: boolean;
-  handler: () => void;
-}
 
 // Add interface for validation result
 interface ValidationResult {
@@ -117,12 +189,26 @@ const maxModelFileMtime = (fileList: any[]): number | null => {
   return mtimes.length ? Math.max(...mtimes) : null;
 };
 
+/**
+ * The address as it is at this moment.
+ *
+ * For work that began before it changed, and for the moment between a click that changes it and the next
+ * render. What the page got from the router is the old address then, and writing that brings it back.
+ */
+const addressNow = () => {
+  const [path, query = ''] = window.location.hash.replace(/^#/, '').split('?');
+  return { path, params: new URLSearchParams(query) };
+};
+
+/** Where the question before leaving goes on when Logout was pressed. No address. */
+const TO_LOGOUT = 'logout';
+
 interface EditProps {
-  /** Told whether there is something on the page that is not saved yet. */
-  onUnsaved: (hasUnsaved: boolean) => void;
+  /** Whether a comment, a reply or an edited comment has text that is not posted yet. */
+  isCommenting: boolean;
 }
 
-const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
+const Edit: React.FC<EditProps> = ({ isCommenting }) => {
   // get edit version from url
   const { version } = useParams<{ version: string }>();
   const { artifactId } = useParams<{ artifactId: string }>();
@@ -137,7 +223,7 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
   const navigate = useCallback<typeof routerNavigate>((...to: [any, any?]) => {
     if (isHere.current) routerNavigate(...to);
   }, [routerNavigate]);
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
   
   // Determine where to navigate back to
   const getBackPath = () => {
@@ -162,26 +248,106 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
   // Detects whether the artifact uses 'bioimageio.yaml' (new) or 'rdf.yaml' (legacy).
   // Prefers bioimageio.yaml; default for new artifacts is bioimageio.yaml.
   const rdfFileName = useMemo(() => detectRdfFileName(files), [files]);
-  const [selectedFile, setSelectedFile] = useState<FileNode | null>(null);
-  const { artifactManager, isLoggedIn, server, user, showError } = useHyphaStore();
-  // Shared runner connection + Advanced Options state. `conn.modelRunners` is
-  // the effective runner (override-aware) shared by ModelValidator and
-  // ModelTester; the Server URL / Service ID override lives in a shared store
-  // so the Advanced Options popover is identical on every page.
+  const [chosenFile, setSelectedFile] = useState<FileNode | null>(null);
+  const { artifactManager, isLoggedIn, server, user, showError, logout, connectionStatus } = useHyphaStore();
+  // Where a validation and a test run. One setting on every page.
   const conn = useModelRunnerConnection();
-  const modelRunners = conn.modelRunners;
 
   const [uploadStatus, setUploadStatus] = useState<{
     message: string;
     severity: 'info' | 'success' | 'error';
     progress?: number;
+    /** Still running, so it stays until its end is reported. */
+    busy?: boolean;
+    /** The load that failed. When the same one works later, this is not true any more. */
+    ofLoading?: string;
   } | null>(null);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   // Files whose last load failed, by path, with the reason. Without this a failure looks like a load
   // that is still going on.
   const [loadFailures, setLoadFailures] = useState<Record<string, string>>({});
   const loadsRunning = useRef(new Map<string, ReturnType<typeof loadFileContent>>());
-  const [unsavedChanges, setUnsavedChanges] = useState<{[key: string]: string}>({});
+  // THE BROWSER-HELD EDITS, and their undo history. The session is the source of truth; the
+  // `unsavedChanges` map below is DERIVED from it.
+  //
+  // Why both: the component reads held text in about twenty-five places, all of them expecting
+  // `unsavedChanges[path]` to be a string. Deriving that view lets the session carry the change
+  // kinds a string map cannot express (an add, a replace, a rename, a delete, and a File held by
+  // reference rather than read into memory) without retyping every read site, and it keeps ONE
+  // source of truth instead of a session plus a parallel map that can drift apart.
+  //
+  // Writers go through the session. There is no setUnsavedChanges any more, deliberately: a
+  // second writer into the derived view is exactly the drift this shape exists to prevent.
+  const [heldEdits, setHeldEdits] = useState<EditSession>(emptySession);
+  const heldEditsRef = useRef(heldEdits);
+  /** The yaml of the last publish from this page. */
+  const sentDescriptorRef = useRef<string | null>(null);
+  heldEditsRef.current = heldEdits;
+  const unsavedChanges = useMemo(() => textContents(heldEdits), [heldEdits]);
+  // Every kind of change counts, also a file that was only added or deleted.
+  const hasUnsavedEdits = hasChanges(heldEdits);
+
+  // WHAT THE FILE LIST SHOWS: the model's files, plus anything ADDED in the browser and not yet
+  // saved. Without this an added file is invisible, because the list renders what Hypha returned
+  // and a held add is by definition not there yet. A browser run found exactly that: selecting a
+  // file in edit mode put it in the session and changed nothing on screen, which reads as the
+  // control having done nothing. It is the same fault the pending badges fix for an edit or a
+  // delete, except an add needs a ROW rather than a badge, because there is nothing to badge.
+  const listedFiles = useMemo(() => {
+    const known = new Set(files.map((f) => f.path));
+    const added = Object.values(heldEdits.changes)
+      // Also as text, once somebody has typed into it.
+      .filter((c) => (c.kind === 'add' || c.kind === 'edit') && !known.has(c.path))
+      .map((c) => ({
+        name: c.path.split('/').pop() || c.path,
+        path: c.path,
+        isDirectory: false,
+      } as FileNode));
+    return [...files, ...added];
+  }, [files, heldEdits]);
+
+  // THE CHOSEN FILE AS IT IS SHOWN. `files` holds what is published, and never what was changed in the
+  // browser. A file that was added or put in place of another one is read from the disk it is on.
+  const chosenChange = chosenFile ? heldEdits.changes[chosenFile.path] : undefined;
+  const heldFile = chosenChange?.kind === 'add' || chosenChange?.kind === 'replace' ? chosenChange.file as unknown as File : null;
+  const [heldContent, setHeldContent] = useState<{ file: File; content: NonNullable<FileNode['content']> } | null>(null);
+  const selectedFile = useMemo<FileNode | null>(() => {
+    if (!chosenFile) return null;
+    if (heldFile) return { ...chosenFile, content: heldContent?.file === heldFile ? heldContent.content : undefined };
+    // Its text is in the held edits.
+    if (chosenChange?.kind === 'edit' && chosenFile.content == null) return { ...chosenFile, content: '' };
+    return chosenFile;
+  }, [chosenFile, chosenChange, heldFile, heldContent]);
+  useEffect(() => {
+    if (!chosenFile) return;
+    const { path, content: published } = chosenFile;
+    let left = false;
+    const show = async () => {
+      if (!heldFile) {
+        // Back to the published picture after an undo.
+        if (isImageFile(path) && published instanceof ArrayBuffer) setImageUrl(await getImageDataUrl(published, path));
+        return;
+      }
+      const content = isTextFile(path) && heldFile.size <= LARGEST_TEXT ? await heldFile.text()
+        : isImageFile(path) ? await heldFile.arrayBuffer()
+          : { type: 'size-only' as const, fileSize: heldFile.size };
+      const url = content instanceof ArrayBuffer ? await getImageDataUrl(content, path) : null;
+      if (left) return;
+      setLoadFailures(({ [path]: _earlier, ...others }) => others);
+      setHeldContent({ file: heldFile, content });
+      if (url) setImageUrl(url);
+    };
+    show().catch((error) => {
+      console.error('Could not read a file given to this page:', error);
+      if (!left) setLoadFailures((prev) => ({ ...prev, [path]: 'It cannot be read from your disk any more. Was it moved or changed?' }));
+    });
+    return () => { left = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chosenFile?.path, heldFile]);
+  // An added file that was taken out again, or undone, is not there to be shown any more.
+  useEffect(() => {
+    if (chosenFile && files.length > 0 && !listedFiles.some((f) => f.path === chosenFile.path)) setSelectedFile(null);
+  }, [chosenFile, files, listedFiles]);
   const [showComments, setShowComments] = useState(false);
   const [activeTab, setActiveTab] = useState<'files' | 'review'>(() => {
     const tabParam = searchParams.get('tab');
@@ -200,38 +366,52 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
   const reviewChecklist = useReviewChecklist(artifactId);
   /** Text of the Advanced Artifact Editor. */
   const [hasUnsavedRecord, setHasUnsavedRecord] = useState(false);
-  const hasUnsaved = Object.keys(unsavedChanges).length > 0 || reviewChecklist.isUnderway || hasUnsavedRecord;
-  useEffect(() => {
-    onUnsaved(hasUnsaved);
-    return () => onUnsaved(false);
-  }, [hasUnsaved, onUnsaved]);
+  /** Something in the review tab that is not posted or saved yet: a comment, a review, the model's record. */
+  const hasWritten = isCommenting || reviewChecklist.isUnderway || hasUnsavedRecord;
+  /** What the person would lose with the page or with their login. */
+  const hasOwnWork = hasUnsavedEdits || hasWritten;
+  /**
+   * The record's `last_modified` as it stood before the publish that is running, or null when no
+   * publish has run in this page's life.
+   *
+   * THIS IS WHAT MAKES AN IN-PLACE SAVE VISIBLE. The save rewrites the files inside the published
+   * version and adds no version, so the version number and its date are the same afterwards and
+   * the page would otherwise be identical to the page before. Holding the earlier value lets the
+   * published view say that the model moved, and say when, instead of leaving the user to decide
+   * from an unchanged page whether their work was taken.
+   *
+   * It survives the navigation back to the published route because both routes are the same
+   * `Route` element, `/edit/:artifactId/:version?`, so React keeps this component mounted and
+   * only the parameter changes.
+   */
+  const [publishedBefore, setPublishedBefore] = useState<{
+    /** The model it was. */
+    artifactId: string;
+    lastModified: number | null;
+    /** The version that was out, and the new one, if the publish made one. */
+    version: string | null;
+    newVersion: string | null;
+  } | null>(null);
   const [showPublishDialog, setShowPublishDialog] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState<string | null>(null);
-  const [isStaged, setIsStaged] = useState<boolean>(version === 'stage');
+  // Discard throws away everything changed since Edit, and there is no undo, so it asks first.
+  const [showDiscardConfirm, setShowDiscardConfirm] = useState<boolean>(false);
+  const [isStaged, setIsStaged] = useState<boolean>(version === 'stage' || !version);
   // The code editors fill what is left under the toolbars, so their last line stays in the window.
   const statusBarRef = useRef<HTMLDivElement>(null);
   const { ref: contentAreaRef, height: contentAreaHeight } =
     useFillToWindowBottom<HTMLDivElement>(statusBarRef);
   // Whether the artifact has a pending staged version on the server. `isStaged`
-  // only tracks the ROUTE (/edit/<id>/stage), so on the published route it is
-  // false even for an artifact that is in fact staged. `read()` without a
-  // version never returns the `staging` field, so this is probed separately
-  // with `read({ version: 'stage' })`. Used to label the stage button honestly.
+  // only tracks the ROUTE. `read()` without a version never returns the `staging`
+  // field, so this is probed separately with `read({ version: 'stage' })`.
   const [hasStagedVersion, setHasStagedVersion] = useState(false);
-  const [showNewVersionDialog, setShowNewVersionDialog] = useState(false);
-  // Weight-change safeguard: set when a user tries to add/overwrite/delete a
-  // model weight file while editing an already-published version in place.
-  // Changing weights of a published (committed) version would silently mutate a
-  // citable release, so we block it and steer the user to create a new version.
-  const [weightGuard, setWeightGuard] = useState<{ fileName: string } | null>(null);
-  const [newVersionCopyFiles, setNewVersionCopyFiles] = useState(true);
-  const [isCreatingVersion, setIsCreatingVersion] = useState(false);
-  const [copyProgress, setCopyProgress] = useState<{
-    current: number;
-    total: number;
-    file: string;
-  } | null>(null);
-
+  // The one dialog Publish opens. While it is set, nothing has been written and the user is looking at
+  // what will change, together with the question of a new version where there is one.
+  const publishButtonRef = useRef<HTMLButtonElement>(null);
+  /** Checking from the press of Publish until its question is there, publishing from the answer to the end. */
+  const [publishStep, setPublishStep] = useState<'checking' | 'publishing' | null>(null);
+  const [wantsVersionField, setWantsVersionField] = useState(false);
+  const [publishConfirm, setPublishConfirm] = useState<PublishConfirmState | null>(null);
   const [isContentValid, setIsContentValid] = useState<boolean>(true);
   const [hasContentChanged, setHasContentChanged] = useState<boolean>(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(() => {
@@ -249,6 +429,24 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
     wide.addEventListener('change', onChange);
     return () => wide.removeEventListener('change', onChange);
   }, []);
+  // There the panel starts below the bar with the button that closes it. Where that is depends on
+  // what stands above, for example the notice that the servers cannot be reached.
+  const topBarRef = useRef<HTMLDivElement>(null);
+  const [listTop, setListTop] = useState(0);
+  useEffect(() => {
+    if (!isSidebarOpen) return;
+    const measure = () => setListTop(Math.max(0, topBarRef.current?.getBoundingClientRect().bottom ?? 0));
+    measure();
+    const above = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    above?.observe(document.body);
+    window.addEventListener('scroll', measure, { passive: true });
+    window.addEventListener('resize', measure);
+    return () => {
+      above?.disconnect();
+      window.removeEventListener('scroll', measure);
+      window.removeEventListener('resize', measure);
+    };
+  }, [isSidebarOpen]);
   // Reviewer = may edit/commit/discard ANY model (collection rw+ or site-admin).
   // See utils/roles.ts. Whole-model deletion is not available from the editor —
   // it goes through the Deletion Request flow (mark) + admin finalize.
@@ -266,7 +464,16 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
   // not the collection-level role. Gate Stage/Commit/Discard on this flag so
   // collection admins don't see buttons that will always fail with PermissionError.
   const [canStageArtifact, setCanStageArtifact] = useState(false);
-  const [lastVersion, setLastVersion] = useState<string | null>(null);
+  // Worked out here and not kept in a state of its own, which would follow a moment later.
+  const publishedVersions = artifactInfo?.versions ?? [];
+  const lastVersion: string | null = publishedVersions.length > 0 ? publishedVersions[publishedVersions.length - 1].version : null;
+  /** The page has the record of this model, so it can tell whether the model is published. */
+  const knowsPublished = !!artifactInfo && artifactInfo.id.split('/').pop() === artifactId?.split('/').pop();
+  // As long as the page does not know the model it counts as published. The other way round, whatever was
+  // done in the first moment went straight to the server.
+  const mayBePublished = lastVersion !== null || !knowsPublished;
+  /** What the server would test: a draft it holds, or else the published model. It never has the held edits. */
+  const testsDraft = isStaged && (hasStagedVersion || !mayBePublished);
   const [artifactType, setArtifactType] = useState<string | null>(null);
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
   const [imageDimensions, setImageDimensions] = useState<{ width: number; height: number } | null>(null);
@@ -292,6 +499,8 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
   // comparison. Using the artifact's `last_modified` instead would
   // false-positive, because any manifest edit bumps it.
   const [latestModelFileModified, setLatestModelFileModified] = useState<number | null>(null);
+  // Taken when edit mode opens, by the button or by its address, which is also what a reload does.
+  const [editBaseline, setEditBaseline] = useState<EditBaseline | null>(null);
   // Result from the most recent ModelTester run — powers the Review &
   // Publish gate (must have run a test) and the confirm-on-fail dialog
   // inside ReviewPublishArtifact (Submit for Review needs an extra
@@ -303,9 +512,19 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
   // Reset when the artifact / staging version changes.
   const [hasTestedThisSession, setHasTestedThisSession] = useState(false);
 
+  // The page opens ready to edit. An address without a version leads there, and leaves no entry of its own
+  // behind, or the back button would come here again and again.
+  useEffect(() => {
+    if (artifactId && !version) {
+      const query = addressNow().params.toString();
+      navigate(`/edit/${encodeURIComponent(artifactId)}/stage${query && `?${query}`}`, { replace: true });
+    }
+  }, [artifactId, version, navigate]);
+
   useEffect(() => {
     setEditVersion(version);
-    setIsStaged(version === 'stage');
+    setIsStaged(version === 'stage' || !version);
+    if (version !== 'stage') setEditBaseline(null);
   }, [version]);
 
   // Load the stored test report from the dedicated test-report collection whenever
@@ -325,7 +544,7 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
         // Cache-bust: the report file is overwritten in place when a model is
         // re-tested, so a plain fetch can serve a stale (e.g. previously-failed)
         // copy from the browser cache. Matches ModelTester's loadStoredReport.
-        const url = `${resolveTestReportUrl(artifactId, isStaged)}&t=${Date.now()}`;
+        const url = `${resolveTestReportUrl(artifactId, testsDraft)}&t=${Date.now()}`;
         const res = await fetch(url);
         if (cancelled || !res.ok) {
           setStoredTestReport(null);
@@ -344,7 +563,7 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
       }
     })();
     return () => { cancelled = true; };
-  }, [artifactId, artifactType, isStaged, artifactInfo?.id]);
+  }, [artifactId, artifactType, testsDraft, artifactInfo?.id]);
 
   // Derive test-report staleness: the report is outdated only when a model
   // content file changed after the test ran. Both sides are file mtimes,
@@ -359,12 +578,14 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
     );
   }, [storedTestReport, latestModelFileModified]);
 
-  // Auto-dismiss uploadStatus after 3s once it's a final state (success or
-  // error) or a fire-and-forget info without progress. In-flight progress
+  // Auto-dismiss uploadStatus after 3s once it's a success or a
+  // fire-and-forget info without progress. An error stays until something else
+  // happens: whoever looked away would take a failed save for a good one. In-flight progress
   // updates (info + numeric progress) stay put so the LinearProgress keeps
   // rendering until the operation completes.
   useEffect(() => {
     if (!uploadStatus?.message) return;
+    if (uploadStatus.busy || uploadStatus.severity === 'error') return;
     if (uploadStatus.severity === 'info' && typeof uploadStatus.progress === 'number') return;
     const t = setTimeout(() => setUploadStatus(null), 3000);
     return () => clearTimeout(t);
@@ -376,25 +597,17 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
     // mounting order: LoginButton sets isConnecting=true synchronously before
     // this effect runs, but the closure value is frozen at render time.
     const currentlyConnecting = useHyphaStore.getState().isConnecting;
-    if (!isLoggedIn && !currentlyConnecting) {
+    // With something of theirs on it the page stays, and says that a login brings them back to work.
+    if (!isLoggedIn && !currentlyConnecting && !hasOwnWork) {
       navigate('/');
     }
-  }, [isLoggedIn, navigate]);
+  }, [isLoggedIn, navigate, hasOwnWork]);
 
   useEffect(() => {
-    if (artifactId && artifactManager && isLoggedIn) {
+    if (artifactId && version && artifactManager && isLoggedIn) {
       loadArtifactFiles(version);
     }
   }, [artifactId, artifactManager, isLoggedIn, version]);
-
-  useEffect(() => {
-    if (artifactInfo?.versions && artifactInfo.versions.length > 0) {
-      const lastVersionObj = artifactInfo.versions[artifactInfo.versions.length - 1];
-      setLastVersion(lastVersionObj.version);
-    } else {
-      setLastVersion(null);
-    }
-  }, [artifactInfo]);
 
   // Hypha reports the staging intent via a marker entry in `artifactInfo.staging`
   // (see hypha artifact.py `convert_legacy_staging` / `edit`): 'edit_version'
@@ -405,32 +618,194 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
     return (marker?._intent as string) ?? null;
   }, [artifactInfo?.staging]);
 
-  // True only when the current session edits an already-published version in
-  // place. Weight-file changes are blocked in this state (see weightGuard).
-  const isEditingPublishedInPlace =
-    (artifactInfo?.versions?.length ?? 0) > 0 && stagingIntent === 'edit_version';
+  // HELD MODE: a published model is open for editing, so every file edit stays
+  // in the browser until Save. Nothing may write to Hypha while this is true.
+  //
+  // Defined once, at component scope, because the two ways to save a single
+  // file had drifted apart: the per-file button was already gated on this
+  // condition while the Ctrl/Cmd+S shortcut was not, so the keyboard route
+  // still wrote to Hypha before Save and silently made "private until Save"
+  // false. Both now read this.
+  const editsAreHeld = isStaged && mayBePublished;
+  const publishedAddress = `/edit/${encodeURIComponent(artifactId ?? '')}/${encodeURIComponent(lastVersion ?? '')}`;
+  /** Nothing can be changed here: this is one of the published versions, or somebody else's model. */
+  const isLocked = !isStaged || (knowsPublished && lastVersion !== null && !canStageArtifact);
+  const notTested = !hasUnsavedEdits ? undefined : testsDraft
+    ? 'It tests the draft as it is saved, not what you have changed since.'
+    : `It tests version ${lastVersion} as published, not your unpublished changes.`;
+  const whyLocked = knowsPublished && !canStageArtifact
+    ? 'You do not have permission to change this model. Ask one of its maintainers.'
+    : `This is version ${version} as it was published, so it cannot be changed here.`;
+  /** A new version was opened on the server, by a program for example, and is not published yet. */
+  const preparesNewVersion = editsAreHeld && stagingIntent === 'new_version';
+  const versionShown = !isStaged ? version : lastVersion === null || hasStagedVersion ? 'draft' : lastVersion;
 
-  // Whether a file path is a declared model weight file. Mirrors the green
-  // "weight" badge in the file list: checks the committed config.download_weights
-  // map, the staged download_weight flags, and the manifest `weights[*].source`.
-  const isWeightFilePath = (path: string): boolean => {
-    const normalized = path.startsWith('./') ? path.substring(2) : path;
-    const downloadWeights = artifactInfo?.config?.download_weights;
-    if (downloadWeights && (downloadWeights[path] > 0 || downloadWeights[normalized] > 0)) {
-      return true;
+  // With every edit of the yaml taken back there is nothing to check any more.
+  const holdsDescriptor = unsavedChanges[rdfFileName] !== undefined;
+  useEffect(() => {
+    if (!editsAreHeld || holdsDescriptor) return;
+    setHasContentChanged(false);
+    setIsContentValid(true);
+  }, [editsAreHeld, holdsDescriptor]);
+
+  // Edits made in edit mode are held in the browser and are not in Hypha until
+  // Save, so closing the tab or hitting Back loses them with nothing to recover
+  // from. Warn before that happens.
+  //
+  // The browser decides the wording and ignores ours, so there is nothing to
+  // style here: the only contract is that preventDefault() runs and returnValue
+  // is set, which is what makes Chrome and Safari show the dialog at all. The
+  // guard is gated on there being something to lose, because a confirm dialog on
+  // every navigation away from a page the user only read is worse than none.
+  // Where to go once the user confirms leaving. Null means no prompt is open.
+  // beforeunload below covers closing the tab, and it does NOT fire for
+  // navigate() under a HashRouter, which is how the Back button leaves this
+  // page. useBlocker cannot cover it either: it needs a data router and the app
+  // mounts a plain HashRouter. So in-app exits are guarded explicitly here.
+  const [pendingLeaveTo, setPendingLeaveTo] = useState<string | null>(null);
+
+  // The question is answered by a publish that has ended, and the one before a publish takes its place.
+  useEffect(() => {
+    if (!hasOwnWork || publishConfirm !== null) setPendingLeaveTo(null);
+  }, [hasOwnWork, publishConfirm]);
+
+  /** Navigate, unless changes or something written would be lost without the user saying so. */
+  const leaveEditPage = (to: string) => {
+    if (hasOwnWork) {
+      setPendingLeaveTo(to);
+      return;
     }
-    const staged = artifactInfo?.staging;
-    if (Array.isArray(staged) && staged.some(
-      (item: any) => item?.path === path && item?.download_weight > 0
-    )) {
-      return true;
-    }
-    return extractWeightFiles(artifactInfo?.manifest).some(
-      (weightPath) => weightPath === normalized ||
-        normalized.endsWith(`/${weightPath}`) ||
-        weightPath.endsWith(`/${normalized}`)
-    );
+    navigate(to);
   };
+  // The links of the site's header leave this page as well, and so does Logout there. They are outside of
+  // this component.
+  //
+  // `useBlocker` is the framework answer and is unavailable here: it needs a data router, and
+  // the app mounts a plain HashRouter. So this intercepts the CLICK instead, in the capture
+  // phase so it runs before the router's own handler, and routes the decision through the same
+  // dialog the Back button uses rather than a second, different-looking prompt.
+  //
+  // It catches clicks on links. A navigate() from another component would still get past it.
+  useEffect(() => {
+    if (!hasOwnWork) return;
+    const intercept = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0) return;
+      if ((event.target as Element | null)?.closest?.('[data-ends-login]')) {
+        event.preventDefault();
+        event.stopPropagation();
+        setPendingLeaveTo(TO_LOGOUT);
+        return;
+      }
+      // Let a modified click on a link through: the user is opening a new tab, so this page stays put and
+      // the edits are not at risk.
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const anchorEl = (event.target as Element | null)?.closest?.('a[href]');
+      if (!anchorEl) return;
+      const href = anchorEl.getAttribute('href') || '';
+      if (!href.startsWith('#/')) return;              // not an in-app route
+      const to = href.slice(1);                        // "#/models" -> "/models"
+      const here = `${window.location.hash.slice(1) || '/'}`;
+      if (to === here) return;                         // going nowhere
+      event.preventDefault();
+      event.stopPropagation();
+      setPendingLeaveTo(to);
+    };
+    document.addEventListener('click', intercept, true);
+    return () => document.removeEventListener('click', intercept, true);
+  }, [hasOwnWork]);
+
+  useEffect(() => {
+    if (!hasOwnWork) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';            // required by Chrome for the dialog to appear
+      return '';                     // required by Safari and older Firefox
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [hasOwnWork]);
+
+  // The browser's own Back button. `beforeunload` never fires for it under a HashRouter, because
+  // moving between two hashes does not unload the document, and the click guard above
+  // cannot see it because there is no click.
+  //
+  // Reacting to popstate after the fact does not work, and it is worth saying why so nobody
+  // tries it again: the router registers its own history listener when it mounts, which is
+  // before this component exists, so by the time our handler runs the router has already set
+  // the new location and this component is on its way out. Pushing the old hash back then only
+  // changes the address bar, after the dialog's owner has unmounted.
+  //
+  // So the entry is TRAPPED in advance instead. While edits are held, a duplicate of the
+  // current entry sits on top of the stack. A Back press pops that duplicate, which leaves the
+  // URL exactly as it was, so the router sees no route change and this component stays mounted;
+  // the handler then puts the duplicate back and opens the same dialog every other exit uses.
+  //
+  // The duplicate stays when nothing is held any more, and there may be several of them. One Back press then goes
+  // on by itself until the address is another one, so it leaves the page as always.
+  const trapped = useRef<string | null>(null);
+  // Whether the duplicate is the entry the page is on. After a link on this page, such as Back to Edit, it is
+  // not, and a Back press that comes to it is an ordinary one.
+  const isOnTrap = useRef(false);
+  const goesBackFrom = useRef<string | null>(null);
+  const hasOwnWorkRef = useRef(hasOwnWork);
+  hasOwnWorkRef.current = hasOwnWork;
+  const setTrap = useCallback(() => {
+    window.history.pushState({ asksBeforeLeaving: true }, '', window.location.href);
+    trapped.current = window.location.href;
+    isOnTrap.current = true;
+    goesBackFrom.current = null;
+  }, []);
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  useEffect(() => {
+    if (navigationType === 'PUSH') isOnTrap.current = false;
+  }, [location, navigationType]);
+  useEffect(() => {
+    if (hasOwnWork && !(trapped.current !== null && window.history.state?.asksBeforeLeaving)) setTrap();
+  }, [hasOwnWork, setTrap]);
+  useEffect(() => {
+    const onPop = () => {
+      const wasOnTrap = isOnTrap.current;
+      isOnTrap.current = !!window.history.state?.asksBeforeLeaving;
+      if (goesBackFrom.current !== null) {
+        if (window.location.href === goesBackFrom.current) window.history.back();
+        else goesBackFrom.current = null;
+        return;
+      }
+      if (trapped.current === null) return;
+      if (window.location.href !== trapped.current) {
+        // Another address of this same page, such as another tab, comes here as well and is no Back press.
+        // Nothing is lost by it. The trap is set for the new address then.
+        const { hash } = window.location;
+        const thisPage = `#/edit/${encodeURIComponent(artifactId ?? '')}`;
+        const isThisPage = hash.startsWith(thisPage) && /^($|[/?])/.test(hash.slice(thisPage.length));
+        trapped.current = null;
+        if (isThisPage && hasOwnWorkRef.current) setTrap();
+        return;
+      }
+      if (!wasOnTrap) {
+        // Still the same page. With work on it the trap has to be on top again.
+        if (hasOwnWorkRef.current && !isOnTrap.current) setTrap();
+        return;
+      }
+      // The duplicate has just been consumed.
+      trapped.current = null;
+      if (!hasOwnWorkRef.current) {
+        goesBackFrom.current = window.location.href;
+        window.history.back();
+        return;
+      }
+      // Set again before asking, so a second Back press while the dialog is open cannot get past it either.
+      setTrap();
+      // One question at a time. This one is about more.
+      setAsksBeforePublish(false);
+      setPublishConfirm(null);
+      setPendingLeaveTo(getBackPath());
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [artifactId]);
 
   const isTextFile = (filename: string): boolean => {
     const textExtensions = [
@@ -497,7 +872,7 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
     const fallback = (artifactInfo?.manifest as Record<string, any>) || {};
     if (!artifactManager || !artifactId) return fallback;
     try {
-      const fresh = await artifactManager.read({
+      const fresh = await liveManager.read({
         artifact_id: artifactId,
         version: 'stage',
         _rkwargs: true
@@ -507,6 +882,16 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
       console.error('Failed to read latest manifest from server; falling back to local snapshot', error);
       return fallback;
     }
+  };
+
+  /** A file of a published version, to be copied into a new one without holding it in the browser. */
+  const publishedFile = async (path: string, version?: string) => {
+    const address = (): Promise<string> => keepTrying(() => liveManager.get_file({
+      artifact_id: artifactId, file_path: path, ...(version ? { version } : {}), _rkwargs: true,
+    }));
+    const size = await keepTrying(() => sizeOfArtifactFile(liveManager, artifactId || '', path, version));
+    if (size === null) throw new Error(`The server does not say how large ${path} is, so it was not copied.`);
+    return remoteFile(size, address);
   };
 
   // Commit only if the artifact is still in staging mode on the server.
@@ -525,7 +910,7 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
    */
   const mintAfterCommit = async (step: string) => {
     const outcome = await mintZenodoVersion({
-      artifactManager,
+      artifactManager: useHyphaStore.getState().artifactManager,
       artifactId: artifactId!,
       config: (artifactInfo as any)?.config,
     });
@@ -540,41 +925,44 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
     }
   };
 
-  const commitIfStaged = async (comment: string): Promise<void> => {
-    if (!artifactManager || !artifactId) return;
-
-    // Sync authors/maintainers into config.permissions before committing, so
-    // the grant lands in base config (permission checks never read the staged
-    // overlay). Read the authoritative staged state first — list/route state
-    // may not carry `.staging`. Best-effort: a failure here must not block
-    // the commit itself.
+  /**
+   * The part of the staged version that is not in the files: who may edit the model, and which
+   * downloads are counted.
+   *
+   * Authors and maintainers get their rights through config.permissions, before the commit, so that
+   * they land in the committed config. Permission checks never read the staged one. A failure is
+   * logged and does not block the publish.
+   */
+  const syncConfig = async (downloadWeights?: Record<string, number>): Promise<void> => {
     try {
-      const currentArtifact = await artifactManager.read({
+      const current = await keepTrying<any>(() => liveManager.read({ artifact_id: artifactId, stage: true, _rkwargs: true }));
+      if (!current.staging) return;
+      const config = (current.config as Record<string, any>) || {};
+      const contributors = buildContributorPermissions(
+        current.manifest,
+        config.permissions as Record<string, string> | undefined,
+        config.contributor_permission_keys as string[] | undefined,
+      );
+      await keepTrying(() => liveManager.edit({
         artifact_id: artifactId,
+        config: {
+          ...config,
+          permissions: contributors.permissions,
+          contributor_permission_keys: contributors.contributorKeys,
+          ...(downloadWeights ? { download_weights: downloadWeights } : {}),
+        },
         stage: true,
         _rkwargs: true
-      });
-      if (currentArtifact.staging) {
-        const currentConfig = (currentArtifact.config as Record<string, any>) || {};
-        const contributorPermissions = buildContributorPermissions(
-          currentArtifact.manifest,
-          currentConfig.permissions as Record<string, string> | undefined,
-          currentConfig.contributor_permission_keys as string[] | undefined,
-        );
-        await artifactManager.edit({
-          artifact_id: artifactId,
-          config: {
-            ...currentConfig,
-            permissions: contributorPermissions.permissions,
-            contributor_permission_keys: contributorPermissions.contributorKeys
-          },
-          stage: true,
-          _rkwargs: true
-        });
-      }
-    } catch (permErr) {
-      logFailure(permErr, { operation: 'edit', step: 'sync-contributor-permissions', artifactId });
+      }));
+    } catch (error) {
+      logFailure(error, { operation: 'edit', step: 'sync-contributor-permissions', artifactId });
     }
+  };
+
+  const commitIfStaged = async (comment: string, versionOverride?: string): Promise<void> => {
+    if (!artifactManager || !artifactId) return;
+
+    await syncConfig();
 
     // Don't gate on a client-side `staging` field: the default (committed) read
     // reports staging=null by backend design — it's only surfaced on a
@@ -593,7 +981,13 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
     // The RDF version is used VERBATIM, not normalised and never invented. The
     // collection carries `0.1.0`, `1`, `1.2` and `1.0.0`, and the point of this
     // change is that the Hypha version mirrors whatever the model declares.
-    const rdfVersion = String((artifactInfo?.manifest as any)?.version ?? '').trim();
+    // `versionOverride` exists because Publish Changes bumps the descriptor's version inside the
+    // draft moments before committing, and `artifactInfo` is a snapshot taken before that write.
+    // Reading the version off the snapshot would name the Hypha version after the OLD number,
+    // which is exactly the drift this naming was introduced to stop.
+    const rdfVersion = String(
+      versionOverride ?? (artifactInfo?.manifest as any)?.version ?? '',
+    ).trim();
     const existingVersionNames = (artifactInfo?.versions ?? []).map((v: any) => String(v?.version));
     const namingNewVersion = stagingIntent === 'new_version' && Boolean(rdfVersion);
 
@@ -627,62 +1021,635 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
   };
 
 
-  const handleStageForEditing = async () => {
-    if (!artifactManager || !artifactId) return;
+  // WHY THE PAGE NEVER OPENS A DRAFT ON THE SERVER BY ITSELF. A draft for every page that is opened would
+  // stay behind when the tab is closed. And it is the wrong shape for what people change: a new version in
+  // Hypha starts EMPTY, so publishing one with a single changed file drops all others. Everything is held in
+  // the browser instead, and Publish opens what it needs. The reads with version 'stage' fall through to the
+  // published version when the server holds no draft.
+  //
+  // The names differ from what people read: the API says stage, commit and discard, and so does this file.
+
+  /**
+   * Publish, the one control of edit mode. This decides and asks, and writes nothing: it checks that
+   * nobody else has changed the model, works out from the yaml whether this is a new version, lists
+   * what will change and opens the dialog. `confirmPublish` does the writing.
+   *
+   * The decision is utils/publishDecision, the list utils/publishSummary, the order and the recovery
+   * utils/savePlan and utils/runSavePlan, and the calls utils/hyphaSaveOps.
+   */
+  const handlePublishPressed = async (leaveTo?: string | null): Promise<boolean> => {
+    // Counted as a save: what is typed while this looks at the model would not be in the question.
+    setSavesRunning((n) => n + 1);
+    setPublishStep('checking');
+    setUploadStatus(null);
+    // The button says that it is busy. What it is busy with is worth a line only when it takes long.
+    let step = 'Checking the model...';
+    let isLong = false;
+    const report = () => { if (isLong) setUploadStatus({ message: step, severity: 'info', busy: true }); };
+    const timer = setTimeout(() => { isLong = true; report(); }, 3000);
     try {
-      setUploadStatus({ message: 'Preparing staged version for editing...', severity: 'info' });
-      await artifactManager.edit({ artifact_id: artifactId, stage: true, _rkwargs: true });
-      navigate(`/edit/${encodeURIComponent(artifactId)}/stage`);
+      return await askToPublish(leaveTo, (now) => { step = now; report(); });
     } catch (error) {
-      logFailure(error, { operation: 'edit', step: 'edit(stage=true)', artifactId });
-      setUploadStatus({ message: 'Failed to stage artifact for editing', severity: 'error' });
-      showError('Failed to stage artifact for editing', error, artifactId);
+      logFailure(error, { operation: 'edit', step: 'prepare-publish', artifactId });
+      setUploadStatus({ message: 'Failed to publish changes', severity: 'error' });
+      showError('Failed to publish changes', error, artifactId);
+      return false;
+    } finally {
+      clearTimeout(timer);
+      setPublishStep(null);
+      setSavesRunning((n) => n - 1);
     }
   };
 
-  const handleCommitChanges = async () => {
-    if (!artifactManager || !artifactId) return;
+  /** The text of a published file, or of the version that is being prepared. */
+  const loadPublishedText = async (path: string): Promise<string> => {
+    const shown = files.find((file) => file.path === path)?.content;
+    if (typeof shown === 'string') return shown;
+    // Once, and not for long: the others wait for it, and the review does without it.
+    return answerWithin(20000, async (signal) => {
+      const url = await liveManager.get_file({
+        artifact_id: artifactId, file_path: path, version: preparesNewVersion ? 'stage' : lastVersion ?? undefined, _rkwargs: true,
+      }) as string;
+      return requireFile(await fetch(url, { cache: 'no-store', signal })).text();
+    });
+  };
+
+  /**
+   * What the server has of this model now, and whether that is still what this page works on.
+   *
+   * Asked when Publish is pressed, and once more when the question is answered. It can stay open for
+   * minutes. Without the version that was being prepared, the same calls would go to the PUBLISHED one.
+   */
+  const lookAtServer = async (): Promise<{ versions: any[]; hasUnpublished: boolean; changed: string | null }> => {
+    const versions: any[] = (await liveManager.read({ artifact_id: artifactId, _rkwargs: true }) as any)?.versions ?? [];
+    // Not from the page: it was loaded a while ago, and a failed publish may have thrown away what was there.
+    const staging = (await liveManager.read({ artifact_id: artifactId, version: 'stage', _rkwargs: true }) as any)?.staging;
+    const look = { versions, hasUnpublished: Boolean(staging), changed: null };
+    if (preparesNewVersion !== Boolean(staging?.some?.((entry: any) => entry?._intent === 'new_version'))) {
+      return { ...look, changed: CHANGED_ELSEWHERE };
+    }
+    // Where the server gives no times this cannot tell, and does not block: refusing every publish would
+    // be worse than the race it guards against.
+    const mtimeNow = maxModelFileMtime(await liveManager.list_files({
+      artifact_id: artifactId, ...(lastVersion ? { version: lastVersion } : {}), _rkwargs: true,
+    }) as any);
+    const versionNow = versions.length > 0 ? versions[versions.length - 1].version : null;
+    const base = editBaseline?.artifactId === artifactId ? editBaseline : null;
+    const block = saveBlockedBecause(heldEdits, base?.mtime, mtimeNow);
+    return block?.reason === 'changed-elsewhere' || (base && String(versionNow) !== String(base.version))
+      ? {
+        ...look,
+        changed: 'This model changed since you started editing, so publishing now could overwrite '
+          + 'somebody else\'s work. Reload the page to see the current version.',
+      }
+      : look;
+  };
+
+  /** Why the answer to the question does not count any more, or null when it does. */
+  const changedWhileAsking = async (confirm: PublishConfirmState): Promise<string | null> => {
     try {
-      setUploadStatus({ message: 'Committing changes...', severity: 'info' });
-      await commitIfStaged('Updated model');
-      navigate(`/edit/${encodeURIComponent(artifactId)}`);
+      const now = await lookAtServer();
+      if (now.changed) return now.changed;
+      if (now.hasUnpublished !== confirm.hadUnpublished) return CHANGED_ELSEWHERE;
+      // Every file, also in folders. In a version that is being prepared somebody else may work on others.
+      const states = await listFileStates(liveManager as any, artifactId!, confirm.preparesNew ? 'stage' : lastVersion ?? undefined);
+      const removed = Object.values(confirm.session.changes).filter((change) => change.kind === 'delete').map((change) => change.path);
+      const changed = changedFiles(confirm.states, states, removed).filter((path) => !isInternalArtifactFile(path));
+      if (changed.length === 0) return null;
+      const names = changed.length > 3 ? `${changed.slice(0, 3).join(', ')} and ${changed.length - 3} more files` : changed.join(', ');
+      return `${names} ${changed.length === 1 ? 'was' : 'were'} changed elsewhere, so nothing was published. Reload the page to see what is there now.`;
     } catch (error) {
-      logFailure(error, { operation: 'edit', step: 'commit', artifactId });
-      setUploadStatus({ message: 'Failed to commit changes', severity: 'error' });
-      showError('Failed to commit changes', error, artifactId);
+      logFailure(error, { operation: 'edit', step: 'prepare-publish', artifactId });
+      return 'The published model could not be read, so nothing was published. Please try again.';
     }
   };
 
+  const askToPublish = async (leaveTo: string | null | undefined, report: (step: string) => void): Promise<boolean> => {
+    if (!artifactManager || !artifactId) return false;
+
+    const say = (message: string, severity: 'info' | 'error') => {
+      setUploadStatus({ message, severity });
+      return false;
+    };
+    // Nothing held is not always nothing to publish. A model found already staged, by an API user or by
+    // the flow this page used to have, has unpublished changes that this browser did not make. This page
+    // is the only place to deal with them, so that case goes to the dialog, which says so.
+    const isHeld = hasChanges(heldEdits);
+    if (!isHeld && !hasStagedVersion) return say('There is nothing to publish.', 'info');
+
+    // What the server has now, and the published yaml. That comes last: in a version somebody else has
+    // published in the meantime it may not be there.
+    let versionsNow: any[];
+    let states: FileStates;
+    let publishedPaths: string[];
+    let hadUnpublished: boolean;
+    let currentText: string | null;
+    let publishedText: string | null;
+    try {
+      const now = await lookAtServer();
+      versionsNow = now.versions;
+      hadUnpublished = now.hasUnpublished;
+      setHasStagedVersion(hadUnpublished);
+      if (now.changed) return say(now.changed, 'error');
+      // A version that is already being prepared on the server has files of its own.
+      states = await listFileStates(liveManager as any, artifactId, preparesNewVersion ? 'stage' : lastVersion ?? undefined);
+      publishedPaths = Object.keys(states);
+      const rdfFile = files.find((f) => f.path === rdfFileName);
+      const loaded = typeof rdfFile?.content === 'string' ? rdfFile.content : rdfFile ? await fetchFileContent(rdfFile) : null;
+      if (rdfFile && typeof loaded !== 'string') throw new Error(`${rdfFileName} could not be loaded`);
+      currentText = typeof loaded === 'string' ? loaded : null;
+      publishedText = currentText;
+      if (preparesNewVersion && rdfFile) {
+        const yamlAt = (place: { version?: string }) => keepTrying(async () => {
+          const url = await liveManager.get_file({ artifact_id: artifactId, file_path: rdfFileName, ...place, _rkwargs: true }) as string;
+          return requireFile(await fetch(url, { cache: 'no-store' })).text();
+        });
+        publishedText = await yamlAt(lastVersion ? { version: lastVersion } : {});
+        // The yaml names the version. One that was put there since this page read it is not the one on
+        // screen, unless a publish of this page put it there and then failed.
+        const prepared = await yamlAt({ version: 'stage' });
+        if (prepared !== currentText && prepared !== sentDescriptorRef.current) return say(CHANGED_ELSEWHERE, 'error');
+      }
+    } catch (error) {
+      logFailure(error, { operation: 'edit', step: 'prepare-publish', artifactId });
+      return say('The published model could not be read, so nothing was published. Please try again.', 'error');
+    }
+
+    // The yaml is checked before anything is asked. A bad file costs the user a message, not a
+    // half-saved model.
+    const heldDescriptor = unsavedChanges[rdfFileName];
+    if (heldDescriptor !== undefined && !descriptorIsValid(heldDescriptor)) {
+      return say(`${rdfFileName} is not valid, so nothing was published. Fix the errors and publish again.`, 'error');
+    }
+    const publishedModel = readYaml(publishedText);
+    const draftModel = readYaml(heldDescriptor ?? currentText);
+
+    // IN PLACE OR A NEW VERSION. The version the user typed is the one that decides, against the one in
+    // the published yaml. Compared as text: it is a number in some models, and 1 and '1' are one version.
+    const versionOf = (model: any) => String(model?.version ?? '').trim();
+    const publishedVersion = versionOf(publishedModel) || versionOf(artifactInfo?.manifest) || null;
+    const draftVersion = versionOf(draftModel) || publishedVersion;
+    const newVersion = draftVersion !== publishedVersion ? draftVersion : null;
+    if (preparesNewVersion && !newVersion) {
+      return say(`You are preparing a new version. Raise the version in ${rdfFileName} above ${publishedVersion ?? 'the published one'}, then publish it.`, 'error');
+    }
+
+    const opened = withFoldersOpened(heldEdits, publishedPaths);
+    // What is gone already does not have to be deleted.
+    const session = {
+      ...opened,
+      changes: Object.fromEntries(Object.entries(opened.changes)
+        .filter(([path, change]) => change.kind !== 'delete' || publishedPaths.includes(path))),
+    };
+    const decision = publishDecision({
+      publishedVersion,
+      draftVersion,
+      weightChanged: weightsChange({
+        published: publishedModel,
+        draft: draftModel,
+        paths: Object.keys(session.changes).filter((path) => path !== rdfFileName),
+        counted: Object.entries(artifactInfo?.config?.download_weights ?? {})
+          .filter(([path, weight]) => path !== ZIP_DOWNLOAD_KEY && Number(weight) > 0).map(([path]) => path),
+      }),
+      existingVersions: versionsNow.map((v: any) => v?.version),
+    });
+    const summary = publishSummary({
+      session,
+      published: publishedPaths.map((path) => ({ path })),
+      target: newVersion ? 'new-version' : 'in-place',
+      versionName: draftVersion,
+    });
+    if (summary === null && !hadUnpublished) return say('There is nothing to publish.', 'info');
+
+    if (newVersion && versionsNow.some((v: any) => String(v?.version) === newVersion)) {
+      return say(`This model already has a version ${newVersion}. Choose another version in ${rdfFileName}.`, 'error');
+    }
+    // The yaml as it will be sent, with the checksums of the files that change.
+    const descriptorNow = heldDescriptor ?? currentText;
+    let descriptorAfter = descriptorNow;
+    if (descriptorNow !== null && summary !== null) {
+      const checksums: Record<string, string | null> = {};
+      for (const change of Object.values(session.changes)) {
+        if (change.path === rdfFileName) continue;
+        if (change.kind === 'delete') checksums[change.path] = null;
+        if (change.kind === 'edit') checksums[change.path] = await calculateSHA256(change.content);
+        if (change.kind === 'add' || change.kind === 'replace') {
+          const file = change.file as unknown as Blob;
+          checksums[change.path] = file.size > CHECKSUM_AT_ONCE_BYTES ? CHECKSUM_LATER : await calculateFileSHA256(file);
+        }
+      }
+      descriptorAfter = (await publishRecord({
+        descriptor: descriptorNow, descriptorPath: rdfFileName, files: checksums, record: {}, sha256: calculateSHA256,
+      })).descriptor;
+    }
+    const changedNow = summary === null ? [] : reviewFiles({
+      session, states, descriptorPath: rdfFileName, descriptorBefore: currentText, descriptorAfter, isTextFile,
+      // With a draft from elsewhere nobody here can say which files stay the same. The dialog says so instead.
+      withUnchanged: newVersion !== null && !hadUnpublished,
+    });
+    const compared = await compareFiles(changedNow, loadPublishedText, (file, of) => report(`Comparing files, ${file} of ${of}`));
+    setUploadStatus(null);
+    setPublishConfirm({
+      decision, summary, files: changedNow, compared, newVersion, session, publishedPaths, states, held: heldEdits, hadUnpublished,
+      preparesNew: preparesNewVersion, leaveTo: leaveTo ?? null,
+    });
+    return true;
+  };
+
+  const readYaml = (text: string | null): any => {
+    try {
+      return text === null ? null : yaml.load(text);
+    } catch {
+      return null;
+    }
+  };
+
+  /** Checks the yaml, and shows what is wrong with it. */
+  const descriptorIsValid = (text: string): boolean => {
+    if (!user?.email) {
+      setValidationErrors(['You must be logged in to publish changes.']);
+      return false;
+    }
+    const check = validateRdfContent(text, artifactInfo?.id || '', artifactInfo?.manifest?.id_emoji || null, user.email);
+    if (!check.success) setValidationErrors(check.errors);
+    return check.success;
+  };
+
+  /**
+   * Carry out the publish the user has just confirmed. The ONLY path from this page that writes.
+   *
+   * Split from the question deliberately: everything that decides is above, everything that writes
+   * is here, and the dialog is the line between them. That is what makes "nothing is uploaded
+   * before you confirm" a property of the code's shape rather than of its ordering.
+   */
+  const confirmPublish = async (confirm: PublishConfirmState): Promise<boolean> => {
+    // Counted as a save, so that nothing else can be started while it runs.
+    setSavesRunning((n) => n + 1);
+    setPublishStep('publishing');
+    const releaseSession = beginSending();
+    try {
+      return await publishConfirmed(confirm);
+    } catch (error) {
+      logFailure(error, { operation: 'edit', step: 'publish-confirmed', artifactId });
+      showError('Failed to publish changes', error, artifactId);
+      return false;
+    } finally {
+      // Whatever way it ended, it has ended. While the page says that it is busy nothing can be pressed.
+      setUploadStatus((now) => (now?.busy ? { message: 'Failed to publish changes', severity: 'error' } : now));
+      releaseSession();
+      setPublishStep(null);
+      setSavesRunning((n) => n - 1);
+    }
+  };
+
+  const publishConfirmed = async (confirm: PublishConfirmState): Promise<boolean> => {
+    if (!artifactManager || !artifactId || confirm.decision.isBlocked) return false;
+    setPublishConfirm(null);
+    if (heldEditsRef.current !== confirm.held) {
+      setUploadStatus({ message: 'Something was changed since you pressed Publish, so nothing was published. Please press it again.', severity: 'error' });
+      return false;
+    }
+    setUploadStatus({ message: 'Checking the model...', severity: 'info', busy: true });
+    const changed = await changedWhileAsking(confirm);
+    if (changed) {
+      setUploadStatus({ message: changed, severity: 'error' });
+      return false;
+    }
+
+    const newVersion = confirm.decision.action === 'new-version' ? confirm.newVersion : null;
+
+    // NOTHING HELD, BUT THE PUBLISHED VERSION IS STAGED: publishing is the commit of what is already there,
+    // with the record as it was staged. A new version that was prepared goes the way of every other publish
+    // instead: its name and its record come from its yaml, as the dialog says.
+    if (confirm.summary === null && !confirm.preparesNew) {
+      try {
+        setUploadStatus({ message: 'Publishing changes...', severity: 'info', busy: true });
+        await commitIfStaged('Updated model');
+        setHeldEdits(discardAll());
+        await loadArtifactFiles();
+        navigate(confirm.leaveTo ?? `/edit/${encodeURIComponent(artifactId)}`, { replace: !confirm.leaveTo });
+        setUploadStatus({ message: 'Changes published.', severity: 'success' });
+        return true;
+      } catch (error) {
+        logFailure(error, { operation: 'edit', step: 'publish-found-staged', artifactId });
+        showError('Failed to publish changes', error, artifactId);
+        return false;
+      }
+    }
+
+    try {
+      return await publishHeldEdits(confirm, newVersion);
+    } catch (error) {
+      logFailure(error, { operation: 'edit', step: 'publish-held-edits', artifactId });
+      showError('Failed to publish changes', error, artifactId);
+      return false;
+    }
+  };
+
+  /**
+   * Stage, upload every held change with the descriptor LAST, then commit.
+   *
+   * Everything that can be decided is decided elsewhere and tested there. This gathers the
+   * inputs, supplies the Hypha calls, and reports what came back.
+   */
+  const publishHeldEdits = async (confirm: PublishConfirmState, newVersion: string | null): Promise<boolean> => {
+    if (!artifactManager || !artifactId) return false;
+    const { publishedPaths } = confirm;
+
+    const heldDescriptor = unsavedChanges[rdfFileName];
+
+    // Every file that changes, by its checksum. A file of any size is read in pieces for this.
+    const report = (message: string) => setUploadStatus({ message, severity: 'info', busy: true });
+    const checksums: Record<string, string | null> = {};
+    for (const change of Object.values(confirm.session.changes)) {
+      if (change.path === rdfFileName) continue;
+      if (change.kind === 'delete') checksums[change.path] = null;
+      if (change.kind === 'edit') checksums[change.path] = await calculateSHA256(change.content);
+      if (change.kind === 'add' || change.kind === 'replace') {
+        report(`Calculating checksum for ${change.path}...`);
+        checksums[change.path] = await calculateFileSHA256(change.file as unknown as Blob);
+      }
+    }
+    const rdfFile = files.find((f) => f.path === rdfFileName);
+    const descriptorNow = heldDescriptor
+      ?? (typeof rdfFile?.content === 'string' ? rdfFile.content : rdfFile ? await fetchFileContent(rdfFile) : null);
+    let record: Record<string, any> | undefined;
+    let session = confirm.session;
+    if (typeof descriptorNow === 'string') {
+      const settled = await publishRecord({
+        descriptor: descriptorNow,
+        descriptorPath: rdfFileName,
+        files: checksums,
+        // Not readLatestManifest: that answers a lost connection with the page's older copy, and that would
+        // then be published over what the server holds.
+        record: (await keepTrying<any>(() => liveManager.read({ artifact_id: artifactId, version: 'stage', _rkwargs: true })))?.manifest ?? {},
+        sha256: calculateSHA256,
+      });
+      record = settled.record;
+      if (settled.descriptor !== descriptorNow) {
+        session = applyChange(session, { kind: 'edit', path: rdfFileName, content: settled.descriptor });
+      }
+      sentDescriptorRef.current = settled.descriptor;
+    }
+
+    const plan = savePlan({
+      session,
+      descriptorPath: rdfFileName,
+      publishedPaths,
+      // One that is already prepared has every file. Copying them again would undo what was changed in it.
+      newVersion: newVersion !== null && !confirm.preparesNew,
+    });
+
+    // THE PUBLISHED BYTES OF THE TEXT FILES ABOUT TO CHANGE, captured before anything is staged,
+    // so a failed save can be checked against them. Text only, and that is a real limit rather
+    // than an oversight: the check compares bytes, and a weight cannot be compared that way
+    // without reading it. A binary file is therefore reported as unconfirmed on failure, which
+    // is the safe direction.
+    const publishedBefore: Record<string, string | null> = {};
+    for (const step of plan) {
+      if (step.op !== 'upload' && step.op !== 'remove') continue;
+      const path = step.path;
+      if (!publishedPaths.includes(path)) {
+        // Not on the model, and after a failure it must not be there either.
+        publishedBefore[path] = null;
+        continue;
+      }
+      if (!isTextFile(path)) continue;
+      try {
+        const url = await liveManager.get_file({
+          artifact_id: artifactId, file_path: path, version: lastVersion ?? undefined, _rkwargs: true,
+        });
+        const response = await fetch(url);
+        if (response.ok) publishedBefore[path] = await response.text();
+      } catch {
+        // Leaving it out means the path is reported as unconfirmed if the save fails, which is
+        // the honest answer: not having read it is not the same as knowing it is unchanged.
+      }
+    }
+
+    // In a new version exactly its own weights are counted, and the download of the whole model. What
+    // the last version counted may not be there any more.
+    let countedDownloads: Record<string, number> | undefined;
+    if (newVersion && record?.type === 'model') {
+      const paths = resultingPaths(publishedPaths.map((path) => ({ path })), session);
+      const weights = extractWeightFilePaths(record)
+        .map((path) => (paths.includes(path) ? path : path.slice(path.lastIndexOf('/') + 1)))
+        .filter((path) => paths.includes(path));
+      countedDownloads = Object.fromEntries([...weights, ...(weights.length > 0 ? [ZIP_DOWNLOAD_KEY] : [])].map((path) => [path, 1]));
+    }
+
+    const sent: ExpectedFile[] = [];
+    const sendFile = async (path: string, body: Blob, send?: ReturnType<typeof remoteFile>['send']) => {
+      const log = createUploadLog(path);
+      let shown = 0;
+      const pause = (waitMs: number) => report(waitingMessage(path, shown, waitMs, navigator.onLine));
+      try {
+        await uploadFile({
+          artifactManager: liveManager,
+          putConfig: { artifact_id: artifactId, file_path: path, _rkwargs: true },
+          body,
+          ...(send ? { send } : {}),
+          log,
+          onProgress: wholePercent((percent) => {
+            shown = percent;
+            setUploadStatus({ message: `${send ? 'Copying' : 'Uploading'} ${path}... ${percent}%`, severity: 'info', progress: percent });
+          }),
+          onFailure: (failure) => {
+            if (failure.willRetry) pause(failure.delayMs);
+          },
+          onWait: pause,
+        });
+        log.succeeded(`${body.size} bytes sent`);
+        sent.push({ path, size: body.size });
+      } catch (error) {
+        log.failed(error);
+        throw error;
+      }
+    };
+
+    const ops = makeHyphaSaveOps({
+      artifactManager: {
+        ...liveManager,
+        commit: (config: Record<string, unknown>) => endStaging('commit', config),
+        discard: (config: Record<string, unknown>) => endStaging('discard', config),
+      } as any,
+      artifactId,
+      record,
+      versionNameForNew: () => newVersion,
+      versionNameForStaged: confirm.preparesNew ? newVersion : null,
+      keepsStaged: confirm.preparesNew,
+      ...(confirm.preparesNew ? {
+        isStaged: async (path: string) => isInPreparedVersion((await keepTrying<any>(() =>
+          liveManager.read({ artifact_id: artifactId, version: 'stage', _rkwargs: true })))?.staging, path),
+      } : {}),
+      sendFile,
+      // An upload that was cut off ends with a success as well. Better no publish than a short file.
+      beforeCommit: async () => {
+        const problems: string[] = [];
+        for (const { path, size } of sent) {
+          const held = await keepTrying(() => sizeOfArtifactFile(liveManager, artifactId, path, 'stage'));
+          if (held !== size) problems.push(`${path} (${held ?? 'none'} of ${size} bytes)`);
+        }
+        if (problems.length > 0) throw new Error(`These files did not arrive whole: ${problems.join(', ')}`);
+      },
+      carryFile: async (path) => {
+        const file = await publishedFile(path, lastVersion ?? undefined);
+        await sendFile(path, file.body, file.send);
+      },
+      putBytes: async (presignedUrl, body) => {
+        const response = await fetch(presignedUrl, {
+          method: 'PUT',
+          body: body as any,
+          headers: { 'Content-Type': '' },
+        });
+        if (!response.ok) throw new Error(`upload failed with ${response.status}`);
+      },
+      afterStage: () => syncConfig(countedDownloads),
+      readPublished: async (path) => {
+        const paths = await listArtifactFiles(liveManager as any, artifactId, lastVersion ?? undefined);
+        if (!paths.includes(path)) return null;
+        // There, and it was not before. Its bytes do not matter then.
+        if (publishedBefore[path] === null) return '';
+        const url = await liveManager.get_file({
+          artifact_id: artifactId, file_path: path, version: lastVersion ?? undefined, _rkwargs: true,
+        });
+        const response = await fetch(url);
+        return response.ok ? await response.text() : null;
+      },
+      openPublished: async (path) => {
+        const url = await liveManager.get_file({
+          artifact_id: artifactId, file_path: path, version: lastVersion ?? undefined, _rkwargs: true,
+        });
+        const response = await fetch(url);
+        return response.ok ? await response.blob() : null;
+      },
+      publishedBefore,
+    });
+
+    // The checksums of large files take minutes. This is the last moment before the first write.
+    const changed = await changedWhileAsking(confirm);
+    if (changed) {
+      setUploadStatus({ message: changed, severity: 'error' });
+      return false;
+    }
+
+    // READ BEFORE THE WRITE, because afterwards there is nothing to compare against. This is the
+    // only field an in-place publish moves, so it is the only evidence the page can show the user
+    // that the save was taken.
+    setPublishedBefore({
+      artifactId,
+      lastModified: typeof artifactInfo?.last_modified === 'number' ? artifactInfo.last_modified : null,
+      version: lastVersion,
+      newVersion,
+    });
+
+    const outcome = await runSavePlan(plan, ops, (p) => {
+      report(`${p.label} (${p.step} of ${p.total})`);
+    });
+
+    if (!outcome.ok) {
+      // The wording distinguishes a rollback that was CHECKED from one that was not, which is
+      // the difference between an inconvenience and something the user has to act on.
+      const alsoLost = confirm.hadUnpublished && outcome.recovery?.discarded
+        ? ' The unpublished changes this model already had were thrown away with it. Files that they had already replaced may stay replaced.' : '';
+      if (outcome.recovery?.discarded) setHasStagedVersion(false);
+      setUploadStatus({ message: `${describeFailure(outcome)}${alsoLost}`, severity: 'error' });
+      // Forget the baseline. A failed publish may still have written some files and then rolled
+      // back, so the record's timestamp can have moved without the user's changes being live. A
+      // "your changes are published" line off the back of that would be exactly the wrong claim.
+      setPublishedBefore(null);
+      // Putting the files back gives them new times. That was this page, and not somebody else.
+      const { recovery } = outcome;
+      if (recovery?.discarded && recovery.unrestored.length === 0) {
+        const listed = await liveManager.list_files({ artifact_id: artifactId, ...(lastVersion ? { version: lastVersion } : {}), _rkwargs: true }).catch(() => null);
+        if (listed) setEditBaseline((base) => base && { ...base, mtime: maxModelFileMtime(listed as any) });
+      }
+      return false;
+    }
+
+    await mintAfterCommit('publish');
+
+    // Nothing is held any more, and nothing is left staged: the commit above ended edit mode.
+    setHeldEdits(discardAll());
+    setUploadStatus({ message: 'Changes published.', severity: 'success' });
+
+    // LEAVE EDIT MODE, and this is not cosmetic. A browser run found the fault it fixes: the
+    // commit above ends staging, `editsAreHeld` is defined in terms of staging, and the page
+    // stayed on the /stage route still showing the edit controls. So held mode was over while the
+    // edit UI was still on screen, and the NEXT edit went straight through to the published model
+    // with nothing holding it. A later Discard could not take it back, because there was no
+    // staged state to discard.
+    //
+    // The design says a model is never left in edit mode by the website, and that is what makes
+    // this correct rather than a workaround: once Save has committed there is nothing to be in
+    // edit mode for, so the page returns to the published view.
+    // ORDER MATTERS, and this was measured rather than reasoned about. Navigating first and
+    // reloading after put the URL straight back: traced through a browser run, the hash went
+    // /stage -> the published route -> /stage again, the last step during loadArtifactFiles.
+    // That reload re-selects the open file, which rewrites the query string from a closure
+    // captured BEFORE the navigation, so it restores the pathname that closure was built with.
+    // Reloading first and navigating last leaves nothing afterwards to undo it.
+    await latestRef.current.loadArtifactFiles();
+    // WHERE TO, and the leave dialog is why this is a parameter. A publish started from "Publish"
+    // in the leave dialog has to end up where the user was going, and a second navigation after
+    // this one would remount the edit page on the way. One navigation, to one destination.
+    navigate(confirm.leaveTo ?? `/edit/${encodeURIComponent(artifactId)}`, { replace: !confirm.leaveTo });
+    return true;
+  };
+
+
+
+  /** Throws away what is held in the browser, and the draft on the server when the model came with one. */
   const handleDiscardChanges = async () => {
-    // Temporarily disabled — see the disabled Discard button below. The Hypha
-    // `discard` deletes in-place staged files from the committed version without
-    // restoring them, permanently losing committed content. Guard here too so
-    // the destructive call can never fire while the button is disabled.
-    console.warn('Discard is temporarily disabled pending a Hypha backend fix.');
-    return;
-    // eslint-disable-next-line no-unreachable
     if (!artifactManager || !artifactId) return;
+    setShowDiscardConfirm(false);
+    const endSending = beginSending();
     try {
-      setUploadStatus({ message: 'Discarding staged changes...', severity: 'info' });
-      await artifactManager.discard({ artifact_id: artifactId, _rkwargs: true });
-      navigate(`/edit/${encodeURIComponent(artifactId)}`);
+      setUploadStatus({ message: 'Discarding changes...', severity: 'info' });
+      // Drop the browser-held edits FIRST. Discarding the draft removes what was SAVED to it,
+      // and cannot touch what is still only in this browser, so without this line the unsaved
+      // edits survive a discard and the next save would write changes the user believed they had
+      // thrown away. It also stops the beforeunload warning firing on the navigation below.
+      setHeldEdits(discardAll());
+      // NO HYPHA CALL IN THE ORDINARY CASE, which is the whole point: there is nothing staged to
+      // discard, because entering edit mode no longer stages. This used to call `discard`
+      // unconditionally, and it existed only to undo the stage that entering edit mode opened.
+      //
+      // It is still called for a model FOUND already staged. The website must not CREATE that
+      // state, but it can still meet one left by an older session or another route, and for that
+      // model Discard must really drop the staged version. `hasStagedVersion` is the page's own
+      // state, read when the model loaded, so deciding this costs no extra call either.
+      if (hasStagedVersion) {
+        await artifactManager.discard({ artifact_id: artifactId, _rkwargs: true });
+      }
+      navigate(`/edit/${encodeURIComponent(artifactId)}`, { replace: true });
     } catch (error) {
       logFailure(error, { operation: 'edit', step: 'discard', artifactId });
       setUploadStatus({ message: 'Failed to discard changes', severity: 'error' });
+      showError('Failed to discard changes', error, artifactId);
+    } finally {
+      endSending();
     }
   };
 
+  const loadsRef = useRef({ begun: 0, done: 0, what: '' });
   const loadArtifactFiles = async (versionOverride?: string) => {
     if (!artifactManager || !artifactId || !server) return;
     // Use the override if provided, otherwise fall back to state
     const currentVersion = versionOverride || editVersion;
     const currentIsStaged = (versionOverride || version) === 'stage';
+    // Another load may begin before this one is done, for another version. Then what this one
+    // has read is not for this page any more. One of the same version counts until a later one
+    // is done: that one may fail.
+    const loads = loadsRef.current;
+    loads.begun += 1;
+    const thisLoad = loads.begun;
+    const what = `${artifactId}/${currentVersion}`;
+    loads.what = what;
+    const isOvertaken = () => loads.what !== what || loads.done > thisLoad;
     try {
       setIsLoadingFiles(true);
-      setUploadStatus({
-        message: 'Loading files...',
-        severity: 'info'
-      });
+      sayOfLoading('', { message: 'Loading files...', severity: 'info' });
       if (!artifactId) {
         setUploadStatus({
           message: 'No artifact ID',
@@ -697,6 +1664,7 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
         version: currentVersion,
         _rkwargs: true
       });
+      if (isOvertaken()) return;
       console.log("DEBUG:", {artifact, currentVersion})
       if(!currentVersion) {
         // get the last value of .versions
@@ -706,7 +1674,14 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
       // Set artifact type from manifest
       setArtifactType(artifact.manifest?.type || null);
 
-      // Check collection admin status + per-artifact edit rights
+      // Per-artifact rights reflect the actual Hypha permission on THIS artifact, so staging gates on them
+      // and not on the broad role. They need nothing but the record, so a collection that cannot be read
+      // does not lock the page.
+      const rights = user && getArtifactRights(user, artifact);
+      const ownRights = !!rights && (rights.hasArtifactEdit || rights.isUploader);
+      if (user) setCanStageArtifact(ownRights);
+      let isReviewer = false;
+
       try {
         const collection = await artifactManager.read({
           artifact_id: 'bioimage-io/bioimage.io',
@@ -716,50 +1691,66 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
         if (user) {
           // Collection-wide reviewer role (edit/commit/discard any model) and
           // the stricter delete-capable admin role. See utils/roles.ts.
-          const isReviewer = getIsReviewer(user, collection.config);
+          isReviewer = getIsReviewer(user, collection.config);
           setIsReviewer(isReviewer);
 
-          // Per-artifact rights reflect the actual Hypha permission on THIS
-          // artifact, so staging gates on them (not the broad role).
-          const { isUploader, hasArtifactEdit } = getArtifactRights(user, artifact);
-          setCanEditArtifact(isReviewer || hasArtifactEdit || isUploader);
-          setCanStageArtifact(hasArtifactEdit || isUploader);
+          setCanEditArtifact(isReviewer || ownRights);
         }
       } catch (error) {
         console.error('Error checking reviewer status:', error);
         setIsReviewer(false);
-        setCanEditArtifact(false);
-        setCanStageArtifact(false);
+        setCanEditArtifact(ownRights);
       }
 
+      if (isOvertaken()) return;
+      // Somebody who is no editor of this model gets the published version, and no word of a draft.
+      const published = artifact.versions?.length ? artifact.versions[artifact.versions.length - 1].version : null;
+      if (user && currentIsStaged && published !== null && !ownRights && !isReviewer && !hasChanges(heldEditsRef.current)) {
+        const query = addressNow().params.toString();
+        navigate(`/edit/${encodeURIComponent(artifactId)}/${encodeURIComponent(published)}${query && `?${query}`}`, { replace: true });
+        return;
+      }
       setArtifactInfo(artifact);
 
-      // On the published route, find out whether a staged version is already
-      // pending so the stage button can say "Continue" rather than "Stage".
-      // Returns staging: null (rather than throwing) when nothing is staged.
-      if (currentIsStaged) {
-        setHasStagedVersion(true);
-      } else {
-        try {
-          const staged = await artifactManager.read({
-            artifact_id: artifactId,
-            version: 'stage',
-            _rkwargs: true
-          });
-          setHasStagedVersion(!!staged?.staging);
-        } catch (error) {
-          // Non-fatal: fall back to the plain "Stage for Editing" label.
-          console.warn('Could not determine staging state:', error);
-          setHasStagedVersion(false);
-        }
+      // DOES HYPHA HOLD A STAGING SESSION FOR THIS MODEL? Always ask the server, never infer it
+      // from the route.
+      //
+      // This used to short-circuit to `true` whenever the page was on the /stage route, and that
+      // was correct while the only way onto that route was to open a Hypha stage: the route
+      // implied a draft. Entering edit mode no longer writes anything at all, so the route now
+      // means "the user is editing in the browser" and says nothing about the server.
+      //
+      // Trusting it made Discard destructive-looking on an ordinary edit: the handler calls
+      // Hypha's `discard` only when a staged version exists, that flag read true from the route
+      // alone, and the server answered "No staged changes to discard. Artifact is not in staging
+      // mode." So pressing Discard on held browser edits put a RemoteError dialog in front of the
+      // user, on a model where nothing was wrong.
+      //
+      // The read returns staging: null rather than throwing when nothing is staged, and
+      // stage: true reads are safe on a model with no staging session, so this costs one read and
+      // cannot fail the load.
+      try {
+        const staged = await artifactManager.read({
+          artifact_id: artifactId,
+          version: 'stage',
+          _rkwargs: true
+        });
+        if (isOvertaken()) return;
+        setHasStagedVersion(!!staged?.staging);
+      } catch (error) {
+        // Non-fatal: fall back to the plain "Edit" label.
+        console.warn('Could not determine staging state:', error);
+        setHasStagedVersion(false);
       }
 
       // List all files using the correct version
       const fileList = await artifactManager.list_files({
         artifact_id: artifactId || '',
-        version: currentIsStaged ? 'stage' : 'latest',
+        version: currentVersion || 'latest',
         _rkwargs: true
       });
+
+      if (isOvertaken()) return;
 
       // Hide internal platform files (e.g. comments.json) from the file list so
       // they can't be accidentally edited or deleted — by anyone, incl. admins.
@@ -768,6 +1759,18 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
       // Track the max content-file mtime so the test-report staleness check
       // compares like-for-like file mtimes.
       setLatestModelFileModified(maxModelFileMtime(visibleFiles));
+      // Opened by its address, edit mode has no moment when it was started. It is now. A list that is
+      // loaded again while somebody edits does not move it.
+      // The times are the ones of the PUBLISHED version. In a new one that is being prepared every file
+      // has just been written.
+      if (currentIsStaged) {
+        const listed = published === null ? null
+          : await artifactManager.list_files({ artifact_id: artifactId, version: published, _rkwargs: true }).catch(() => null);
+        if (isOvertaken()) return;
+        setEditBaseline((base) => (base?.artifactId === artifactId ? base : {
+          artifactId, mtime: listed && maxModelFileMtime(listed), version: published,
+        }));
+      }
 
       if (visibleFiles.length === 0) {
         setFiles([]);
@@ -788,14 +1791,12 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
       }));
 
       setFiles(nodes);
-      setUploadStatus({
-        message: 'Files loaded successfully',
-        severity: 'success'
-      });
+      loads.done = thisLoad;
+      sayOfLoading('', { message: 'Files loaded successfully', severity: 'success' });
       setIsLoadingFiles(false);
 
       // Preserve the current tab state
-      const currentTab = searchParams.get('tab');
+      const currentTab = addressNow().params.get('tab');
       if (currentTab) {
         // If we're in review tab or have a specific file selected, maintain that state
         if (currentTab === 'review' || currentTab.startsWith('@')) {
@@ -805,13 +1806,33 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
       }
 
     } catch (error) {
+      if (isOvertaken()) return;
       console.error('Error loading artifact files:', error);
       setUploadStatus({
         message: 'Error loading files',
-        severity: 'error'
+        severity: 'error',
+        ofLoading: ''
       });
       setIsLoadingFiles(false);
     }
+  };
+
+  // Loading goes on beside other things. What it has to say never replaces the word about a save or an
+  // upload that is running. Another failure stays too: the page loads some files by itself, and would take
+  // the message away before it was read. Choosing a file ends it, see handleFileSelect. The failure of a
+  // load itself ends with the next try. `what` is the path of the file, or empty for the list.
+  const sayOfLoading = (what: string, status: { message: string; severity: 'info' | 'success' | 'error' }) => {
+    // Made once, out here. React may work out an update again with every render, and a new object each time
+    // is a new state each time: together with the height that is measured after every render that never ends.
+    const said = { ...status, ofLoading: what };
+    setUploadStatus((now) => {
+      const running = now?.busy || (now?.severity === 'info' && typeof now.progress === 'number');
+      const isOtherFailure = now?.severity === 'error' && now.ofLoading !== what;
+      if (running || isOtherFailure) return now;
+      // What was loaded is on the page. A word about it would only stand in the place of the line about the model.
+      if (status.severity === 'success') return now?.ofLoading !== undefined ? null : now;
+      return said;
+    });
   };
 
   const loadFileContent = async (file: FileNode) => {
@@ -819,10 +1840,7 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
     setLoadFailures(({ [file.path]: _earlier, ...others }) => others);
 
     try {
-      setUploadStatus({
-        message: 'Loading file content...',
-        severity: 'info'
-      });
+      sayOfLoading(file.path, { message: 'Loading file content...', severity: 'info' });
 
       const url = await artifactManager.get_file({
         artifact_id: artifactId || '',
@@ -838,10 +1856,7 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
           await response.text() : 
           await response.arrayBuffer();
 
-        setUploadStatus({
-          message: 'File loaded successfully',
-          severity: 'success'
-        });
+        sayOfLoading(file.path, { message: 'File loaded successfully', severity: 'success' });
 
         return content;
       } 
@@ -856,10 +1871,7 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
         });
         const size = sizeFromFirstBytes(rangeResponse);
 
-        setUploadStatus({
-          message: 'File info loaded successfully',
-          severity: 'success'
-        });
+        sayOfLoading(file.path, { message: 'File info loaded successfully', severity: 'success' });
         
         // Return a placeholder with size info
         return {
@@ -871,10 +1883,7 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
       console.error('Error fetching file content:', error);
       const reason = describeLoadFailure(error);
       setLoadFailures(prev => ({ ...prev, [file.path]: reason }));
-      setUploadStatus({
-        message: `${file.name} could not be loaded`,
-        severity: 'error'
-      });
+      sayOfLoading(file.path, { message: `${file.name} could not be loaded`, severity: 'error' });
     }
   };
 
@@ -885,12 +1894,30 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
    * address chooses it again. As two loads, one that failed could hide the one that worked.
    */
   const fetchFileContent = (file: FileNode): ReturnType<typeof loadFileContent> => {
-    const key = `${artifactId}/${editVersion}/${file.path}`;
+    const key = `${artifactId}/${editVersion}/${file.path}/${textSaves.current}`;
     const running = loadsRunning.current.get(key);
     if (running) return running;
     const load = loadFileContent(file).finally(() => loadsRunning.current.delete(key));
     loadsRunning.current.set(key, load);
     return load;
+  };
+
+  // When the version in the address changes the file is read anew, and the editor with it.
+  const yamlIsOpen = useRef(false);
+  const versionRef = useRef(version);
+  versionRef.current = version;
+
+  /** How many texts were saved. What was read before the last one may be old. */
+  const textSaves = useRef(0);
+  /** The text of each file that the typing began from, as the server had it. */
+  const textsRead = useRef<Record<string, string>>({});
+  /** The text of each file that was sent last, whether an answer came or not. */
+  const textsSent = useRef<Record<string, string>>({});
+  /** The server has this text now, and it came from this page. What is typed from here on begins from it. */
+  const textIsStored = (path: string, text: string | null) => {
+    textSaves.current += 1;
+    if (text === null) delete textsRead.current[path];
+    else textsRead.current[path] = text;
   };
 
   /**
@@ -902,9 +1929,12 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
    * the user asked for the Review tab. Rewriting the tab param there is what
    * made `?tab=review` deep links bounce into the editor.
    */
-  const handleFileSelect = async (file: FileNode, options?: { preserveTab?: boolean }) => {
+  const handleFileSelect = async (file: FileNode, options?: { preserveTab?: boolean; byHand?: boolean }) => {
+    // Going on to a file, somebody has read what failed before.
+    if (options?.byHand) setUploadStatus((now) => (now?.severity === 'error' ? null : now));
+
     // First check if the file still exists in our files array
-    const fileExists = files.some(f => f.path === file.path);
+    const fileExists = listedFiles.some(f => f.path === file.path);
     if (!fileExists) {
       setUploadStatus({
         message: `File ${file.name} no longer exists`,
@@ -914,20 +1944,44 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
     }
 
     // Only update URL if it's different from current selection
-    const currentPath = searchParams.get('tab')?.substring(1);
+    const currentPath = addressNow().params.get('tab')?.substring(1);
     if (!options?.preserveTab && currentPath !== file.path) {
       handleTabChange('files', file.path);
     }
     
-    setSelectedFile(file);
-    setImageUrl(null);
+    // Read again while it is open: its text stays until the new one is here, and the editor with it, with
+    // the caret and the choice between form and yaml. Another version may have another text, see `readAt`.
+    // Somebody may type on meanwhile. That is held like what was typed before, and covers the new text. If
+    // the file was changed elsewhere, the publish says so and overwrites nothing. A draft that was never
+    // published has no publish of that kind, there the save says so.
+    // A file that was added here, or is gone from the server, is not read.
+    const isOnServer = files.some(f => f.path === file.path);
+    setSelectedFile((prev) => (isOnServer && file.content == null && prev?.path === file.path && prev.readAt === version && typeof prev.content === 'string'
+      ? prev : file));
+    // A picture that was put in place of the published one is shown by the effect above, not from here.
+    const change = heldEdits.changes[file.path]?.kind;
+    const isHeldFile = change === 'add' || change === 'replace';
+    if (!isHeldFile || chosenFile?.path !== file.path) setImageUrl(null);
     
+    if (!isOnServer) return;
+
     // Only fetch content if it hasn't been loaded yet. An empty file HAS been loaded, as ''.
     if (file.content == null) {
-      const content = await fetchFileContent(file);
+      let savesBefore: number;
+      let content: Awaited<ReturnType<typeof fetchFileContent>>;
+      // Read once more when a text was saved meanwhile. It would go back to the one from before.
+      do {
+        savesBefore = textSaves.current;
+        content = await fetchFileContent(file);
+      } while (content != null && savesBefore !== textSaves.current);
       if (content != null) {
+        // With something typed, that was typed over the text from before.
+        if (typeof content === 'string' && (latestRef.current.unsavedChanges[file.path] === undefined || textsRead.current[file.path] === undefined)) {
+          textsRead.current[file.path] = content;
+        }
         // Create updated file with content
-        const updatedFile = { ...file, content };
+        // The address may have changed since the read began, by a change of the version.
+        const updatedFile = { ...file, content, readAt: versionRef.current };
         
         // Update selected file, unless another one was chosen while this was loading
         setSelectedFile(prev => prev?.path === file.path ? updatedFile : prev);
@@ -940,7 +1994,7 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
         );
 
         // If the file is an image, generate URL
-        if (isImageFile(file.name) && (typeof content === 'string' || content instanceof ArrayBuffer)) {
+        if (!isHeldFile && isImageFile(file.name) && (typeof content === 'string' || content instanceof ArrayBuffer)) {
           try {
             const url = await getImageDataUrl(content, file.name);
             setImageUrl(url);
@@ -950,7 +2004,7 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
           }
         }
       }
-    } else if (isImageFile(file.name) && (typeof file.content === 'string' || file.content instanceof ArrayBuffer)) {
+    } else if (!isHeldFile && isImageFile(file.name) && (typeof file.content === 'string' || file.content instanceof ArrayBuffer)) {
       // If content is already loaded and it's an image, just generate the image URL
       try {
         const url = await getImageDataUrl(file.content, file.name);
@@ -1028,8 +2082,25 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
   };
 
   const handleEditorChange = (value: string | undefined, file: FileNode) => {
-    if (!value || !file) return;
-    
+    if (value === undefined || !file || isPublishingRef.current || isLocked) return;
+    // Any other file may be emptied. Without its yaml there is no model.
+    if (!value && endsWithRdfFileName(file.path)) return;
+    lastTyped.current[file.path] = value;
+
+    if (endsWithRdfFileName(file.path)) {
+      setHasContentChanged(true);
+      setIsContentValid(false);
+    }
+
+    // Held for the publish, the text is only in the held edits. The file keeps what is published, and
+    // that is what an undo goes back to.
+    if (editsAreHeld) {
+      // While it is read again the list has no text of it. Then it is the one that is shown.
+      const published = files.find(f => f.path === file.path)?.content ?? selectedFile?.content;
+      setHeldEdits(prev => typeText(prev, file.path, value, typeof published === 'string' ? published : null, Date.now()));
+      return;
+    }
+
     // Create updated file with new content
     const updatedFile = { ...file, content: value, edited: true };
     
@@ -1044,29 +2115,120 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
     setSelectedFile(updatedFile);
     
     // Store unsaved changes
-    setUnsavedChanges(prev => ({
-      ...prev,
-      [file.path]: value
-    }));
+    setHeldEdits(prev => applyChange(prev, { kind: 'edit', path: file.path, content: value }));
+  };
 
-    // If this is the RDF spec file, mark content as changed and invalidate previous validation
-    if (endsWithRdfFileName(file.path)) {
-      setHasContentChanged(true);
-      setIsContentValid(false);
+  // What was typed last into each file. A save takes a while, and people type on.
+  const lastTyped = useRef<Record<string, string>>({});
+
+  // How many saves are running. The line of messages cannot tell: it may be about something else.
+  const [savesRunning, setSavesRunning] = useState(0);
+  /** From the press of Publish to its end, with the question in between. Nothing can be changed then. */
+  const isPublishing = editsAreHeld && (savesRunning > 0 || publishConfirm !== null);
+  const isPublishingRef = useRef(isPublishing);
+  isPublishingRef.current = isPublishing;
+
+  /** Sends a file to a draft that was never published. Nothing else may be saved this way. */
+  const handleSave = async (...what: Parameters<typeof saveFile>): Promise<boolean> => {
+    if (mayBePublished) return false;
+    setSavesRunning((n) => n + 1);
+    // A dropped connection must not sign the person out while their text is on its way.
+    const releaseSession = beginSending();
+    try {
+      return await saveFile(...what);
+    } finally {
+      releaseSession();
+      setSavesRunning((n) => n - 1);
     }
   };
 
-  const handleSave = async (file: FileNode, contentOverride?: string, sha256Override?: { path: string, sha: string }): Promise<boolean> => {
-    // Determine content to save: priority to override, then unsaved changes
-    const contentToSave = contentOverride || unsavedChanges[file.path];
-    
-    if (!artifactManager || !contentToSave) return false;
+  /** The model's record as the server holds it, for a save that writes it back. */
+  const recordToSave = async (): Promise<Record<string, any>> => {
+    // Not readLatestManifest: that answers a lost connection with the page's older copy, and that
+    // would then be written over what the server holds.
+    const fresh = await liveManager.read({ artifact_id: artifactId, version: 'stage', _rkwargs: true });
+    return fresh?.manifest || artifactInfo?.manifest || {};
+  };
 
-    // Saving is only allowed when the artifact is in staging mode.
-    // Use the "Stage for Editing" button to create a staged session first.
-    if (!isStaged) {
+  /** Send the text of one file. */
+  const sendText = async (ask: AskForSave, path: string, content: string | ArrayBuffer) => {
+    const url = await ask<string>(() => liveManager.put_file({ artifact_id: artifactId, file_path: path, _rkwargs: true }));
+    const body = new Blob([content]);
+    if (typeof content === 'string') textsSent.current[path] = content;
+    await ask(async (signal) => {
+      const response = await fetch(url, {
+        method: 'PUT',
+        body,
+        headers: {
+          'Content-Type': '' // important for s3
+        },
+        signal
+      });
+      if (!response.ok) throw new UploadHttpError(response.status, 'Failed to upload file');
+      // A long text on a slow line takes its time: 50 kB in a second are enough.
+    }, SAVE_PATIENCE.answerWithinMs + body.size / 50);
+    textIsStored(path, typeof content === 'string' ? content : null);
+  };
+
+  /**
+   * Whether somebody else wrote this file since the typing began. A draft has no publish that looks at the
+   * server before it writes, so the save has to.
+   */
+  const changedElsewhere = async (ask: AskForSave, path: string, toSave: string): Promise<boolean> => {
+    const before = textsRead.current[path];
+    if (before === undefined) return false;
+    const now = await ask<string | null>(async (signal) => {
+      let url: string;
+      try {
+        url = await liveManager.get_file({ artifact_id: artifactId, file_path: path, version: 'stage', _rkwargs: true });
+      } catch (error) {
+        // Gone from the server. Then there is nothing to overwrite.
+        if (isMissingFileError(error)) return null;
+        throw error;
+      }
+      return requireFile(await fetch(url, { signal, cache: 'no-store' })).text();
+    });
+    if (now === null || [before, toSave, textsSent.current[path]].includes(now)) return false;
+    // Pressed again, Save replaces the text that was just told about, and no other.
+    textsRead.current[path] = now;
+    return true;
+  };
+
+  /** Write the record of the model anew, from what the server holds at this moment. */
+  const saveRecord = (ask: AskForSave, change: (current: Record<string, any>) => Record<string, any>) =>
+    ask(async (signal) => {
+      const manifest = change(await recordToSave());
+      // The answer came after this try was given up. Another one has written the record since, and
+      // perhaps another save. What is known here is old.
+      if (signal.aborted) return;
+      await liveManager.edit({ artifact_id: artifactId, manifest, stage: isStaged, _rkwargs: true });
+    });
+
+  /** What to say about a save that failed. */
+  const saveFailure = (error: unknown, otherwise: string) => gotNoAnswer(error)
+    ? 'The server did not answer. Your text is still here. Please press Save again.'
+    : otherwise;
+
+  /**
+   * Write one file. Returns TRUE only if the write actually happened, because a publish that replays
+   * held edits must stop at one that was not written.
+   */
+  const saveFile = async (file: FileNode, contentOverride?: string, sha256Override?: { path: string, sha: string }): Promise<boolean> => {
+    // Determine content to save: priority to override, then unsaved changes
+    const contentToSave = contentOverride ?? unsavedChanges[file.path];
+    
+    if (!artifactManager || contentToSave === undefined) return false;
+
+    // A text that comes with the call was made a moment ago, and people may have typed on since.
+    if (contentOverride === undefined) delete lastTyped.current[file.path];
+    /** True once something else was typed than this save is about. That text is kept, unsaved. */
+    const typedOn = () => (lastTyped.current[file.path] ?? contentToSave) !== contentToSave;
+
+    const ask = patienceOfASave(contentToSave.length / 50);
+
+    if (isLocked) {
       setUploadStatus({
-        message: 'Stage this artifact for editing before saving.',
+        message: whyLocked,
         severity: 'error'
       });
       return false;
@@ -1078,6 +2240,7 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
       // If it's an RDF file and has changes that haven't been validated, run validation first
       if (!user?.email) {
         setValidationErrors(['You must be logged in to save changes']);
+        setUploadStatus({ message: 'You must be logged in to save changes', severity: 'error' });
         return false;
       }
 
@@ -1107,17 +2270,26 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
     try {
       setUploadStatus({
         message: 'Saving changes...',
-        severity: 'info'
+        severity: 'info',
+        busy: true
       });
 
       // Track the final content that was uploaded (may be modified during save)
       let finalSavedContent: string = contentToSave;
 
       try {
+        if (contentOverride === undefined && await changedElsewhere(ask, file.path, contentToSave)) {
+          setUploadStatus({
+            message: `${file.name} was changed elsewhere since you opened it, so it was not saved. Press Save again to replace that text with yours.`,
+            severity: 'error'
+          });
+          return false;
+        }
         // For the RDF spec file, validate content before saving
         if (endsWithRdfFileName(file.path)) {
           if (!user?.email) {
             setValidationErrors(['You must be logged in to save changes']);
+            setUploadStatus({ message: 'You must be logged in to save changes', severity: 'error' });
             return false;
           }
 
@@ -1134,13 +2306,10 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
                 email: user.email
               };
               // Update the content with new uploader info
-              content = yaml.dump(manifest);
+              content = changeYaml(content, manifest);
               // Update unsaved changes with new content if not using override
-              if (!contentOverride) {
-                setUnsavedChanges(prev => ({
-                  ...prev,
-                  [file.path]: content
-                }));
+              if (!contentOverride && !typedOn()) {
+                setHeldEdits(prev => applyChange(prev, { kind: 'edit', path: file.path, content: content }));
               }
             }
           }
@@ -1155,6 +2324,10 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
 
           if (!validation.success) {
             setValidationErrors(validation.errors);
+            setUploadStatus({
+              message: 'Validation failed. Please fix the errors before saving.',
+              severity: 'error'
+            });
             return false;
           }
 
@@ -1162,7 +2335,7 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
             // Get the existing manifest to preserve fields like status.
             // Read fresh from the server (stage) so we don't overwrite concurrent
             // file_sha256 updates with a stale React snapshot.
-            const existingManifest = await readLatestManifest();
+            const existingManifest = await ask(recordToSave);
 
             // Get file_sha256 map from the existing manifest
             const existingFileSha256Map: Record<string, string> = (existingManifest as any).file_sha256 || {};
@@ -1177,16 +2350,13 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
             const { updated: sha256Updated, updatedPaths } = updateManifestSha256(manifest, fileSha256Map);
             
             if (sha256Updated) {
-              // Re-dump the manifest with updated sha256 values
-              content = yaml.dump(manifest);
+              // Put the updated sha256 values into the text
+              content = changeYaml(content, manifest);
               // Track the final content that will be saved
               finalSavedContent = content;
               // Update unsaved changes with new content if not using override
-              if (!contentOverride) {
-                setUnsavedChanges(prev => ({
-                  ...prev,
-                  [file.path]: content
-                }));
+              if (!contentOverride && !typedOn()) {
+                setHeldEdits(prev => applyChange(prev, { kind: 'edit', path: file.path, content: content }));
               }
               
               // Show notifications for each updated file
@@ -1197,21 +2367,23 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
               //   }
               // });
               
-              // Update files state and selectedFile to refresh the editor
-              setFiles(prevFiles =>
-                prevFiles.map(f =>
-                  endsWithRdfFileName(f.path)
-                    ? { ...f, content: content, edited: true }
-                    : f
-                )
-              );
+              if (!typedOn()) {
+                // Update files state and selectedFile to refresh the editor
+                setFiles(prevFiles =>
+                  prevFiles.map(f =>
+                    endsWithRdfFileName(f.path)
+                      ? { ...f, content: content, edited: true }
+                      : f
+                  )
+                );
 
-              // If the RDF spec file is currently selected, update selectedFile to refresh editor
-              setSelectedFile(prev =>
-                prev && endsWithRdfFileName(prev.path)
-                  ? { ...prev, content: content, edited: true }
-                  : prev
-              );
+                // If the RDF spec file is currently selected, update selectedFile to refresh editor
+                setSelectedFile(prev =>
+                  prev && endsWithRdfFileName(prev.path)
+                    ? { ...prev, content: content, edited: true }
+                    : prev
+                );
+              }
             }
             
             // Update finalSavedContent with the content being uploaded
@@ -1226,10 +2398,7 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
             // (id / id_emoji are already enforced by validateRdfContent.)
             const manifestWithoutStatus: Record<string, any> = { ...(manifest || {}) };
             delete manifestWithoutStatus.status;
-            const mergedManifest: Record<string, any> = {
-              ...existingManifest,
-              ...manifestWithoutStatus
-            };
+            let mergedManifest: Record<string, any> = {};
 
             // Upload the rdf.yaml file
             // Note: Regular users are blocked at the top of handleSave when not in staging mode
@@ -1248,40 +2417,14 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
               console.error('Error calculating SHA256:', error);
             }
 
-            // Update file_sha256 in manifest
-            if (fileSha256) {
-              mergedManifest.file_sha256 = {
-                ...((existingManifest as any).file_sha256 || {}),
-                [file.path]: fileSha256
-              };
-            }
+            await sendText(ask, file.path, content);
 
-            // Get the presigned URL for uploading
-            const presignedUrl = await artifactManager.put_file({
-              artifact_id: artifactId,
-              file_path: file.path,
-              _rkwargs: true
-            });
-
-            // Upload the file content
-            const response = await fetch(presignedUrl, {
-              method: 'PUT',
-              body: content,
-              headers: {
-                'Content-Type': '' // important for s3
+            await saveRecord(ask, (current) => {
+              mergedManifest = { ...current, ...manifestWithoutStatus };
+              if (fileSha256) {
+                mergedManifest.file_sha256 = { ...(current.file_sha256 || {}), [file.path]: fileSha256 };
               }
-            });
-
-            if (!response.ok) {
-              throw new Error('Failed to upload file');
-            }
-
-            // Update the manifest
-            await artifactManager.edit({
-              artifact_id: artifactId,
-              manifest: mergedManifest, // Use the merged manifest
-              stage: isStaged,
-              _rkwargs: true
+              return mergedManifest;
             });
 
             // Update local state
@@ -1301,7 +2444,7 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
           } catch (error) {
             console.error('Error saving RDF spec file:', error);
             setUploadStatus({
-              message: `Error saving ${rdfFileName}`,
+              message: saveFailure(error, `Error saving ${rdfFileName}`),
               severity: 'error'
             });
             return false;
@@ -1324,41 +2467,16 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
             console.error('Error calculating SHA256:', error);
           }
           
-          const presignedUrl = await artifactManager.put_file({
-            artifact_id: artifactId,
-            file_path: file.path,
-            _rkwargs: true
-          });
-
-          const response = await fetch(presignedUrl, {
-            method: 'PUT',
-            body: content,
-            headers: {
-              'Content-Type': '' // important for s3
-            }
-          });
-
-          if (!response.ok) {
-            throw new Error('Failed to upload file');
-          }
+          await sendText(ask, file.path, content);
 
           // Update manifest with file_sha256
           if (fileSha256) {
             // Read fresh from the server so concurrent uploads of other
             // files don't lose their just-written file_sha256 entries.
-            const existingManifest = await readLatestManifest();
-            await artifactManager.edit({
-              artifact_id: artifactId,
-              manifest: {
-                ...existingManifest,
-                file_sha256: {
-                  ...((existingManifest as any).file_sha256 || {}),
-                  [file.path]: fileSha256
-                }
-              },
-              stage: isStaged,
-              _rkwargs: true
-            });
+            await saveRecord(ask, (current) => ({
+              ...current,
+              file_sha256: { ...(current.file_sha256 || {}), [file.path]: fileSha256 },
+            }));
 
             // Update local artifactInfo
             setArtifactInfo(prev => prev ? {
@@ -1374,16 +2492,22 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
 
             // Check if the RDF spec file needs sha256 update for this file
             try {
-              const rdfFile = files.find(f => endsWithRdfFileName(f.path));
+              // As it is now. It may have been opened and changed since this save began.
+              const { files: filesNow, unsavedChanges: unsavedNow } = latestRef.current;
+              const rdfFile = filesNow.find(f => endsWithRdfFileName(f.path));
               if (rdfFile) {
                 // Get the current RDF spec file content
                 let rdfContent: string | null = null;
-                if (unsavedChanges[rdfFileName]) {
-                  rdfContent = unsavedChanges[rdfFileName];
+                if (unsavedNow[rdfFileName]) {
+                  rdfContent = unsavedNow[rdfFileName];
                 } else if (rdfFile.content && typeof rdfFile.content === 'string') {
                   rdfContent = rdfFile.content;
                 } else if (!rdfFile.content) {
-                  const fetchedContent = await fetchFileContent(rdfFile);
+                  // Not fetchFileContent: a load that hangs is shared by all who ask, so asking again does not help.
+                  const fetchedContent = await ask(async (signal) => {
+                    const url = await liveManager.get_file({ artifact_id: artifactId, file_path: rdfFile.path, version: editVersion, _rkwargs: true });
+                    return requireFile(await fetch(url, { signal })).text();
+                  });
                   if (typeof fetchedContent === 'string') {
                     rdfContent = fetchedContent;
                   }
@@ -1397,10 +2521,8 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
                   );
 
                   if (updated && newRdfContent) {
-                    setUnsavedChanges(prev => ({
-                      ...prev,
-                      [rdfFileName]: newRdfContent
-                    }));
+                    delete lastTyped.current[rdfFileName];
+                    setHeldEdits(prev => applyChange(prev, { kind: 'edit', path: rdfFileName, content: newRdfContent }));
                     setFiles(prevFiles =>
                       prevFiles.map(f =>
                         endsWithRdfFileName(f.path)
@@ -1430,31 +2552,31 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
                 }
               }
             } catch (error) {
+              // Without an answer the yaml keeps the old checksum. Saving once more puts that right.
+              if (gotNoAnswer(error)) throw error;
               console.error(`Error updating sha256 in ${rdfFileName}:`, error);
             }
           }
         }
 
-        // Update the local state with the final saved content (which may have been modified during save)
-        setFiles(prevFiles => prevFiles.map(f =>
-          f.path === file.path
-            ? { ...f, content: finalSavedContent, edited: false }
-            : f
-        ));
+        if (!typedOn()) {
+          // Update the local state with the final saved content (which may have been modified during save)
+          setFiles(prevFiles => prevFiles.map(f =>
+            f.path === file.path
+              ? { ...f, content: finalSavedContent, edited: false }
+              : f
+          ));
 
-        // If this file is currently selected, update selectedFile too
-        setSelectedFile(prev =>
-          prev?.path === file.path
-            ? { ...prev, content: finalSavedContent, edited: false }
-            : prev
-        );
+          // If this file is currently selected, update selectedFile too
+          setSelectedFile(prev =>
+            prev?.path === file.path
+              ? { ...prev, content: finalSavedContent, edited: false }
+              : prev
+          );
 
-        // Clear unsaved changes for this file
-        setUnsavedChanges(prev => {
-          const newState = { ...prev };
-          delete newState[file.path];
-          return newState;
-        });
+          // Clear unsaved changes for this file
+          setHeldEdits(prev => revertPath(prev, file.path));
+        }
 
         setUploadStatus({
           message: 'Changes saved',
@@ -1464,13 +2586,14 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
         // Refresh the max content-file mtime after a staged save: the file we
         // just wrote has a new mtime, so re-list and recompute. The derived
         // staleness effect picks this up and re-evaluates against the report.
-        if (isStaged && storedTestReport) {
+        if (testsDraft && storedTestReport) {
           try {
-            const freshFiles = await artifactManager.list_files({
+            // Not worth a long wait: the text is saved, and Save is off until this is done.
+            const freshFiles = await answerWithin<any[]>(SAVE_PATIENCE.answerWithinMs, () => liveManager.list_files({
               artifact_id: artifactId,
               version: 'stage',
               _rkwargs: true,
-            });
+            }));
             setLatestModelFileModified(maxModelFileMtime(freshFiles));
           } catch {
             // Leave the current mtime/outdated flag unchanged if the re-list fails
@@ -1481,18 +2604,20 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
       } catch (error) {
         console.error('Error in save process:', error);
         setUploadStatus({
-          message: 'Error saving changes',
+          message: saveFailure(error, 'Error saving changes'),
           severity: 'error'
         });
         showError('Error saving changes', error, file?.path);
+        return false;
       }
     } catch (error) {
       console.error('Error in save process:', error);
       setUploadStatus({
-        message: 'Error saving changes',
+        message: saveFailure(error, 'Error saving changes'),
         severity: 'error'
       });
       showError('Error saving changes', error, file?.path);
+      return false;
     }
     return false;
   };
@@ -1503,7 +2628,20 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
     setHasStagedVersion(true);
   };
 
-  const handlePublish = async () => {
+  /** The question before the first publish, while something in the review tab is not posted or saved. */
+  const [asksBeforePublish, setAsksBeforePublish] = useState(false);
+  /** Makes a draft public for the first time, from the review tab. */
+  const handlePublish = async (evenIfWritten = false) => {
+    if (mayBePublished) {
+      if (editsAreHeld) void handlePublishPressed();
+      return;
+    }
+    // Before it and not after it: a comment can only be stored while the model is a draft.
+    if (hasWritten && !evenIfWritten) {
+      setAsksBeforePublish(true);
+      return;
+    }
+    const endSending = beginSending();
     try {
       setUploadStatus({
         message: 'Publishing artifact...',
@@ -1539,12 +2677,17 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
         artifact.config?.contributor_permission_keys,
       );
 
-      // add create_zip_file to download_weights
+      // Count the zip download this publish makes available.
+      //
+      // THE KEY IS HYPHENATED. The endpoint is `/create-zip-file` and the server counts the
+      // download under that exact name, which is the spelling every zip URL in this repository
+      // uses. This line wrote `create_zip_file` with underscores, so each publish added a second,
+      // permanently zero key beside the real counter.
       const newConfig = {
         ...artifact.config,
         download_weights:{
           ...artifact.config.download_weights,
-          create_zip_file: 1.0
+          'create-zip-file': 1.0
         },
         permissions: contributorPermissions.permissions,
         contributor_permission_keys: contributorPermissions.contributorKeys
@@ -1590,6 +2733,8 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
         severity: 'error'
       });
       showError('Error publishing artifact', error, artifactId);
+    } finally {
+      endSending();
     }
   };
 
@@ -1614,6 +2759,9 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
     
     return undefined;
   };
+
+  const textOf = (file: FileNode) => unsavedChanges[file.path] ?? (typeof file.content === 'string' ? file.content : '');
+  const keepPlace = useKeepPlace(selectedFile ? textOf(selectedFile) : '');
 
   const renderFileContent = () => {
     if (!selectedFile) {
@@ -1641,7 +2789,7 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
           key={selectedFile.path}
           title={`${selectedFile.name} could not be loaded`}
           text={failure}
-          onRetry={() => handleFileSelect({ ...selectedFile, content: undefined })}
+          onRetry={() => handleFileSelect({ ...selectedFile, content: undefined }, { byHand: true })}
         />
       );
     }
@@ -1662,8 +2810,13 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
             content={unsavedChanges[selectedFile.path] ?? 
               (typeof selectedFile.content === 'string' ? selectedFile.content : '')}
             onChange={(value) => handleEditorChange(value, selectedFile)}
-            readOnly={false}
+            // A publish ends with nothing held any more, so what is typed while it runs would be lost.
+            readOnly={isPublishing || isLocked}
+            sendsInvalid
             showModeSwitch={true}
+            yamlIsOpen={yamlIsOpen}
+            wantsVersionField={wantsVersionField}
+            onVersionField={() => setWantsVersionField(false)}
           />
         </div>
       );
@@ -1758,8 +2911,8 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
             key={selectedFile.path}
             height="100%"
             language={getEditorLanguage(selectedFile.name)}
-            value={unsavedChanges[selectedFile.path] ?? 
-              (typeof selectedFile.content === 'string' ? selectedFile.content : '')}
+            value={textOf(selectedFile)}
+            onMount={keepPlace}
             onChange={(value: string | undefined) => handleEditorChange(value ?? '', selectedFile)}
             options={{
               minimap: { enabled: false },
@@ -1768,7 +2921,7 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
               lineNumbers: 'on',
               renderWhitespace: 'selection',
               folding: true,
-              readOnly: false // Explicitly set readOnly to false
+              readOnly: isPublishing || isLocked
             }}
           />
         </div>
@@ -1824,7 +2977,11 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
           artifactId={artifactId!}
           isStaged={isStaged}
           isReviewer={isReviewer}
-          onPublish={handlePublish}
+          onPublish={() => { void handlePublish(); }}
+          isPublished={mayBePublished}
+          hasUnpublished={hasUnsavedEdits || hasStagedVersion}
+          testsDraft={testsDraft}
+          notTested={notTested}
           isContentValid={isContentValid}
           hasContentChanged={hasContentChanged}
           lastTestResult={lastTestResult}
@@ -1832,37 +2989,13 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
           isStoredReportOutdated={isTestReportOutdated}
           rdfFileName={rdfFileName}
           checklist={reviewChecklist}
-          onRecordSaved={handleRecordSaved}
           onUnsavedRecord={setHasUnsavedRecord}
+          onRecordSaved={handleRecordSaved}
         />
       );
     }
     return renderFileContent();
   };
-
-  // Until then a new version would be prepared without the files of the published one.
-  const knowsPublished = !!artifactInfo && artifactInfo.id.split('/').pop() === artifactId?.split('/').pop();
-
-  // Update the navigation button
-  const renderSidebarNav = () => (
-    <>
-      {/* Only show New Version button if not in staging mode */}
-      {!isStaged && (
-        <div className="p-4 border-b bg-white space-y-2">
-          <button
-            onClick={() => setShowNewVersionDialog(true)}
-            disabled={!knowsPublished}
-            className="w-full flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg transition-colors bg-white text-gray-700 border hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
-            </svg>
-            New Version
-          </button>
-        </div>
-      )}
-    </>
-  );
 
   // Update the publish confirmation dialog
   const renderPublishDialog = () => (
@@ -1909,7 +3042,7 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
             Cancel
           </button>
           <button
-            onClick={handlePublish}
+            onClick={() => { void handlePublish(); }}
             className={`px-4 py-2 text-sm font-medium text-white border border-transparent rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 bg-blue-600 hover:bg-blue-700`}
           >
             Confirm & Publish
@@ -1922,8 +3055,9 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
   // Update URL when tab changes
   const handleTabChange = (tab: 'files' | 'review', filePath?: string) => {
     setActiveTab(tab);
-    if (!isHere.current) return;
-    const newParams = new URLSearchParams(searchParams);
+    const { path, params: newParams } = addressNow();
+    // Somebody has left the page in the meantime.
+    if (!path.startsWith('/edit/')) return;
     
     if (tab === 'files' && filePath) {
       newParams.set('tab', `@${filePath}`);
@@ -1932,13 +3066,16 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
     }
     
     // Use replace instead of push to avoid adding to browser history
-    setSearchParams(newParams, { replace: true });
+    navigate(`${path}?${newParams}`, { replace: true });
   };
 
   // Update the effect to handle @ prefix in URL
   useEffect(() => {
     if (artifactId && files.length > 0) {
-      const tabParam = searchParams.get('tab');
+      // The address of this moment, not of this render. When somebody has just chosen a file, the two differ
+      // for an instant. Following the old one would write it back, and the next render would do the same
+      // with the new one, for ever.
+      const tabParam = addressNow().params.get('tab');
       
       if (tabParam?.startsWith('@')) {
         // Extract file path from tab parameter
@@ -1962,6 +3099,13 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
           const rdfFile = files.find(file => endsWithRdfFileName(file.path));
           if (rdfFile) {
             handleFileSelect(rdfFile, { preserveTab: tab === 'review' });
+          }
+        } else {
+          // The list was loaded again. The open file has to be read again too, or the page would show an
+          // older text than the one it publishes.
+          const again = files.find(file => file.path === selectedFile.path);
+          if (again && !again.isDirectory && again.content == null && selectedFile.content != null) {
+            handleFileSelect(again, { preserveTab: true });
           }
         }
       }
@@ -2053,9 +3197,26 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
       list_files: call('list_files'),
       get_file: call('get_file'),
       read: call('read'),
-      edit: call('edit')
+      edit: call('edit'),
+      remove_file: call('remove_file'),
+      commit: call('commit'),
+      discard: call('discard')
     };
   }, []);
+
+  /**
+   * Commit or discard, made again when the connection drops. The first call may have been carried out
+   * although its answer was lost. Then there is nothing staged any more, and that is what was asked for.
+   */
+  const endStaging = async (how: 'commit' | 'discard', config: Record<string, unknown>): Promise<unknown> => {
+    let calls = 0;
+    try {
+      return await keepTrying(() => { calls += 1; return liveManager[how](config); });
+    } catch (error) {
+      if (calls > 1 && /staging mode|No staged changes/i.test(String((error as Error)?.message ?? error))) return null;
+      throw error;
+    }
+  };
 
   // The files being uploaded right now, by name.
   const uploadingRef = useRef(new Set<string>());
@@ -2068,6 +3229,20 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
     // Every file gets an account in the console that a contributor can copy and send to us.
     const refuseAll = (reason: string) =>
       acceptedFiles.forEach((f) => createUploadLog(f.name).notUploaded(`given through ${source}, ${reason}`));
+    if (isPublishingRef.current) {
+      showToast('Your changes are being published. Please add files after that.', 'info');
+      refuseAll('a publish is running');
+      return;
+    }
+    // Before the model is known, a published one looks like a draft that never was, and the file would go
+    // straight to the server. And without the list nobody is asked before a file is replaced.
+    if (artifactId && (!knowsPublished || (isLoadingFiles && files.length === 0))) {
+      showToast(isLoadingFiles || !artifactManager
+        ? 'This model is still being loaded. Please add files after that.'
+        : 'This model could not be loaded, so no file can be added. Please reload the page.', 'info');
+      refuseAll('the model is not loaded yet');
+      return;
+    }
     if (acceptedFiles.length === 0) createUploadLog('(no file)').notUploaded(`a drop on ${source} held no file`);
 
     if (!artifactManager || !artifactId) {
@@ -2075,10 +3250,9 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
       return;
     }
 
-    // Uploading files requires staging mode. Use "Stage for Editing" first.
-    if (!isStaged) {
+    if (isLocked) {
       setUploadStatus({
-        message: 'Stage this artifact for editing before uploading files.',
+        message: whyLocked,
         severity: 'error'
       });
       refuseAll('the model is not open for editing');
@@ -2090,7 +3264,9 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
     try {
       // Find the rdf.yaml file
       const rdfFile = files.find(file => endsWithRdfFileName(file.path));
-      if (rdfFile) {
+      // A file that is held until the publish may be one of the weights, that is looked at then. So it is not
+      // kept waiting for the yaml: somebody who presses Publish meanwhile would publish without it.
+      if (rdfFile && !(editsAreHeld && !rdfFile.content)) {
         // Load content if needed
         let rdfContent: string;
         if (!rdfFile.content) {
@@ -2127,7 +3303,7 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
         continue;
       }
       uploadingRef.current.add(file.name);
-      const releaseSession = holdSession();
+      const releaseSession = beginSending();
       const stopWatching = log.watchPage();
       let shownPercent = 0;
       const showPause = (waitMs: number) =>
@@ -2153,22 +3329,19 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
                  weightPath.endsWith(`/${normalizedFilePath}`);
         });
 
-        // Safeguard: block changing model weights of an already-published
-        // version in place. The user must create a new version instead. Checked
-        // before any overwrite/checksum prompt so the user isn't asked to
-        // confirm an upload that will be rejected.
-        if (isWeightFile && isEditingPublishedInPlace) {
+        // One yaml describes the model. With two of them it is not clear which one counts.
+        const descriptor = files.find(f => isRdfFileName(f.path));
+        if (isRdfFileName(file.name) && descriptor && descriptor.path !== file.name) {
           setUploadStatus({
-            message: `"${file.name}" is a model weight file. Create a new version to change model weights.`,
+            message: `This model is described by ${descriptor.path}. Give your file that name to replace it. ${file.name} was not added.`,
             severity: 'error'
           });
-          setWeightGuard({ fileName: file.name });
-          log.notUploaded('it is a weights file, and a published version is being edited in place');
-          continue; // Skip this file, keep processing the rest
+          log.notUploaded(`the model already has ${descriptor.path}`);
+          continue;
         }
 
         // Check if a file with this name already exists
-        const existingFile = files.find(f => f.name === file.name || f.path === file.name);
+        const existingFile = (editsAreHeld ? listedFiles : files).find(f => f.name === file.name || f.path === file.name);
         log.environment(
           `${artifactId}, staged as ${stagingIntent ?? 'unknown'}, ${artifactInfo?.versions?.length ?? 0} published version(s) | ` +
             `file of ${file.size} bytes given through ${source}, ${existingFile ? 'replaces an existing file' : 'new file'}` +
@@ -2184,6 +3357,39 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
             log.notUploaded('overwriting the existing file was declined');
             continue; // Skip this file and continue with the next one
           }
+        }
+
+        // HELD MODE: record the file and write NOTHING. "Edit: everything happens in the
+        // browser. No stage, no upload, no Hypha write until Save."
+        //
+        // The File is stored BY REFERENCE. It is a handle to bytes on the user's disk, so a
+        // multi-GB weight costs nothing to hold, and the checksum and the upload both happen at
+        // Save, where they already read it in bounded chunks and stream it. Reading it here to
+        // put it in the session would be the one thing the design forbids.
+        //
+        // The overwrite prompt above has already run, so a replacement is still confirmed before
+        // it is recorded. What is skipped is only the part that touches Hypha.
+        if (editsAreHeld) {
+          const heldPath = existingFile ? existingFile.path : file.name;
+          if (isRdfFileName(heldPath)) {
+            // The yaml decides what this publish is: the version, the weights, name and description. So it
+            // is read, like one that was typed.
+            const text = await file.text();
+            setHeldEdits(prev => applyChange(prev, { kind: 'edit', path: heldPath, content: text }));
+            setHasContentChanged(true);
+            setIsContentValid(false);
+          } else {
+            setHeldEdits(prev => applyChange(prev, {
+              kind: files.some(f => f.path === heldPath) ? 'replace' : 'add',
+              path: heldPath,
+              file,
+            }));
+          }
+          setUploadStatus({
+            message: `"${file.name}" is held in this browser until you publish your changes.`,
+            severity: 'info'
+          });
+          continue;
         }
 
         setUploadStatus({
@@ -2277,6 +3483,14 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
           event.preventDefault();
           event.returnValue = '';
         };
+        // What the page shows after it, null for a file it does not open as text.
+        const content = await previewContent(
+          file,
+          isTextFile(file.name) ? 'text' : isImageFile(file.name) ? 'image' : 'other'
+        );
+        const text = typeof content === 'string' ? content : null;
+        // Also when it fails: the file may have arrived without an answer.
+        if (text !== null) textsSent.current[file.name] = text;
         window.addEventListener('beforeunload', warnBeforeLeaving);
         try {
           await uploadFile({
@@ -2293,6 +3507,7 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
         } finally {
           window.removeEventListener('beforeunload', warnBeforeLeaving);
         }
+        textIsStored(file.name, text);
 
         // Ask the server what it holds before calling this a success. Failing to ask is not
         // evidence of a bad upload, so only an answer that disagrees stops here.
@@ -2371,10 +3586,8 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
               );
 
               if (updated) {
-                setUnsavedChanges(prev => ({
-                  ...prev,
-                  [rdfFileName]: newRdfContent
-                }));
+                delete lastTyped.current[rdfFileName];
+                setHeldEdits(prev => applyChange(prev, { kind: 'edit', path: rdfFileName, content: newRdfContent }));
                 setFiles(prevFiles =>
                   prevFiles.map(f =>
                     endsWithRdfFileName(f.path)
@@ -2389,7 +3602,7 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
                 );
 
                 // Trigger save for the RDF spec file. It outlives the upload, so it holds the session itself.
-                const releaseAfterSaving = holdSession();
+                const releaseAfterSaving = beginSending();
                 const rdfFileNode: FileNode = {
                   name: rdfFileName,
                   path: rdfFileName,
@@ -2417,10 +3630,6 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
         }
 
         // Add or update file in local state
-        const content = await previewContent(
-          file,
-          isTextFile(file.name) ? 'text' : isImageFile(file.name) ? 'image' : 'other'
-        );
         const newFile: FileNode = {
           name: file.name,
           path: file.name,
@@ -2468,7 +3677,13 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
       }
     }
 
-  }, [artifactId, artifactInfo, artifactManager, files, isReviewer, canEditArtifact, isStaged, stagingIntent, isEditingPublishedInPlace, unsavedChanges, fetchFileContent, handleSave]);
+    // editsAreHeld is LOAD-BEARING in this list, for the same reason it is in the keyboard
+    // effect below. Without it the callback closes over the value from the render that created
+    // it, so a drop handler made before edit mode began would still hold `false` and would
+    // UPLOAD to Hypha instead of holding the file. That is precisely the write the design
+    // forbids, and it would happen on the most ordinary path there is: open a model, press
+    // Edit, drag a file in.
+  }, [artifactId, artifactInfo, artifactManager, knowsPublished, isLoadingFiles, files, isReviewer, canEditArtifact, isStaged, isLocked, whyLocked, stagingIntent, editsAreHeld, unsavedChanges, fetchFileContent, handleSave]);
 
   const { getRootProps, isDragActive } = useDropzone({
     onDrop: (accepted, _rejected, event) => {
@@ -2494,27 +3709,48 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
   const deleteFile = async (file: FileNode) => {
     if (!artifactManager || !artifactId) return;
 
-    // Deleting files requires staging mode. Use "Stage for Editing" first.
-    if (!isStaged) {
+    if (isLocked) {
       setUploadStatus({
-        message: 'Stage this artifact for editing before deleting files.',
+        message: whyLocked,
         severity: 'error'
       });
       return;
     }
 
-    // Safeguard: deleting a model weight file from an already-published version
-    // in place would silently alter a citable release. Require a new version.
-    if (isEditingPublishedInPlace && isWeightFilePath(file.path)) {
+    // HELD MODE: record the removal and call nothing. A delete is the least recoverable thing
+    // this page can do, so it is the change that most needs to wait for Save: until then the
+    // file is still on the published model and Discard puts the page back with no Hypha call.
+    //
+    // This is also why `delete` is a change KIND in the session rather than an absent key. The
+    // map this replaced could not say "removed", only "unchanged", so a held delete had nowhere
+    // to live and the only way to express one was to do it immediately.
+    if (editsAreHeld) {
       setShowDeleteConfirm(null);
+      if (isPublishingRef.current) {
+        showToast('Your changes are being published. Please delete files after that.', 'info');
+        return;
+      }
+      if (file.path === rdfFileName) {
+        setUploadStatus({ message: `${rdfFileName} describes the model, so it cannot be deleted.`, severity: 'error' });
+        return;
+      }
+      // Added here, it is on no server, and nothing is left to publish.
+      if (!files.some(f => f.path === file.path)) {
+        setHeldEdits(prev => revertPath(prev, file.path));
+        setUploadStatus({ message: `"${file.name}" was taken out again.`, severity: 'info' });
+        return;
+      }
+      // Also a folder, under its own name: that is what the list shows. Which files are in it is looked up
+      // for the publish.
+      setHeldEdits(prev => applyChange(prev, { kind: 'delete', path: file.path }));
       setUploadStatus({
-        message: `"${file.name}" is a model weight file. Create a new version to change model weights.`,
-        severity: 'error'
+        message: `"${file.name}" will be removed when you publish your changes.`,
+        severity: 'info'
       });
-      setWeightGuard({ fileName: file.name });
       return;
     }
 
+    const endSending = beginSending();
     try {
       setUploadStatus({
         message: `Deleting ${file.name}...`,
@@ -2580,11 +3816,7 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
         setSelectedFile(null);
         setImageUrl(null);
         // Clear any unsaved changes for this file
-        setUnsavedChanges(prev => {
-          const newState = { ...prev };
-          delete newState[file.path];
-          return newState;
-        });
+        setHeldEdits(prev => revertPath(prev, file.path));
       }
 
       // Refresh the file list from the server
@@ -2604,6 +3836,8 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
         severity: 'error'
       });
       showError(`Error deleting ${file.name}`, error, artifactId);
+    } finally {
+      endSending();
     }
     setShowDeleteConfirm(null);
   };
@@ -2615,7 +3849,7 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
       <div className="mt-4">
         <div className="flex items-center justify-between px-4 mb-2">
           <h3 className="text-sm font-medium text-gray-700">Files</h3>
-          {isStaged && (
+          {!isLocked && (
             <label className="p-1 rounded-md hover:bg-gray-100 cursor-pointer text-gray-600 transition-colors">
               <input
                 type="file"
@@ -2644,24 +3878,29 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
             <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mb-4"></div>
             <div className="text-xl font-semibold text-gray-700">Loading files...</div>
           </div>
-        ) : files.length === 0 ? (
+        ) : listedFiles.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-48">
             <div className="text-xl font-semibold text-gray-700">No files found</div>
             <div className="text-sm text-gray-500 mt-2">This artifact doesn't contain any files</div>
           </div>
         ) : (
-          files.map((file) => {
+          listedFiles.map((file) => {
             return (
             <div
               key={file.path}
-              onClick={() => handleFileSelect(file)}
+              onClick={() => {
+                handleFileSelect(file, { byHand: true });
+                // On a narrow window the list lies on top of the file that was just chosen.
+                setIsSidebarOpen(false);
+              }}
+              title={file.name}
               className={`group relative flex items-center px-4 py-2 cursor-pointer hover:bg-gray-50 ${
                 selectedFile?.path === file.path ? 'bg-blue-50 hover:bg-blue-50' : ''
               }`}
             >
-              {/* File icon and name */}
+              {/* File icon and name. Without a mouse the buttons are always there and need their room. */}
               <div
-                className="flex items-center flex-1 min-w-0"
+                className="flex items-center flex-1 min-w-0 [@media(hover:none)]:pr-16"
               >
                 {/* File Icon */}
                 <span className="flex-shrink-0">
@@ -2681,8 +3920,8 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
                 </span>
 
                 {/* File Name with Star for rdf.yaml */}
-                <div className="flex items-center gap-2 flex-1">
-                  <span className="truncate text-sm font-medium tracking-wide">
+                <div className="flex items-center gap-2 flex-1 [@media(hover:none)]:min-w-0">
+                  <span className="truncate text-sm font-medium tracking-wide [@media(hover:none)]:whitespace-normal [@media(hover:none)]:break-all">
                     {file.name}
                   </span>
                   {isRdfFileName(file.name) && (
@@ -2692,12 +3931,27 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
                   )}
                 </div>
 
-                {/* Edit badge */}
-                {(file.edited || unsavedChanges[file.path]) && (
+                {/* What this file has waiting for Save. A held change must be VISIBLE: without
+                    this a user who deletes a file in edit mode sees the file still listed and a
+                    status line, which reads as the button having done nothing. The badge names
+                    the kind, so a pending removal is not mistaken for an edit. */}
+                {heldEdits.changes[file.path]?.kind === 'add' ? (
+                  <span className="text-[10px] bg-green-100 text-green-700 px-1.5 py-0.5 rounded-full uppercase tracking-wider font-medium">
+                    adding
+                  </span>
+                ) : heldEdits.changes[file.path]?.kind === 'delete' ? (
+                  <span className="text-[10px] bg-red-100 text-red-700 px-1.5 py-0.5 rounded-full uppercase tracking-wider font-medium">
+                    removing
+                  </span>
+                ) : heldEdits.changes[file.path]?.kind === 'replace' ? (
+                  <span className="text-[10px] bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded-full uppercase tracking-wider font-medium">
+                    replacing
+                  </span>
+                ) : (file.edited || unsavedChanges[file.path] !== undefined) ? (
                   <span className="text-[10px] bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded-full uppercase tracking-wider font-medium">
                     edited
                   </span>
-                )}
+                ) : null}
 
                 {/* Download weight badge - updated to check both config.download_weights and staging */}
                 {(
@@ -2715,8 +3969,8 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
                 )}
               </div>
 
-                {/* Action buttons - hidden by default, shown on group hover */}
-                <div className="absolute right-2 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 flex items-center gap-1 transition-opacity">
+                {/* Action buttons - shown on group hover, or always where nothing can hover */}
+                <div className="absolute right-2 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 flex items-center gap-1 transition-opacity">
                   {/* Download button */}
                   <button
                     onClick={(e) => {
@@ -2733,7 +3987,7 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
                     </svg>
                   </button>
                   
-                  {/* Delete button */}
+                  {!isLocked && (
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
@@ -2747,6 +4001,7 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                     </svg>
                   </button>
+                  )}
                 </div>
             </div>
           );
@@ -2759,7 +4014,7 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
   // Update the handleValidationComplete function
   const handleValidationComplete = (result: ValidationResult) => {
     setUploadStatus({
-      message: result.success ? 'Validation successful!' : 'Validation failed',
+      message: result.success ? 'Format validation passed' : 'Format validation failed',
       severity: result.success ? 'success' : 'error'
     });
     
@@ -2797,42 +4052,87 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
     }
   };
 
+  /** One line about what is on the page, above the buttons. A message takes its place for as long as it shows. */
+  const renderPublishedNotices = () => {
+    if (lastVersion === null) return null;
+
+    // An in-place publish replaces the files of the version people already use and adds no version, so the
+    // version and its date read as before. Without this line it looked as if nothing had been published.
+    const lastUpdatedText = formatLastUpdated(artifactInfo?.last_modified);
+    const publishedJustNow = lastUpdatedMoved(
+      publishedBefore?.artifactId === artifactId ? publishedBefore?.lastModified : null,
+      artifactInfo?.last_modified,
+    );
+    const link = 'font-medium text-blue-700 underline-offset-2 hover:underline focus:outline-none focus-visible:underline';
+    const line = (text: React.ReactNode, testId = 'edit-notice') => (
+      <p role="status" data-testid={testId} className="text-sm leading-6 text-gray-600">{text}</p>
+    );
+
+    if (isStaged && !hasUnsavedEdits && !hasStagedVersion && publishedJustNow) {
+      return line(<>
+        <span className="font-medium text-green-700">
+          {publishedBefore?.newVersion ? `Version ${publishedBefore.newVersion} is published.` : 'Your changes are published.'}
+        </span>{' '}
+        {publishedBefore?.newVersion
+          ? `It is a new version${publishedBefore.version ? `, and version ${publishedBefore.version} stays as it was` : ''}.`
+          : `They replaced what was in version ${lastVersion}, so there is no new version.`}{' '}
+        Last updated {lastUpdatedText}.
+      </>, 'published-last-updated');
+    }
+    if (!isStaged && canStageArtifact) {
+      return line(<>
+        {whyLocked}{' '}
+        <button type="button" className={link} onClick={() => navigate(`/edit/${encodeURIComponent(artifactId!)}`)}>
+          {hasStagedVersion ? 'Back to the draft' : 'Edit this model'}
+        </button>
+      </>);
+    }
+    // A reviewer may look at a draft without the right to change it.
+    const lockedDraft = isLocked && isStaged && hasStagedVersion;
+    if (isLocked && !lockedDraft) return line(whyLocked);
+    if (hasUnsavedEdits) return line('Your changes are only in this browser until you press Publish.');
+    if (hasStagedVersion) {
+      return line(<>
+        {lockedDraft && `${whyLocked} `}
+        {preparesNewVersion ? 'This is a new version that is not published yet.' : 'This is a draft from before that is not published yet.'}{' '}
+        <button type="button" className={link} onClick={() => navigate(publishedAddress)}>See what is published</button>
+      </>);
+    }
+    return lastUpdatedText ? line(`Version ${lastVersion}, last updated ${lastUpdatedText}.`, 'published-last-updated') : null;
+  };
+
   const renderActionButtons = () => {
-    // Get the latest content for the RDF spec file, including unsaved changes
-    const getLatestRdfContent = () => {
-      const rdfFile = files.find(file => endsWithRdfFileName(file.path));
-      if (!rdfFile) return '';
-      return unsavedChanges[rdfFile.path] ??
-        (typeof rdfFile.content === 'string' ? rdfFile.content : '');
+    // With what is typed into it. It is not loaded yet when the page was opened with another file.
+    const rdfFile = listedFiles.find(file => endsWithRdfFileName(file.path));
+    const rdfText = rdfFile && (unsavedChanges[rdfFile.path] ?? (typeof rdfFile.content === 'string' ? rdfFile.content : undefined));
+    const loadRdfText = async () => {
+      const content = await fetchFileContent(rdfFile!);
+      if (typeof content !== 'string') throw new Error(`${rdfFile!.name} could not be loaded. Please try again.`);
+      return content;
     };
 
     const isRdfFile = selectedFile ? endsWithRdfFileName(selectedFile.path) : false;
     const shouldDisableActions = isRdfFile && (!isContentValid || hasContentChanged);
 
-    const showAdvancedButton = isLoggedIn && (isRdfFile || (artifactType === 'model' && artifactId));
 
     // "Has a committed (published) version" — true whenever the artifact has at
     // least one committed entry. Used to switch between the new-upload flow
-    // (Review & Publish) and the update flow (Stage → edit → Commit/Discard).
+    // (Review & Publish) and the update flow (Edit → change → Save/Discard changes).
     const hasPublishedVersion = lastVersion !== null;
 
     return (
       <>
       <div className="flex flex-wrap gap-2 w-full sm:w-auto">
 
-        {/* Save button — disabled when viewing the published version of a model
-            that already has a committed version (user must click "Stage for Editing" first). */}
-        {selectedFile && isTextFile(selectedFile.name) && (
-          <HintTooltip
-            hint={!isStaged && hasPublishedVersion ? `Click "${hasStagedVersion ? 'Continue Editing Staged Version' : 'Stage for Editing'}" before saving changes.` : undefined}
-            className="w-full sm:w-auto"
-          >
+        {/* Saves one file into a model that was never published. For a published one Publish sends everything. */}
+        {selectedFile && isTextFile(selectedFile.name) && !hasPublishedVersion && (
+          <span className="relative inline-flex group flex-auto sm:flex-none">
             <button
               onClick={() => handleSave(selectedFile)}
-              disabled={!unsavedChanges[selectedFile.path] || uploadStatus?.severity === 'info' || (!isStaged && hasPublishedVersion)}
-              title={`Save (${navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'}+S)`}
+              disabled={unsavedChanges[selectedFile.path] === undefined || savesRunning > 0 || uploadStatus?.severity === 'info'}
+              title={`Save (${isMac() ? '⌘' : 'Ctrl'}+S)`}
               className={`px-4 py-2 rounded-md font-medium transition-colors flex items-center justify-center gap-2 w-full sm:w-auto
-                ${!unsavedChanges[selectedFile.path] || uploadStatus?.severity === 'info' || (!isStaged && hasPublishedVersion)
+                ${unsavedChanges[selectedFile.path] === undefined || savesRunning > 0 || uploadStatus?.severity === 'info'
                   ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
                   : 'bg-gray-50 text-gray-700 hover:bg-gray-100 border border-gray-300'}`}
             >
@@ -2841,32 +4141,14 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
               </svg>
               Save
             </button>
-          </HintTooltip>
-        )}
-
-        {/* Advanced Options — shared popover (Server URL + Service ID + runner
-            toggle + Reset Connection), identical on every page. */}
-        {showAdvancedButton && (
-          <AdvancedOptions
-            serverUrl={conn.serverUrl}
-            onServerUrlChange={conn.setServerUrl}
-            serviceIdOverride={conn.serviceIdOverride}
-            onServiceIdOverrideChange={conn.setServiceIdOverride}
-            serviceIdPlaceholder={conn.baseRunners.activeServiceId ?? ''}
-            toggleSelected={conn.toggleSelected}
-            onSelectSite={conn.selectSite}
-            siteAvailable={{ kth: conn.baseRunners.kth.available, denbi: conn.baseRunners.denbi.available }}
-            siteLoading={conn.baseRunners.loading}
-            onReset={conn.reset}
-            isResetting={conn.isReconnecting || conn.isConnecting}
-          />
+          </span>
         )}
 
         {/* Validator button */}
-        {isRdfFile && (
-          <div className="w-full sm:w-auto" title={`Run Validator (${navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'}+R)`}>
+        {rdfFile && isStaged && (
+          <div className="flex-auto sm:flex-none">
             <ModelValidator
-              rdfContent={getLatestRdfContent()}
+              rdfContent={rdfText ?? loadRdfText}
               isDisabled={!server}
               onValidationComplete={(result) => {
                 // Convert from ModelValidator ValidationResult to our local ValidationResult
@@ -2877,20 +4159,25 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
                 handleValidationComplete(convertedResult);
               }}
               data-testid="model-validator-button"
-              className="w-full sm:w-auto"
-              modelRunners={modelRunners}
-              hideRunnerToggle
+              className="flex-auto sm:flex-none"
+              connection={conn}
+              // Asked for when Validate format is pressed. The list on the page holds a folder as one
+              // entry, and what is in it would look missing.
+              availableFiles={async () => {
+                const paths = await listArtifactFiles(artifactManager, artifactId || '', editVersion);
+                // As the publish would leave them: with the files that were added here, without the deleted ones.
+                return editsAreHeld ? resultingPaths(paths.map((path) => ({ path })), withFoldersOpened(heldEdits, paths)) : paths;
+              }}
             />
           </div>
         )}
 
-        {/* Test Model — split button: trigger opens options dialog, result pill shows run outcome.
-            The pill also reflects the stored test report from the collection so the editor always
-            shows the current test status without requiring a fresh test run. */}
-        {artifactType === 'model' && artifactId && (
+        {/* It also shows the stored report, so that the status is there without a new run. */}
+        {artifactType === 'model' && artifactId && isStaged && (
           <ModelTester
             artifactId={artifactId}
-            isStaged={isStaged}
+            isStaged={testsDraft}
+            notTested={notTested}
             isDisabled={!server}
             onTestStart={() => setHasTestedThisSession(true)}
             onTestComplete={async (result) => {
@@ -2899,71 +4186,44 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
             }}
             storedTestReport={storedTestReport}
             isStoredReportOutdated={isTestReportOutdated}
-            className="w-full sm:w-auto"
-            modelRunners={modelRunners}
+            className="flex-auto sm:flex-none"
+            connection={conn}
           />
         )}
 
-        {/* Stage / Commit / Discard — update flow (artifact already published).
-            Requires actual Hypha 'edit' permission on the artifact, so gated on
-            canStageArtifact (not the broader canEditArtifact which includes
-            collection admins who don't hold per-artifact Hypha edit rights). */}
-        {canStageArtifact && hasPublishedVersion && (() => {
-          if (!isStaged) {
-            // Published view — offer to enter staging mode.
-            return (
-                <button
-                  onClick={handleStageForEditing}
-                  disabled={uploadStatus?.severity === 'info'}
-                  className="px-4 py-2 rounded-md font-medium transition-colors flex items-center justify-center gap-2 w-full sm:w-auto bg-blue-600 text-white hover:bg-blue-700 disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed"
-                >
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-                  </svg>
-                  {hasStagedVersion ? 'Continue Editing Staged Version' : 'Stage for Editing'}
-                </button>
-              );
-            }
-            // Staged view — Commit and Discard.
-            return (
-              <>
-                <button
-                  onClick={handleCommitChanges}
-                  disabled={uploadStatus?.severity === 'info'}
-                  className="px-4 py-2 rounded-md font-medium transition-colors flex items-center justify-center gap-2 w-full sm:w-auto bg-blue-600 text-white hover:bg-blue-700 disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed"
-                >
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                  </svg>
-                  Commit
-                </button>
-                {/* Discard is temporarily disabled: the Hypha `discard` for an
-                    in-place (edit_version) staging session deletes the edited
-                    files from the committed version without restoring them,
-                    permanently losing committed content. Re-enable once the
-                    Hypha backend stages/discards in a separate prefix. */}
-                <Tooltip
-                  title="Temporarily disabled: discarding staged edits can delete committed files due to a Hypha bug. Commit your changes, or contact an admin to revert. Re-enabled once the backend is fixed."
-                  placement="top"
-                  arrow
-                >
-                  <span className="w-full sm:w-auto inline-flex">
-                    <button
-                      onClick={handleDiscardChanges}
-                      disabled
-                      aria-disabled="true"
-                      className="px-4 py-2 rounded-md font-medium transition-colors flex items-center justify-center gap-2 w-full sm:w-auto bg-white text-red-400 border border-red-200 opacity-50 cursor-not-allowed"
-                    >
-                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                      </svg>
-                      Discard
-                    </button>
+        {/* There with the first change, and gone when none is left. The word is Publish and not Save: it
+            uploads what is held and makes it public in one step, and nothing on this page undoes that. */}
+        {lastVersion !== null && !isLocked && (hasUnsavedEdits || hasStagedVersion) && (
+          <>
+            <button
+              onClick={() => setShowDiscardConfirm(true)}
+              disabled={savesRunning > 0 || uploadStatus?.busy === true}
+              className="h-10 px-4 rounded-md text-sm font-medium transition-[background-color,transform] duration-150 ease-out enabled:active:scale-[0.98] flex items-center justify-center flex-auto sm:flex-none bg-white text-red-600 border border-red-200 enabled:hover:bg-red-50 disabled:text-gray-400 disabled:border-gray-200 disabled:cursor-not-allowed"
+            >
+              Discard Changes
+            </button>
+            <button
+              ref={publishButtonRef}
+              onClick={() => handlePublishPressed()}
+              // Not for every notice on the page: a click while one shows would be lost.
+              disabled={savesRunning > 0 || uploadStatus?.busy === true || isLoadingFiles}
+              className={`h-10 px-5 rounded-md text-sm font-medium transition-[background-color,transform] duration-150 ease-out enabled:active:scale-[0.98] flex items-center justify-center flex-auto sm:flex-none text-white ${publishStep ? 'bg-blue-500 cursor-progress' : 'bg-blue-600 enabled:hover:bg-blue-700 disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed'}`}
+            >
+              {/* All labels take their room, so that the button keeps its width. */}
+              <span className="grid justify-items-center">
+                {([[null, 'Publish'], ['checking', 'Checking...'], ['publishing', 'Publishing...']] as const).map(([step, label]) => (
+                  <span key={label} aria-hidden={step !== publishStep} className={`col-start-1 row-start-1 inline-flex items-center gap-2 ${step === publishStep ? '' : 'invisible'}`}>
+                    {step && <Spinner className="h-4 w-4" />}
+                    {label}
                   </span>
-                </Tooltip>
-              </>
-            );
-        })()}
+                ))}
+              </span>
+            </button>
+            <span role="status" className="sr-only">
+              {publishStep === 'checking' ? 'Checking what the publish changes' : publishStep === 'publishing' ? 'Publishing your changes' : ''}
+            </span>
+          </>
+        )}
 
         {/* Review & Publish — new-upload flow only (no committed version yet).
             Collection admins also see this so they can trigger review on their
@@ -2988,9 +4248,9 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
               ? (hasContentChanged
                   ? `Save your ${rdfFileName} changes first before reviewing and publishing.`
                   : `Fix the ${rdfFileName} validation errors first before reviewing and publishing.`)
-              : 'Run Test Model at least once before submitting for review.';
+              : 'Press Test model at least once before submitting for review.';
           return (
-            <HintTooltip hint={hint} className="w-full sm:w-auto">
+            <HintTooltip hint={hint} className="flex-auto sm:flex-none">
               <button
                 onClick={() => handleTabChange('review')}
                 disabled={disabled}
@@ -3023,7 +4283,10 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
             Delete File
           </h3>
           <p className="text-gray-500 mb-6">
-            Are you sure you want to delete "{files.find(f => f.path === showDeleteConfirm)?.name}"? This action cannot be undone.
+            Are you sure you want to delete "{listedFiles.find(f => f.path === showDeleteConfirm)?.name}"?{' '}
+            {editsAreHeld
+              ? 'It stays on the published model until you publish your changes.'
+              : 'This action cannot be undone.'}
           </p>
           <div className="flex justify-end gap-3">
             <button
@@ -3034,7 +4297,7 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
             </button>
             <button
               onClick={() => {
-                const file = files.find(f => f.path === showDeleteConfirm);
+                const file = listedFiles.find(f => f.path === showDeleteConfirm);
                 // Closed at once, so that a second click has nothing to hit.
                 setShowDeleteConfirm(null);
                 if (file) handleDeleteFile(file);
@@ -3049,445 +4312,125 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
     )
   );
 
-  // Weight-change safeguard dialog. Shown when a user tries to change a model
-  // weight file while editing an already-published version in place. Offers to
-  // create a new version (the existing New Version flow) where weight changes
-  // are allowed.
-  const renderWeightGuardDialog = () => (
-    <MuiDialog
-      open={!!weightGuard}
-      onClose={() => setWeightGuard(null)}
-      maxWidth="sm"
-      fullWidth
-    >
-      <div className="p-6">
-        <h3 className="text-lg font-medium text-gray-900 mb-4">
-          Model weights are locked in a published version
-        </h3>
-        <div className="space-y-4 text-sm text-gray-600">
-          <p>
-            <span className="font-semibold text-gray-800">
-              {weightGuard?.fileName}
-            </span>{' '}
-            is a model weight file, and this model already has a published
-            version. Changing the weights of a published version would alter a
-            citable release: the same version and DOI would then point to a
-            different model.
-          </p>
-          <p>
-            To update the model weights, create a new version. Your current
-            files can be copied into it, and you can replace the weights there.
-          </p>
-        </div>
-        <div className="mt-6 flex gap-3 justify-end">
-          <button
-            onClick={() => setWeightGuard(null)}
-            className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
-          >
-            Cancel
-          </button>
-          <button
-            onClick={() => {
-              setWeightGuard(null);
-              setShowNewVersionDialog(true);
-            }}
-            className="px-4 py-2 text-sm font-medium text-white border border-transparent rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 bg-blue-600 hover:bg-blue-700"
-          >
-            Create New Version
-          </button>
-        </div>
-      </div>
-    </MuiDialog>
-  );
-
-  // Add function to handle new version creation
-  const handleCreateNewVersion = async () => {
-    if (!artifactManager || isCreatingVersion) return;
-
-    setIsCreatingVersion(true);
-    const releaseSession = holdSession();
-    setCopyProgress(null);
-
-    // Files that could not be copied into the new version, reported to the user
-    // after the copy loop finishes.
-    const copyFailures: string[] = [];
-
-    try {
-      // Remember the current committed version before entering staging
-      const previousVersion = artifactInfo?.versions?.[artifactInfo.versions.length - 1]?.version;
-
-      setUploadStatus({
-        message: 'Creating new version...',
-        severity: 'info'
-      });
-
-      // Create the new version in staging mode
-      const newArtifact = await artifactManager.edit({
-        artifact_id: artifactId,
-        type: artifactType,
-        stage: true,
-        version: 'new',
-        _rkwargs: true
-      });
-      console.log('new version created', newArtifact);
-
-      // Copy files from previous version if requested
-      if (newVersionCopyFiles && previousVersion) {
-        try {
-          setUploadStatus({
-            message: 'Getting file list from previous version...',
-            severity: 'info'
-          });
-
-          const fileList = await artifactManager.list_files({
-            artifact_id: artifactId,
-            version: previousVersion,
-            _rkwargs: true
-          });
-
-          // Filter out directories, then copy smallest-first. Large files (model
-          // weights, typically) are the ones that fail: each file is buffered as
-          // a Blob in memory before being re-uploaded, so a multi-GB weight file
-          // can exhaust the tab. Copying it last means every small file has
-          // already landed in the new version, and only the weights need to be
-          // uploaded manually afterwards.
-          const filesToCopy = (fileList || [])
-            .filter((file: any) => file.type !== 'directory')
-            .sort((a: any, b: any) => (a.size ?? 0) - (b.size ?? 0));
-
-          if (filesToCopy.length > 0) {
-            setUploadStatus({
-              message: `Copying ${filesToCopy.length} files to new version...`,
-              severity: 'info'
-            });
-
-            for (let i = 0; i < filesToCopy.length; i++) {
-              const file = filesToCopy[i];
-
-              setCopyProgress({
-                current: i + 1,
-                total: filesToCopy.length,
-                file: file.name
-              });
-
-              const copyLog = createUploadLog(`${file.name} (copied from ${previousVersion})`);
-              const copyStep = <T,>(name: string, call: () => Promise<T>, result?: (value: T) => string) =>
-                copyLog.step(name, () => keepTrying(call, {
-                  onWait: (error, attempt, delay) => copyLog.waiting(name, error, attempt, delay)
-                }), result);
-              try {
-                copyLog.environment(`${artifactId}, file ${i + 1} of ${filesToCopy.length}, ${file.size} bytes`);
-                // Download from previous committed version. The address and the download belong
-                // together: a new try gets a new address.
-                const fileContent = await copyStep('download from the previous version', async () => {
-                  const downloadUrl = await liveManager.get_file({
-                    artifact_id: artifactId,
-                    file_path: file.name,
-                    version: previousVersion,
-                    _rkwargs: true
-                  });
-                  const response = await fetch(downloadUrl);
-                  if (!response.ok) throw new UploadHttpError(response.status, `Failed to download ${file.name}`);
-                  return response.blob();
-                }, (blob) => `${blob.size} bytes`);
-
-                // Upload to new version staging, with the same retries as a dropped file. A
-                // model's weights are by far the largest part, so its percentage is shown.
-                await uploadFile({
-                  artifactManager: liveManager,
-                  log: copyLog,
-                  putConfig: { artifact_id: artifactId, file_path: file.name, _rkwargs: true },
-                  body: fileContent,
-                  onProgress: wholePercent((percent) =>
-                    setUploadStatus({
-                      message: `Copying ${file.name}... ${percent}%`,
-                      severity: 'info',
-                      progress: percent
-                    })
-                  )
-                });
-                copyLog.succeeded(`${fileContent.size} bytes sent`);
-              } catch (fileError) {
-                copyLog.failed(fileError);
-                copyFailures.push(file.name);
-                setUploadStatus({
-                  message: `Warning: Failed to copy ${file.name}. Continuing...`,
-                  severity: 'error'
-                });
-              }
-            }
-
-            setCopyProgress(null);
-          }
-        } catch (copyError) {
-          console.error('Error copying files:', copyError);
-          setCopyProgress(null);
-          setUploadStatus({
-            message: 'Warning: New version created but failed to copy files. You can upload files manually.',
-            severity: 'error'
-          });
-        }
-      }
-
-      // A file that failed to copy is not fatal (the version exists and holds
-      // the rest of the files), but the user has to know which files they still
-      // need to upload by hand. The status banner auto-dismisses after 3s and
-      // the redirect below overwrites it, so raise the shared error dialog,
-      // which persists until dismissed.
-      if (copyFailures.length > 0) {
-        showError(
-          'New version created, but some files were not copied',
-          new Error(
-            `These files could not be copied from the previous version and must be uploaded manually: ${copyFailures.join(', ')}.`
-          ),
-          artifactId
-        );
-      } else {
-        setUploadStatus({
-          message: 'New version created successfully. Redirecting to edit mode...',
-          severity: 'success'
-        });
-      }
-
-      // Close the dialog
-      setShowNewVersionDialog(false);
-
-      // Redirect to the staging version after a short delay
-      setTimeout(() => {
-        const stagePath = `/edit/${encodeURIComponent(artifactId || '')}/stage`;
-        navigate(stagePath);
-      }, 1500);
-
-    } catch (error) {
-      console.error('Error creating new version:', error);
-      setUploadStatus({
-        message: 'Error creating new version',
-        severity: 'error'
-      });
-      showError('Error creating new version', error, artifactId);
-    } finally {
-      releaseSession();
-      setIsCreatingVersion(false);
-    }
-  };
-
-  // Add new version dialog component
-  const renderNewVersionDialog = () => (
-    <MuiDialog 
-      open={showNewVersionDialog} 
-      onClose={() => setShowNewVersionDialog(false)}
-      maxWidth="md"
-      fullWidth
-    >
-      <div className="p-6">
-        <h3 className="text-lg font-medium text-gray-900 mb-4">
-          Create New Version
-        </h3>
-        
-        {/* Show progress during creation */}
-        {isCreatingVersion && (
-          <div className="mb-6 bg-blue-50 border border-blue-200 rounded-lg p-4">
-            <div className="flex items-start gap-3">
-              <svg className="animate-spin w-5 h-5 text-blue-600 mt-0.5 flex-shrink-0" viewBox="0 0 24 24">
-                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-              </svg>
-              <div className="flex-1">
-                <h4 className="font-medium text-blue-900 mb-2">Creating New Version</h4>
-                <div className="text-sm text-blue-800 mb-2">
-                  {uploadStatus?.message || 'Processing...'}
-                </div>
-                {copyProgress && (
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between text-sm text-blue-800">
-                      <span>Copying files ({copyProgress.current}/{copyProgress.total})</span>
-                      <span>{Math.round((copyProgress.current / copyProgress.total) * 100)}%</span>
-                    </div>
-                    <div className="w-full bg-blue-200 rounded-full h-2">
-                      <div
-                        className="bg-blue-600 h-2 rounded-full transition-all duration-300"
-                        style={{ width: `${(copyProgress.current / copyProgress.total) * 100}%` }}
-                      />
-                    </div>
-                    <div className="text-xs text-blue-700 truncate">
-                      Current file: {copyProgress.file}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Warning and guidance section - only show when not creating */}
-        {!isCreatingVersion && (
-          <div className="space-y-4 mb-6">
-            <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-              <div className="flex items-start gap-3">
-                <svg className="w-5 h-5 text-blue-600 mt-0.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-                <div className="text-sm text-blue-800">
-                  <h4 className="font-semibold mb-2">When should you create a new version?</h4>
-                  <div className="space-y-2">
-                    <p><strong>Create new version when:</strong></p>
-                    <ul className="list-disc pl-4 space-y-1">
-                      <li>Model weight files have changed</li>
-                      <li>Model architecture or functionality has been modified</li>
-                      <li>Breaking changes to the model interface</li>
-                      <li>Significant improvements that warrant a version bump</li>
-                    </ul>
-
-                    <p className="mt-3"><strong>You don't need a new version for:</strong></p>
-                    <ul className="list-disc pl-4 space-y-1">
-                      <li>Editing the RDF.yaml metadata file</li>
-                      <li>Updating cover images or documentation</li>
-                      <li>Fixing typos in descriptions</li>
-                      <li>Adding or updating tags and citations</li>
-                    </ul>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <FormControlLabel
-              control={
-                <Checkbox
-                  checked={newVersionCopyFiles}
-                  onChange={(e) => setNewVersionCopyFiles(e.target.checked)}
-                />
-              }
-              label={
-                <div className="ml-2">
-                  <div className="font-medium">Copy existing files to new version</div>
-                  <div className="text-sm text-gray-500">
-                    Downloads all files from the current version and re-uploads them to the new version.
-                    This may take several minutes for large models. Uncheck to start with a clean version.
-                  </div>
-                </div>
-              }
-            />
-          </div>
-        )}
-
-        <div className="mt-6 flex gap-3 justify-end">
-          <button
-            onClick={() => setShowNewVersionDialog(false)}
-            disabled={isCreatingVersion}
-            className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            Cancel
-          </button>
-          <button
-            onClick={handleCreateNewVersion}
-            disabled={isCreatingVersion || !knowsPublished}
-            className="px-4 py-2 text-sm font-medium text-white bg-blue-600 border border-transparent rounded-md hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-          >
-            {isCreatingVersion ? (
-              <>
-                <svg className="animate-spin w-4 h-4" viewBox="0 0 24 24">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                </svg>
-                Creating...
-              </>
-            ) : (
-              'Create New Version'
-            )}
-          </button>
-        </div>
-      </div>
-    </MuiDialog>
-  );
-
-  // Add this handleValidate function before setupKeyboardShortcuts
-  const handleValidate = () => {
-    if (!selectedFile || !endsWithRdfFileName(selectedFile.path)) {
-      return; // Only validate RDF files
-    }
-
-    if (!user?.email) {
-      setValidationErrors(['You must be logged in to validate changes']);
-      return;
-    }
-
-    // Get the latest content including unsaved changes
-    const content = unsavedChanges[selectedFile.path] ?? 
-      (typeof selectedFile.content === 'string' ? selectedFile.content : '');
-    
-    // Validate the content
-    const validation = validateRdfContent(
-      content,
-      artifactInfo?.id || '',
-      artifactInfo?.manifest?.id_emoji || '',
-      user.email
-    );
-
-    // Update validation state and show results
-    setIsContentValid(validation.success);
-    setHasContentChanged(false);
-    
-    if (!validation.success) {
-      setValidationErrors(validation.errors);
-      setUploadStatus({
-        message: 'Validation failed. Please fix the errors.',
-        severity: 'error'
-      });
-    } else {
-      setUploadStatus({
-        message: 'Validation successful!',
-        severity: 'success'
-      });
-    }
-  };
-
-  // Update setupKeyboardShortcuts to include handleValidate in dependencies
-  const setupKeyboardShortcuts = useCallback(() => {
-    const shortcuts: KeyboardShortcut[] = [
-      {
-        key: 's',
-        ctrlKey: true,
-        metaKey: true,
-        handler: () => {
-          if (selectedFile && isTextFile(selectedFile.name)) {
-            handleSave(selectedFile);
-          }
-        }
-      },
-      {
-        key: 'v',
-        ctrlKey: true,
-        metaKey: true,
-        handler: () => {
-          if (selectedFile && endsWithRdfFileName(selectedFile.path)) {
-            handleValidate();
-          }
-        }
-      }
-    ];
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      shortcuts.forEach(shortcut => {
-        if (
-          e.key === shortcut.key &&
-          (!shortcut.ctrlKey || e.ctrlKey) &&
-          (!shortcut.metaKey || e.metaKey)
-        ) {
-          e.preventDefault();
-          shortcut.handler();
-        }
-      });
+  /** The review before a publish. Nothing has been written while it is open, so Cancel has nothing to undo. */
+  const renderPublishVersionDialog = () => {
+    if (!publishConfirm) return null;
+    const { decision, summary, files: changedNow, compared, hadUnpublished, preparesNew } = publishConfirm;
+    const isRefused = decision.isBlocked;
+    const close = () => {
+      setPublishConfirm(null);
+      // They were on the way out of the page and have changed their mind. They stay where their edits are.
+      if (publishConfirm.leaveTo) setPendingLeaveTo(null);
     };
+    let elsewhere: string | null = null;
+    if (summary === null) {
+      elsewhere = 'This model has unpublished changes that were not made in this browser, so they cannot be listed here. Publishing makes them public.';
+    } else if (hadUnpublished && preparesNew) {
+      elsewhere = isRefused
+        ? 'The version you are preparing may also have files that were put there elsewhere.'
+        : 'The version you are preparing is published with everything that is in it, also with files that were put there elsewhere.';
+    } else if (hadUnpublished) {
+      elsewhere = `This model already has unpublished changes that were not made in this browser, so they cannot be listed here.${isRefused ? '' : ' They are published as well.'}`;
+    }
+    return (
+      <ReviewChanges
+        files={changedNow}
+        compared={compared}
+        decision={decision}
+        target={summary?.targetLine ?? null}
+        elsewhere={elsewhere}
+        loadBefore={loadPublishedText}
+        onCancel={() => {
+          close();
+          // The button was off while the model was checked, and lost the focus with that.
+          setTimeout(() => publishButtonRef.current?.focus(), 0);
+        }}
+        onGoToVersion={() => {
+          close();
+          const descriptor = files.find((file) => file.path === rdfFileName);
+          if (!descriptor) return;
+          setWantsVersionField(true);
+          if (selectedFile?.path !== rdfFileName) void handleFileSelect(descriptor);
+        }}
+        onConfirm={() => { void confirmPublish(publishConfirm); }}
+      />
+    );
+  };
 
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [selectedFile, handleSave, handleValidate, unsavedChanges, files]); // Add handleValidate
+  // Discard confirmation. Discard throws away every change made since Edit and cannot be undone,
+  // so it asks first and names what survives: the published model, which is what the user sees
+  // on the site. The wording avoids "staged" and "commit" for the same reason the buttons do.
+  // What a draft from before has already changed in the published files is not for this page to promise.
+  const discardWarning = [
+    'Everything you have changed here will be thrown away',
+    !hasStagedVersion ? '. The model stays as it is published.'
+      : preparesNewVersion ? `, and so will the new version that is being prepared. Version ${lastVersion} stays as it is published.`
+        : ', and so will the draft this model already had. Files that this draft has already replaced may stay replaced, so please check the model afterwards.',
+    ' This cannot be undone.',
+  ].join('');
+  const renderDiscardConfirmDialog = () => (
+    showDiscardConfirm && (
+      <div className="fixed inset-0 bg-black bg-opacity-30 flex items-center justify-center z-50">
+        <div className="bg-white rounded-lg p-6 max-w-md w-full mx-4">
+          <h3 className="text-lg font-medium text-gray-900 mb-4">
+            Discard your changes?
+          </h3>
+          <p className="text-gray-500 mb-6" data-testid="discard-what">
+            {discardWarning}
+          </p>
+          <div className="flex justify-end gap-3">
+            <button
+              onClick={() => setShowDiscardConfirm(false)}
+              className="px-4 py-2 rounded-md text-gray-700 hover:bg-gray-100 active:scale-[0.98] transition-transform"
+            >
+              Keep editing
+            </button>
+            <button
+              onClick={handleDiscardChanges}
+              className="px-4 py-2 rounded-md bg-red-600 text-white hover:bg-red-700 active:scale-[0.98] transition-transform"
+            >
+              Discard Changes
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  );
 
-  // Add this useEffect to set up the keyboard shortcuts
+  const latestForKeys = useRef({ selectedFile, unsavedChanges, uploadStatus, savesRunning, handleSave, editsAreHeld, isAsking: false });
+  latestForKeys.current = { selectedFile, unsavedChanges, uploadStatus, savesRunning, handleSave, editsAreHeld, isAsking: publishConfirm !== null };
+
+  // Ctrl+S, or Cmd+S on a Mac, does what the Save button of a file does. While the edits are held for
+  // the publish there is no such button, and the key writes nothing either.
+  //
+  // Undo and redo are the page's own, because only they know about a file that was added, replaced or
+  // deleted. The text editor has a history too. Two of them would disagree, so this one takes the key
+  // first, in the capture phase.
   useEffect(() => {
-    const cleanup = setupKeyboardShortcuts();
-    return cleanup;
-  }, [setupKeyboardShortcuts]);
+    const onKeyDown = (event: KeyboardEvent) => {
+      const { selectedFile: file, unsavedChanges: unsaved, uploadStatus: status, savesRunning: running, editsAreHeld: held, isAsking } = latestForKeys.current;
+      const redoes = matchesShortcut({ key: 'z', mod: true, shiftKey: true }, event);
+      if (redoes || matchesShortcut({ key: 'z', mod: true }, event)) {
+        // Outside of the files, a comment for example, a text field keeps its own.
+        const field = (event.target as Element | null)?.closest?.('input, textarea');
+        if (!held || (field && !field.closest('.monaco-editor, [data-testid="rdf-editor"]'))) return;
+        event.preventDefault();
+        // The editor would take its own step as well, and report it as something new that was typed.
+        event.stopPropagation();
+        // What is being published, or asked about, stays as it was listed.
+        if (running > 0 || isAsking) return;
+        setHeldEdits((prev) => (redoes ? redo(prev) : undo(prev)));
+        return;
+      }
+      if (!isSaveShortcut(event)) return;
+      // Also with nothing to save. The browser would offer to save the page as a file.
+      event.preventDefault();
+      if (held || event.repeat || !file || !isTextFile(file.name) || unsaved[file.path] === undefined || running > 0 || status?.severity === 'info') return;
+      void latestForKeys.current.handleSave(file);
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => document.removeEventListener('keydown', onKeyDown, true);
+  }, []);
 
   // Add this function near the top of the component
   const handleCopyId = () => {
@@ -3505,7 +4448,7 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
     if (!artifactInfo) return;
     
     const id = artifactInfo.id.split('/').pop() || '';
-    const versionParam = isStaged ? '?version=stage' : '';
+    const versionParam = testsDraft ? '?version=stage' : isStaged ? '' : `?version=${encodeURIComponent(version!)}`;
     const downloadUrl = `${HYPHA_SERVER_URL}/bioimage-io/artifacts/${id}/create-zip-file${versionParam}`;
     
     window.open(downloadUrl, '_blank');
@@ -3607,19 +4550,34 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
       {isDragActive && (
         <div className="fixed inset-0 z-[100] pointer-events-none flex items-center justify-center bg-blue-50 bg-opacity-80 border-4 border-dashed border-blue-400">
           <div className="bg-white rounded-lg shadow px-6 py-4 text-lg font-medium text-blue-700">
-            {isStaged ? 'Drop files to add them' : 'Start editing before adding files'}
+            {isLocked ? 'Nothing can be added here' : 'Drop files to add them'}
           </div>
         </div>
       )}
 
+      {/* A connection that is away for some seconds would sign the person out, and the changes would go with it. */}
+      {hasOwnWork && <KeepSession />}
+      {hasOwnWork && (!isLoggedIn || connectionStatus === 'disconnected') && (
+        <div
+          role="alert"
+          data-testid="disconnected-with-changes"
+          className="fixed left-1/2 top-20 z-[60] w-max max-w-[90vw] -translate-x-1/2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-900 shadow-md"
+        >
+          {isLoggedIn
+            ? 'The connection has ended. Your changes are still on this page. Press Reconnect in the account menu to go on.'
+            : 'You were signed out. Your changes are still on this page. Log in again to go on.'}
+        </div>
+      )}
+
       {/* Header - make it fixed for small screens */}
-      <div className="bg-white px-4 py-2 flex justify-between items-center sticky top-0 border-b border-gray-200">
+      <div ref={topBarRef} className="bg-white px-4 py-2 flex justify-between items-center gap-3 sticky top-0 z-20 lg:z-auto border-b border-gray-200">
         <div className="flex items-center gap-2">
           {/* Toggle sidebar button */}
           <button
             onClick={() => setIsSidebarOpen(!isSidebarOpen)}
             className="p-2 rounded-md text-gray-500 hover:bg-gray-100 lg:hidden"
             aria-label="Toggle sidebar"
+            aria-expanded={isSidebarOpen}
           >
             <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
@@ -3628,7 +4586,8 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
 
           {/* Back button */}
           <button
-            onClick={() => navigate(getBackPath())}
+            onClick={() => leaveEditPage(getBackPath())}
+            aria-label={getBackPath().includes('/review') ? 'Back to Review Artifacts' : 'Back to My Artifacts'}
             className="flex items-center text-gray-600 hover:text-gray-900"
           >
             <svg className="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -3639,6 +4598,15 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
             </span>
           </button>
         </div>
+        {/* On a phone the panel with the name and the status is closed most of the time. */}
+        {artifactInfo && (
+          <div className="flex sm:hidden items-center gap-2 min-w-0" data-testid="phone-title">
+            <span className="truncate text-sm text-gray-900">{artifactInfo.manifest.name}</span>
+            <span className="flex-shrink-0 text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded-full">
+              {versionShown}
+            </span>
+          </div>
+        )}
       </div>
 
       <div className="flex flex-1 overflow-hidden relative lg:w-full">
@@ -3647,11 +4615,11 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
           ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'} 
           w-80 bg-gray-50 border-r border-gray-200 flex flex-col 
           fixed lg:relative 
-          top-[48px] lg:top-0 bottom-0 left-0
+          top-[var(--list-top)] lg:top-0 bottom-0 left-0
           transition-transform duration-300 ease-in-out 
           z-20
           overflow-hidden
-        `}>
+        `} style={{ '--list-top': `${listTop}px` } as React.CSSProperties}>
           {/* As high as the window below the two bars, so a long file list scrolls by itself. When it
               made the page longer instead, the editor's first line went under the site header. */}
           <div className="flex flex-col h-full lg:max-h-[calc(100vh-105px)]">
@@ -3665,7 +4633,7 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
                     {artifactInfo.manifest.name}
                   </p>
                   <span className="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded-full">
-                    {isStaged ? 'stage' : (lastVersion || '')}
+                    {versionShown}
                   </span>
                 </div>
                 <div className="text-xs text-gray-500 font-mono mt-2 flex items-center gap-1">
@@ -3714,9 +4682,6 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
               <div className="text-sm text-gray-500">Loading artifact info...</div>
             )}
           </div>
-          {/* Navigation buttons */}
-          {renderSidebarNav()}
-
           {/* Files list - always visible */}
           {renderFileList()}
           </div>
@@ -3728,9 +4693,11 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
           {files.length > 0 && activeTab !== 'review' && (
             <div ref={statusBarRef} className="border-b border-gray-200 bg-white sticky top-0 z-10">
               <div className={`p-2 ${uploadStatus?.progress !== undefined ? 'pb-0' : ''}`}>
-                <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-                  {/* Status section - add max width for large screens */}
-                  <div className="flex-grow min-w-0 lg:max-w-[50%]">
+                <div className="flex flex-col gap-2">
+                  {/* A line of its own, also when it is empty. The buttons would move when a message ends,
+                      and a click meant for one of them would land on another. */}
+                  <div className="min-w-0 min-h-[1.5rem]">
+                    {!uploadStatus && renderPublishedNotices()}
                     {uploadStatus && (
                       <div className="flex items-center gap-2">
                         {/* It wraps instead of being cut off: the percentage is at the end. */}
@@ -3753,7 +4720,7 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
                   </div>
 
                   {/* Buttons section - add relative positioning and higher z-index */}
-                  <div className="flex flex-wrap gap-2 lg:justify-end lg:flex-nowrap relative z-50">
+                  <div className="flex flex-wrap gap-2 lg:justify-end relative z-50">
                     {renderActionButtons()}
                   </div>
                 </div>
@@ -3785,10 +4752,8 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
       {renderPublishDialog()}
 
       {renderDeleteConfirmDialog()}
-
-      {renderNewVersionDialog()}
-
-      {renderWeightGuardDialog()}
+      {renderDiscardConfirmDialog()}
+      {renderPublishVersionDialog()}
 
       {renderShaDialog()}
 
@@ -3804,8 +4769,63 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
       {/* Update overlay for mobile */}
       {isSidebarOpen && (
         <div 
-          className="lg:hidden fixed inset-0 top-[48px] bg-black bg-opacity-50 z-10"
+          className="lg:hidden fixed inset-0 top-16 bg-black bg-opacity-50 z-10"
           onClick={() => setIsSidebarOpen(false)}
+        />
+      )}
+
+      {asksBeforePublish && (
+        <UnsavedChangesDialog
+          count={0}
+          hasWritten
+          beforePublish
+          onCancel={() => setAsksBeforePublish(false)}
+          onDiscard={() => {
+            setAsksBeforePublish(false);
+            void handlePublish(true);
+          }}
+        />
+      )}
+      {pendingLeaveTo !== null && (
+        <UnsavedChangesDialog
+          count={Object.keys(heldEdits.changes).length}
+          hasWritten={hasWritten}
+          onCancel={() => setPendingLeaveTo(null)}
+          // They are on their way to the server, so nothing can promise that they are thrown away.
+          sending={savesRunning === 0 ? undefined : editsAreHeld ? 'published' : 'saved'}
+          onDiscard={() => {
+            const to = pendingLeaveTo;
+            // Clear the buffer BEFORE navigating, so the beforeunload guard does
+            // not then fire on the way out and ask a second time for the same
+            // decision the user has just made.
+            setHeldEdits(discardAll());
+            setPendingLeaveTo(null);
+            if (to === TO_LOGOUT) void endLogin(logout).then(() => navigate('/'));
+            else navigate(to);
+          }}
+          // PUBLISH, the third option, and it goes through THE SAME confirmation the page's own
+          // Publish button opens, carrying where the user was going so a successful publish
+          // continues there.
+          //
+          // IT NO LONGER PUBLISHES DIRECTLY, AND THAT IS A CORRECTION RATHER THAN A PREFERENCE.
+          // It used to await a save and navigate on a true result. Publish now returns as soon as
+          // the confirmation dialog is OPEN, so awaiting it and navigating would have left the
+          // page while the user still had the dialog in front of them, taking the edits with it.
+          // The navigation moved to where the publish actually finishes.
+          //
+          // Offered only when a publish can succeed: it refuses without a signed-in user, so
+          // without one the dialog explains that instead of presenting a button that fails on the
+          // first click.
+          onSave={hasUnsavedEdits && user?.email && pendingLeaveTo !== TO_LOGOUT ? async () => {
+            const to = pendingLeaveTo;
+            // The leave dialog's question is answered. The publish dialog asks the next one, and
+            // two modal dialogs at once is not a choice, it is a stack.
+            setPendingLeaveTo(null);
+            await handlePublishPressed(to);
+          } : undefined}
+          saveUnavailableReason={!hasUnsavedEdits ? undefined : !user?.email
+            ? 'You are not signed in, so these changes cannot be published from here.'
+            : 'To keep them, press Stay, publish them, and log out after that.'}
         />
       )}
     </div>
@@ -3818,20 +4838,31 @@ const Edit: React.FC<EditProps> = ({ onUnsaved }) => {
  * browser and every load that is still running. They would then be shown, and could be published, as the
  * ones of the other model.
  */
-const EditPage: React.FC = () => {
+const EditOfOnePerson: React.FC = () => {
   const { artifactId } = useParams<{ artifactId: string }>();
   // The comments of the review tab hold what is under way for each model on their own.
   const commentsHeld = useCommentsHeld();
-  // Made once per model: every letter of a comment renders this component again.
-  const [hasUnsaved, setHasUnsaved] = useState(false);
-  const page = useMemo(() => <Edit key={artifactId} onUnsaved={setHasUnsaved} />, [artifactId]);
-  return (
-    <CommentsHeldContext.Provider value={commentsHeld}>
-      {/* A connection that is away for some seconds would sign the person out, and what they wrote would go. */}
-      {(hasUnsaved || hasTextUnderway(commentsHeld)) && <KeepSession />}
-      {page}
-    </CommentsHeldContext.Provider>
-  );
+  // Not made anew for every letter of a comment, which renders this component again.
+  const isCommenting = hasTextUnderway(commentsHeld);
+  const page = useMemo(() => <Edit key={artifactId} isCommenting={isCommenting} />, [artifactId, isCommenting]);
+  return <CommentsHeldContext.Provider value={commentsHeld}>{page}</CommentsHeldContext.Provider>;
+};
+
+/**
+ * And every person. The page stays through a lost connection and a login that ran out, with the changes on it.
+ * When somebody else signs in after that, also in another tab, it starts anew.
+ */
+const EditPage: React.FC = () => {
+  useFollowLogin();
+  // A login may come with an id of its own. The person is then in `parent`.
+  const personNow: string | undefined = useHyphaStore((state) => state.user?.parent || state.user?.id);
+  const people = useRef<{ last?: string; count: number }>({ count: 0 });
+  // Nobody signed in is not another person.
+  if (personNow && personNow !== people.current.last) {
+    if (people.current.last) people.current.count += 1;
+    people.current.last = personNow;
+  }
+  return <EditOfOnePerson key={people.current.count} />;
 };
 
 export default EditPage; 

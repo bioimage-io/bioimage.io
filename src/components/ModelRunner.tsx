@@ -15,12 +15,9 @@ import { HYPHA_SERVER_URL } from '../config/hypha';
 import { useModelRunnerConnection } from '../hooks/useModelRunnerConnection';
 import AdvancedOptions from './AdvancedOptions';
 import InferenceProgressDialog, { InferenceProgress } from './InferenceProgressDialog';
-import {
-  bannerForRunFailure,
-  isRuntimeStartingError,
-  RUNTIME_STARTING_MESSAGE,
-} from '../utils/runnerErrors';
+import { bannerForRunFailure } from '../utils/runnerErrors';
 import { IMAGEJ_VIEWER_URL } from '../utils/imagejPrefetch';
+import { AnsweredError, isServiceAway, isUnknownRun, MODEL_RUN_AWAY, ServiceAwayError } from '../utils/runAvailability';
 import { offersViewerRetry, runnerStartupStatus } from '../utils/runnerStatusText';
 import { openWithRetry } from '../utils/openWithRetry';
 import { RunnerStages } from '../types/runStatus';
@@ -126,6 +123,11 @@ const rdfHas = (rdf: ModelRDF | null, key: string): boolean => {
   return rdfHasTensor(rdf, key);
 };
 
+/** The work, or nobody at the other end after half a minute. None of it may take for ever. */
+const inTime = (work: Promise<unknown>) => Promise.race([work, new Promise((_, reject) => {
+  setTimeout(() => reject(new ServiceAwayError()), 30000);
+})]);
+
 interface ModelRunnerProps {
   artifactId?: string;
   isStaged?: boolean;
@@ -161,6 +163,8 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
   // override live in a shared store, identical to the other pages).
   const conn = useModelRunnerConnection();
   const modelRunners = conn.modelRunners;
+  // Nobody answers just now. The page says so in place of any other message until somebody does.
+  const isAway = isLoggedIn && !modelRunners.loading && !modelRunners.hasAny;
   const modelId = artifactId ? artifactId.split('/').pop() : undefined;
   // model-runner 2.11.2 serves Cellpose-3 from its own internal environment,
   // so every model routes to the same service. The former cellpose3-runner
@@ -265,11 +269,11 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
     if (
       artifactId && hyphaCoreAPI && isHyphaCoreReady && isLoggedIn
       && !isRunning && !isLoading && !initializingRef.current
-      && !modelRunners.loading && modelRunners.activeServiceId
+      && !modelRunners.loading && modelRunners.hasAny
     ) {
       setupRunner();
     }
-  }, [artifactId, hyphaCoreAPI, isHyphaCoreReady, isLoggedIn, modelRunners.loading, modelRunners.activeServiceId]);
+  }, [artifactId, hyphaCoreAPI, isHyphaCoreReady, isLoggedIn, modelRunners.loading, modelRunners.hasAny, modelRunners.activeServiceId]);
 
   // Surface a resumable in-flight inference for this model (survives page refresh).
   useEffect(() => {
@@ -338,18 +342,15 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
     }
   }, [modelInitialized]);
 
-  // Surface a clear empty-state once the probe completes with nothing
-  // reachable, so an anonymous viewer (or a logged-in user during a real
-  // outage) sees an actionable message instead of a stalled spinner.
+  // Somebody answers again. It may be a new process, for which the old handle is no good.
+  const wasAwayRef = useRef(false);
+  const cameBackRef = useRef<Promise<unknown>>(Promise.resolve());
   useEffect(() => {
-    if (!modelRunners.loading && !modelRunners.activeServiceId && isLoggedIn) {
-      setInfoPanel(
-        'No model-runner cluster is reachable from this account. Try logging in if you are not, or check back later.',
-        false,
-        true,
-      );
-    }
-  }, [modelRunners.loading, modelRunners.activeServiceId, isLoggedIn]);
+    if (isAway) { wasAwayRef.current = true; return; }
+    if (!wasAwayRef.current || modelRunners.loading) return;
+    wasAwayRef.current = false;
+    if (runner) cameBackRef.current = inTime(runner.init(null, serviceId)).catch(() => modelRunners.reportAway());
+  }, [isAway, modelRunners.loading]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const runModel = async () => {
     if (!artifactId || !hyphaCoreAPI || !isHyphaCoreReady || !runner || !viewerControl) {
@@ -367,6 +368,7 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
     // reported submitted_at yet. Timestamps are otherwise trusted as-is.
     const submittedAtClient = Date.now() / 1000;
     const modelId = artifactId.split('/').pop();
+    (runner as any).forgetRequest();
 
     try {
       // Get the input image from the viewer
@@ -396,6 +398,7 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
       setResumableInferId(null); // a fresh run supersedes any resumable one
       setInferRunning(true);
       setInferDialogOpen(true);
+      await cameBackRef.current;
       
       // Use custom tile size if tiling is enabled, otherwise use defaults
       let tileSizes = runner.getDefaultTileSizes();
@@ -487,7 +490,10 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
       setInfoPanel("", false, false);
     } catch (error) {
       console.error('Failed to run model:', error);
-      if (modelId) clearRunId('infer', modelId);
+      // A run whose service left may well go on. It can be resumed when somebody answers again.
+      const goesOn: string | null = isServiceAway(error) ? (runner as any).currentRequestId : null;
+      if (modelId && goesOn) saveRunId('infer', modelId, goesOn);
+      else if (modelId) clearRunId('infer', modelId);
 
       // A cancelled run surfaces as an Error('cancelled') from the poll loop
       // (result = { error: 'cancelled' }). The last poll already flipped
@@ -508,6 +514,12 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
       // runtime-still-starting case (a friendly amber notice rather than a raw traceback),
       // the run that SUCCEEDED but answered with something this page cannot decode, and the
       // generic fallback for everything else.
+      if (isServiceAway(error)) {
+        setResumableInferId(goesOn);
+        modelRunners.reportAway();
+        setInfoPanel('');
+        return; // the finally below still runs
+      }
       const banner = bannerForRunFailure(error);
       setInfoPanel(banner.message, banner.waiting, banner.error, banner.notice);
     } finally {
@@ -558,6 +570,7 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
     setInferDialogOpen(true);
     const submittedAtClient = Date.now() / 1000;
     try {
+      await cameBackRef.current;
       await (runner as any).resumeInfer(request_id, (status: InferProgress) => setInferProgress({
         submittedAt: status.submitted_at ?? submittedAtClient,
         stages: status.stages ?? null,
@@ -573,10 +586,19 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
       setInfoPanel('Reconnected run finished. Re-run to view the output.', false, false);
     } catch (error) {
       console.error('Resume inference failed:', error);
-      if (modelId) clearRunId('infer', modelId);
       setInferDialogOpen(false);
       setInferProgress(null);
       setInferCompleted(false);
+      if (isServiceAway(error)) {
+        // The run may well go on. It can be resumed when somebody answers again.
+        setResumableInferId(request_id);
+        modelRunners.reportAway();
+        setInfoPanel('');
+        return; // the finally below still runs
+      }
+      // Kept unless the service says that it does not have the run, or that the run has failed.
+      if (modelId && (isUnknownRun(error) || error instanceof AnsweredError)) clearRunId('infer', modelId);
+      else setResumableInferId(request_id);
       setInfoPanel('Could not reconnect to the previous run. Please re-run.', false, true);
     } finally {
       setInferRunning(false);
@@ -665,11 +687,8 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
       // longer waits in series behind "Initializing ImageJ.JS...".
       const modelRunnerPromise = (async () => {
         const modelRunner = new ModelRunnerEngine(conn.serverUrl || HYPHA_SERVER_URL) as ExtendedModelRunnerEngine;
-        await modelRunner.init(null, serviceId);
-        const timeoutPromise = new Promise((_, reject) =>
-          setTimeout(() => reject(new Error('Model initialization timed out after 30 seconds')), 30000)
-        );
-        await Promise.race([modelRunner.loadModel(modelId), timeoutPromise]);
+        await inTime(modelRunner.init(null, serviceId));
+        await inTime(modelRunner.loadModel(modelId));
         return modelRunner;
       })();
 
@@ -719,18 +738,14 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
       viewerRequestRef.current += 1;
       loadViewerAgainRef.current = null;
       const errMsg = error instanceof Error ? error.message : String(error);
-      // Runtime still spinning up (expected right after a model-runner update):
-      // show the friendly amber notice rather than a setup error.
-      if (isRuntimeStartingError(error)) {
-        setInfoPanel(RUNTIME_STARTING_MESSAGE, false, false, true);
+      if (isServiceAway(error)) {
+        // Set up again by the effect above as soon as somebody answers.
+        modelRunners.reportAway();
+        setInfoPanel('');
       } else {
         const errorMessage = errMsg.includes('Container element')
           ? "Failed to create container element. Please make sure the container callback is properly implemented."
-          : errMsg.includes('Service not found')
-            ? `The selected model-runner cluster does not currently expose a service for this account. Try switching the slider to the other cluster.`
-            : errMsg.includes('timed out')
-              ? errMsg
-              : "Failed to setup the model runner. See console for details.";
+          : "This model could not be opened for running. See console for details.";
         setInfoPanel(errorMessage, false, true);
       }
       setIsLoading(false);
@@ -902,9 +917,9 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
       <div className="flex flex-wrap gap-2 mb-3">
         <button
           onClick={loadTestInput}
-          disabled={!buttonEnabledInput || isWaiting || !isLoggedIn}
+          disabled={!buttonEnabledInput || isWaiting || !isLoggedIn || isAway}
           className={`inline-flex items-center gap-2 px-3 py-2 rounded-md font-medium transition-colors
-            ${!buttonEnabledInput || isWaiting || !isLoggedIn
+            ${!buttonEnabledInput || isWaiting || !isLoggedIn || isAway
               ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
               : 'bg-gray-50 text-gray-700 hover:bg-gray-100 border border-gray-300'
             }`}
@@ -917,9 +932,9 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
         
         <button
           onClick={runModel}
-          disabled={!buttonEnabledRun || isWaiting || !isLoggedIn}
+          disabled={!buttonEnabledRun || isWaiting || !isLoggedIn || isAway}
           className={`inline-flex items-center gap-2 px-4 py-2 rounded-md font-medium transition-colors
-            ${!buttonEnabledRun || isWaiting || !isLoggedIn
+            ${!buttonEnabledRun || isWaiting || !isLoggedIn || isAway
               ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
               : 'bg-blue-600 text-white hover:bg-blue-700 border border-blue-700'
             }`}
@@ -935,16 +950,16 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
                 d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
             </svg>
           )}
-          {!isLoggedIn ? 'Login to Run Model' : 'Run Model'}
+          {!isLoggedIn ? 'Login to Run Model' : isAway ? 'Running unavailable' : 'Run Model'}
         </button>
 
-        {/* Resume badge: an inference for this model was still running before the
-            page reloaded. Click to reconnect and follow it to completion. */}
-        {resumableInferId && !inferRunning && !isWaiting && (
+        {/* Resume badge: an inference for this model was still running when the page was
+            reloaded or the service left. Click to reconnect and follow it to completion. */}
+        {resumableInferId && !inferRunning && !isWaiting && !isAway && (
           <button
             type="button"
             onClick={() => { void resumeModel(); }}
-            title="An inference for this model was still running before the page reloaded. Click to reconnect."
+            title="An earlier run of this model may still be going. Click to reconnect."
             className="inline-flex items-center gap-1 px-3 py-2 rounded-md text-sm font-medium text-blue-700 bg-blue-50 border border-blue-200 hover:bg-blue-100 transition-colors"
           >
             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -956,9 +971,9 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
 
         <button
           onClick={loadTestOutput}
-          disabled={!buttonEnabledOutput || isWaiting || !isLoggedIn}
+          disabled={!buttonEnabledOutput || isWaiting || !isLoggedIn || isAway}
           className={`inline-flex items-center gap-2 px-3 py-2 rounded-md font-medium transition-colors
-            ${!buttonEnabledOutput || isWaiting || !isLoggedIn
+            ${!buttonEnabledOutput || isWaiting || !isLoggedIn || isAway
               ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
               : 'bg-gray-50 text-gray-700 hover:bg-gray-100 border border-gray-300'
             }`}
@@ -1026,9 +1041,11 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
 
 
       {/* Enhanced Status Message - moved below buttons */}
-      {(infoMessage || isLoading || isWaiting || !modelInitialized || inferCompleted) && (
+      {(isAway || infoMessage || isLoading || isWaiting || !modelInitialized || inferCompleted) && (
         <div className={`mt-4 px-4 py-3 rounded-lg border transition-all duration-300 ${
-          isError
+          isAway
+            ? 'bg-gray-50 border-gray-200 text-gray-600'
+            : isError
             ? 'bg-red-50 border-red-200 text-red-800'
             : isNotice
               ? 'bg-amber-50 border-amber-200 text-amber-800'
@@ -1039,7 +1056,7 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               {/* Show spinner for loading states */}
-              {!viewerFailed && (isWaiting || isLoading || (!modelInitialized && artifactId && hyphaCoreAPI && isHyphaCoreReady && isLoggedIn)) && (
+              {!isAway && !viewerFailed && (isWaiting || isLoading || (!modelInitialized && artifactId && hyphaCoreAPI && isHyphaCoreReady && isLoggedIn)) && (
                 <div className="flex-shrink-0">
                   <div
                     style={{
@@ -1081,21 +1098,21 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
                   running) now lives in the Model Inference dialog, opened via the
                   buttons on the right. */}
               <div className="text-base font-medium min-w-0" data-testid="runner-status">
-                {inferCompleted
-                  ? "Model execution completed successfully!"
+                {isAway ? MODEL_RUN_AWAY : inferCompleted
+                  ? infoMessage || "Model execution completed successfully!"
                   : (infoMessage ||
                       (!modelInitialized && artifactId && hyphaCoreAPI && isHyphaCoreReady && isLoggedIn
                         ? viewerStatusText
                         : !isLoggedIn
-                          ? "Please log in to use the model runner"
+                          ? "Please log in to run this model"
                           : !hyphaCoreAPI || !isHyphaCoreReady
                             ? "Connecting to Hypha..."
                             : "Ready"
                       ))}
-                {waitingForViewer && (inferCompleted || infoMessage) && (
+                {!isAway && waitingForViewer && (inferCompleted || infoMessage) && (
                   <div className="mt-2 font-normal">{viewerStatusText}</div>
                 )}
-                {waitingForViewer && offersViewerRetry(viewerWait) && (
+                {!isAway && waitingForViewer && offersViewerRetry(viewerWait) && (
                   <button
                     type="button"
                     onClick={() => loadViewerAgainRef.current?.()}
@@ -1141,7 +1158,7 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
 
             {/* Reload button - only show when there's an error. While the viewer is missing the
                 offer to load it again is the way on. */}
-            {isError && !waitingForViewer && (
+            {isError && !isAway && !waitingForViewer && (
               <button
                 onClick={handleReloadApp}
                 className="inline-flex items-center gap-2 px-3 py-1.5 rounded-md font-medium transition-colors bg-red-100 text-red-700 hover:bg-red-200 border border-red-300"

@@ -1,6 +1,7 @@
 import yaml from 'js-yaml';
 import { BASE_URL } from '../baseUrl';
 import { hyphaToken } from '../hyphaToken';
+import { HYPHA_URL } from '../hyphaUrl';
 
 /**
  * The one writable fixture these checks are allowed to touch.
@@ -39,7 +40,7 @@ export const DRAFT_ID = `bioimage-io/${DRAFT_ALIAS}`;
  */
 const SOURCE_FILES = 'https://hypha.aicell.io/bioimage-io/artifacts/affable-shark/files/';
 
-const ARTIFACT_MANAGER = 'https://hypha.aicell.io/public/services/artifact-manager';
+const ARTIFACT_MANAGER = `${HYPHA_URL}/public/services/artifact-manager`;
 
 async function call(method: string, payload: unknown): Promise<any> {
   const res = await fetch(`${ARTIFACT_MANAGER}/${method}`, {

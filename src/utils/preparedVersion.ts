@@ -10,7 +10,12 @@ export type Staging = ReadonlyArray<{ path?: string; _remove?: boolean; _intent?
  * gone already. In every other state the delete is about the version it is meant for.
  */
 export function canRemoveFile(staging: Staging, path: string): boolean {
-  const entries = staging ?? [];
-  if (!entries.some((entry) => entry._intent === 'new_version')) return true;
-  return entries.some((entry) => entry.path === path && !entry._remove);
+  return !isPreparingNew(staging) || isInPreparedVersion(staging, path);
+}
+
+const isPreparingNew = (staging: Staging) => (staging ?? []).some((entry) => entry._intent === 'new_version');
+
+/** Is a new version being prepared, and is this file in it? */
+export function isInPreparedVersion(staging: Staging, path: string): boolean {
+  return isPreparingNew(staging) && (staging ?? []).some((entry) => entry.path === path && !entry._remove);
 }

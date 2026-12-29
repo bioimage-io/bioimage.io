@@ -1,10 +1,13 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
-import Editor from '@monaco-editor/react';
-import { Switch, TextField, FormControl, FormHelperText, Autocomplete, Chip } from '@mui/material';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import Editor from './CodeEditor';
+import { useKeepPlace } from '../hooks/useKeepPlace';
+import { Dialog, Switch, TextField, FormControl, FormHelperText, Autocomplete, Chip } from '@mui/material';
 import yaml from 'js-yaml';
+import { changeYaml } from '../utils/changeYaml';
 import { describeYamlError, YamlProblem } from '../utils/yamlError';
 import { injectUploaderEmail, UPLOADER_ADDED_NOTICE } from '../utils/injectUploader';
 import { licenseAdvice } from '../utils/licenseAdvice';
+import { extractFilePath } from '../utils/urlHelpers';
 import TagSelection from './TagSelection';
 import { tagCategories } from './TagSelection';
 
@@ -55,7 +58,8 @@ interface RDFContent {
   name?: string;
   description?: string;
   version?: string;
-  license?: string;
+  /** A name from the SPDX list, or a file of the model with the text of its license. */
+  license?: string | { source: string; sha256?: string };
   git_repo?: string;
   tags?: string[];
   authors?: Author[];
@@ -72,7 +76,14 @@ interface RDFContent {
 interface RDFEditorProps {
   content: string;
   onChange: (content: string) => void;
+  /** Report a text that is not valid YAML as well. Without it the page keeps the last valid one. */
+  sendsInvalid?: boolean;
   readOnly?: boolean;
+  /** Whether the yaml was open, kept by a page that makes this editor anew while it loads a file. */
+  yamlIsOpen?: { current: boolean };
+  /** Set by a page that wants the cursor in the version field of the form, until `onVersionField` says it is there. */
+  wantsVersionField?: boolean;
+  onVersionField?: () => void;
   showModeSwitch?: boolean;
   userEmail?: string;
   /** Named in the parse-failure message, so a package with several YAML files says which one. */
@@ -109,12 +120,31 @@ const RDFEditor: React.FC<RDFEditorProps> = ({
   content,
   onChange,
   readOnly = false,
+  yamlIsOpen,
+  wantsVersionField = false,
+  onVersionField,
   showModeSwitch = true,
   userEmail,
   fileName = 'the descriptor',
+  sendsInvalid = false,
 }) => {
-  const [isFormMode, setIsFormMode] = useState(true);
+  const [isFormMode, setIsFormMode] = useState(!yamlIsOpen?.current);
+  const showForm = (isForm: boolean) => {
+    setIsFormMode(isForm);
+    if (yamlIsOpen) yamlIsOpen.current = !isForm;
+  };
   const [formData, setFormData] = useState<RDFContent>({});
+  const versionField = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!wantsVersionField) return;
+    if (!isFormMode) { showForm(true); return; }
+    // The first form is empty. Once it has its values the text in the field can be marked.
+    if (!versionField.current || Object.keys(formData).length === 0) return;
+    versionField.current.focus();
+    versionField.current.select();
+    onVersionField?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantsVersionField, isFormMode, formData]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   // The parse failure itself, kept so it can be SHOWN. It used to be recorded as
   // `errors.yaml = 'Invalid YAML format'`, which nothing rendered, and logged to the console as a
@@ -125,7 +155,20 @@ const RDFEditor: React.FC<RDFEditorProps> = ({
   const [uploaderAdded, setUploaderAdded] = useState(false);
 
   const [editorContent, setEditorContent] = useState(content);
+  const keepPlace = useKeepPlace(editorContent);
   const [licenses, setLicenses] = useState<SPDXLicense[]>([]);
+  /** The path of the license, when the model gives it as a file. */
+  const licenseFile = formData?.license && typeof formData.license !== 'string'
+    ? extractFilePath(formData.license).replace(/^\.\//, '') || null : null;
+  const licenseName = typeof formData?.license === 'string' ? formData.license.trim() : '';
+  // The question before a license file is replaced. Its names stay while it closes, which takes a moment.
+  const [replacing, setReplacing] = useState({ file: '', by: '', isOpen: false });
+  const stopReplacing = () => setReplacing((now) => ({ ...now, isOpen: false }));
+  // A license that is not in the list. It is shown as well, or the field looks as if there were none.
+  const ownLicense = useMemo<SPDXLicense | null>(() => {
+    const id = licenseFile ? `Custom license: ${licenseFile}` : licenseName;
+    return id && !licenses.some((one) => one.licenseId === id) ? { licenseId: id, name: '', reference: '' } : null;
+  }, [licenseFile, licenseName, licenses]);
   // A non-SPDX license validated as a pass with a warning beside it, which reads as a pass. This
   // states the consequence instead. It is deliberately silent when the SPDX list has not loaded:
   // an empty list means unknown, not wrong, and warning then would accuse a correct file.
@@ -138,9 +181,16 @@ const RDFEditor: React.FC<RDFEditorProps> = ({
   const hasFetchedLicensesRef = useRef(false);
   const [remoteSuggestions, setRemoteSuggestions] = useState<string[]>([]);
   const [isLoadingTags, setIsLoadingTags] = useState(false);
-  const [isInternalChange, setIsInternalChange] = useState(false);
-  const [tempLicenseValue, setTempLicenseValue] = useState<string | null>(null);
-  const [isLicenseOpen, setIsLicenseOpen] = useState(false);
+  // What the editor shows. The page sends its own content back after every change, and only something
+  // else is news. An undo is that: the text before, given by the page.
+  const shown = useRef<{ content: string; userEmail?: string } | null>(null);
+  // Typing in one field always begins from the text before the first key. What a value looks like
+  // between two keys, "a " or a text that ends in blank lines, then leaves nothing behind.
+  const typing = useRef({ field: '', from: '' });
+  const send = (value: string) => {
+    shown.current = { content: value, userEmail };
+    onChange(value);
+  };
 
   // Combine local and remote suggestions and remove duplicates
   const tagSuggestions = Array.from(new Set([...Object.values(tagCategories).flat(), ...remoteSuggestions]));
@@ -215,11 +265,9 @@ const RDFEditor: React.FC<RDFEditorProps> = ({
 
   // Parse YAML content when component mounts or content changes from parent
   useEffect(() => {
-    // Skip if the change was internal
-    if (isInternalChange) {
-      setIsInternalChange(false);
-      return;
-    }
+    if (shown.current?.content === content && shown.current.userEmail === userEmail) return;
+    shown.current = { content, userEmail };
+    typing.current.field = '';
 
     try {
       const parsed = (yaml.load(content) as RDFContent) || {};
@@ -233,8 +281,7 @@ const RDFEditor: React.FC<RDFEditorProps> = ({
         setEditorContent(injected.text);
         setFormData((yaml.load(injected.text) as RDFContent) || parsed);
         setUploaderAdded(true);
-        setIsInternalChange(true);
-        onChange(injected.text);
+        send(injected.text);
       } else {
         setEditorContent(content);
         setFormData(parsed);
@@ -260,7 +307,7 @@ const RDFEditor: React.FC<RDFEditorProps> = ({
   const handleEditorChange = (value: string | undefined) => {
     if (!value) return;
     
-    setIsInternalChange(true);
+    typing.current.field = '';
     setEditorContent(value);
     
     try {
@@ -268,8 +315,9 @@ const RDFEditor: React.FC<RDFEditorProps> = ({
       setFormData(parsed || {});
       setErrors({});
       setYamlProblem(null);
-      onChange(value);
+      send(value);
     } catch (error) {
+      if (sendsInvalid) send(value);
       console.error('Error parsing YAML:', error);
       setErrors({ yaml: 'Invalid YAML format' });
       setYamlProblem(describeYamlError(error, fileName));
@@ -283,7 +331,6 @@ const RDFEditor: React.FC<RDFEditorProps> = ({
     index?: number,
     subfield?: string
   ) => {
-    setIsInternalChange(true);
     const newFormData = { ...formData };
 
     if (index !== undefined && subfield && (field === 'authors' || field === 'maintainers' || field === 'cite')) {
@@ -310,13 +357,11 @@ const RDFEditor: React.FC<RDFEditorProps> = ({
 
     setFormData(newFormData);
     try {
-      const newContent = yaml.dump(newFormData, {
-        indent: 2,
-        lineWidth: -1,
-        noRefs: true,
-      });
+      const typedIn = Array.isArray(value) ? '' : [field, index, subfield].join(' ');
+      if (!typedIn || typing.current.field !== typedIn) typing.current = { field: typedIn, from: editorContent };
+      const newContent = changeYaml(typing.current.from, newFormData);
       setEditorContent(newContent);
-      onChange(newContent);
+      send(newContent);
     } catch (error) {
       console.error('Error generating YAML:', error);
     }
@@ -357,13 +402,10 @@ const RDFEditor: React.FC<RDFEditorProps> = ({
       
       setFormData(newFormData);
       try {
-        const newContent = yaml.dump(newFormData, {
-          indent: 2,
-          lineWidth: -1,
-          noRefs: true,
-        });
+        typing.current.field = '';
+        const newContent = changeYaml(editorContent, newFormData);
         setEditorContent(newContent);
-        onChange(newContent);
+        send(newContent);
       } catch (error) {
         console.error('Error generating YAML:', error);
       }
@@ -391,13 +433,10 @@ const RDFEditor: React.FC<RDFEditorProps> = ({
       
       setFormData(newFormData);
       try {
-        const newContent = yaml.dump(newFormData, {
-          indent: 2,
-          lineWidth: -1,
-          noRefs: true,
-        });
+        typing.current.field = '';
+        const newContent = changeYaml(editorContent, newFormData);
         setEditorContent(newContent);
-        onChange(newContent);
+        send(newContent);
       } catch (error) {
         console.error('Error generating YAML:', error);
       }
@@ -419,7 +458,7 @@ const RDFEditor: React.FC<RDFEditorProps> = ({
             <p className="text-sm text-blue-700">
               This form contains common fields. To edit additional fields, please use the{' '}
               <button 
-                onClick={() => setIsFormMode(false)}
+                onClick={() => showForm(false)}
                 className="font-medium underline hover:text-blue-800"
               >
                 Advanced RDF Editor
@@ -452,7 +491,7 @@ const RDFEditor: React.FC<RDFEditorProps> = ({
         </div>
 
         {/* Form Fields with consistent spacing */}
-        <div className="grid gap-6">
+        <div className="grid grid-cols-1 gap-6">
           <FormControl fullWidth size="small">
             <TextField
               label="Type"
@@ -516,6 +555,7 @@ const RDFEditor: React.FC<RDFEditorProps> = ({
             label="Version"
             value={formData.version || ''}
             onChange={(e) => handleFormChange('version', e.target.value)}
+            inputRef={versionField}
             helperText="Version in MAJOR.MINOR.PATCH format (e.g. 0.1.0)"
             disabled={readOnly}
             className="bg-white rounded-md"
@@ -528,32 +568,21 @@ const RDFEditor: React.FC<RDFEditorProps> = ({
             disabled={readOnly}
             fullWidth
             size="small"
-            options={licenses}
+            disableClearable={(licenseFile !== null) as any}
+            options={ownLicense ? [ownLicense, ...licenses] : licenses}
             loading={isLoadingLicenses}
-            open={isLicenseOpen}
-            value={isLicenseOpen ? null : (formData.license ? licenses.find(l => l.licenseId === formData.license) || null : null)}
-            onChange={(_, newValue) => {
-              handleFormChange('license', newValue?.licenseId || '');
-              setTempLicenseValue(null); // Clear temp value on selection
+            value={ownLicense ?? licenses.find((one) => one.licenseId === licenseName) ?? null}
+            onChange={(event, chosen) => {
+              // Erasing the text to look for another one is no choice. The cross at the end of the field is one.
+              if (!chosen && event.type === 'change') return;
+              if (chosen && chosen.licenseId === ownLicense?.licenseId) return;
+              // The text of the file is written by the authors. One click in a list must not take it away.
+              if (licenseFile && chosen) setReplacing({ file: licenseFile, by: chosen.licenseId, isOpen: true });
+              else if (!licenseFile) handleFormChange('license', chosen?.licenseId || '');
             }}
-            onOpen={() => {
-              setIsLicenseOpen(true);
-              setTempLicenseValue(formData.license || null); // Handle undefined case
-              fetchLicenses();
-            }}
-            onClose={() => {
-              setIsLicenseOpen(false);
-              // Only restore previous value if no selection was made and we have a temp value
-              if (tempLicenseValue && !formData.license) {
-                handleFormChange('license', tempLicenseValue);
-              }
-            }}
-            getOptionLabel={(option) => `${option.licenseId} - ${option.name}`}
-            isOptionEqualToValue={(option, value) => {
-              if (!option || !value) return false;
-              const valueId = typeof value === 'string' ? value : value.licenseId;
-              return option.licenseId === valueId;
-            }}
+            onOpen={() => { fetchLicenses(); }}
+            getOptionLabel={(option) => (option.name ? `${option.licenseId} - ${option.name}` : option.licenseId)}
+            isOptionEqualToValue={(option, value) => option.licenseId === value.licenseId}
             renderInput={(params) => (
               <TextField
                 {...params}
@@ -585,11 +614,37 @@ const RDFEditor: React.FC<RDFEditorProps> = ({
                 className="bg-white rounded-md"
                 InputProps={{
                   ...params.InputProps,
-                  className: "rounded-md",
+                  // Added to the class that is there, which lets the tags go on in the next line.
+                  className: `${params.InputProps.className ?? ''} rounded-md`,
                 }}
               />
             )}
           />
+
+          <Dialog open={replacing.isOpen} onClose={stopReplacing} aria-labelledby="replace-license-title">
+            <div className="max-w-md p-6">
+              <h3 id="replace-license-title" className="text-lg font-semibold text-gray-900">Replace the license file?</h3>
+              <p className="mt-2 text-sm text-gray-600">
+                This model has its own license in {replacing.file}. With {replacing.by} the model no longer refers to that file. The file itself stays.
+              </p>
+              <div className="mt-6 flex flex-wrap justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={stopReplacing}
+                  className="h-10 rounded-md border border-gray-300 bg-white px-4 text-sm font-medium text-gray-700 hover:bg-gray-50"
+                >
+                  {`Keep ${replacing.file}`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { handleFormChange('license', replacing.by); stopReplacing(); }}
+                  className="h-10 rounded-md bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700"
+                >
+                  {`Use ${replacing.by}`}
+                </button>
+              </div>
+            </div>
+          </Dialog>
 
           <TextField
             fullWidth
@@ -609,6 +664,7 @@ const RDFEditor: React.FC<RDFEditorProps> = ({
           <div>
             <div className="flex gap-2 items-start">
               <Autocomplete
+                className="min-w-0 flex-1"
                 multiple
                 disabled={readOnly}
                 freeSolo
@@ -640,7 +696,8 @@ const RDFEditor: React.FC<RDFEditorProps> = ({
                     className="bg-white rounded-md"
                     InputProps={{
                       ...params.InputProps,
-                      className: "rounded-md",
+                      // Added to the class that is there, which lets the tags go on in the next line.
+                      className: `${params.InputProps.className ?? ''} rounded-md`,
                     }}
                   />
                 )}
@@ -683,7 +740,7 @@ const RDFEditor: React.FC<RDFEditorProps> = ({
           </p>
         </div>
 
-        <div className="grid gap-6">
+        <div className="grid grid-cols-1 gap-6">
           <div className="flex gap-2">
             <TextField
               fullWidth
@@ -969,14 +1026,14 @@ const RDFEditor: React.FC<RDFEditorProps> = ({
     <div className="flex flex-col h-full">
       {showModeSwitch && (
         <div className="flex items-center justify-end gap-3 px-4 py-2 border-b bg-gray-50">
+          {/* Also while nothing can be changed: this only changes how the text is shown. */}
           <button
-            onClick={() => setIsFormMode(true)}
+            onClick={() => showForm(true)}
             className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded text-sm transition-colors ${
               isFormMode 
                 ? 'bg-blue-100 text-blue-700 font-medium'
                 : 'text-gray-600 hover:bg-gray-100'
             }`}
-            disabled={readOnly}
           >
             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 5h16a1 1 0 011 1v2a1 1 0 01-1 1H4a1 1 0 01-1-1V6a1 1 0 011-1zm0 6h16a1 1 0 011 1v2a1 1 0 01-1 1H4a1 1 0 01-1-1v-2a1 1 0 011-1zm0 6h16a1 1 0 011 1v2a1 1 0 01-1 1H4a1 1 0 01-1-1v-2a1 1 0 011-1z" />
@@ -984,13 +1041,12 @@ const RDFEditor: React.FC<RDFEditorProps> = ({
             Simple RDF Form
           </button>
           <button
-            onClick={() => setIsFormMode(false)}
+            onClick={() => showForm(false)}
             className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded text-sm transition-colors ${
               !isFormMode 
                 ? 'bg-blue-100 text-blue-700 font-medium'
                 : 'text-gray-600 hover:bg-gray-100'
             }`}
-            disabled={readOnly}
             data-testid="yaml-mode-button"
           >
             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1054,6 +1110,7 @@ const RDFEditor: React.FC<RDFEditorProps> = ({
             language="yaml"
             value={editorContent}
             onChange={handleEditorChange}
+            onMount={keepPlace}
             options={{
               minimap: { enabled: false },
               scrollBeyondLastLine: true,

@@ -2,6 +2,7 @@ import { useEffect, useState, useRef } from 'react';
 import { useParams, Link as RouterLink, useNavigate } from 'react-router-dom';
 import { useHyphaStore } from '../store/hyphaStore';
 import { getArtifactRights, getIsReviewer } from '../utils/roles';
+import { unpublishedChangesNotice } from '../utils/unpublishedChanges';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import ArtifactDetailsSkeleton from './ArtifactDetailsSkeleton';
@@ -31,6 +32,7 @@ import ModelRunner from './ModelRunner';
 import ImageJPrefetch from './ImageJPrefetch';
 import { RUNNER_MIN_WIDTH_PX, RunnerSide, runnerHostOffset, viewerIsOutOfView } from '../utils/runnerLayout';
 import HintTooltip from './HintTooltip';
+import { describeLoadFailure, loadFirstOf } from '../utils/fileLoad';
 import { resolveHyphaUrl, resolveTestReportUrl, extractFilePath, resolveArtifactRouteId } from '../utils/urlHelpers';
 import { BIOIMAGEIO_YAML, RDF_YAML } from '../utils/rdfFile';
 import NavigateNextIcon from '@mui/icons-material/NavigateNext';
@@ -44,14 +46,24 @@ import DialogContent from '@mui/material/DialogContent';
 import CloseIcon from '@mui/icons-material/Close';
 import FullscreenIcon from '@mui/icons-material/Fullscreen';
 import FullscreenExitIcon from '@mui/icons-material/FullscreenExit';
-import Editor from '@monaco-editor/react';
+import Editor from './CodeEditor';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
+import FileNotice from './FileNotice';
 import TestReportDialog from './TestReportDialog';
 import TestDetailsDialog from './TestDetailsDialog';
 import ArtifactFiles from './ArtifactFiles';
 import { useBookmarks } from '../hooks/useBookmarks';
 import { HYPHA_SERVER_URL } from '../config/hypha';
+/**
+ * The last segment of an artifact id, which is the only part two spellings of the same model
+ * agree on: a route can carry `affable-shark` while the server answers for
+ * `bioimage-io/affable-shark`. Comparing the full strings reads as a different model and would
+ * quietly disable the rights check it is used for.
+ */
+function aliasOfArtifactId(value: string | null | undefined): string {
+  return String(value ?? '').split('/').pop() ?? '';
+}
 
 // The BioEngine inference-check status is derived from the model's test-report
 // score (see the effect in ArtifactDetails), replacing the former consolidated
@@ -61,6 +73,8 @@ const ArtifactDetails = () => {
   const { id, version } = useParams<{ id: string; version?: string }>();
   const { selectedResource, fetchResource, isLoading, error, user, isLoggedIn, artifactManager } = useHyphaStore();
   const [documentation, setDocumentation] = useState<string | null>(null);
+  const [documentationFailure, setDocumentationFailure] = useState<string | null>(null);
+  const [documentationTry, setDocumentationTry] = useState(0);
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
   const [latestVersion, setLatestVersion] = useState<{
     version: string;
@@ -68,6 +82,10 @@ const ArtifactDetails = () => {
     created_at: number;
   } | null>(null);
   const [rdfContent, setRdfContent] = useState<string | null>(null);
+  const [sourceFailure, setSourceFailure] = useState<string | null>(null);
+  // This component stays when another model is opened, so an answer can come back too late.
+  const routeId = useRef(id);
+  routeId.current = id;
   const [isRdfDialogOpen, setIsRdfDialogOpen] = useState(false);
   const [showCopied, setShowCopied] = useState(false);
   const [showModelRunner, setShowModelRunner] = useState(false);
@@ -101,7 +119,23 @@ const ArtifactDetails = () => {
   // staged one. A reviewer sees which bioimageio.core produced a staged verdict
   // (it is already rendered) but has no way to tell that version is behind.
   const [publishedCoreVersion, setPublishedCoreVersion] = useState<string | null>(null);
-  const [canEdit, setCanEdit] = useState(false);
+  // EDIT RIGHTS, PER MODEL, and `canEdit` derived from it rather than stored.
+  //
+  // A single `canEdit` boolean plus a "which model was it for" flag was measured to fail 3 runs
+  // in 3: `fetchResource` sets `selectedResource` to null before it fetches, the permission
+  // effect then runs with no artifact to answer about, and the flag it wrote was null. The marker
+  // vanished and a staged read already authorised was replaced by a published one, so the editor
+  // saw the published page labelled as unpublished.
+  //
+  // Keyed by model, nothing a check writes about one model can unauthorise another, and the
+  // null window between two fetches carries no answer at all rather than a wrong one.
+  const [editRights, setEditRights] = useState<Record<string, boolean>>({});
+  // Always the answer for the model on screen. Never a leftover from the one looked at before it.
+  const canEdit = editRights[aliasOfArtifactId(selectedResource?.id)] === true;
+  // Does this model have an open staged edit? Read ONLY for a viewer who may edit it, so the
+  // page makes no request at all on behalf of somebody who must not learn the answer.
+  const [hasStagedEdit, setHasStagedEdit] = useState(false);
+
   const navigate = useNavigate();
   const { isBookmarked, toggleBookmark } = useBookmarks(artifactManager);
   const [compatibilityData, setCompatibilityData] = useState<any>(null);
@@ -161,10 +195,22 @@ const ArtifactDetails = () => {
   // bioimage-io bot and the manifest uploader email doesn't match).
   useEffect(() => {
     const checkEditPermissions = async () => {
+      // The id this answer is about, captured before any await: `selectedResource` can change
+      // under an in-flight permission check, and an answer about nothing must not be written.
+      const subject: string | null = (selectedResource as any)?.id ?? null;
+      const grant = (value: boolean) => {
+        if (!subject) return;
+        const key = aliasOfArtifactId(subject);
+        setEditRights(prev => (prev[key] === value ? prev : { ...prev, [key]: value }));
+      };
       if (!isLoggedIn || !user || !artifactManager) {
-        setCanEdit(false);
+        grant(false);
         return;
       }
+      // NOTHING TO ANSWER ABOUT. Writing a `false` here is what broke the previous version: the
+      // store nulls `selectedResource` at the start of every fetch, so this ran between two
+      // reads and withdrew a right the page was in the middle of using.
+      if (!subject) return;
 
       try {
         const artifact: any = selectedResource;
@@ -172,7 +218,7 @@ const ArtifactDetails = () => {
           // Uploader or per-artifact edit right is enough to enter the editor.
           const { isUploader, hasArtifactEdit } = getArtifactRights(user, artifact);
           if (isUploader || hasArtifactEdit) {
-            setCanEdit(true);
+            grant(true);
             return;
           }
         }
@@ -182,23 +228,86 @@ const ArtifactDetails = () => {
           artifact_id: 'bioimage-io/bioimage.io',
           _rkwargs: true
         });
-        setCanEdit(getIsReviewer(user, collection.config));
+        grant(getIsReviewer(user, collection.config));
       } catch (error) {
         console.error('Error checking edit permissions:', error);
-        setCanEdit(false);
+        grant(false);
       }
     };
 
     checkEditPermissions();
   }, [isLoggedIn, user, artifactManager, selectedResource]);
 
+  // Is there saved, unpublished work on this model?
+  //
+  // THE GUARD IS THE POINT. The read happens only when `canEdit` is already true, so an anonymous
+  // visitor and a signed-in non-editor never ask the server the question, never get an answer to
+  // leak, and cannot tell from the network tab that the question exists. `staging` is a non-null
+  // array exactly while an edit is open, and the backend surfaces it only on a stage read, which
+  // is why the published read above cannot be used for this.
   useEffect(() => {
-    if (id) {
-      // The id can arrive bare or workspace-qualified, see resolveArtifactRouteId.
-      const resolved = resolveArtifactRouteId(id, version);
-      fetchResource(resolved.artifactId, resolved.version);
+    // `canEdit` here is the answer for THIS model, derived above, so a right held over another
+    // model cannot authorise this probe. That matters: the server answers a stage read for a
+    // draft child of the collection without a credential, so a probe on stale rights would put
+    // the marker in front of a non-editor.
+    if (!canEdit || !artifactManager || !selectedResource?.id) {
+      setHasStagedEdit(false);
+      return;
     }
-  }, [id, fetchResource, version]);
+    let cancelled = false;
+    (async () => {
+      try {
+        const staged = await artifactManager.read({
+          artifact_id: selectedResource.id,
+          stage: true,
+          _rkwargs: true,
+        });
+        if (!cancelled) setHasStagedEdit(Array.isArray(staged?.staging));
+      } catch (error) {
+        // A model with nothing staged, or a right this viewer turns out not to have. Either way
+        // there is nothing to announce, and a failed probe must not paint a marker.
+        if (!cancelled) setHasStagedEdit(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [canEdit, artifactManager, selectedResource?.id]);
+
+  // WHICH VERSION IS READ, decided in ONE place, because two places raced.
+  //
+  // The leak this exists for: `/artifacts/<id>/stage` is six characters from the published URL,
+  // the server answers a staged read for a draft child of the collection with no credential at
+  // all, and the page rendered whatever came back. An anonymous visitor who typed that URL read
+  // the model's unpublished metadata.
+  //
+  // The first fix had TWO effects, a published read and a staged one, and the consequence is
+  // measurable: clicking the marker's own link changes `version` while `canEdit` is ALREADY
+  // true, so both fired and whichever response landed last was rendered. It failed 2 runs in 4,
+  // showing the editor the PUBLISHED content under a banner saying it was unpublished. There is
+  // exactly one read per state now, so there is nothing to race.
+  //
+  // The ordering that makes it safe is a property of `canEdit` rather than of this effect:
+  // `canEdit` is computed FROM the artifact, so it can only become true for a model after that
+  // model's published read has landed. A cold load of a staged URL therefore reads published
+  // first and staged second, and a staged URL reached in-app by an editor reads staged only.
+  //
+  // `editRights` is what stops the second half of the leak: rights computed for the PREVIOUS
+  // model must not authorise a staged read of this one, and rights for THIS model must survive
+  // the null window the store opens at the start of every fetch.
+  const lastFetched = useRef<string>('');
+  useEffect(() => {
+    if (!id) return;
+    // The id can arrive bare or workspace-qualified, see resolveArtifactRouteId.
+    const resolved = resolveArtifactRouteId(id, version);
+    const wantsStaged = resolved.version === 'stage';
+    const editorHere = editRights[aliasOfArtifactId(resolved.artifactId)] === true;
+    const target = wantsStaged ? (editorHere ? 'stage' : undefined) : resolved.version;
+    // Asking twice for what we already have is how the staged read turned into a loop in an
+    // earlier attempt: the effect's own result satisfies its condition.
+    const key = `${resolved.artifactId}@${target ?? 'published'}`;
+    if (lastFetched.current === key) return;
+    lastFetched.current = key;
+    fetchResource(resolved.artifactId, target);
+  }, [id, version, editRights, fetchResource]);
 
   // Tear down the warm model-runner when navigating to a different model. The
   // route is not keyed by id, so this component re-renders (not remounts) on
@@ -228,33 +337,29 @@ const ArtifactDetails = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showModelRunner]);
 
+  // The source of the model before is not the source of this one.
+  useEffect(() => { setIsRdfDialogOpen(false); }, [id]);
+
+  // Staged only for somebody who may see a draft. The fetch above gives everybody else the published
+  // model on a staged address, and that must not be labelled as unpublished.
+  const showsDraft = version === 'stage' && canEdit;
+  useEffect(() => { setIsStaged(showsDraft); }, [showsDraft]);
+
   useEffect(() => {
-    const fetchDocumentation = async () => {
-      if (selectedResource?.manifest.documentation) {
-        try {
-          const docUrl = resolveHyphaUrl(selectedResource.manifest.documentation, selectedResource.id, true);
+    setDocumentation(null);
+    setDocumentationFailure(null);
+    if (!selectedResource?.manifest.documentation) return;
 
-          const response = await fetch(docUrl);
-          if (!response.ok) {
-            setDocumentation(null);
-            return;
-          }
-          const text = await response.text();
-          setDocumentation(text);
-        } catch (error) {
-          console.error('Failed to fetch documentation:', error);
-          setDocumentation(null);
-        }
-      }
-      else {
-        setDocumentation(null);
-      }
-    };
-
-    setIsStaged(version === 'stage');
-
-    fetchDocumentation();
-  }, [selectedResource?.id, selectedResource?.manifest.documentation]);
+    // The page stays when another model is opened. An answer for the one before is not for this one.
+    let left = false;
+    loadFirstOf([resolveHyphaUrl(selectedResource.manifest.documentation, selectedResource.id, true)])
+      .then((text) => { if (!left) setDocumentation(text); })
+      .catch((error) => {
+        console.error('Failed to fetch documentation:', error);
+        if (!left) setDocumentationFailure(describeLoadFailure(error, navigator.onLine, !showsDraft));
+      });
+    return () => { left = true; };
+  }, [selectedResource?.id, selectedResource?.manifest.documentation, documentationTry, showsDraft]);
 
   useEffect(() => {
     if (selectedResource?.versions?.length) {
@@ -581,29 +686,30 @@ const ArtifactDetails = () => {
     }
   };
 
-  const handleViewSource = async () => {
-    if (selectedResource?.id) {
-      try {
-        // Try bioimageio.yaml first, fall back to rdf.yaml for legacy models
-        let text: string | null = null;
-        for (const fileName of [BIOIMAGEIO_YAML, RDF_YAML]) {
-          const url = resolveHyphaUrl(fileName, selectedResource.id);
-          const response = await fetch(url);
-          if (response.ok) {
-            text = await response.text();
-            break;
-          }
-        }
-        if (text === null) {
-          console.error('Failed to fetch manifest source');
-          return;
-        }
-        setRdfContent(text);
-        setIsRdfDialogOpen(true);
-      } catch (error) {
-        console.error('Failed to fetch manifest source:', error);
-      }
+  /** Loads the source for the dialog. False when the page has moved on to another model meanwhile. */
+  const loadSource = async (): Promise<boolean> => {
+    if (!selectedResource?.id) return false;
+    setSourceFailure(null);
+    setRdfContent(null);
+    let text: string | null = null;
+    let failure: string | null = null;
+    try {
+      // Try bioimageio.yaml first, fall back to rdf.yaml for legacy models
+      text = await loadFirstOf(
+        [BIOIMAGEIO_YAML, RDF_YAML].map((fileName) => resolveHyphaUrl(fileName, selectedResource.id))
+      );
+    } catch (error) {
+      console.error('Failed to fetch manifest source:', error);
+      failure = describeLoadFailure(error, navigator.onLine, !showsDraft);
     }
+    if (routeId.current !== id) return false;
+    setRdfContent(text);
+    setSourceFailure(failure);
+    return true;
+  };
+
+  const handleViewSource = async () => {
+    if (await loadSource()) setIsRdfDialogOpen(true);
   };
 
   const handleEdit = () => {
@@ -760,10 +866,55 @@ const ArtifactDetails = () => {
   
   const { manifest } = selectedResource as ArtifactInfo;
 
+  const unpublishedNotice = unpublishedChangesNotice({
+    canEdit,
+    hasStagedEdit,
+    viewingStaged: isStaged,
+  });
+
     return (
     <div className="container-safe">
       <div className="max-w-[1400px] mx-auto px-2 sm:px-4 md:px-4 lg:px-4">
         <Box sx={{ p: { xs: 1, sm: 1, md: 2 }, maxWidth: '100%', width: '100%' }}>
+      {/* UNPUBLISHED CHANGES, for an editor of this model and for nobody else. The decision of
+          who is told is in unpublishedChangesNotice, which returns null for every non-editor,
+          including one who typed the staged URL. */}
+      {unpublishedNotice && (
+        <Box
+          data-testid="unpublished-changes-notice"
+          sx={{
+            mb: { xs: 1, sm: 2 },
+            p: { xs: 1.5, sm: 2 },
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            gap: 1.5,
+            backgroundColor: 'rgba(251, 191, 36, 0.12)',
+            border: '1px solid rgba(217, 119, 6, 0.4)',
+            borderRadius: { xs: '8px', sm: '12px' },
+          }}
+        >
+          <Typography component="span" sx={{ fontWeight: 600, color: '#92400e' }}>
+            {unpublishedNotice.heading}
+          </Typography>
+          <Typography component="span" sx={{ color: '#78350f', flex: '1 1 320px' }}>
+            {unpublishedNotice.body}
+          </Typography>
+          <Button
+            size="small"
+            variant="outlined"
+            data-testid="unpublished-changes-action"
+            onClick={() => navigate(
+              unpublishedNotice.actionTarget === 'staged'
+                ? `/artifacts/${encodeURIComponent(id!)}/stage`
+                : `/artifacts/${encodeURIComponent(id!)}`,
+            )}
+            sx={{ borderColor: '#b45309', color: '#92400e', whiteSpace: 'nowrap' }}
+          >
+            {unpublishedNotice.actionLabel}
+          </Button>
+        </Box>
+      )}
       {/* Header Section */}
       <Box 
         sx={{ 
@@ -1452,6 +1603,24 @@ const ArtifactDetails = () => {
       <Grid container spacing={{ xs: 1, sm: 2, md: 3 }}>
         {/* Left Column - Documentation */}
         <Grid item xs={12} md={8}>
+          {documentationFailure && (
+            <Card
+              sx={{
+                mb: { xs: 1, sm: 2, md: 3 },
+                backgroundColor: 'rgba(255, 255, 255, 0.8)',
+                border: '1px solid rgba(255, 255, 255, 0.5)',
+                borderRadius: { xs: '8px', sm: '12px', md: '16px' },
+                boxShadow: '0 4px 6px rgba(0, 0, 0, 0.05)',
+              }}
+            >
+              <FileNotice
+                title="The documentation could not be loaded"
+                text={documentationFailure}
+                onRetry={() => setDocumentationTry((n) => n + 1)}
+                keepScroll
+              />
+            </Card>
+          )}
           {/* Documentation Card */}
           {documentation && (
             <Card 
@@ -2345,17 +2514,21 @@ const ArtifactDetails = () => {
         </DialogTitle>
         <DialogContent dividers>
           <Box sx={{ height: '60vh' }}>
-            <Editor
-              height="100%"
-              defaultLanguage="yaml"
-              value={rdfContent || ''}
-              options={{
-                readOnly: true,
-                minimap: { enabled: true },
-                scrollBeyondLastLine: false,
-                fontSize: 14,
-              }}
-            />
+            {sourceFailure ? (
+              <FileNotice title="The source could not be loaded" text={sourceFailure} onRetry={loadSource} />
+            ) : (
+              <Editor
+                height="100%"
+                defaultLanguage="yaml"
+                value={rdfContent || ''}
+                options={{
+                  readOnly: true,
+                  minimap: { enabled: true },
+                  scrollBeyondLastLine: false,
+                  fontSize: 14,
+                }}
+              />
+            )}
           </Box>
         </DialogContent>
       </Dialog>

@@ -5,7 +5,6 @@ import ReviewChecklistPanel from './ReviewChecklistPanel';
 import { ReviewChecklistState } from '../hooks/useReviewChecklist';
 import ArtifactCard from './ArtifactCard';
 import ModelTester, { TestResult } from './ModelTester';
-import AdvancedOptions from './AdvancedOptions';
 import { useModelRunnerConnection } from '../hooks/useModelRunnerConnection';
 import { ArtifactInfo } from '../types/artifact';
 import ArtifactAdmin from './ArtifactAdmin';
@@ -19,15 +18,25 @@ interface Version {
 }
 
 interface ReviewPublishArtifactProps {
-  /** The record that the Advanced Artifact Editor has saved into the draft. */
-  onRecordSaved: (saved: ArtifactInfo) => void;
   /** Told whether the record of the model has text that is not saved yet. */
   onUnsavedRecord: (hasUnsaved: boolean) => void;
+  /** The record that the Advanced Artifact Editor has saved into the draft. */
+  onRecordSaved: (saved: ArtifactInfo) => void;
   artifactInfo: ArtifactInfo | null;
   artifactId: string;
   isStaged: boolean;
   isReviewer: boolean;
   onPublish: () => void;
+  /**
+   * The model is published already, or that is not known yet. Then nothing here writes to it past the question
+   * before a publish: it is not submitted for a review, and its record is not edited directly.
+   */
+  isPublished?: boolean;
+  /** Something here is not published yet. Without it there is nothing to press Publish for. */
+  hasUnpublished?: boolean;
+  /** Whether a test gets a draft or the published version, and what it leaves out. */
+  testsDraft?: boolean;
+  notTested?: string;
   isContentValid: boolean;
   hasContentChanged: boolean;
   defaultComment?: string;
@@ -58,13 +67,17 @@ interface ReviewPublishArtifactProps {
 }
 
 const ReviewPublishArtifact: React.FC<ReviewPublishArtifactProps> = ({
-  onRecordSaved,
   onUnsavedRecord,
+  onRecordSaved,
   artifactInfo,
   artifactId,
   isStaged,
   isReviewer,
   onPublish,
+  isPublished = false,
+  hasUnpublished = true,
+  testsDraft = isStaged,
+  notTested,
   isContentValid,
   lastTestResult,
   storedTestReport,
@@ -82,8 +95,7 @@ const ReviewPublishArtifact: React.FC<ReviewPublishArtifactProps> = ({
   const [status, setStatus] = useState<string>('');
   const [modelVersion, setModelVersion] = useState<string>('');
 
-  // Shared runner connection + Advanced Options, identical to the Edit page.
-  // ModelTester owns the Test Model options dialog internally.
+  // Where a test runs. One setting on every page.
   const conn = useModelRunnerConnection();
 
   const shouldDisableActions = !isContentValid || hasContentChanged;
@@ -279,25 +291,12 @@ const ReviewPublishArtifact: React.FC<ReviewPublishArtifactProps> = ({
                 </button>
                 {artifactInfo?.manifest && artifactInfo.manifest.type === 'model' && (
                   <>
-                    <AdvancedOptions
-                      serverUrl={conn.serverUrl}
-                      onServerUrlChange={conn.setServerUrl}
-                      serviceIdOverride={conn.serviceIdOverride}
-                      onServiceIdOverrideChange={conn.setServiceIdOverride}
-                      serviceIdPlaceholder={conn.baseRunners.activeServiceId ?? ''}
-                      toggleSelected={conn.toggleSelected}
-                      onSelectSite={conn.selectSite}
-                      siteAvailable={{ kth: conn.baseRunners.kth.available, denbi: conn.baseRunners.denbi.available }}
-                      siteLoading={conn.baseRunners.loading}
-                      showToggle={isLoggedIn}
-                      onReset={conn.reset}
-                      isResetting={conn.isReconnecting || conn.isConnecting}
-                    />
                     <ModelTester
                       artifactId={artifactId}
-                      isStaged={isStaged}
+                      isStaged={testsDraft}
+                      notTested={notTested}
                       isDisabled={shouldDisableActions}
-                      modelRunners={conn.modelRunners}
+                      connection={conn}
                       storedTestReport={storedTestReport}
                       isStoredReportOutdated={isStoredReportOutdated}
                     />
@@ -306,7 +305,7 @@ const ReviewPublishArtifact: React.FC<ReviewPublishArtifactProps> = ({
               </>
         
           
-            {artifactId && isStaged && (
+            {artifactId && isStaged && !isPublished && (
               <>
                 {status !== 'in-review' ? (
                   <button
@@ -445,8 +444,8 @@ const ReviewPublishArtifact: React.FC<ReviewPublishArtifactProps> = ({
             </div>
           </div>
           
-          {/* Advanced Artifact Editor. It saves into the draft, so it is there only where the draft is shown. */}
-          {artifactInfo && isStaged && (
+          {/* Advanced Artifact Editor, for drafts only. A published model is changed on the edit page, with its review. */}
+          {artifactInfo && isStaged && !isPublished && (
             <div className="bg-white rounded-lg p-4 mb-6">
               <ArtifactAdmin 
                 artifactId={artifactId} 
@@ -458,7 +457,7 @@ const ReviewPublishArtifact: React.FC<ReviewPublishArtifactProps> = ({
           )}
 
           {/* Move Publish Button to end and make it more prominent */}
-          <div className="flex justify-end mt-6">
+          {(!isPublished || (isStaged && hasUnpublished)) && <div className="flex justify-end mt-6">
             <button 
               className={`flex items-center px-6 py-3 rounded-md shadow-sm text-base font-medium transition-colors
                 ${shouldDisableActions 
@@ -472,7 +471,7 @@ const ReviewPublishArtifact: React.FC<ReviewPublishArtifactProps> = ({
               </svg>
               Publish Artifact
             </button>
-          </div>
+          </div>}
         </div>
       )}
 
@@ -574,8 +573,8 @@ const ReviewPublishArtifact: React.FC<ReviewPublishArtifactProps> = ({
               </h3>
               <p className="text-sm text-gray-600 mt-1">
                 {effectiveTestResult
-                  ? 'Reviewers will see this failing report. You can also cancel, fix the issue in the editor, and re-run Test Model before submitting.'
-                  : 'This model has no completed test report to attach. You can also cancel and run Test Model first.'}
+                  ? 'Reviewers will see this failing report. You can also cancel, fix the issue in the editor, and press Test model again before submitting.'
+                  : 'This model has no completed test report to attach. You can also cancel and press Test model first.'}
               </p>
             </div>
           </div>

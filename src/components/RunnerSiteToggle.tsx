@@ -40,19 +40,18 @@ const RunnerSiteToggle: React.FC<RunnerSiteToggleProps> = ({
   return (
     <div
       role="radiogroup"
-      aria-label="Model runner site"
-      title="Pick which cluster runs the model-runner service for the next test, validate or inference call."
-      className={`inline-flex items-center rounded-full bg-gray-100 p-0.5 border border-gray-200 text-xs ${className}`}
+      aria-label="Site"
+            className={`inline-flex items-center rounded-full bg-gray-100 p-0.5 border border-gray-200 text-xs ${className}`}
     >
       {RUNNER_SITES.map(opt => {
         const isSelected = selected === opt.id;
         const isAvailable = available[opt.id];
         const isDisabled = loading || !isAvailable;
         const title = loading
-          ? `Looking for the ${opt.label} model-runner service...`
+          ? `Asking ${opt.label}...`
           : isAvailable
-            ? `Run the model-runner on the ${opt.label} cluster`
-            : (disabledTitle?.[opt.id] ?? `${opt.label} cluster's model-runner is unavailable right now`);
+            ? `Run at ${opt.label}`
+            : (disabledTitle?.[opt.id] ?? `${opt.label} is temporarily unavailable`);
 
         return (
           <button

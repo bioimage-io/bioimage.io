@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { hyphaWebsocketClient } from 'hypha-rpc';
 import { useHyphaStore } from '../store/hyphaStore';
 import { useRunnerConnectionStore } from '../store/runnerConnectionStore';
-import { useModelRunners, UseModelRunnersResult } from './useModelRunners';
+import { useAskAgain, useModelRunners, UseModelRunnersResult } from './useModelRunners';
 import { RUNNER_SITES, RunnerSite } from '../utils/bioengineService';
 import { HYPHA_SERVER_URL } from '../config/hypha';
 
@@ -47,15 +47,22 @@ export function useModelRunnerConnection(): ModelRunnerConnection {
   const [isReconnecting, setIsReconnecting] = useState(false);
   const [overrideRunner, setOverrideRunner] = useState<{ runner: any; available: boolean } | null>(null);
 
-  // Probe the override service id whenever it (or the Server URL) changes. A
-  // custom Server URL opens a one-off connection so the global hyphaStore
-  // connection (artifact-manager etc.) is left untouched.
+  const target = serviceIdOverride.trim();
+  // The toggle writes the id of its site in here. Such a site is one of the two that are asked for anyway.
+  const chosenSite = RUNNER_SITES.find((site) => site.serviceId === target && !serverUrl.trim())?.id ?? null;
+  const ownServiceId = target && !chosenSite ? target : '';
+  const [attempt, setAttempt] = useState(0);
+  const askAgain = useCallback(() => setAttempt((count) => count + 1), []);
+
+  // Another service has nothing to do with whether the last one answered.
+  useEffect(() => { setOverrideRunner(null); }, [ownServiceId, serverUrl]);
+
+  // A custom Server URL opens a one-off connection, so that the page's own one stays as it is.
   useEffect(() => {
-    const target = serviceIdOverride.trim();
-    if (!target) { setOverrideRunner(null); return; }
+    if (!ownServiceId) return undefined;
     const customServerUrl = serverUrl.trim();
     const usingCustomServer = customServerUrl && customServerUrl !== HYPHA_SERVER_URL;
-    if (!server && !usingCustomServer) { setOverrideRunner(null); return; }
+    if (!server && !usingCustomServer) { setOverrideRunner(null); return undefined; }
 
     let alive = true;
     (async () => {
@@ -64,32 +71,38 @@ export function useModelRunnerConnection(): ModelRunnerConnection {
           ? await hyphaWebsocketClient.connectToServer({ server_url: customServerUrl })
           : server;
         if (!alive || !probeServer) return;
-        const r = await probeServer.getService(target, { mode: 'select:min:get_load' });
+        const r = await probeServer.getService(ownServiceId, { mode: 'select:min:get_load' });
         if (alive) setOverrideRunner({ runner: r, available: true });
       } catch {
         if (alive) setOverrideRunner({ runner: null, available: false });
       }
     })();
     return () => { alive = false; };
-  }, [server, serviceIdOverride, serverUrl]);
+  }, [server, ownServiceId, serverUrl, attempt]);
+  useAskAgain(!!ownServiceId && overrideRunner?.available === false, askAgain, overrideRunner);
+  const reportOverrideAway = useCallback(() => setOverrideRunner({ runner: null, available: false }), []);
 
   // When the override is set, swap activeRunner / activeServiceId so consumers
   // hit the overridden service; otherwise fall through to baseRunners.
   const modelRunners = useMemo<UseModelRunnersResult>(() => {
-    const target = serviceIdOverride.trim();
-    if (!target) return baseRunners;
-    return {
-      ...baseRunners,
-      activeRunner: overrideRunner?.runner ?? null,
-      activeServiceId: target,
-      hasAny: !!overrideRunner?.available || baseRunners.hasAny,
-    };
-  }, [baseRunners, overrideRunner, serviceIdOverride]);
+    if (ownServiceId) {
+      return {
+        ...baseRunners,
+        activeRunner: overrideRunner?.runner ?? null,
+        activeServiceId: ownServiceId,
+        hasAny: !!overrideRunner?.available,
+        loading: overrideRunner === null,
+        reportAway: reportOverrideAway,
+      };
+    }
+    // Chosen on another page: this page's own selection knows nothing of it.
+    if (chosenSite && baseRunners[chosenSite].available) {
+      return { ...baseRunners, selected: chosenSite, activeRunner: baseRunners[chosenSite].runner, activeServiceId: target };
+    }
+    return baseRunners;
+  }, [baseRunners, overrideRunner, ownServiceId, chosenSite, target, reportOverrideAway]);
 
-  const trimmedOverride = serviceIdOverride.trim();
-  const toggleSelected: RunnerSite | null = !trimmedOverride
-    ? baseRunners.selected
-    : (RUNNER_SITES.find(s => s.serviceId === trimmedOverride)?.id ?? null);
+  const toggleSelected: RunnerSite | null = !target ? baseRunners.selected : chosenSite;
 
   const selectSite = useCallback((site: RunnerSite) => {
     const target = RUNNER_SITES.find(s => s.id === site);

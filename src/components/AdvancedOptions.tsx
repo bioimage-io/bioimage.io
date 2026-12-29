@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import RunnerSiteToggle from './RunnerSiteToggle';
 import { RunnerSite } from '../utils/bioengineService';
 import { HYPHA_SERVER_URL } from '../config/hypha';
@@ -55,6 +55,16 @@ const AdvancedOptions: React.FC<AdvancedOptionsProps> = ({
 }) => {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const [left, setLeft] = useState(0);
+
+  // The panel starts at the left edge of its button. On a narrow window it moves back as far as it
+  // would run off the right edge.
+  useLayoutEffect(() => {
+    if (!open || !ref.current || !panel.current) return;
+    const room = document.documentElement.clientWidth - 8 - panel.current.offsetWidth;
+    setLeft(Math.min(0, room - ref.current.getBoundingClientRect().left));
+  }, [open]);
 
   // Click-outside dismissal — only attached while the panel is open.
   useEffect(() => {
@@ -67,7 +77,7 @@ const AdvancedOptions: React.FC<AdvancedOptionsProps> = ({
   }, [open]);
 
   return (
-    <div ref={ref} className={`relative w-full sm:w-auto ${className}`}>
+    <div ref={ref} className={`relative flex-auto sm:flex-none ${className}`}>
       <button
         type="button"
         onClick={() => setOpen(v => !v)}
@@ -88,8 +98,10 @@ const AdvancedOptions: React.FC<AdvancedOptionsProps> = ({
 
       {open && (
         <div
-          className="absolute left-0 top-full mt-2 z-40 w-80 sm:w-96 max-w-[calc(100vw-2rem)] bg-white rounded-lg border border-gray-200 shadow-lg p-4 space-y-4 text-left"
+          ref={panel}
+          className="absolute top-full mt-2 z-40 w-80 sm:w-96 max-w-[calc(100vw-2rem)] bg-white rounded-lg border border-gray-200 shadow-lg p-4 space-y-4 text-left"
           style={{
+            left,
             transformOrigin: 'top left',
             animation: 'advanced-options-open 180ms cubic-bezier(0.23, 1, 0.32, 1)',
           }}
@@ -144,7 +156,7 @@ const AdvancedOptions: React.FC<AdvancedOptionsProps> = ({
               className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:ring-blue-500 focus:border-blue-500"
             />
             <span className="text-xs text-gray-500">
-              Switch between clusters to populate this field, or type a custom service id (e.g. a model-runner application on a private BioEngine).
+              Switch between clusters to populate this field, or type a custom service id (for example one on a private BioEngine).
             </span>
           </div>
 

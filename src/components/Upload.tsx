@@ -1,7 +1,7 @@
 import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useDropzone } from 'react-dropzone';
 import JSZip from 'jszip';
-import Editor from '@monaco-editor/react';
+import Editor from './CodeEditor';
 import { useHyphaStore } from '../store/hyphaStore';
 import { LinearProgress, Dialog as MuiDialog } from '@mui/material';
 import yaml from 'js-yaml';
@@ -10,14 +10,15 @@ import ModelValidator from './ModelValidator';
 import { flattenFilePaths } from '../utils/fileTree';
 import { shortenWords } from '../utils/shortenWords';
 import { describeYamlError } from '../utils/yamlError';
-import AdvancedOptions from './AdvancedOptions';
 import HintTooltip from './HintTooltip';
+import FileNotice from './FileNotice';
 import { useModelRunnerConnection } from '../hooks/useModelRunnerConnection';
 import { HYPHA_SERVER_URL } from '../config/hypha';
 import RDFEditor from './RDFEditor';
 import { useFillToWindowBottom } from '../hooks/useFillToWindowBottom';
 import TermsOfService from './TermsOfService';
 import { calculateFileSHA256 } from '../utils/sha256';
+import { changeYaml } from '../utils/changeYaml';
 import { updateManifestSha256 } from '../utils/sha-handling';
 import { BIOIMAGEIO_YAML, RDF_YAML, isRdfFileName, endsWithRdfFileName, findRdfFile } from '../utils/rdfFile';
 import { isInternalArtifactFile } from '../utils/internalFiles';
@@ -200,12 +201,8 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
   const { artifactManager, isLoggedIn, server, user, showError } = useHyphaStore();
   const [uploadStatus, setUploadStatus] = useState<UploadStatus | null>(null);
 
-  // Shared runner connection + Advanced Options. `conn.modelRunners` is the
-  // effective (override-aware) runner passed to ModelValidator; the Server URL
-  // / Service ID override lives in a shared store so the popover is identical
-  // on every page.
+  // Where a validation runs. One setting on every page.
   const conn = useModelRunnerConnection();
-  const modelRunners = conn.modelRunners;
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [showDragDrop, setShowDragDrop] = useState(!files.length);
   const navigate = useNavigate();
@@ -367,7 +364,8 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
             name: fileName,
             path: path,
             isDirectory: false,
-            size: (file as any)._data ? (file as any)._data.uncompressedSize : 0,
+            // An empty file has no such number.
+            size: (file as any)._data?.uncompressedSize ?? 0,
             handle: file
           };
 
@@ -526,7 +524,8 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => {
-        if (reader.result) {
+        // An empty text file is read as '', which is not a failure.
+        if (reader.result !== null) {
           resolve(reader.result);
         } else {
           reject(new Error('Failed to read file'));
@@ -668,7 +667,7 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
     setImageDimensions(null); // Reset image dimensions when selecting a new file
 
     if (isTextFile(file.name) || isImageFile(file.name)) {
-      if (file.loaded && file.content) {
+      if (file.loaded && file.content !== undefined) {
         if (isImageFile(file.name)) {
           const url = await getImageDataUrl(file.content, file.name);
           setImageUrl(url);
@@ -682,8 +681,8 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
           });
 
           const content = await loadFileContent(file);
-          if (!content) return;
-          
+          if (content === null || content === undefined) throw new Error(`${file.name} has no content to read`);
+
           const updatedFile = { ...file, content, loaded: true };
           
           if (isImageFile(file.name)) {
@@ -720,7 +719,7 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
   const handleValidationComplete = (result: ValidationResult) => {
     setIsValidated(result.success);
     setUploadStatus({
-      message: result.success ? 'Validation successful!' : 'Validation failed',
+      message: result.success ? 'Format validation passed' : 'Format validation failed',
       severity: result.success ? 'success' : 'error',
       ...(uploadStatus?.progress !== undefined && { progress: uploadStatus.progress })
     });
@@ -846,6 +845,8 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
       }
 
       let manifest: RdfManifest;
+      // Its text, in which only the values that differ are written.
+      let rdfText = '';
       let weightFilePaths: string[] = [];
       const skippedFiles = new Set<string>();
       // Of the bytes that will be sent. The upload below uses them again.
@@ -873,6 +874,7 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
         }
         
         manifest = yaml.load(rdfContent) as RdfManifest;
+        rdfText = rdfContent;
 
         // Calculate SHAs for all files to update manifest before upload
         setUploadStatus({
@@ -948,12 +950,12 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
         };
 
         // Update the manifest content
-        const updatedContent = yaml.dump(manifest);
+        rdfText = changeYaml(rdfText, manifest);
 
         // Update the file in the files array
         const updatedFiles = files.map(file =>
           endsWithRdfFileName(file.path)
-            ? { ...file, content: updatedContent }
+            ? { ...file, content: rdfText }
             : file
         );
         setFiles(updatedFiles);
@@ -1076,12 +1078,7 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
           // which rejects unknown top-level fields ("Extra inputs are not
           // permitted"), so strip it from the serialized file (not the manifest).
           const { status: _status, ...rdfManifest } = updatedManifest;
-          const updatedContent = yaml.dump(rdfManifest, {
-            // Ensure consistent formatting
-            indent: 2,
-            lineWidth: -1, // Don't wrap long lines
-            noRefs: true, // Don't use aliases
-          });
+          const updatedContent = changeYaml(rdfText, rdfManifest);
           return {
             ...file,
             content: updatedContent,
@@ -1591,34 +1588,12 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
                   </div>
 
                   {/* Buttons section */}
-                  <div className="flex gap-2 flex-shrink-0 items-center">
-                    {/* Advanced Options popover. Sits before Validate so the
-                        submitter can point ModelValidator at a private
-                        BioEngine (Server URL + Service ID override) or pick
-                        a specific cluster on the KTH/deNBI toggle. Same
-                        pattern as the Edit page's Advanced Options. */}
-                    {isLoggedIn && (
-                      <AdvancedOptions
-                        serverUrl={conn.serverUrl}
-                        onServerUrlChange={conn.setServerUrl}
-                        serviceIdOverride={conn.serviceIdOverride}
-                        onServiceIdOverrideChange={conn.setServiceIdOverride}
-                        serviceIdPlaceholder={conn.baseRunners.activeServiceId ?? ''}
-                        toggleSelected={conn.toggleSelected}
-                        onSelectSite={conn.selectSite}
-                        siteAvailable={{ kth: conn.baseRunners.kth.available, denbi: conn.baseRunners.denbi.available }}
-                        siteLoading={conn.baseRunners.loading}
-                        onReset={conn.reset}
-                        isResetting={conn.isReconnecting || conn.isConnecting}
-                      />
-                    )}
-
+                  <div className="flex flex-wrap sm:flex-nowrap gap-2 flex-shrink-0 items-center">
                     <ModelValidator
                       rdfContent={getRdfFile()?.content as string}
                       isDisabled={!getRdfFile() || !server}
                       onValidationComplete={handleValidationComplete}
-                      modelRunners={modelRunners}
-                      hideRunnerToggle
+                      connection={conn}
                       availableFiles={
                         /* The tree is flattened here and nothing more. The resolver treats a
                            reference as satisfied by any file whose path ends with it after a
@@ -1635,7 +1610,7 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
                             : isUploading
                               ? undefined
                               : !isValidated
-                                ? 'Run Validate first. The manifest must pass validation before it can be uploaded.'
+                                ? 'Press Validate format first. The model can be uploaded when bioimageio.yaml follows the format.'
                                 : undefined
                         }
                       >
@@ -1903,7 +1878,13 @@ const Upload: React.FC<UploadProps> = ({ artifactId }) => {
               </div>
             ) : selectedFile ? (
               <div className="h-full min-h-[calc(80vh-145px)]">
-                {isImageFile(selectedFile.name) ? (
+                {isImageFile(selectedFile.name) && selectedFile.size === 0 ? (
+                  <FileNotice
+                    key={selectedFile.path}
+                    title={`${selectedFile.name} is empty`}
+                    text="There is no image in this file."
+                  />
+                ) : isImageFile(selectedFile.name) ? (
                   <div className="flex flex-col items-center justify-center p-8">
                     <div className="relative w-full max-w-4xl bg-white rounded-xl shadow-lg overflow-hidden">
                       {/* File info badge */}

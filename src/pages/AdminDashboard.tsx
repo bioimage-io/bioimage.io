@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import Editor from '@monaco-editor/react';
+import Editor from '../components/CodeEditor';
 import yaml from 'js-yaml';
 import { useHyphaStore } from '../store/hyphaStore';
 import { ArtifactInfo } from '../types/artifact';

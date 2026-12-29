@@ -94,6 +94,10 @@ interface TestDetailsDialogProps {
   isCancelling?: boolean;
   /** Whether the connected runner supports cancellation (feature-detected). */
   canCancel?: boolean;
+  /** Said in place of everything else when nobody answers any more. It is no result and no error. */
+  awayText?: string;
+  /** What the test is not about, above its steps and its report. */
+  note?: string;
 }
 
 /**
@@ -187,11 +191,13 @@ const TestDetailsDialog: React.FC<TestDetailsDialogProps> = ({
   onCancel,
   isCancelling = false,
   canCancel = false,
+  awayText,
+  note,
 }) => {
   // Show the progress/timeline view while loading, and after completion until
   // the user opens the report (showReport). Compatibility reports always go
   // straight to the report.
-  const showProgressView = isLoading || (type === 'test-report' && !showReport && progressInfo != null);
+  const showProgressView = !!awayText || isLoading || (type === 'test-report' && !showReport && progressInfo != null);
   // Terminal cancelled run: keep the timeline visible but render a "Cancelled"
   // message instead of the "View Test Report" button (there is no report).
   const runCancelled = progressInfo?.state === 'cancelled';
@@ -320,6 +326,7 @@ const TestDetailsDialog: React.FC<TestDetailsDialogProps> = ({
 
   const getDialogTitle = () => {
     if (type === 'compatibility') return 'Compatibility Test Details';
+    if (awayText) return 'Model testing';
     if (runCancelled) return 'Model Test Cancelled';
     if (isLoading) return 'Model Testing in Progress';
     if (showProgressView) return 'Model Test Complete';
@@ -394,7 +401,7 @@ const TestDetailsDialog: React.FC<TestDetailsDialogProps> = ({
           maxHeight: '90vh',
           // Progress / complete view: fixed width + min-height so the dialog
           // doesn't resize as steps appear or the queue text changes.
-          ...(showProgressView ? { width: 500, maxWidth: 500, minHeight: 380 } : {}),
+          ...(showProgressView ? { width: 500, maxWidth: 500, minHeight: awayText ? 0 : 380 } : {}),
         }
       }}
     >
@@ -429,7 +436,14 @@ const TestDetailsDialog: React.FC<TestDetailsDialogProps> = ({
       </DialogTitle>
       
       <DialogContent dividers sx={{ p: 0 }}>
-        {showProgressView ? (
+        {note && !awayText && (
+          <Typography variant="body2" data-testid="test-note" sx={{ px: 3, pt: 2, color: '#4b5563' }}>{note}</Typography>
+        )}
+        {awayText ? (
+          <Box sx={{ px: 4, py: 6, textAlign: 'center' }} role="status">
+            <Typography sx={{ color: '#4b5563' }}>{awayText}</Typography>
+          </Box>
+        ) : showProgressView ? (
           <Box sx={{ p: 4, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2.5 }}>
             <img
               src={testInProgress
@@ -606,7 +620,7 @@ const TestDetailsDialog: React.FC<TestDetailsDialogProps> = ({
                     environment (bioimageio.core runtime_env="as-described"), i.e.
                     it is NOT compatible with the standard model-runner environment. */}
                 {data?.test_environment === 'custom' && (
-                  <Tooltip title="This model was tested inside its own declared environment, so it is not compatible with the standard model-runner environment.">
+                  <Tooltip title="This model was tested inside its own declared environment, so it does not run in the standard environment of this site.">
                     <Chip
                       label="custom-environment"
                       sx={{

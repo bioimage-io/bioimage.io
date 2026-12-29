@@ -1,10 +1,46 @@
-import { describeLoadFailure, FileLoadError, requireFile, sizeFromFirstBytes } from './fileLoad';
+import { describeLoadFailure, FileLoadError, loadFirstOf, requireFile, sizeFromFirstBytes } from './fileLoad';
 
 describe('requireFile', () => {
   it('never lets an error page through as the file', () => {
     expect(() => requireFile({ ok: false, status: 404 } as Response)).toThrow(FileLoadError);
     const good = { ok: true, status: 206 } as Response;
     expect(requireFile(good)).toBe(good);
+  });
+});
+
+describe('loadFirstOf', () => {
+  const real = global.fetch;
+  afterEach(() => { global.fetch = real; });
+  const answers = (...given: (number | Error)[]) => {
+    const asked: string[] = [];
+    global.fetch = jest.fn(async (url: any) => {
+      asked.push(url);
+      const next = given[asked.length - 1];
+      if (next instanceof Error) throw next;
+      return { ok: next === 200, status: next, text: async () => `text of ${url}` } as Response;
+    }) as any;
+    return asked;
+  };
+
+  it('goes on to the second name when the first is not there', async () => {
+    answers(404, 200);
+    await expect(loadFirstOf(['new', 'old'])).resolves.toBe('text of old');
+  });
+
+  it('shows no old file in place of one that could not be delivered', async () => {
+    const asked = answers(503, 200);
+    await expect(loadFirstOf(['new', 'old'])).rejects.toMatchObject({ status: 503 });
+    expect(asked).toEqual(['new']);
+  });
+
+  it('says that nothing is there when no name is', async () => {
+    answers(404, 404);
+    await expect(loadFirstOf(['new', 'old'])).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('passes a lost connection on', async () => {
+    answers(new TypeError('Failed to fetch'));
+    await expect(loadFirstOf(['new', 'old'])).rejects.toThrow('Failed to fetch');
   });
 });
 
@@ -18,6 +54,11 @@ describe('describeLoadFailure', () => {
     [new TypeError('Failed to fetch'), false, /offline/],
   ])('%s, online %s', (error, online, expected) => {
     expect(describeLoadFailure(error, online)).toMatch(expected);
+  });
+
+  it('does not tell a visitor of something published that a file may still come', () => {
+    expect(describeLoadFailure(new FileLoadError(404), true, true)).toBe('The file is missing.');
+    expect(describeLoadFailure(new FileLoadError(503), true, true)).toMatch(/error 503/);
   });
 
   it('shows no address and no traceback', () => {

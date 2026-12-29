@@ -3,10 +3,9 @@
  *
  * The rule this implements: every model-change commit should produce a Zenodo
  * version, while a Hypha version is cut only when the weights change. The Hypha
- * half already holds without new code, enforced by `weightGuard` in Edit.tsx
- * (:1940, :2208): a weights change cannot be made in place on a published
- * version, so it is forced into a new version, and a non-weights change edits in
- * place. This module adds the missing half.
+ * half already holds without new code, enforced by `publishDecision`:
+ * a weights change cannot be made in place on a published version, so it is
+ * forced into a new version, and a non-weights change edits in place. This module adds the missing half.
  *
  * NOTE: before this, the website had NEVER minted anything. There is no other
  * `publish()` call in src/. The 19 existing sandbox DOIs were minted by
