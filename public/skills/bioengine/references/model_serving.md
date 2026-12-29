@@ -305,14 +305,14 @@ class FineTuningDeployment:
         self,
         images: list,
         masks: list,
-        n_epochs: int = Field(10, description="Training epochs"),
+        n_steps: int = Field(500, description="Training steps; at least 500 also with few images"),
         run_id: str = Field(..., description="Unique run ID"),
     ) -> dict:
         """Start fine-tuning in background — returns immediately."""
         if self._task and not self._task.done():
             return {"status": "busy", "message": "Training already in progress"}
         self._jobs[run_id] = {"status": "running"}
-        self._task = asyncio.create_task(self._train(images, masks, n_epochs, run_id))
+        self._task = asyncio.create_task(self._train(images, masks, n_steps, run_id))
         return {"status": "started", "run_id": run_id}
 
     @bioengine.method
@@ -320,14 +320,14 @@ class FineTuningDeployment:
         """Poll training progress."""
         return self._jobs.get(run_id, {"status": "not_found"})
 
-    async def _train(self, images, masks, n_epochs, run_id):
+    async def _train(self, images, masks, n_steps, run_id):
         try:
-            self._model, losses = await asyncio.to_thread(self._blocking_train, images, masks, n_epochs)
+            self._model, losses = await asyncio.to_thread(self._blocking_train, images, masks, n_steps)
             self._jobs[run_id] = {"status": "completed", "train_losses": losses}
         except Exception as e:
             self._jobs[run_id] = {"status": "failed", "error": f"{type(e).__name__}: {e}"}
 
-    def _blocking_train(self, images, masks, n_epochs):
+    def _blocking_train(self, images, masks, n_steps):
         import tempfile
         import numpy as np
         from cellpose import models, train
@@ -336,10 +336,12 @@ class FineTuningDeployment:
             model.net,
             train_data=[np.array(i, dtype=np.float32) for i in images],
             train_labels=[np.array(m, dtype=np.int32) for m in masks],
-            n_epochs=n_epochs,
-            nimg_per_epoch=max(len(images), -(-500 // n_epochs)),   # at least 500 steps: 3 images x 10 epochs are 30
+            n_epochs=50,                               # many short epochs, see below
+            nimg_per_epoch=max(1, round(n_steps / 50)),   # images are drawn again when there are fewer
             min_train_masks=1,          # the default leaves out images with fewer than 5 masks
             save_path=tempfile.mkdtemp(),   # 1.2 GB per run: copy the file at `path` elsewhere, or delete it
         )
         return models.CellposeModel(pretrained_model=str(path), gpu=True), [float(x) for x in losses]
 ```
+
+**Keep the 50 short epochs; set the length with `n_steps`.** Cellpose 4.2.1.1 raises the learning rate from 0 over the first TEN EPOCHS, however short they are. With 5 epochs a run never reaches the full rate, and with `n_epochs=1` all steps run at rate 0: the model learns nothing, and the status still says `completed`. From 100 epochs on it lowers the rate at the end.

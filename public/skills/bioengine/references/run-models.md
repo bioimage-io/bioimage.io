@@ -127,7 +127,7 @@ Inputs larger than a few hundred MB: tile or use a pyramid level. A single call 
 
 **The public Model Runner is shared and has few GPUs.** Budget your use of it:
 - segment each image once, save the labels, and tune everything downstream (thresholds, linking) offline on the saved labels;
-- keep at most 2 requests in flight;
+- keep at most 3 requests in flight, and run all images of one model before the next model: loading a large one takes about 30 s;
 - screen models or preprocessing on 3 images or fewer;
 - call `cancel_request(request_id=...)` for every job you stop waiting for, including when you kill your own script.
 

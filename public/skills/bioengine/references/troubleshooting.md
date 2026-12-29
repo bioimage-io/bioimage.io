@@ -89,7 +89,7 @@ Use `Field(None)` and assign the default inside the method.
 Wiring is the import plus the type hint: `from runtime_a import RuntimeA` and annotate the `__init__` parameter `runtime_a: RuntimeA`. There is no `deployments:` list to match. Entry deployments take `num_cpus=0` and no `gpu_memory_mb`. See [app_templates.md § Composition app template](app_templates.md#composition-app-template).
 
 ### `ValueError: Insufficient resources for application '<id>'` (request dict printed)
-The CPU or RAM request does not fit any single node; no app was created, so there is nothing to poll. The message does not name which resource was short: change one of `num_cpus` / `memory_mb` / `gpu_memory_mb` at a time and re-read `bioengine cluster status`. `memory_mb` is padded by the worker before it becomes the Ray request, so leave room under the node's `total_memory`.
+The CPU or RAM request does not fit any single node; no app was created, so there is nothing to poll. The message does not name which resource was short: change one of `num_cpus` / `memory_mb` / `gpu_memory_mb` at a time and re-read `bioengine cluster status`. On top of `memory_mb` the app's proxy reserves 0.5 GiB (`deploy_app(proxy_memory_in_gb=...)`), so leave room under the node's `total_memory`.
 
 ### `Insufficient resources` right after `bioengine apps stop`
 Stopping does not free VRAM at once, and the stop's wait covers the application, not its memory. Poll `bioengine cluster status` until the resource is back, then redeploy.
@@ -131,6 +131,10 @@ They are host PIDs; the container's `os.getpid()` is in another namespace. Do no
 Transient on a shared GPU. Retry with a wait. The retry loop: [model-runner.md § Inference retry on OOM](../apps/model-runner/model-runner.md#inference-retry-on-oom) (fetch that section only).
 
 ## Status, logs and service ids
+
+### Which states there are
+- App (`status`): `NOT_STARTED`, `DEPLOYING`, `RUNNING`, `DEPLOY_FAILED`, `UNHEALTHY`, `DELETING`, and `STATUS_UNAVAILABLE` (below).
+- Each deployment inside it: `UPDATING` (starting or being replaced, not an error), `HEALTHY`, `UNHEALTHY`, `UPSCALING`, `DOWNSCALING`.
 
 ### `STATUS_UNAVAILABLE`
 The worker could not read that one app. It says nothing about the app's health. The entry has only `status` and `message`: read `message` for the reason. Re-reading the app alone returns the same entry. Check `status` before indexing into an entry.

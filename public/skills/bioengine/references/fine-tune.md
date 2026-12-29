@@ -5,7 +5,7 @@ Read this when: the user wants a better segmentation model than an off-the-shelf
 
 ## Before you start
 
-- **From 10 annotated images on, hold out** 20 %, at least 3, as the intake says. Keep them out of `start_training` entirely: not in `train_images`, and not in `val_images` either. Train and validate on the rest; score on the held-out images only.
+- **From 10 annotated images on, hold out** 20 %, at least 3, as the intake says. Keep them out of `start_training` entirely: not in `train_images`, and not in `val_images` either. Train on the rest; score on the held-out images only. (Below 10 images in `train_images` the app holds none back for validation. The comparison on your held-out images still stands.)
 - **Fewer than 10: train on all of them**, and compare as in [Few annotated images](#few-annotated-images).
 - **Labels are dense instance masks**: a 2-D integer map, one id per object, every object in the image annotated. `.tif`, `.png`, `.npy`, or a `.geojson` FeatureCollection of polygons in image pixels `(x, y)` with the origin at the top-left and y increasing downward. A y-up GeoJSON rasterises mirrored and trains on wrong masks without any error: flip y before uploading. Masks from the browser annotation page are RGB-packed PNGs, not label images: decode them with `decode_mask` ([annotation.md § Read the masks back](annotation.md#read-the-masks-back)) and pass the arrays. Passed as they are, preflight refuses them with `label is not 2-D`.
 - No annotations yet: see [annotation.md](annotation.md) to have the user annotate in the browser.
@@ -17,7 +17,7 @@ Read this when: the user wants a better segmentation model than an off-the-shelf
 With fewer than 10 images the app trains on every one and measures no quality; its reply says so in `quality_note`. Holding out 3 of 3 leaves nothing to train on. Choose one way to compare the tuned model with the untouched one, best first, and write it into the intake:
 
 1. **A further image.** The user annotates one or two more, which are never trained on.
-2. **Leave one out in turn.** Train once without each image and score that run on the image it did not see. Average the scores for both models, then train on all images for the model you hand over. With 3 images that is 4 trainings.
+2. **Leave one out in turn.** Train once without each image and score that run on the image it did not see. Average the scores for both models, then train on all images for the model you hand over. With 3 images that is 4 trainings, one after the other: the public app has one training slot, and one run of 500 steps takes 1 to 8 minutes, plus the wait for other users.
 3. **By eye.** Show the user the outlines of both models on images that did not train. This is no measurement: report it as the user's judgement.
 
 **Keep the untouched model when the tuned one is not better.** Trained on ONE image, a model can get worse. From three images on, training helped on most of the image sets we tried, not on all, and it brings little where the untouched model already does well. Say how few images the comparison rests on.

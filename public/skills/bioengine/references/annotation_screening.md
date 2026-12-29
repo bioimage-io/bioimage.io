@@ -9,7 +9,7 @@ Everything below works against the deployed production stack today (annotation i
 ## The loop at a glance
 
 ```text
-- [ ] Step 1: Collect the user's images — at least 3, more is fine (the hold-out minimum of the intake in SKILL.md)
+- [ ] Step 1: Collect the user's images — at least 3, enough to score models on; more is fine
 - [ ] Step 2: Create a private annotation dataset artifact (name it generically, e.g. "My model screening"; put the task + start datetime in the description)
 - [ ] Step 3: Upload the images as PNGs into images/
 - [ ] Step 4: Register the dataset with the annotation-broker and create ONE generic label
@@ -71,7 +71,7 @@ def to_png_bytes(path: Path) -> bytes:
     return buf.getvalue()
 ```
 
-Collect at least 3: that is the hold-out minimum of the [intake](../SKILL.md#1-intake-every-analysis-request), and three give a much more robust ranking than one. There is no upper limit, but every image must be annotated by the user before it contributes ground truth, so do not upload fifty.
+Collect at least 3, enough to score models on: three give a much more robust ranking than one. To fine-tune on them, ask for one or two more to compare the result on ([fine-tune.md § Few annotated images](fine-tune.md#few-annotated-images)). There is no upper limit, but every image must be annotated by the user before it contributes ground truth, so do not upload fifty.
 
 ## Step 2 — create the dataset artifact
 
