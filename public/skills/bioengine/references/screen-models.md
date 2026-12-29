@@ -100,7 +100,7 @@ async def general_masks(mr, ft, model, img, **kwargs):
 
 The loop takes general models and zoo models. `images` maps each file stem to a 2-D array for the general models; for other models, shape the input as their RDF says.
 
-Loop **models outside, images inside**. The runner keeps one model warm and evicts it when the model changes, so alternating models pays a reload on every call. Pass `cache="reuse"` after a model's first successful run.
+Loop **models outside, images inside**. Each GPU slot holds one model, so alternating between more models than there are free slots pays a reload again and again, and takes slots from other users. Pass `cache="reuse"` after a model's first successful run.
 
 ```python
 import os, numpy as np

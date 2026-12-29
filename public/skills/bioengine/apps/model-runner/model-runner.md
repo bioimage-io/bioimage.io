@@ -703,6 +703,21 @@ each one:
 stuck", which otherwise needs a poll per job id. The key is additive: nothing was removed
 or renamed, so existing `get_status()` callers are unaffected.
 
+### `get_status()["gpus"]` — which models are loaded
+
+From model-runner 2.11.42, one entry per GPU slot: the model it holds (`None`: none) and the calls
+it is working on or has waiting.
+
+```python
+status["gpus"]                # [{'model': 'affable-shark', 'calls': 0}, {'model': None, 'calls': 0}]
+status["others_first_max_s"]  # 60.0
+```
+
+A model stays on its slot while it is in use. A call for a loaded model starts at once: about 1 s for
+a small image. A call for another model takes a slot that is not in use. When there is none, it waits behind
+the loaded model for at most `others_first_max_s` seconds, and then its model is loaded. Before
+2.11.42, two callers with two models could reload at every call.
+
 **A request the service cannot place is REFUSED rather than retried for ever — and the
 refusal arrives as a FAILED JOB, not as an exception from `infer`.** `infer` still returns
 a request id from the submit, on the same timing as any other submit; the refusal is recorded on the
@@ -944,11 +959,10 @@ It is the **union** of two model sources; gather both before scoring:
    table with holes in it and no record of why.
 2. **Cellpose-3 models** need no separate source from 2.11.2: `search_models` returns them and `mr.infer` runs them like anything else. Four of them declare a fixed size (see the banner at the top), so an array of any other size is refused before inference.
 
-> **Loop models OUTSIDE, images INSIDE.** The runner keeps one warm child and evicts it whenever
-> the model changes, logging `🔄 [predict] Evicting warm child (model switch) before loading …`.
-> Alternating models within one request stream therefore pays a respawn, about 8 s observed, on
-> every single call. Driving all images for one model, then moving to the next, pays it once per
-> model. The loop below is written that way.
+> **Loop models OUTSIDE, images INSIDE.** Each GPU slot holds one model, and loading another
+> takes about 30 s for a large one. Driving all images for one model, then moving to the next, pays
+> that once per model and leaves the other slots to other users. The loop below is written that way.
+> [`get_status()["gpus"]`](#get_statusgpus--which-models-are-loaded) shows which models are loaded.
 
 **Three things in this loop are not optional**, and each was measured failing without them: `np.save` does **not** create its directory; a result value may be a **URL string** rather than an array, and `np.asarray` of a URL is a silent 0-d array; and a screening pool will contain a model that **rejects your input**, which must skip rather than end the pass.
 
