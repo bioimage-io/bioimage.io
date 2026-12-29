@@ -1,6 +1,6 @@
 # Choose a model on the user's images: scored, or a visual gallery
 
-Covers choosing a model on the user's own images: a general model first, others only if it does not do well (section 2). There are two ways to compare. With ground truth, score them with `scripts/score.py` and report a ranking (sections 1 to 5). Without it, run them on a few raw images and build one HTML gallery that the user judges by eye (section 6). Ground truth is optional: use it when the user has it or wants to annotate.
+Covers choosing a model on the user's own images: a general model first, others only if it does not do well and will not be fine-tuned (section 2). There are two ways to compare. With ground truth, score them with `scripts/score.py` and report a ranking (sections 1 to 5). Without it, run them on a few raw images and build one HTML gallery that the user judges by eye (section 6). Ground truth is optional: use it when the user has it or wants to annotate.
 Read this when the user asks which model works best on their data. To run one known model, read [run-models.md](run-models.md). It also holds the connection, input-shaping and submit/poll code this file reuses.
 
 ## 0. Intake first

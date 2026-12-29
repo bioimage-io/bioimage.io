@@ -832,7 +832,7 @@ def normalize_percentile(img, pmin=1.0, pmax=99.8):
 
 ```text
 - [ ] Step 1: Clarify task type (segmentation / denoising / restoration / detection)
-- [ ] Step 2: Cells or nuclei: take the general models first and stop when one scores well (screen-models.md § 2). Otherwise gather candidates from search_models (keywords from assets/search_keywords.yaml); see § Candidate pool
+- [ ] Step 2: Cells or nuclei: Cellpose-SAM first, then as in screen-models.md § 2. Other tasks: gather candidates from search_models (keywords from assets/search_keywords.yaml); see § Candidate pool
 - [ ] Step 2b: **Group the candidates by admissible input size before running any of them.** Read each candidate's `rdf["inputs"][0]` and bucket by what it accepts: a `min`/`step` grid, or a FIXED size. One input array cannot serve both buckets, and a fixed-size model will refuse or silently mis-answer anything else, so decide per bucket how you will feed it (pad onto the grid, or tile client-side and assemble; the Cellpose 4 models, Cellpose-SAM and Cellpose-DINO, take the whole image because the runner tiles them) before spending queue time. Also read the OUTPUT extent here, not later: see the refusal below
 - [ ] Step 3: For each candidate — call get_model_documentation to read the README
 - [ ] Step 4: Filter candidates — discard domain mismatches based on documentation
@@ -879,7 +879,7 @@ above as three measurements.
 
 ### Candidate pool — two sources
 
-**To segment cells or nuclei, do not start here.** Start with the general models, Cellpose-SAM first, and stop when one scores well: [screen-models.md § 2](../../references/screen-models.md#2-build-the-candidate-list). The pool below is for other tasks, for a specialist whose description names exactly the user's structure, or for a wide search that the user asked for.
+**To segment cells or nuclei, do not start here.** Start with Cellpose-SAM, keep it when it scores well, and otherwise fine-tune it or compare the other general models: [screen-models.md § 2](../../references/screen-models.md#2-build-the-candidate-list). The pool below is for other tasks, for a specialist whose description names exactly the user's structure, or for a wide search that the user asked for.
 
 It is the **union** of two model sources; gather both before scoring:
 
@@ -1190,7 +1190,7 @@ fig.savefig("illustration2_montage.png", bbox_inches="tight", dpi=300, facecolor
 
 Do not rank models, or drop them, by what their outputs look like to you or to a script: not by the stability of the output under added noise, and not by agreement between models, object counts or sizes. A ranking by stability under noise stood here before. It did not find the best model in our tests, because a model that ignores the image, or is always wrong in the same way, is stable too.
 
-What works instead: annotate about three images and score a general model on them, others only if it scores poorly, or show the user a gallery and let them choose by eye. Both, and the two simple checks that are safe without annotation, are in [screen-models.md](../../references/screen-models.md).
+What works instead: annotate about three images and score Cellpose-SAM on them; if it scores poorly, fine-tune it, or compare the other general models when you will not fine-tune. Or show the user a gallery and let them choose by eye. Both, and the two simple checks that are safe without annotation, are in [screen-models.md](../../references/screen-models.md).
 
 ## Validation / testing workflow
 

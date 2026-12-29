@@ -29,7 +29,7 @@ Submit and poll through the same `mr`: a request is known only at the site that 
 
 ## 2. Choose the model
 
-**Cells or nuclei to segment: start with Cellpose-SAM (`idealistic-eagle`), not with a search.** Score it on about three annotated images of the user. If it scores well, keep it and stop. If it scores poorly, follow the order in [screen-models.md § 2](screen-models.md#2-build-the-candidate-list): the other general models, then fine-tuning. Search the zoo for other tasks (restoration, denoising), or for a specialist whose description names exactly the user's structure:
+**Cells or nuclei to segment: start with Cellpose-SAM (`idealistic-eagle`), not with a search.** Score it on about three annotated images of the user. If it scores well, keep it and stop. If it scores poorly, see [screen-models.md § 2](screen-models.md#2-build-the-candidate-list): fine-tune Cellpose-SAM, or compare the other general models when you will not fine-tune. Search the zoo for other tasks (restoration, denoising), or for a specialist whose description names exactly the user's structure:
 
 ```python
 hits = await mr.search_models(keywords=["nuclei", "segmentation"], limit=10)
