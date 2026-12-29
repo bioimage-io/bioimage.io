@@ -101,6 +101,8 @@ export const getStepShape = (inputSpec) => {
           return axis.size.step;
         }
       }
+      // The padder must not make up channels. An image that has too few is not sent, see channelCount.
+      if (axis.type === 'channel') return 0;
       return 1; // Default step size
     });
   }

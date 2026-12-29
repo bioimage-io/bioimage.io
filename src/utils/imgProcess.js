@@ -116,6 +116,9 @@ export function inferImgAxesViaSpec(shape, specAxes, fromIJ = false) {
     let order = "bcz";
     if (!cleanSpecAxes.includes("c")) {
       order = "bz";
+    } else if (shape.length === 3 && !cleanSpecAxes.includes("z") && !cleanSpecAxes.includes("b")) {
+      // Only channels are left. Taken for a batch they would become an image each.
+      order = "c";
     } else if (!cleanSpecAxes.includes("z")) {
       order = "bc";
     } else if (!cleanSpecAxes.includes("b")) {

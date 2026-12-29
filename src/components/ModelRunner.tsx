@@ -9,6 +9,7 @@ import {
 
 } from '../utils/modelRun';
 import { imjoyToTfjs, inferImgAxesViaSpec, mapAxes, parseAxes, isImg2Img, processForShow } from '../utils/imgProcess';
+import { channelCountProblem } from '../utils/channelCount';
 import { BIOIMAGEIO_MODEL_RUNNER_SERVICE_ID } from '../utils/bioengineService';
 import { HYPHA_SERVER_URL } from '../config/hypha';
 import { useModelRunnerConnection } from '../hooks/useModelRunnerConnection';
@@ -358,19 +359,14 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
 
     setIsLoading(true);
     setButtonEnabledRun(false);
-    // Reset any leftover state from a previous run and auto-open the progress
-    // dialog for this one.
-    setInferProgress(null);
-    setInferCompleted(false);
-    setInferRunning(true);
-    setInferDialogOpen(true);
+    // Reset any leftover state from a previous run.
+    clearInferPanel();
     setInfoPanel("Running the model...", true);
 
     // Fallback start time for the "Run started" display when the runner hasn't
     // reported submitted_at yet. Timestamps are otherwise trusted as-is.
     const submittedAtClient = Date.now() / 1000;
     const modelId = artifactId.split('/').pop();
-    setResumableInferId(null); // a fresh run supersedes any resumable one
 
     try {
       // Get the input image from the viewer
@@ -389,6 +385,17 @@ const ModelRunner: React.FC<ModelRunnerProps> = ({
       // Convert image to tensor and reshape
       const tensor = imjoyToTfjs(img);
       const reshapedTensor = mapAxes(tensor, imgAxes, parseAxes(inputSpec));
+
+      const problem = channelCountProblem(inputSpec, reshapedTensor.shape);
+      if (problem) {
+        setInfoPanel(problem, false, false, true);
+        return; // the finally below still runs
+      }
+
+      // It will be sent: from here on it is a run, with its progress dialog.
+      setResumableInferId(null); // a fresh run supersedes any resumable one
+      setInferRunning(true);
+      setInferDialogOpen(true);
       
       // Use custom tile size if tiling is enabled, otherwise use defaults
       let tileSizes = runner.getDefaultTileSizes();

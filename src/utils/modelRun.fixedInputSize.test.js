@@ -119,12 +119,12 @@ describe('getMinShape / getStepShape on a fixed integer axis size', () => {
   });
 
   test('reports step 0 on a fixed axis, the encoding that means "no flexibility"', () => {
-    expect(getStepShape(FIXED_INPUT)).toEqual([1, 1, 0, 0]);
+    expect(getStepShape(FIXED_INPUT)).toEqual([1, 0, 0, 0]);
   });
 
   test('control: a flexible dict extent is read correctly (passes before the fix too)', () => {
     expect(getMinShape(FLEXIBLE_INPUT)).toEqual([1, 1, 64, 64]);
-    expect(getStepShape(FLEXIBLE_INPUT)).toEqual([1, 1, 16, 16]);
+    expect(getStepShape(FLEXIBLE_INPUT)).toEqual([1, 0, 16, 16]);
   });
 
   test('control: old-format fixed shape still reads straight off shape.min/.step', () => {
