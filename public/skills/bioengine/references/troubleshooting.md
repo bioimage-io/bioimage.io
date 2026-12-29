@@ -265,8 +265,8 @@ Testing, running and deploying use the published version. Do not pass `stage=Tru
 ### `ValueError: This model's output '<name>' is declared at a fixed y=<n>, so it cannot return more than <n> along that axis`
 The model's output extent is fixed. Tile the image to the declared input size yourself.
 
-### `has no axis with the 3 channels that the model declares`: a single-channel image for Cellpose-SAM
-It declares exactly 3 channels. Put the image into the first one and leave the other two empty: `np.stack([g, 0 * g, 0 * g])[None]`. The refusal may still suggest `np.repeat`: do not follow that for Cellpose-SAM. `famous-sheep` and `passionate-bug` do want the channel copied. Both, with the reason: [run-models.md § 3](run-models.md#3-shape-the-input-to-what-the-model-declares).
+### `has no axis with the 3 channels that the model declares`: a single-channel image for a Cellpose model
+It declares exactly 3 channels. Put the image into the first one and leave the other two empty: `np.stack([g, 0 * g, 0 * g])[None]`. The refusal may still suggest `np.repeat`: do not follow that, nor a model description of `famous-sheep` or `passionate-bug` that says to copy the channel. The reason: [run-models.md § 3](run-models.md#3-shape-the-input-to-what-the-model-declares).
 
 ### Job `state: failed` with `result.error` starting `Runtime busy, retry later:`
 The runner is saturated. Retry later; nothing is wrong with the model or input.
