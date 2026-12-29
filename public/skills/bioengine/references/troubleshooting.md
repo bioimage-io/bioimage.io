@@ -133,8 +133,8 @@ Transient on a shared GPU. Retry with a wait. The retry loop: [model-runner.md Â
 ## Status, logs and service ids
 
 ### Which states there are
-- App (`status`): `NOT_STARTED`, `DEPLOYING`, `RUNNING`, `DEPLOY_FAILED`, `UNHEALTHY`, `DELETING`, and `STATUS_UNAVAILABLE` (below).
-- Each deployment inside it: `UPDATING` (starting or being replaced, not an error), `HEALTHY`, `UNHEALTHY`, `UPSCALING`, `DOWNSCALING`.
+- App (`status`): `NOT_STARTED`, `DEPLOYING`, `RUNNING`, `DEPLOY_FAILED`, `UNHEALTHY`, `DELETING`, `NOT_RUNNING` (stopped, never deployed, or a mistyped id) and `STATUS_UNAVAILABLE` (below).
+- Each deployment inside it: `UPDATING` (starting or being replaced, not an error), `HEALTHY`, `UNHEALTHY`, `DEPLOY_FAILED`, `UPSCALING`, `DOWNSCALING`.
 
 ### `STATUS_UNAVAILABLE`
 The worker could not read that one app. It says nothing about the app's health. The entry has only `status` and `message`: read `message` for the reason. Re-reading the app alone returns the same entry. Check `status` before indexing into an entry.

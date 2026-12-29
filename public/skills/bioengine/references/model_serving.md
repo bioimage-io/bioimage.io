@@ -305,7 +305,7 @@ class FineTuningDeployment:
         self,
         images: list,
         masks: list,
-        n_steps: int = Field(500, description="Training steps; at least 500 also with few images"),
+        n_steps: int = Field(500, description="Training steps at least; more than 100 images get 5 passes"),
         run_id: str = Field(..., description="Unique run ID"),
     ) -> dict:
         """Start fine-tuning in background — returns immediately."""
@@ -337,11 +337,11 @@ class FineTuningDeployment:
             train_data=[np.array(i, dtype=np.float32) for i in images],
             train_labels=[np.array(m, dtype=np.int32) for m in masks],
             n_epochs=50,                               # many short epochs, see below
-            nimg_per_epoch=max(1, round(n_steps / 50)),   # images are drawn again when there are fewer
+            nimg_per_epoch=max(1, round(max(n_steps, 5 * len(images)) / 50)),   # drawn at random, few images again and again
             min_train_masks=1,          # the default leaves out images with fewer than 5 masks
             save_path=tempfile.mkdtemp(),   # 1.2 GB per run: copy the file at `path` elsewhere, or delete it
         )
         return models.CellposeModel(pretrained_model=str(path), gpu=True), [float(x) for x in losses]
 ```
 
-**Keep the 50 short epochs; set the length with `n_steps`.** Cellpose 4.2.1.1 raises the learning rate from 0 over the first TEN EPOCHS, however short they are. With 5 epochs a run never reaches the full rate, and with `n_epochs=1` all steps run at rate 0: the model learns nothing, and the status still says `completed`. From 100 epochs on it lowers the rate at the end.
+**Keep the 50 short epochs; set the length with `n_steps`.** With more than 100 images it is about 5 passes over them, as in Model Fine-tune. Cellpose 4.2.1.1 raises the learning rate from 0 over the first TEN EPOCHS, however short they are. With 5 epochs a run never reaches the full rate, and with `n_epochs=1` all steps run at rate 0: the model learns nothing, and the status still says `completed`. From 100 epochs on it lowers the rate at the end.
