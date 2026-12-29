@@ -221,10 +221,13 @@ describe('the split vocabulary, for the two files that moved here', () => {
   });
 
   it('still says what happens when the held-out images are not available', () => {
-    // This sentence was on the page before any of the vocabulary work and said
-    // validation all along, which is what made "test" the odd word out.
+    // The page asks before such a run, and calls the images validation images,
+    // which is what made "test" the odd word out. The two answers are in the
+    // vocabulary file, one for each side of the trainer's limit.
     const finetune = codeOnly(read('Finetune.tsx'));
-    expect(finetune).toContain('internal validation slice');
+    expect(finetune).toContain('No validation images');
+    expect(finetune).toContain('NO_VALIDATION_FEW_IMAGES');
+    expect(finetune).toContain('NO_VALIDATION_HELD_BACK');
     // The validation-reuse sentence moved to the runs view with the run list it
     // belongs to, so this file must no longer carry it.
     expect(finetune).not.toContain('validationReusedSentence');

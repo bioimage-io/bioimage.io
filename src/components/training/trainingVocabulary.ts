@@ -95,7 +95,28 @@ export const SPLIT_CYCLE_HINT = 'Click to cycle: train, validation, unused';
  * being told what will happen, not given a knob.
  */
 export const VALIDATION_FALLBACK_INFO =
-  'Validation images are the ones the run scores itself against while it trains, and they are never trained on. If your split has none, the trainer holds back a fifth of the training images instead.';
+  'Validation images are the ones the run scores itself against while it trains, and they are never trained on. If your split has none and at least 10 training images, the trainer holds back a fifth of them. With fewer, it trains on all of them and measures no quality.';
+
+/** From this many training images on, the trainer holds some back by itself. */
+export const MIN_IMAGES_TO_HOLD_BACK = 10;
+
+/** Asked before a run whose split has no validation images. */
+export const NO_VALIDATION_FEW_IMAGES =
+  'With fewer than 10 training images, the run trains on all of them and measures no quality.';
+export const NO_VALIDATION_HELD_BACK =
+  'The trainer holds back a fifth of the training images and measures the run on those.';
+
+/**
+ * Under the training length while Automatic is chosen. With few images
+ * the trainer makes the epochs longer, not more, so the run still says 5.
+ */
+export const EPOCHS_NOT_SET_WITH_FLOOR =
+  'The trainer takes 5 epochs and makes them longer when there are few images, so that it makes at least 500 training steps.';
+export const EPOCHS_NOT_SET = 'The trainer decides how long to train.';
+
+/** Under a chosen length that trains less than Automatic would. */
+export const fewStepsWarning = (steps: number, automaticHasFloor: boolean): string =>
+  `About ${steps} training steps.${automaticHasFloor ? ' Automatic makes at least 500.' : ''}`;
 
 /** One attempt, singular and plural, for counts. */
 export function runCount(n: number): string {

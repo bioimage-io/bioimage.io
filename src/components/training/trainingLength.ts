@@ -1,3 +1,5 @@
+import { MIN_IMAGES_TO_HOLD_BACK } from './trainingVocabulary';
+
 /**
  * HOW LONG to train, as a choice a biologist can make.
  *
@@ -14,8 +16,8 @@
  * THE NUMBERS ARE EPOCH COUNTS, NOT QUALITY CLAIMS. "Standard" does not mean
  * "this will be good"; it means 20 epochs. The info text says so, because a
  * label that implies a result the page cannot promise is worse than a number.
- * 5 is the trainer's own default for `n_epochs`, which is why Short is 5 and
- * not something rounder.
+ * A form nobody touched sends none of these: the trainer then decides, and
+ * makes at least 500 training steps however few the images are.
  */
 
 export interface TrainingLengthOption {
@@ -33,7 +35,7 @@ export const TRAINING_LENGTHS: TrainingLengthOption[] = [
     id: 'short',
     label: 'Short',
     epochs: 5,
-    about: 'The trainer’s own default. Quickest way to see whether your annotations train at all.',
+    about: 'The quickest way to see whether your annotations train at all.',
   },
   {
     id: 'standard',
@@ -67,4 +69,31 @@ export function lengthForEpochs(raw: string | number | null | undefined): Traini
   const n = Number(raw);
   if (!Number.isFinite(n)) return null;
   return TRAINING_LENGTHS.find((l) => l.epochs === n) ?? null;
+}
+
+/** The steps a run makes at least when no number of epochs is given. */
+export const MIN_TRAINING_STEPS = 500;
+
+/**
+ * About how many steps a run of a chosen length makes, counted as the trainer
+ * counts. A Cellpose epoch is every training image once. micro-SAM draws crops,
+ * at least 100 an epoch. Without validation images the trainer first takes a
+ * fifth away, from 10 images on.
+ */
+export function estimatedSteps(run: {
+  backend: string;
+  epochs: number;
+  trainImages: number;
+  validationImages: number;
+  /** The page shows the number at 1 only, see there. */
+  batchSize: number;
+  samplesPerEpoch: number;
+}): number {
+  const { backend, epochs, trainImages, validationImages, batchSize, samplesPerEpoch } = run;
+  const images =
+    validationImages > 0 || trainImages < MIN_IMAGES_TO_HOLD_BACK
+      ? trainImages
+      : trainImages - Math.round(trainImages * 0.2);
+  const perEpoch = backend === 'cellpose' ? images : samplesPerEpoch || Math.max(100, images);
+  return epochs * Math.ceil(perEpoch / Math.max(1, batchSize));
 }

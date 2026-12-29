@@ -285,7 +285,7 @@ const RunDetail: React.FC<{
           either way. Dropping it with the list would have taken a true
           sentence off the screen and left the curve saying more than it
           knows. */}
-      {run.doc.val_reused_train && (
+      {run.doc.val_reused_train && !run.doc.quality_note && (
         <p className="mt-2 text-xs text-amber-600" data-testid="val-reused">
           {validationReusedSentence(run.nTrainInputs)}
         </p>
@@ -303,6 +303,18 @@ const RunDetail: React.FC<{
           {run.message}
         </div>
       )}
+
+      {[run.doc.length_warning, run.doc.quality_note]
+        .filter((note): note is string => typeof note === 'string' && note !== '')
+        .map((note) => (
+          <div
+            key={note}
+            className="mt-3 p-3 rounded-lg border text-xs bg-amber-50 border-amber-200 text-amber-800"
+            data-testid="run-note"
+          >
+            {note}
+          </div>
+        ))}
 
       {hasLossCurve(series) ? (
         <div className="mt-4">

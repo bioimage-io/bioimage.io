@@ -476,3 +476,27 @@ describe('TrainingRunsView', () => {
     });
   });
 });
+
+describe('what the trainer says about a run with few images', () => {
+  const few: TrainingSessionDoc = {
+    ...MICROSAM,
+    val_reused_train: true,
+    quality_note: 'All 3 images are used for training, so no quality is measured.',
+    length_warning: 'This run makes few training steps.',
+  };
+
+  it('shows both sentences, and does not say the reuse a second time', () => {
+    renderView({ runs: runsFromSessions({ b: few }), selectedId: MICROSAM.session_id });
+    expect(screen.getAllByTestId('run-note').map((n) => n.textContent)).toEqual([
+      few.length_warning,
+      few.quality_note,
+    ]);
+    expect(screen.queryByTestId('val-reused')).toBeNull();
+  });
+
+  it('keeps the reuse sentence for a trainer that sends no note', () => {
+    renderView({ runs: runsFromSessions({ b: { ...few, quality_note: null, length_warning: null } }), selectedId: MICROSAM.session_id });
+    expect(screen.queryByTestId('run-note')).toBeNull();
+    expect(screen.getByTestId('val-reused')).toBeInTheDocument();
+  });
+});

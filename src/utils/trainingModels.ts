@@ -202,7 +202,9 @@ export interface TrainingParamSpec {
  * moment the replica reports it.
  */
 const FALLBACK_PARAM_SPECS: TrainingParamSpec[] = [
-  { name: 'n_epochs', label: 'Epochs', appliesTo: ['microsam', 'cellpose'], type: 'integer', default: 5, min: 1, step: 1 },
+  // No default: the trainer decides, and makes its epochs longer when the images are few.
+  // A 5 written here would outlive the trainer's answer and be sent.
+  { name: 'n_epochs', label: 'Epochs', appliesTo: ['microsam', 'cellpose'], type: 'integer', default: null, min: 1, step: 1 },
   { name: 'batch_size', label: 'Batch size', appliesTo: ['microsam', 'cellpose'], type: 'integer', default: 1, min: 1, step: 1 },
   { name: 'learning_rate', label: 'Learning rate', appliesTo: ['microsam', 'cellpose'], type: 'number', default: 1e-5, min: 0, step: 0.00001 },
   {

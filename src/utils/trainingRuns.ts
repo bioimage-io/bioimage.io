@@ -36,6 +36,10 @@ export interface TrainingSessionDoc {
   model_type?: string | null;
   backend?: string | null;
   message?: string | null;
+  /** Why no quality was measured, in the trainer's words. */
+  quality_note?: string | null;
+  /** The run makes too few training steps, in the trainer's words. */
+  length_warning?: string | null;
   /** Present only on a failure, and long. */
   traceback?: string | null;
   created_at?: number | null;

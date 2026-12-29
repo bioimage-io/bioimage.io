@@ -16,9 +16,15 @@ import {
   RUNS_PAGE,
   TRAINING_METHOD_INFO,
   TRAINING_PAGE,
+  EPOCHS_NOT_SET,
+  EPOCHS_NOT_SET_WITH_FLOOR,
+  fewStepsWarning,
+  MIN_IMAGES_TO_HOLD_BACK,
+  NO_VALIDATION_FEW_IMAGES,
+  NO_VALIDATION_HELD_BACK,
 } from './trainingVocabulary';
 import InfoButton from './InfoButton';
-import { lengthForEpochs, TRAINING_LENGTHS } from './trainingLength';
+import { estimatedSteps, lengthForEpochs, MIN_TRAINING_STEPS, TRAINING_LENGTHS } from './trainingLength';
 import { activeTrainingWorker, useTrainingWorkers } from '../../hooks/useTrainingWorkers';
 import {
   getTrainingServiceOverride,
@@ -540,6 +546,14 @@ const TrainForm: React.FC<TrainFormProps> = ({
   const epochSpec = paramSpecs.find((spec) => spec.name === 'n_epochs') ?? null;
   const selectedLength = lengthForEpochs(epochSpec ? params[epochSpec.name] : null);
   const advancedSpecs = paramSpecs.filter((spec) => spec.name !== 'n_epochs');
+  // Automatic is "send no number". Only a trainer without a default of its own
+  // can be left to decide, and only then does it keep to a minimum of steps. A
+  // trainer that draws samples also takes a number of samples as the word on
+  // the length, and then keeps to none.
+  const automaticOffered = !!epochSpec && epochSpec.default == null;
+  const chosenEpochs = Number((epochSpec && params[epochSpec.name]) || 0);
+  const automaticHasFloor =
+    automaticOffered && (pendingBackend === 'cellpose' || !(params.n_samples ?? '').trim());
 
   // Capabilities land after the first render, so the real field list (and its
   // defaults, which the backend owns) arrives late. Reseed when the set of
@@ -976,6 +990,12 @@ const TrainForm: React.FC<TrainFormProps> = ({
                   One epoch is one pass over your training images, so this sets how long the run
                   takes and how much it can learn. Longer is not automatically better: past a point
                   the model starts fitting the images rather than the structures in them.
+                  {automaticOffered && (
+                    <span className="mt-1.5 block">
+                      <span className="font-medium text-gray-700">Automatic.</span> No number is
+                      set and the trainer decides. It is the choice to keep for a few images.
+                    </span>
+                  )}
                   {TRAINING_LENGTHS.map((l) => (
                     <span key={l.id} className="mt-1.5 block">
                       <span className="font-medium text-gray-700">
@@ -986,13 +1006,29 @@ const TrainForm: React.FC<TrainFormProps> = ({
                   ))}
                 </InfoButton>
               </div>
-              <div className="flex gap-2">
+              {/* Four do not fit side by side on a phone. */}
+              <div className={automaticOffered ? 'grid grid-cols-2 gap-2 sm:flex' : 'flex gap-2'}>
+                {automaticOffered && (
+                  <button
+                    type="button"
+                    aria-pressed={!chosenEpochs}
+                    onClick={() => setParams((prev) => ({ ...prev, [epochSpec.name]: '' }))}
+                    className={`flex-1 px-3 py-2 rounded-lg text-xs font-medium border transition-[background-color,border-color,color,transform] duration-150 ease-out active:scale-[0.97] ${
+                      !chosenEpochs
+                        ? 'bg-purple-50 border-purple-300 text-purple-700'
+                        : 'bg-white border-gray-200 text-gray-600 hover:border-purple-200'
+                    }`}
+                  >
+                    Automatic
+                  </button>
+                )}
                 {TRAINING_LENGTHS.map((option) => {
                   const active = selectedLength?.id === option.id;
                   return (
                     <button
                       key={option.id}
                       type="button"
+                      aria-pressed={active}
                       onClick={() =>
                         setParams((prev) => ({ ...prev, [epochSpec.name]: String(option.epochs) }))
                       }
@@ -1011,11 +1047,30 @@ const TrainForm: React.FC<TrainFormProps> = ({
               {/* A COUNT THAT IS NONE OF THE THREE is shown as what it is,
                   rather than snapped to the nearest chip. That fold
                   still holds the field, so this state is reachable. */}
+              {/* Only at batch size 1. Above it the trainer splits its epochs in a way
+                  this count does not follow, and the number would be far too low. */}
+              {chosenEpochs > 0 && automaticOffered && Number(params.batch_size || 1) <= 1 && readiness.state === 'ready' && (() => {
+                const steps = estimatedSteps({
+                  backend: pendingBackend ?? '',
+                  epochs: chosenEpochs,
+                  trainImages: readiness.train,
+                  validationImages: readiness.test,
+                  batchSize: 1,
+                  samplesPerEpoch: pendingBackend === 'cellpose' ? 0 : Number(params.n_samples) || 0,
+                });
+                return steps < MIN_TRAINING_STEPS ? (
+                  <p className="mt-1 text-[0.65rem] text-amber-700" data-testid="few-steps">
+                    {fewStepsWarning(steps, automaticHasFloor)}
+                  </p>
+                ) : null;
+              })()}
               {!selectedLength && (
                 <p className="mt-1 text-[0.65rem] text-gray-400">
                   {params[epochSpec.name]
                     ? `Set to ${params[epochSpec.name]} epochs under More parameters.`
-                    : 'The trainer will choose the number of epochs.'}
+                    : automaticHasFloor
+                    ? EPOCHS_NOT_SET_WITH_FLOOR
+                    : EPOCHS_NOT_SET}
                 </p>
               )}
             </div>
@@ -1079,6 +1134,7 @@ const TrainForm: React.FC<TrainFormProps> = ({
                       <label htmlFor={`param-${epochSpec.name}`}>{epochSpec.label}</label>
                       <input
                         id={`param-${epochSpec.name}`}
+                        placeholder={epochSpec.default == null ? 'auto' : undefined}
                         type="number"
                         step={epochSpec.step}
                         min={epochSpec.min ?? undefined}
@@ -1172,7 +1228,9 @@ const TrainForm: React.FC<TrainFormProps> = ({
             <div className="p-6">
               <h3 className="text-base font-semibold text-gray-900 mb-1">No validation images</h3>
               <p className="text-sm text-gray-500">
-                Training will fall back to an internal validation slice instead of your held-out images.
+                {readiness.state === 'ready' && readiness.train < MIN_IMAGES_TO_HOLD_BACK
+                  ? NO_VALIDATION_FEW_IMAGES
+                  : NO_VALIDATION_HELD_BACK}{' '}
                 Start anyway?
               </p>
             </div>

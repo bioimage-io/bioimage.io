@@ -588,6 +588,64 @@ describe('the Train page', () => {
     expect(mockSetCheckpoint.mock.calls[0].slice(1, 4)).toEqual([ARTIFACT, 'nuclei', 'first']);
   });
 
+  it.each([
+    ['an untouched form sends no number of epochs', null, undefined],
+    ['a chosen length is sent', /^Short/, 5],
+  ])('%s', async (_name, length, epochs) => {
+    mockListSplits.mockResolvedValue([summary()]);
+    mockStart.mockResolvedValue({ session_id: 's9', status: 'PREPARING' });
+    trainPage(`?label=${LABEL}&split=saved`);
+    const start = await screen.findByRole('button', { name: 'Start training' });
+    if (length) await userEvent.click(screen.getByRole('button', { name: length }));
+    await waitFor(() => expect(start).toBeEnabled());
+    await userEvent.click(start);
+    await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+    expect(mockStart.mock.calls[0][0].n_epochs).toBe(epochs);
+  });
+
+  it.each([
+    [9, /fewer than 10 training images, the run trains on all of them and measures no quality/],
+    [10, /holds back a fifth of the training images/],
+  ])('asks about a split without validation images, truthfully for %s images', async (n, sentence) => {
+    mockListSplits.mockResolvedValue([summary()]);
+    const train = Array.from({ length: n }, (_, i) => ({ stem: `s${i}`, image_url: `https://x/${i}.png`, mask_urls: [] }));
+    mockGetTrainingUrls.mockResolvedValue({ train, test: [] });
+    trainPage(`?label=${LABEL}&split=saved`);
+    const start = await screen.findByRole('button', { name: 'Start training' });
+    expect(screen.getByText(/The trainer takes 5 epochs and makes them longer/)).toBeInTheDocument();
+    await waitFor(() => expect(start).toBeEnabled());
+    await userEvent.click(start);
+    const dialog = await screen.findByRole('dialog', { name: 'No validation images' });
+    expect(dialog).toHaveTextContent(sentence);
+    expect(mockStart).not.toHaveBeenCalled();
+  });
+
+  it('starts on Automatic, warns about a length with fewer steps, and goes back', async () => {
+    mockListSplits.mockResolvedValue([summary()]);
+    mockStart.mockResolvedValue({ session_id: 's9', status: 'PREPARING' });
+    const train = [{ stem: 'a', image_url: 'https://x/a.png' }, { stem: 'b', image_url: 'https://x/b.png' }];
+    mockGetTrainingUrls.mockResolvedValue({ train, test: [{ stem: 'c', image_url: 'https://x/c.png' }] });
+    trainPage(`?label=${LABEL}&split=saved`);
+    const start = await screen.findByRole('button', { name: 'Start training' });
+    await waitFor(() => expect(start).toBeEnabled());
+    const automatic = screen.getByRole('button', { name: 'Automatic' });
+    expect(automatic).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByTestId('few-steps')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: /^Standard/ }));
+    expect(screen.getByTestId('few-steps')).toHaveTextContent('About 40 training steps. Automatic makes at least 500.');
+    // Above batch size 1 the number would be wrong, so there is none.
+    await userEvent.click(screen.getByRole('button', { name: 'More parameters' }));
+    const batch = screen.getByLabelText('Batch size');
+    await userEvent.clear(batch);
+    await userEvent.type(batch, '4');
+    expect(screen.queryByTestId('few-steps')).toBeNull();
+    await userEvent.click(automatic);
+    expect(screen.queryByTestId('few-steps')).toBeNull();
+    await userEvent.click(start);
+    await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+    expect(mockStart.mock.calls[0][0].n_epochs).toBeUndefined();
+  });
+
   describe('links from before the split had its own page', () => {
     beforeEach(() => mockListSplits.mockResolvedValue([summary(), summary('second'), NUCLEI]));
 
