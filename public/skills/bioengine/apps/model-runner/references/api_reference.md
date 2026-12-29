@@ -533,7 +533,7 @@ Pass `return_download_url=True` when you want **one** shape always. That is the 
 | `weights_format` | `str \| null` | No | `null` | Preferred weights format |
 | `default_blocksize_parameter` | `int \| null` | No | `null` | Override tiling block size |
 | `sample_id` | `str` | No | `"sample"` | Request identifier for logging |
-| `cache` | `"skip" \| "check" \| "reuse"` | No | `"check"` | Model-cache policy. `check` (default) compares a published model with the zoo at most once a minute and reloads only if it changed, so for up to one minute after a new version is published the answer may still come from the version before; `skip` forces a full re-download/reload even if warm, and is the way to be sure of the newest version; `reuse` trusts the local cache / warm model with no round-trip. Reload timing surfaces in the `model_download` stage of `get_infer_status`. |
+| `cache` | `"skip" \| "check" \| "reuse"` | No | `"check"` | Model-cache policy. `check` (default) compares a published model with the zoo at most once a minute and reloads only if it changed, so for up to one minute after a new version is published the answer may still come from the version before; `skip` forces a full re-download/reload even if warm, and is the way to be sure of the newest version; `reuse` trusts the local cache / warm model with no round-trip. Only for a model that nobody else is running or testing: `skip` takes the files away from their job, which then fails. Reload timing surfaces in the `model_download` stage of `get_infer_status`. |
 
 ### Input Types
 
@@ -738,7 +738,7 @@ Run the official bioimage.io test suite on a model.
 |------|------|----------|---------|-------------|
 | `model_id` | `str` | **Yes** | — | Model identifier |
 | `stage` | `bool` | No | `false` | Test the staged version instead of the published one; report lands in the `staged/` slot. **Only for a model the user owns.** Testing someone else's draft produces a report about weights its author has not published, filed against their model. Leave it at the default for every model that is not the user's. |
-| `cache` | `"skip" \| "check" \| "reuse"` | No | `"check"` | Model-cache policy (same values as `infer`). `check` (default) re-downloads only if the artifact changed and re-runs the test; `skip` forces a fresh download + re-test, bypassing cached results; `reuse` trusts the cached package and any cached report. |
+| `cache` | `"skip" \| "check" \| "reuse"` | No | `"check"` | Model-cache policy (same values as `infer`). `check` (default) re-downloads only if the artifact changed and re-runs the test; `skip` forces a fresh download + re-test, bypassing cached results; `reuse` trusts the cached package and any cached report. Only for a model that nobody else is running or testing: `skip` takes the files away from their job, which then fails. |
 | `custom_environment` | `bool` | No | `false` | If `true`, run inside the conda env declared by the model's own weights `dependencies` (built via `mamba`, **cached** on the shared PVC and LRU-evicted — not deleted per call). Test-only: `infer()` always uses the shared venv. If `false`, run in the RuntimeApp's shared venv — the same one that serves `infer()`. |
 
 ### Usage

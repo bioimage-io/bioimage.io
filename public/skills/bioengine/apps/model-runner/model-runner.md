@@ -161,7 +161,7 @@ Submit and poll with this one object: a request id is known only where it was gi
 
 The **CLI form `bioengine call bioimage-io/model-runner <method>`** works as written — the short id needs no resolution and no `BIOENGINE_WORKER_SERVICE_ID`. Set that variable, or pass a per-replica id, only when you want a specific replica.
 
-If the user has their own worker, the same recipe applies — substitute their workspace and worker client_id.
+If the user has their own worker, the same recipe applies — substitute their workspace.
 
 ## CLI reference
 
@@ -1208,7 +1208,8 @@ bioengine call bioimage-io/model-runner validate --args '{"rdf_dict": {"type": "
 # test is asynchronous: submit returns a test_run_id, then poll get_test_status.
 RUN=$(bioengine call bioimage-io/model-runner test --args '{"model_id": "ambitious-ant"}' --json)
 bioengine call bioimage-io/model-runner get_test_status --args "{\"test_run_id\": $RUN}" --json
-# cache="skip" forces a fresh package download + re-test ("check" default re-downloads only if the
+# cache="skip" (only while nobody else runs or tests this model: it takes their files away, and
+# their run fails) forces a fresh package download + re-test ("check" default re-downloads only if the
 # artifact changed; "reuse" trusts the cached package and report):
 bioengine call bioimage-io/model-runner test --args '{"model_id": "ambitious-ant", "cache": "skip"}' --json
 ```

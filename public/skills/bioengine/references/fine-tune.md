@@ -8,7 +8,7 @@ Read this when: the user wants a better segmentation model than an off-the-shelf
 - **From 10 annotated images on, hold out** 20 %, at least 3, as the intake says. Keep them out of `start_training` entirely: not in `train_images`, and not in `val_images` either. Train on the rest; score on the held-out images only. (Below 10 images in `train_images` the app holds none back for validation. The comparison on your held-out images still stands.)
 - **Fewer than 10: train on all of them**, and compare as in [Few annotated images](#few-annotated-images).
 - **Labels are dense instance masks**: a 2-D integer map, one id per object, every object in the image annotated. `.tif`, `.png`, `.npy`, or a `.geojson` FeatureCollection of polygons in image pixels `(x, y)` with the origin at the top-left and y increasing downward. A y-up GeoJSON rasterises mirrored and trains on wrong masks without any error: flip y before uploading. Masks from the browser annotation page are RGB-packed PNGs, not label images: decode them with `decode_mask` ([annotation.md § Read the masks back](annotation.md#read-the-masks-back)) and pass the arrays. Passed as they are, preflight refuses them with `label is not 2-D`.
-- **Outline every cell in the region that trains. If time is short, outline a small region completely and crop the image (and its mask) to it.** A blank part with cells in it teaches the model to miss them. Look at each image with its mask before you train, and ask the user about blank parts that hold cells. Measured as F1 at IoU 0.5 with Cellpose-SAM, three training images and simulated faults, mean of 14 image sets:
+- **Outline every cell in the region that trains, also the faint, small and crowded ones. If time is short, outline a small region completely and crop the image (and its mask) to it.** A blank part with cells in it teaches the model to miss them, and a kind of cell that is always left out is the kind that the model learns to miss, while the overall F1 hardly shows it. Look at each image with its mask before you train, and ask the user about blank parts that hold cells. Measured as F1 at IoU 0.5 with Cellpose-SAM, three training images and simulated faults, mean of 14 image sets:
 
   | Training images | Result |
   |---|---|
@@ -17,7 +17,7 @@ Read this when: the user wants a better segmentation model than an off-the-shelf
   | 10 % of the cells without an outline, at random | 0.03 below complete annotation |
   | 30 % of the cells without an outline, at random | 0.14 below complete annotation, nearly the whole gain of the training |
 
-  Not tested: other models, more images, and the cells people really overlook (faint, small, crowded).
+  With micro-SAM the blank rest did harm as well, and cropping repaired only a part of it. Not tested: more images, and annotation by real people.
 - No annotations yet: see [annotation.md](annotation.md) to have the user annotate in the browser.
 - A model family this app does not train: see [add-trainer.md](add-trainer.md).
 - Several sites training one model without sharing their images: see [community-training.md](community-training.md).
@@ -31,6 +31,8 @@ With fewer than 10 images the app trains on every one and measures no quality; i
 3. **By eye.** Show the user the outlines of both models on images that did not train. This is no measurement: report it as the user's judgement.
 
 **Keep the untouched model when the tuned one is not better.** Trained on ONE image, a model can get worse. From three images on, training helped on most of the image sets we tried, not on all, and it brings little where the untouched model already does well. Say how few images the comparison rests on.
+
+**Compare like with like.** Give both models the same settings (thresholds, image size), and choose no setting on the images that score them. An untouched model whose thresholds were picked on the same three images looks better than it is beside a tuned one that never saw its test image.
 
 ## Connect
 
@@ -50,7 +52,7 @@ trainable = [m["model_type"] for m in caps["models"]
              if m["trainable"] and not m["model_type"].endswith("-interactive")]  # those cannot segment
 ```
 
-Each entry carries `model_type`, `backend`, `min_gpu_memory_mb`, `trainable` and a `reason`. The `start_training` default, `vit_l_lm`, needs about 24 GB and is not trainable on a 16 GB GPU, so choose from `trainable`. For nuclei and cells in light microscopy, `cpsam` or `vit_b_lm` are the usual choices.
+Each entry carries `model_type`, `backend`, `min_gpu_memory_mb`, `trainable` and a `reason`. The `start_training` default, `vit_l_lm`, needs about 24 GB and is not trainable on a 16 GB GPU, so choose from `trainable`. For nuclei and cells in light microscopy, start with Cellpose-SAM (`cpsam`): comparing other models first brought nothing in our tests ([screen-models.md § 2](screen-models.md#2-build-the-candidate-list)). For electron microscopy or other special images, compare models.
 
 ## 2. Check the data (`preflight_training_dataset`)
 

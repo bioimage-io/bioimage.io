@@ -30,8 +30,10 @@ Scoring needs one instance-label array per held-out image: `0` is background and
 
 1. Score **Cellpose-SAM** on about three annotated images.
 2. If it meets the threshold, keep it. Do not search further.
-3. If it scores poorly, look at its outlines and at the channels you sent ([run-models.md § 3](run-models.md#3-shape-the-input-to-what-the-model-declares)): a wrong channel mix looks like a bad model. Then score the other general models below on the same images.
-4. If none meets the threshold, fine-tune on the user's annotated images ([fine-tune.md](fine-tune.md)). With fewer than 10, all of them train, and the comparison needs a further one or another way: [fine-tune.md § Few annotated images](fine-tune.md#few-annotated-images).
+3. If it scores poorly, look at its outlines and at the channels you sent ([run-models.md § 3](run-models.md#3-shape-the-input-to-what-the-model-declares)): a wrong channel mix looks like a bad model. Then take one of two ways:
+   - **You will fine-tune: start with Cellpose-SAM** ([fine-tune.md](fine-tune.md)) and skip the comparison. In our tests, picking the best of ten models on three annotated images and then fine-tuning it was no better than fine-tuning Cellpose-SAM straight away. This does not show that Cellpose-SAM is the best model to fine-tune: our training settings were worked out on it, and for electron microscopy the question is open.
+   - **You will not fine-tune, or the images are special, such as electron microscopy:** score the other general models below on the same images.
+4. If none meets the threshold, fine-tune on the user's annotated images. With fewer than 10, all of them train, and the comparison needs a further one or another way: [fine-tune.md § Few annotated images](fine-tune.md#few-annotated-images).
 
 Searching the whole zoo is **not** the default. Add a specialist only when its description names exactly the user's structure (and image type), or when the user asks for a wide search. Restoration and denoising have no general model here: search for those.
 
@@ -155,6 +157,8 @@ done
 `--pred` and `--truth` are directories holding one label array per image with matching stems. The script prints the per-image F1 and the mean. Without `--goal` it judges nothing, which is what a baseline needs. Add `--goal <value> --planned <n held-out images>` to have it print the report lines and exit 1 when the goal is not met. `--planned` is per model. When the goal is to beat a baseline model, pass the baseline's score with `--beat`: a tie is then not met (interface: `python scripts/score.py --help`). For denoising, use `score.py restore --metric psnr` or `--metric ssim` against the clean targets.
 
 Rank models by the mean of the intake metric over the held-out images. If the user wants the stricter view as well, report mAP (the mean F1 over IoU thresholds 0.1 to 0.95 in steps of 0.05) as a second column. Do not replace the intake metric with it.
+
+**A small difference is no ranking.** On ONE set of 6 to 20 images, two models whose mean F1 differs by less than about 0.05 cannot be ranked: mirroring the images, which should change nothing, moved such differences by that much in some cases. Say "cannot be ranked", not "equally good", and choose by something else, such as the outlines, speed or licence. With 3 images even a larger difference can be chance. This is a rule of thumb for one set. It does not hold for means over many sets.
 
 ## 5. Report
 

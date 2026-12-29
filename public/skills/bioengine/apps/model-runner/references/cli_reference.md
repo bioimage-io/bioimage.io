@@ -103,7 +103,7 @@ Supported `file_type` values for `get_upload_url`: `.npy`, `.png`, `.tiff`/`.tif
 | `weights_format` | str \| null | null | `pytorch_state_dict` / `torchscript` / `onnx` / `tensorflow_saved_model`; auto if null. |
 | `default_blocksize_parameter` | int \| null | null | Override tiling block size (tiled models only). |
 | `return_download_url` | bool | false | Return presigned S3 URLs instead of raw arrays. Refused by a Model Runner deployed without a token. |
-| `cache` | `skip`\|`check`\|`reuse` | `check` | Model-cache policy. `check` looks for a new version at most once a minute and re-downloads only then; `skip` forces a full re-download/reload; `reuse` trusts the local cache / warm model. |
+| `cache` | `skip`\|`check`\|`reuse` | `check` | Model-cache policy. `check` looks for a new version at most once a minute and re-downloads only then; `skip` forces a full re-download/reload; `reuse` trusts the local cache / warm model. Only for a model that nobody else is running or testing: `skip` takes the files away from their job, which then fails. |
 
 ## `test` parameters
 
@@ -111,7 +111,7 @@ Supported `file_type` values for `get_upload_url`: `.npy`, `.png`, `.tiff`/`.tif
 |---|---|---|---|
 | `model_id` | str | — | Model nickname. |
 | `stage` | bool | false | Test the staged version; report lands in the `staged/` slot. **Only for a model the user owns** — a draft is unpublished work by its author, and a report on it is filed against their model. |
-| `cache` | `skip`\|`check`\|`reuse` | `check` | Model-cache policy (same values as `infer`). `check` re-downloads + re-tests only if the artifact changed; `skip` forces a fresh download + re-test; `reuse` trusts the cached package and report. |
+| `cache` | `skip`\|`check`\|`reuse` | `check` | Model-cache policy (same values as `infer`). `check` re-downloads + re-tests only if the artifact changed; `skip` forces a fresh download + re-test; `reuse` trusts the cached package and report. Only for a model that nobody else is running or testing: `skip` takes the files away from their job, which then fails. |
 | `custom_environment` | bool | false | Run inside the model's declared `dependencies` conda env (test-only; env cached on the shared PVC, LRU-evicted). **Needs `mamba` or `conda` on the replica's image; refused by name when neither is present — see the note above.** |
 
 ## Environment variables

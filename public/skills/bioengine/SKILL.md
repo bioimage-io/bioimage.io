@@ -3,7 +3,7 @@ name: bioengine
 description: Run, screen, fine-tune and build bioimage analysis on BioEngine. Use when asked to segment, count, restore or track cells (also live, during acquisition) in images with BioImage Model Zoo models, to rank models on annotated images or by eye in a gallery of raw images, to fine-tune a model, to build and deploy a BioEngine app, or to set up a BioEngine worker.
 license: MIT
 metadata:
-  version: "1.9.23"
+  version: "1.9.24"
   cli-package: bioengine[cli] (pip install "bioengine[cli] @ git+https://github.com/aicell-lab/bioengine.git")
 ---
 
@@ -60,7 +60,7 @@ Metric:  instance F1 at IoU 0.5
 
 ## 2. Pick the task, then read one file
 
-**Which segmentation model:** start with a general one, Cellpose-SAM for cells and nuclei, scored on about three annotated images. If it scores well, keep it. If not, try the other general models, then fine-tune. Do not search the whole zoo by default: [screen-models.md](references/screen-models.md), section 2.
+**Which segmentation model:** start with a general one, Cellpose-SAM for cells and nuclei, scored on about three annotated images. If it scores well, keep it. If not, and annotated images are there to fine-tune on, fine-tune Cellpose-SAM without comparing other models first. Compare the other general models when nothing will be fine-tuned, or for special images such as electron microscopy. Do not search the whole zoo by default: [screen-models.md](references/screen-models.md), section 2.
 
 | the user wants to | read |
 |---|---|

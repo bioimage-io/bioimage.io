@@ -29,7 +29,7 @@ The only RPC method is `get_service_url()`, for clients that have an RPC handle 
 ```python
 from hypha_rpc import connect_to_server
 
-server = await connect_to_server({"server_url": "https://hypha.aicell.io", "token": "<HYPHA_TOKEN>"})
+server = await connect_to_server({"server_url": "https://hypha.aicell.io"})   # no token needed
 # Resolve the concrete per-replica id. Do NOT ask for "bioimage-io/omezarr-view":
 # that is a workspace-wide match for the name on ANY client, and a healthy
 # deployment of this app has TWO services under that name, so it raises
@@ -41,20 +41,8 @@ server = await connect_to_server({"server_url": "https://hypha.aicell.io", "toke
 # bioimage-io/omezarr-view:omezarr-view, whose only method is `serve`, and the
 # `bioengine-app` service on the worker's per-replica client, which is the one
 # that carries get_service_url. So the stable id does not have the method and
-# the id that has it is not stable, which is why this resolves via the worker.
-# Same two steps as every other app: resolve a worker, then ask it. See
-# ../references/service_ids.md for worker_service_id(), which you paste in.
-worker = await server.get_service(worker_service_id("bioimage-io", "bioengine-worker-kth"))
-# ⚠ worker 0.16.167+: an entry the worker could not READ has no service_ids,
-#   so reaching straight into them raises KeyError on an app that may be running
-#   fine. A KeyError here is NOT evidence the app is stopped.
-entry = (await worker.get_app_status(None))["omezarr-view"]
-if entry["status"] == "STATUS_UNAVAILABLE":
-    raise RuntimeError(f"the worker could not read omezarr-view: {entry['message']}")
-sid = entry["service_ids"]["websocket_service_id"]
-if not sid:                                          # RUNNING, but Hypha has lost its registration
-    raise RuntimeError("omezarr-view is not registered with Hypha right now: ask again in a minute")
-svc = await server.get_service(sid)
+# the id that has it is not stable. The star finds it on whichever public worker runs the app.
+svc = await server.get_service("bioimage-io/bioengine-worker-*:omezarr-view")
 info = await svc.get_service_url()
 # {'service_url': 'https://hypha.aicell.io/bioimage-io/apps/omezarr-view:omezarr-view', ...}
 ```
