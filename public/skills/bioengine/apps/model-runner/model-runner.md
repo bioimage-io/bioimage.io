@@ -6,14 +6,14 @@ Inference and discovery service for [BioImage.IO Model Zoo](https://bioimage.io)
 >
 > On **older workers** (before 2.11.2) this runner's runtime shipped Cellpose 4 only and rejected Cellpose-3 models. Workers are pinned and roll independently, so check the worker's deployed version before assuming which behaviour you get.
 >
-> **A grayscale image is refused by the Cellpose 4 models: put it in the first of three channels.** Cellpose-SAM (`idealistic-eagle`) declares its channel axis as `min=3, max=3`, so a single-channel array is rejected before inference starts, at any image size. A large share of real microscopy is single-channel, so this is the most common input failure, and it is a *different* axis from the size gotcha below. For a grayscale image use the first channel and leave the other two empty, as Cellpose itself does. On most images it makes no difference; on some unstained cells copying the channel cost 0.03 to 0.13 F1.
+> **A grayscale image is refused by the Cellpose 4 models: fill three channels, and how depends on the model.** Cellpose-SAM (`idealistic-eagle`) declares its channel axis as `min=3, max=3`, so a single-channel array is rejected before inference starts, at any image size. A large share of real microscopy is single-channel, so this is the most common input failure, and it is a *different* axis from the size gotcha below. For Cellpose-SAM put a grayscale image into the first channel and leave the other two empty, as Cellpose itself does. On most images it makes no difference; on some unstained cells copying the channel cost 0.03 to 0.13 F1 (measured with Cellpose's own program, not through Model Runner).
 >
 > ```python
 > import numpy as np                               # g: a 2-D grayscale image (y, x)
-> x = np.stack([g, 0 * g, 0 * g])[None].astype("float32")   # (1, 3, y, x) for Cellpose-SAM and Cellpose-DINO
+> x = np.stack([g, 0 * g, 0 * g])[None].astype("float32")   # (1, 3, y, x) for Cellpose-SAM
 > ```
 >
-> **The same for Cellpose-DINO** (`famous-sheep`, `passionate-bug`), even where their descriptions still say to copy the channel. **The opposite for micro-SAM**, which was trained on copies: send one plane to Model Fine-tune and the app copies it. Measured with the weights of `idealistic-eagle` and `famous-sheep` and with micro-SAM `vit_l_lm`. Not measured, taken to follow their family: `passionate-bug` and the other sizes of micro-SAM. For any other model with three channels read its description. The runner's refusal may still suggest `np.repeat`: do not follow that for the Cellpose models. The runner does not fill channels for you, because a mask is used as a measurement: record what you sent.
+> **The opposite for the Cellpose-DINO models** `famous-sheep` and `passionate-bug`: copy the channel three times, as their descriptions say, `np.repeat(g[None, None], 3, axis=1)`. In a test with nuclei through Model Runner both lost cells with empty channels. **micro-SAM** also wants copies: send one plane to Model Fine-tune and the app copies it. For any other model with three channels read its description. The runner's refusal may still suggest `np.repeat`: do not follow that for Cellpose-SAM. The runner does not fill channels for you, because a mask is used as a measurement: record what you sent.
 >
 > Four Cellpose-3 models declare a **fixed** size for input and output. A smaller and a larger array are both refused before inference starts, which looks like a loading failure but is not: `famous-fish` accepts exactly 565x807, `happy-elephant` 1024x1024, `merry-gorilla` 1440x1920, `thoughtful-chipmunk` 1680x1475. Pad or tile to that size.
 
@@ -1699,14 +1699,17 @@ ch = next((a for a in rdf["inputs"][0]["axes"] if a.get("type") == "channel"), N
 need = len(ch.get("channel_names") or []) if ch else None     # 3 for Cellpose-SAM
 ```
 
-**What to put into the other channels depends on the model.** For Cellpose-SAM and Cellpose-DINO: use the first channel and leave the other two empty, as Cellpose itself does. On most images it makes no difference; on some unstained cells copying the channel cost 0.03 to 0.13 F1.
+**What to put into the other channels depends on the model.** For Cellpose-SAM: put a grayscale image into the first channel and leave the other two empty, as Cellpose itself does. On most images it makes no difference; on some unstained cells copying the channel cost 0.03 to 0.13 F1 (measured with Cellpose's own program, not through Model Runner). For Cellpose-DINO: copy it.
 
 ```python
 g = arr1.astype("float32")                             # 2-D, (y, x)
-x = np.stack([g, 0 * g, 0 * g])[None]                  # idealistic-eagle, famous-sheep, passionate-bug
+if model_id == "idealistic-eagle":                     # Cellpose-SAM
+    x = np.stack([g, 0 * g, 0 * g])[None]
+elif model_id in ("famous-sheep", "passionate-bug"):   # Cellpose-DINO
+    x = np.repeat(g[None, None], 3, axis=1)
 ```
 
-micro-SAM wants the opposite, the channel copied; Model Fine-tune does that for you when you send one plane. Which models this was measured with: [run-models.md § 3](../../references/run-models.md#3-shape-the-input-to-what-the-model-declares).
+micro-SAM wants the channel copied, too; Model Fine-tune does that for you when you send one plane.
 For another model with three channels, its description decides. Record which one you used beside the result.
 
 If your single channel means something specific — one stain, one wavelength — a model that wants

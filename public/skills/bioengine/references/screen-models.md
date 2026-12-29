@@ -66,8 +66,9 @@ async def general_masks(mr, ft, model, img, **kwargs):
     else:                                                       # Cellpose 4: at least 256, a multiple of 8
         H, W, channels = max(256, h + -h % 8), max(256, w + -w % 8), 3
     x = np.pad(img, ((0, H - h), (0, W - w)), mode="reflect")
-    x = np.repeat(x[None, None], channels, axis=1).astype("float32")
-    x[:, 1:] = 0                                                # Cellpose 4: the image in the first channel only
+    x = np.repeat(x[None, None], channels, axis=1).astype("float32")   # Cellpose-DINO: three copies
+    if model == "idealistic-eagle":                             # Cellpose-SAM: the image in the first
+        x[:, 1:] = 0                                            # channel only, as Cellpose itself does
     res = await run_infer(mr, model, await send(mr, x), **kwargs)
     return np.squeeze(next(iter(res.values())))[:h, :w].astype("int32")
 ```
