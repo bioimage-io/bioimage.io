@@ -3,7 +3,7 @@ name: bioengine
 description: Run, screen, fine-tune and build bioimage analysis on BioEngine. Use when asked to segment, count, restore or track cells (also live, during acquisition) in images with BioImage Model Zoo models, to rank models on annotated images or by eye in a gallery of raw images, to fine-tune a model, to build and deploy a BioEngine app, or to set up a BioEngine worker.
 license: MIT
 metadata:
-  version: "1.9.24"
+  version: "1.9.25"
   cli-package: bioengine[cli] (pip install "bioengine[cli] @ git+https://github.com/aicell-lab/bioengine.git")
 ---
 
@@ -89,7 +89,7 @@ Metric:  instance F1 at IoU 0.5
 - **Service ids**: check what an id reaches with `bioengine call <id> --list-methods` before calling. Resolve per-worker ids at run time, never hardcode them. **Never build one id from another**: the worker name inside an app's id can be an old one. A worker: its stable part and a star, `'bioimage-io/bioengine-worker-kth-*:bioengine-worker'` (in quotes in a shell). An app: its short id, or `get_app_status`. More: [service_ids.md](references/service_ids.md).
 - **Description and parameters of one method: read them before the first call.** Command line: `bioengine call <id> <method> --help` (from 0.16.207; an older one prints only its general help: install again). Python: `svc = await server.get_service("<id>")`, then `print(svc.<method>.__schema__)`. `__doc__` and `help()` can be empty. With `get_service_info`, call `.toDict()` on the result before `json.dumps`, which otherwise can fail with `'ObjectProxy' object is not callable`.
 
-- **Download large files past the shared Hypha server.** A file of a published model or a public artifact above about 1 MB: add `?use_proxy=false` to its address (`curl -L`, `httpx.get(url, follow_redirects=True)`; `get_file(..., use_proxy=False)`), and it comes straight from the store. For everything else, and where the store cannot be reached, send the header `Accept-Encoding: identity`: `requests`, `httpx` and `curl --compressed` ask for gzip, and the server then spends its one core on files that hardly shrink. Python's `urllib` sends it by itself.
+- **Download large files past the shared Hypha server.** A file of a published model or a public artifact that can be 10 MB or larger, such as weights: add `?use_proxy=false` to its address (`curl -L`, `httpx.get(url, follow_redirects=True)`; `get_file(..., use_proxy=False)`), and it comes straight from the store. For a small file the redirect costs the server as much as the file, so leave it out there. For everything else, and where the store cannot be reached, send the header `Accept-Encoding: identity`: `requests`, `httpx` and `curl --compressed` ask for gzip, and the server then spends its one core on files that hardly shrink. Python's `urllib` sends it by itself.
 
 ### Token
 
