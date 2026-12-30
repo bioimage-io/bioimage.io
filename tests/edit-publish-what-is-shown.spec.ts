@@ -1572,7 +1572,7 @@ test('maintainers get their rights with the publish and lose them again, and a n
   expect(await published(page, 'old.onnx')).toBeNull();
 });
 
-test('what the page reads for itself is not counted as a download, a download is', async ({ page }) => {
+test('what the page reads for itself is not counted as a download or a view, a download is', async ({ page }) => {
   const yaml = (version: string) => yamlOf(['weights:', '  onnx:', '    source: weights.onnx'], version).replace('type: generic', 'type: model');
   await edit(page, () => ({ 'rdf.yaml': yaml('0.1.0'), 'weights.onnx': 'W1' }), { type: 'model' });
   // Every file counts here, so that no reading goes unseen. For a model of the zoo it is the weights.
@@ -1580,8 +1580,11 @@ test('what the page reads for itself is not counted as a download, a download is
     const { config } = await am.read({ artifact_id: id, silent: true, _rkwargs: true });
     await am.edit({ artifact_id: id, config: { ...config, download_weights: Object.fromEntries(files.map((name: string) => [name, 1])) }, _rkwargs: true });
   }, { files: ['rdf.yaml', 'weights.onnx', 'notes.txt', 'keep.txt'] });
-  const downloads = () => onServer(page, async (am, { id }) => (await am.read({ artifact_id: id, silent: true, _rkwargs: true })).download_count as number);
-  const before = await downloads();
+  const counts = () => onServer(page, async (am, { id }) => {
+    const { download_count: downloads, view_count: views } = await am.read({ artifact_id: id, silent: true, _rkwargs: true });
+    return { downloads, views } as { downloads: number; views: number };
+  });
+  const before = await counts();
   await page.evaluate(() => { window.location.hash = '/about'; });
   await expect(page.getByText('rdf.yaml', { exact: true })).toHaveCount(0, { timeout: 30000 });
   await open(page);
@@ -1590,9 +1593,11 @@ test('what the page reads for itself is not counted as a download, a download is
   await typeAtEnd(page, '!');
   await give(page, 'rdf.yaml', yaml('0.2.0'), true);
   await publish(page);
+  const after = await counts();
+  expect(after, 'the page itself').toEqual(before);
   expect(await versions(page), 'the weights were carried over into a new version').toHaveLength(2);
   expect(await published(page, 'weights.onnx')).toBe('W1');
-  expect(await downloads() - before, 'counted by the page, one is the line above').toBe(1);
+  expect((await counts()).downloads - after.downloads, 'a download, by the line above').toBe(1);
 });
 
 test('an added file opens and can be taken out again, and a replaced one shows its new text', async ({ page }) => {

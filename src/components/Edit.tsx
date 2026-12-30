@@ -876,6 +876,7 @@ const Edit: React.FC<EditProps> = ({ isCommenting }) => {
       const fresh = await liveManager.read({
         artifact_id: artifactId,
         version: 'stage',
+        silent: true,
         _rkwargs: true
       });
       return (fresh?.manifest as Record<string, any>) || fallback;
@@ -886,7 +887,8 @@ const Edit: React.FC<EditProps> = ({ isCommenting }) => {
   };
 
   // Whatever this page reads for itself is `silent`. The server counts every address that it gives for a file of
-  // weights as a download, and a file that is carried over is read in many pieces.
+  // weights as a download, and a file that is carried over is read in many pieces. It counts a view for each
+  // look at the record.
 
   /** A file of a published version, to be copied into a new one without holding it in the browser. */
   const publishedFile = async (path: string, version?: string) => {
@@ -942,7 +944,7 @@ const Edit: React.FC<EditProps> = ({ isCommenting }) => {
    */
   const syncConfig = async (downloadWeights?: Record<string, number>): Promise<void> => {
     try {
-      const current = await keepTrying<any>(() => liveManager.read({ artifact_id: artifactId, stage: true, _rkwargs: true }));
+      const current = await keepTrying<any>(() => liveManager.read({ artifact_id: artifactId, stage: true, silent: true, _rkwargs: true }));
       if (!current.staging) return;
       const config = (current.config as Record<string, any>) || {};
       const contributors = buildContributorPermissions(
@@ -1088,9 +1090,9 @@ const Edit: React.FC<EditProps> = ({ isCommenting }) => {
    * minutes. Without the version that was being prepared, the same calls would go to the PUBLISHED one.
    */
   const lookAtServer = async (): Promise<{ versions: any[]; hasUnpublished: boolean; changed: string | null }> => {
-    const versions: any[] = (await liveManager.read({ artifact_id: artifactId, _rkwargs: true }) as any)?.versions ?? [];
+    const versions: any[] = (await liveManager.read({ artifact_id: artifactId, silent: true, _rkwargs: true }) as any)?.versions ?? [];
     // Not from the page: it was loaded a while ago, and a failed publish may have thrown away what was there.
-    const staging = (await liveManager.read({ artifact_id: artifactId, version: 'stage', _rkwargs: true }) as any)?.staging;
+    const staging = (await liveManager.read({ artifact_id: artifactId, version: 'stage', silent: true, _rkwargs: true }) as any)?.staging;
     const look = { versions, hasUnpublished: Boolean(staging), changed: null };
     if (preparesNewVersion !== Boolean(staging?.some?.((entry: any) => entry?._intent === 'new_version'))) {
       return { ...look, changed: CHANGED_ELSEWHERE };
@@ -1389,7 +1391,7 @@ const Edit: React.FC<EditProps> = ({ isCommenting }) => {
         files: checksums,
         // Not readLatestManifest: that answers a lost connection with the page's older copy, and that would
         // then be published over what the server holds.
-        record: (await keepTrying<any>(() => liveManager.read({ artifact_id: artifactId, version: 'stage', _rkwargs: true })))?.manifest ?? {},
+        record: (await keepTrying<any>(() => liveManager.read({ artifact_id: artifactId, version: 'stage', silent: true, _rkwargs: true })))?.manifest ?? {},
         sha256: calculateSHA256,
       });
       record = settled.record;
@@ -1487,7 +1489,7 @@ const Edit: React.FC<EditProps> = ({ isCommenting }) => {
       keepsStaged: confirm.preparesNew,
       ...(confirm.preparesNew ? {
         isStaged: async (path: string) => isInPreparedVersion((await keepTrying<any>(() =>
-          liveManager.read({ artifact_id: artifactId, version: 'stage', _rkwargs: true })))?.staging, path),
+          liveManager.read({ artifact_id: artifactId, version: 'stage', silent: true, _rkwargs: true })))?.staging, path),
       } : {}),
       sendFile,
       // An upload that was cut off ends with a success as well. Better no publish than a short file.
@@ -1669,6 +1671,7 @@ const Edit: React.FC<EditProps> = ({ isCommenting }) => {
       const artifact = await artifactManager.read({
         artifact_id: artifactId,
         version: currentVersion,
+        silent: true,
         _rkwargs: true
       });
       if (isOvertaken()) return;
@@ -1692,6 +1695,7 @@ const Edit: React.FC<EditProps> = ({ isCommenting }) => {
       try {
         const collection = await artifactManager.read({
           artifact_id: 'bioimage-io/bioimage.io',
+          silent: true,
           _rkwargs: true
         });
 
@@ -1740,6 +1744,7 @@ const Edit: React.FC<EditProps> = ({ isCommenting }) => {
         const staged = await artifactManager.read({
           artifact_id: artifactId,
           version: 'stage',
+          silent: true,
           _rkwargs: true
         });
         if (isOvertaken()) return;
@@ -2155,7 +2160,7 @@ const Edit: React.FC<EditProps> = ({ isCommenting }) => {
   const recordToSave = async (): Promise<Record<string, any>> => {
     // Not readLatestManifest: that answers a lost connection with the page's older copy, and that
     // would then be written over what the server holds.
-    const fresh = await liveManager.read({ artifact_id: artifactId, version: 'stage', _rkwargs: true });
+    const fresh = await liveManager.read({ artifact_id: artifactId, version: 'stage', silent: true, _rkwargs: true });
     return fresh?.manifest || artifactInfo?.manifest || {};
   };
 
@@ -2673,6 +2678,7 @@ const Edit: React.FC<EditProps> = ({ isCommenting }) => {
         // Already committed, just read the current state
         artifact = await artifactManager?.read({
           artifact_id: artifactId,
+          silent: true,
           _rkwargs: true
         });
       }
@@ -3544,6 +3550,7 @@ const Edit: React.FC<EditProps> = ({ isCommenting }) => {
             const existingManifest = (await liveManager.read({
               artifact_id: artifactId,
               version: 'stage',
+              silent: true,
               _rkwargs: true
             }))?.manifest || {};
             await liveManager.edit({
@@ -3623,7 +3630,7 @@ const Edit: React.FC<EditProps> = ({ isCommenting }) => {
                   const saving = `save the new checksum into ${rdfFileName}`;
                   // Saving is several calls that report a failure on the page and keep the text there
                   // unsaved, so it starts only once the server answers.
-                  ask('wait for the server before saving', () => liveManager.read({ artifact_id: artifactId, version: 'stage', _rkwargs: true }))
+                  ask('wait for the server before saving', () => liveManager.read({ artifact_id: artifactId, version: 'stage', silent: true, _rkwargs: true }))
                     .then(() => latestRef.current.handleSave(rdfFileNode, newRdfContent, { path: file.name, sha: fileSha256! }))
                     .then((saved) => saved
                       ? log.info(`${saving}: done`)
@@ -3772,6 +3779,7 @@ const Edit: React.FC<EditProps> = ({ isCommenting }) => {
       const { staging } = (await artifactManager.read({
         artifact_id: artifactId,
         version: 'stage',
+        silent: true,
         _rkwargs: true
       })) ?? {};
       const isThere = canRemoveFile(staging, filePath);
