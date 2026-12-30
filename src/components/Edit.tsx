@@ -884,10 +884,13 @@ const Edit: React.FC<EditProps> = ({ isCommenting }) => {
     }
   };
 
+  // Whatever this page reads for itself is `silent`. The server counts every address that it gives for a file of
+  // weights as a download, and a file that is carried over is read in many pieces.
+
   /** A file of a published version, to be copied into a new one without holding it in the browser. */
   const publishedFile = async (path: string, version?: string) => {
     const address = (): Promise<string> => keepTrying(() => liveManager.get_file({
-      artifact_id: artifactId, file_path: path, ...(version ? { version } : {}), _rkwargs: true,
+      artifact_id: artifactId, file_path: path, ...(version ? { version } : {}), silent: true, _rkwargs: true,
     }));
     const size = await keepTrying(() => sizeOfArtifactFile(liveManager, artifactId || '', path, version));
     if (size === null) throw new Error(`The server does not say how large ${path} is, so it was not copied.`);
@@ -1068,7 +1071,7 @@ const Edit: React.FC<EditProps> = ({ isCommenting }) => {
     // Once, and not for long: the others wait for it, and the review does without it.
     return answerWithin(20000, async (signal) => {
       const url = await liveManager.get_file({
-        artifact_id: artifactId, file_path: path, version: preparesNewVersion ? 'stage' : lastVersion ?? undefined, _rkwargs: true,
+        artifact_id: artifactId, file_path: path, version: preparesNewVersion ? 'stage' : lastVersion ?? undefined, silent: true, _rkwargs: true,
       }) as string;
       return requireFile(await fetch(url, { cache: 'no-store', signal })).text();
     });
@@ -1161,7 +1164,7 @@ const Edit: React.FC<EditProps> = ({ isCommenting }) => {
       publishedText = currentText;
       if (preparesNewVersion && rdfFile) {
         const yamlAt = (place: { version?: string }) => keepTrying(async () => {
-          const url = await liveManager.get_file({ artifact_id: artifactId, file_path: rdfFileName, ...place, _rkwargs: true }) as string;
+          const url = await liveManager.get_file({ artifact_id: artifactId, file_path: rdfFileName, ...place, silent: true, _rkwargs: true }) as string;
           return requireFile(await fetch(url, { cache: 'no-store' })).text();
         });
         publishedText = await yamlAt(lastVersion ? { version: lastVersion } : {});
@@ -1417,7 +1420,7 @@ const Edit: React.FC<EditProps> = ({ isCommenting }) => {
       if (!isTextFile(path)) continue;
       try {
         const url = await liveManager.get_file({
-          artifact_id: artifactId, file_path: path, version: lastVersion ?? undefined, _rkwargs: true,
+          artifact_id: artifactId, file_path: path, version: lastVersion ?? undefined, silent: true, _rkwargs: true,
         });
         const response = await fetch(url);
         if (response.ok) publishedBefore[path] = await response.text();
@@ -1511,14 +1514,14 @@ const Edit: React.FC<EditProps> = ({ isCommenting }) => {
         // There, and it was not before. Its bytes do not matter then.
         if (publishedBefore[path] === null) return '';
         const url = await liveManager.get_file({
-          artifact_id: artifactId, file_path: path, version: lastVersion ?? undefined, _rkwargs: true,
+          artifact_id: artifactId, file_path: path, version: lastVersion ?? undefined, silent: true, _rkwargs: true,
         });
         const response = await fetch(url);
         return response.ok ? await response.text() : null;
       },
       openPublished: async (path) => {
         const url = await liveManager.get_file({
-          artifact_id: artifactId, file_path: path, version: lastVersion ?? undefined, _rkwargs: true,
+          artifact_id: artifactId, file_path: path, version: lastVersion ?? undefined, silent: true, _rkwargs: true,
         });
         const response = await fetch(url);
         return response.ok ? await response.blob() : null;
@@ -1846,6 +1849,7 @@ const Edit: React.FC<EditProps> = ({ isCommenting }) => {
         artifact_id: artifactId || '',
         file_path: file.path,
         version: editVersion,
+        silent: true,
         _rkwargs: true
       });
       
@@ -2180,7 +2184,7 @@ const Edit: React.FC<EditProps> = ({ isCommenting }) => {
     const now = await ask<string | null>(async (signal) => {
       let url: string;
       try {
-        url = await liveManager.get_file({ artifact_id: artifactId, file_path: path, version: 'stage', _rkwargs: true });
+        url = await liveManager.get_file({ artifact_id: artifactId, file_path: path, version: 'stage', silent: true, _rkwargs: true });
       } catch (error) {
         // Gone from the server. Then there is nothing to overwrite.
         if (isMissingFileError(error)) return null;
@@ -2505,7 +2509,7 @@ const Edit: React.FC<EditProps> = ({ isCommenting }) => {
                 } else if (!rdfFile.content) {
                   // Not fetchFileContent: a load that hangs is shared by all who ask, so asking again does not help.
                   const fetchedContent = await ask(async (signal) => {
-                    const url = await liveManager.get_file({ artifact_id: artifactId, file_path: rdfFile.path, version: editVersion, _rkwargs: true });
+                    const url = await liveManager.get_file({ artifact_id: artifactId, file_path: rdfFile.path, version: editVersion, silent: true, _rkwargs: true });
                     return requireFile(await fetch(url, { signal })).text();
                   });
                   if (typeof fetchedContent === 'string') {
