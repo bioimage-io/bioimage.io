@@ -108,7 +108,7 @@ test('a new version carries a file of several gigabytes without holding it', asy
     const versions = [{ version: 'v0', created_at: 1 }];
     const w = window as any;
     const sizes: Record<string, number> = { 'rdf.yaml': yaml.length, 'big.bin': size, 'notes.txt': 5 };
-    w.__made = { versions, commits: [] as any[] };
+    w.__made = { versions, commits: [] as any[], asked: {} as Record<string, any[]> };
     w.__hyphaStore.setState({
       isLoggedIn: true, isConnected: true, user,
       server: { config: { user, workspace: 'made-up' }, getService: async () => { throw new Error('made up: none'); } },
@@ -119,7 +119,10 @@ test('a new version carries a file of several gigabytes without holding it', asy
         list_files: async ({ version, dir_path }: any) => (dir_path ? [] : Object.entries(version === 'stage' ? { ...sizes, ...(await (await fetch(`${to}/__stored`)).json()) } : sizes)
           .map(([name, bytes]) => ({ name, size: bytes, type: 'file', last_modified: 1 }))),
         list: async () => [],
-        get_file: async ({ file_path }: any) => `${to}/${file_path}`,
+        get_file: async ({ file_path, use_proxy, silent }: any) => {
+          (w.__made.asked[file_path] ??= []).push([use_proxy, silent]);
+          return `${to}/${file_path}`;
+        },
         put_file: async ({ file_path }: any) => `${to}/${file_path}`,
         put_file_start_multipart: async ({ file_path, part_count }: any) => ({ upload_id: 'u', parts: Array.from({ length: part_count }, (_, i) => ({ part_number: i + 1, url: `${to}/${file_path}?at=${i * 16 * 1024 * 1024}` })) }),
         put_file_complete_multipart: async () => ({}),
@@ -162,6 +165,11 @@ test('a new version carries a file of several gigabytes without holding it', asy
   const lengths = seen.reads.map((range) => { const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(range) ?? []; return Number(to) - Number(from) + 1; });
   expect(lengths.every((length) => length > 0 && length <= 16 * MB), 'every read is a small piece').toBe(true);
   expect(seen.mostOpen, 'reads at the same time').toBe(1);
+  // Its bytes come from the storage and not through the server, those of a small file as ever. None is a download.
+  const asked = await page.evaluate(() => (window as any).__made.asked as Record<string, any[]>);
+  const kinds = (name: string) => Array.from(new Set(asked[name].map((how) => JSON.stringify(how))));
+  expect(kinds('big.bin')).toEqual(['[false,true]']);
+  expect(kinds('notes.txt')).toEqual(['[null,true]']);
   // It was 560 MB for 2.5 GB, and nearly as much for 200 MB.
   expect(most - before, 'memory the copy needed, in MB').toBeLessThan(Math.max(900, SIZE / MB / 2));
 });

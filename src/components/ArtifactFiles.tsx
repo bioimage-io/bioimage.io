@@ -26,6 +26,7 @@ import {
 } from '@mui/icons-material';
 import { HYPHA_SERVER_URL } from '../config/hypha';
 import { isInternalArtifactFile } from '../utils/internalFiles';
+import { downloadAddress } from '../utils/urlHelpers';
 
 interface FileInfo {
   type: string;
@@ -176,10 +177,10 @@ const ArtifactFiles: React.FC<ArtifactFilesProps> = ({
     return false;
   };
 
-  const handleDownload = (fileName: string) => {
+  const handleDownload = (fileName: string, size: number) => {
     if (!alias) return;
     const downloadUrl = `${baseUrl}/${workspace}/artifacts/${alias}/files/${fileName}`;
-    window.open(downloadUrl, '_blank');
+    window.open(downloadAddress(downloadUrl, size), '_blank');
   };
 
   // Load files when expanded for the first time
@@ -333,7 +334,7 @@ const ArtifactFiles: React.FC<ArtifactFilesProps> = ({
                 {files.map((file, index) => (
                   <Box 
                     key={index}
-                    onClick={() => handleDownload(file.name)}
+                    onClick={() => handleDownload(file.name, file.size)}
                     sx={{ 
                       display: 'flex', 
                       alignItems: 'center', 

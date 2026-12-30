@@ -521,7 +521,7 @@ with tempfile.TemporaryDirectory() as td:
         async def list_children(self, *a, **kw):
             return []
 
-        async def get_file(self, artifact_id=None, file_path=None):
+        async def get_file(self, artifact_id=None, file_path=None, use_proxy=None, silent=False):
             return f"http://example.invalid/{file_path}"
 
         async def list_files(self, artifact_id=None, dir_path=None, stage=False, limit=None):
@@ -875,7 +875,10 @@ class _HashClient:
         return _Ctx()
 
 class _AM:
-    async def get_file(self, artifact_id=None, file_path=None): return "http://example.invalid/f"
+    asked = []
+    async def get_file(self, artifact_id=None, file_path=None, use_proxy=None, silent=False):
+        self.asked.append((file_path, use_proxy, silent))
+        return "http://example.invalid/f"
 
 import hashlib as _hl
 _payload = b"the stored bytes, streamed in several chunks"
@@ -883,6 +886,8 @@ _good = _hl.sha256(_payload).hexdigest()
 
 _probs = asyncio.run(um.verify_sha256(_AM(), "ws/a", {"weights.pt": _good}, _HashClient(_payload)))
 chk("a matching sha256 reports no problem", _probs == [], str(_probs))
+chk("the file is read from the storage and not through the server, and is not counted as a download",
+    _AM.asked == [("weights.pt", False, True)], str(_AM.asked))
 # The half that matters: it must FAIL when the bytes differ. Hashing in chunks is exactly where
 # a verifier stops discriminating, so this is asserted rather than assumed.
 _probs_bad = asyncio.run(um.verify_sha256(_AM(), "ws/a", {"weights.pt": "0" * 64}, _HashClient(_payload)))

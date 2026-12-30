@@ -50,7 +50,7 @@ import { canRemoveFile, isInPreparedVersion } from '../utils/preparedVersion';
 import { isInternalArtifactFile } from '../utils/internalFiles';
 import { BIOIMAGEIO_YAML, RDF_YAML, isRdfFileName, endsWithRdfFileName, detectRdfFileName, findRdfFile } from '../utils/rdfFile';
 import { HYPHA_SERVER_URL } from '../config/hypha';
-import { resolveTestReportUrl, extractFilePath } from '../utils/urlHelpers';
+import { downloadAddress, extractFilePath, isLargeFile, resolveTestReportUrl } from '../utils/urlHelpers';
 import { changeYaml } from '../utils/changeYaml';
 import { updateManifestSha256, updateRdfFileReference } from '../utils/sha-handling';
 import { logFailure } from '../utils/failureLog';
@@ -154,6 +154,7 @@ interface FileNode {
   isDirectory: boolean;
   children?: FileNode[];
   edited?: boolean;
+  /** As the server lists it. */
   fileSize?: number;
   /** The version in the address when it had been read. */
   readAt?: string;
@@ -889,11 +890,14 @@ const Edit: React.FC<EditProps> = ({ isCommenting }) => {
 
   /** A file of a published version, to be copied into a new one without holding it in the browser. */
   const publishedFile = async (path: string, version?: string) => {
-    const address = (): Promise<string> => keepTrying(() => liveManager.get_file({
-      artifact_id: artifactId, file_path: path, ...(version ? { version } : {}), silent: true, _rkwargs: true,
-    }));
     const size = await keepTrying(() => sizeOfArtifactFile(liveManager, artifactId || '', path, version));
     if (size === null) throw new Error(`The server does not say how large ${path} is, so it was not copied.`);
+    const address = (): Promise<string> => keepTrying(() => liveManager.get_file({
+      artifact_id: artifactId, file_path: path, ...(version ? { version } : {}),
+      silent: true,
+      // From the storage itself. The server would load every piece into its own memory.
+      ...(isLargeFile(size) ? { use_proxy: false } : {}), _rkwargs: true,
+    }));
     return remoteFile(size, address);
   };
 
@@ -1789,6 +1793,7 @@ const Edit: React.FC<EditProps> = ({ isCommenting }) => {
       const nodes: FileNode[] = visibleFiles.map((file: any) => ({
         name: file.name,
         path: file.name,
+        fileSize: file.size,
         isDirectory: file.type === 'directory',
         children: file.type === 'directory' ? [] : undefined,
       }));
@@ -3980,7 +3985,7 @@ const Edit: React.FC<EditProps> = ({ isCommenting }) => {
                     onClick={(e) => {
                       e.stopPropagation();
                       const downloadUrl = `${HYPHA_SERVER_URL}/bioimage-io/artifacts/${artifactId?.split('/').pop()}/files/${file.path}${editVersion && editVersion !== 'latest' ? `?version=${editVersion}` : ''}`;
-                      window.open(downloadUrl, '_blank');
+                      window.open(downloadAddress(downloadUrl, file.fileSize), '_blank');
                     }}
                     title="Download file"
                     aria-label="Download file"

@@ -1,6 +1,7 @@
 import npyjs from "npyjs";
 
 import { imjoyToTfjs, processForShow, inferImgAxesViaSpec, isImg2Img } from "./imgProcess";
+import { readAddress } from "./urlHelpers";
 
 export class ImagejJsController {
   constructor(ijObj) {
@@ -14,6 +15,7 @@ export class ImagejJsController {
 
   async viewFromUrl(url, inputSpec, outputSpec, type = "input") {
     console.log("View image from url: " + url);
+    const address = await readAddress(url);
     let fileName;
     if (url.endsWith("/content")) {
       fileName = url.split("/")[url.split("/").length - 2];
@@ -23,7 +25,7 @@ export class ImagejJsController {
     if (fileName.endsWith(".npy")) {
       let nj = new npyjs();
       // Add cache-busting parameter to prevent service worker caching issues
-      const cacheBustUrl = url + (url.includes('?') ? '&' : '?') + '_t=' + Date.now();
+      const cacheBustUrl = address + (address.includes('?') ? '&' : '?') + '_t=' + Date.now();
       const npyBuffer = await fetch(cacheBustUrl, {
         cache: 'no-store' // Prevent caching
       }).then((res) => res.arrayBuffer());
@@ -48,7 +50,7 @@ export class ImagejJsController {
       const imgsForShow = processForShow(tensor, imgAxes);
       await this.showImgs(imgsForShow, fileName);
     } else {
-      const resp = await fetch(url);
+      const resp = await fetch(address);
       if (!resp.ok) {
         throw new Error("Failed to load the image.");
       }

@@ -50,6 +50,40 @@ export const resolveHyphaUrl = (path: FileLike, resourceId: string, use_proxy: b
 };
 
 /**
+ * From this size on a file is fetched from the storage itself, by a redirect. The server would otherwise send all of
+ * it, with every other visitor waiting for the same processor.
+ *
+ * Not for small files: the redirect costs the server as much as they do. Browsers also keep what the server sends,
+ * such as the covers, but not what comes from the storage, because its address is a new one each time.
+ */
+const LARGE_FILE = 10 * 1024 * 1024;
+
+export const isLargeFile = (size: number | null | undefined): boolean => (size ?? 0) >= LARGE_FILE;
+
+/** The address that a file is downloaded from. The download is counted either way. */
+export const downloadAddress = (url: string, size: number | null | undefined): string =>
+  (isLargeFile(size) ? `${url}${url.includes('?') ? '&' : '?'}use_proxy=false` : url);
+
+/**
+ * The same choice for a file of the zoo that a page reads without knowing its size. The server is asked for that first,
+ * by the list of the folder. When it does not say, or the file lies elsewhere, the address stays as it is.
+ */
+export const readAddress = async (url: string): Promise<string> => {
+  const [path] = url.split('?');
+  if (!path.startsWith(`${HYPHA_SERVER_URL}/`) || !path.includes('/files/')) return url;
+  try {
+    const slash = path.lastIndexOf('/') + 1;
+    const response = await fetch(path.slice(0, slash));
+    const listed: { name: string; size?: number }[] = response.ok ? await response.json() : [];
+    const name = decodeURIComponent(path.slice(slash));
+    const size = listed.find((file) => file.name === name)?.size;
+    return isLargeFile(size) ? downloadAddress(path, size) : url;
+  } catch {
+    return url;
+  }
+};
+
+/**
  * Builds the URL for a model's test report from the dedicated test-report collection
  * (model-runner v1.13.2+). Reports live under bioimage-io/test-report-<modelId>/files/
  * published/ or staged/ depending on whether the artifact is in staging mode.

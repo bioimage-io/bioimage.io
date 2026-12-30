@@ -610,7 +610,11 @@ async def verify_sha256(am, artifact_id: str, declared: dict, client) -> list:
     for path in sorted(declared):
         want = declared[path]
         try:
-            url = await am.get_file(artifact_id=artifact_id, file_path=path)
+            # From the storage itself, by a signed address: the server would have to send all of it, on
+            # the one core that everybody shares. And this is a check, not a download to be counted.
+            url = await am.get_file(
+                artifact_id=artifact_id, file_path=path, use_proxy=False, silent=True
+            )
         except Exception as exc:
             problems.append(f"{path}: could not get a download url to verify it ({exc})")
             continue
