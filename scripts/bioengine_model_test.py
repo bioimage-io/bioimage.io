@@ -188,6 +188,57 @@ async def check_site_gpu(server, worker_service_id: str) -> str:
     )
 
 
+COLLECTIONS_URL = "https://hypha.aicell.io/bioimage-io/artifacts"
+
+# A list of models with fewer entries than this share of the test reports is called short. Only a
+# few reports belong to models that are no longer published.
+SHORT_LIST_SHARE = 0.9
+
+
+async def fetch_model_ids(client: httpx.AsyncClient) -> list:
+    """The ids of all published models, sorted.
+
+    Raises:
+        RuntimeError: If the list could not be read or has no models. A run over nothing would
+            end like a run in which everything went well.
+    """
+    response = await client.get(f"{COLLECTIONS_URL}/bioimage.io/children?limit=10000")
+    if response.status_code != 200:
+        raise RuntimeError(f"Failed to fetch model IDs: {response.status_code}")
+    model_ids = sorted(
+        item["id"].split("/")[1] for item in response.json() if item["type"] == "model"
+    )
+    if not model_ids:
+        raise RuntimeError("The list of models is empty, so nothing could be tested")
+
+    # Nobody knows how long the list should be, but each model keeps its test report.
+    try:
+        reports = await client.get(
+            f"{COLLECTIONS_URL}/test-reports/children?pagination=true&limit=1"
+        )
+        report_count = int(reports.json()["total"])
+        if report_count < 1:
+            raise ValueError("there are no test reports")
+    except Exception as e:
+        # A server in trouble can shorten the list and fail here as well, so this is no time to
+        # say nothing.
+        _announce(
+            "warning",
+            "The list of models could not be checked",
+            f"{len(model_ids)} models were listed. Whether that is all of them is not known, "
+            f"because the test reports could not be counted ({type(e).__name__}: {e}).",
+        )
+        return model_ids
+    if len(model_ids) < SHORT_LIST_SHARE * report_count:
+        _announce(
+            "warning",
+            "The list of models is short",
+            f"{len(model_ids)} models were listed, but there are {report_count} test reports. "
+            "Only the listed models are tested.",
+        )
+    return model_ids
+
+
 async def test_bmz_models(
     model_ids: Optional[List[str]] = None,
     reports_dir: Optional[Path] = None,
@@ -250,17 +301,8 @@ async def test_bmz_models(
 
     # Fetch all model IDs if not provided
     if model_ids is None:
-        url = "https://hypha.aicell.io/bioimage-io/artifacts/bioimage.io/children?limit=10000"
-        async with httpx.AsyncClient() as client:
-            response = await client.get(url)
-            if response.status_code != 200:
-                raise RuntimeError(f"Failed to fetch model IDs: {response.status_code}")
-            model_ids = [
-                item["id"].split("/")[1]
-                for item in response.json()
-                if item["type"] == "model"
-            ]
-            model_ids = sorted(model_ids)
+        async with httpx.AsyncClient(timeout=60) as client:
+            model_ids = await fetch_model_ids(client)
 
     # Initialize counters for overall statuses
     total_passed = 0
@@ -473,6 +515,23 @@ def clear_existing_test_reports(reports_dir: Path) -> None:
     print(f"Cleared {removed_count} existing JSON report file(s) in: {reports_dir}")
 
 
+def _announce(level: str, title: str, message: str) -> None:
+    """Show a message in the list of workflow runs and in the summary of this one.
+
+    Args:
+        level: ``notice`` or ``warning``, as GitHub Actions calls them.
+    """
+    print(f"::{level} title={title}::{message}")
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary_path:
+        icon = "⚠️" if level == "warning" else "⏭️"
+        try:
+            with open(summary_path, "a", encoding="utf-8") as f:
+                f.write(f"## {icon} {title}\n\n{message}\n\n")
+        except Exception as e:
+            print(f"Failed to write step summary: {e}", file=sys.stderr)
+
+
 def _announce_skip(message: str) -> None:
     """Surface a skipped run in the GitHub Actions UI without failing the job.
 
@@ -480,14 +539,7 @@ def _announce_skip(message: str) -> None:
     be silent either: a site that has been down for a week should be visible
     from the run list rather than only from the log.
     """
-    print(f"::notice title=Nightly model testing skipped::{message}")
-    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
-    if summary_path:
-        try:
-            with open(summary_path, "a", encoding="utf-8") as f:
-                f.write(f"## ⏭️ Nightly model testing skipped\n\n{message}\n\n")
-        except Exception as e:
-            print(f"Failed to write step summary: {e}", file=sys.stderr)
+    _announce("notice", "Nightly model testing skipped", message)
 
 
 def main():
