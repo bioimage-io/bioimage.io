@@ -1860,6 +1860,7 @@ const Edit: React.FC<EditProps> = ({ isCommenting }) => {
         file_path: file.path,
         version: editVersion,
         silent: true,
+        ...(isLargeFile(file.fileSize) ? { use_proxy: false } : {}),
         _rkwargs: true
       });
       

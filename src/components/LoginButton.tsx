@@ -139,6 +139,8 @@ export default function LoginButton({ className = '', variant = 'button' }: Logi
       try {
         const collection = await artifactManager.read({
           artifact_id: 'bioimage-io/bioimage.io',
+          // Not a visit to the collection. This runs on every page.
+          silent: true,
           _rkwargs: true,
         });
         const canReview = getIsReviewer(user, collection.config);

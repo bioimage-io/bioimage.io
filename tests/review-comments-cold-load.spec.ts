@@ -577,3 +577,18 @@ test('12. a reconnect does not wipe a half-written edit', async ({ page }) => {
   await expect(editor, 'the edit draft was destroyed by a reconnect')
     .toHaveValue('half-written edit draft');
 });
+
+test('13. a connection that is away for long does not wipe the thread or a half-written reply', async ({ page }) => {
+  test.setTimeout(120000);
+  await openWarmThread(page);
+  await page.getByRole('button', { name: 'Reply' }).click();
+  const replyBox = page.getByPlaceholder('Write a reply...');
+  await replyBox.fill('half-written reply draft');
+
+  await page.evaluate(() => { (window as any).__hyphaStore.setState({ artifactManager: null }); });
+  // Longer than the page waits before it calls a thread that never came unreachable.
+  await page.waitForTimeout(17000);
+  await expect(page.getByText('Comments could not be loaded', { exact: false })).toHaveCount(0);
+  await expect(postedBodies(page, SEEDED.content).first()).toBeVisible();
+  await expect(replyBox).toHaveValue('half-written reply draft');
+});

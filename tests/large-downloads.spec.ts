@@ -11,7 +11,7 @@ import { npyOfChannels, openModel, RDF } from './madeUpRun';
 
 test.use({ serviceWorkers: 'block', viewport: { width: 1440, height: 900 } });
 
-const FILES = [{ name: 'weights.pt', size: 50e6 }, { name: 'rdf.yaml', size: 2000 }].map((file) => ({ ...file, type: 'file', last_modified: 1 }));
+const FILES = [{ name: 'weights.pt', size: 50e6 }, { name: 'rdf.yaml', size: 2000 }, { name: 'graph.json', size: 30e6 }].map((file) => ({ ...file, type: 'file', last_modified: 1 }));
 const RECORD = {
   id: 'bioimage-io/made-up-model', alias: 'made-up-model', type: 'model', versions: [{ version: 'v0', created_at: 1 }], config: {}, staging: null,
   manifest: { type: 'model', name: 'Made up', description: 'x', version: '0.1.0', covers: [], tags: [] },
@@ -38,10 +38,10 @@ test('on the page of a model', async ({ page }) => {
   await page.evaluate(() => { window.location.hash = '/artifacts/made-up-model'; });
   await page.getByText('Files', { exact: true }).first().click({ timeout: 60000 });
   for (const { name } of FILES) await page.getByText(name, { exact: true }).click({ timeout: 30000 });
-  expect(await opened(page)).toEqual(['weights.pt?use_proxy=false', 'rdf.yaml']);
+  expect(await opened(page)).toEqual(['weights.pt?use_proxy=false', 'rdf.yaml', 'graph.json?use_proxy=false']);
 });
 
-test('on the edit page', async ({ page }) => {
+test('on the edit page, also for a file that is opened there', async ({ page }) => {
   await start(page);
   await page.evaluate(({ record, files }) => {
     const user = { id: 'nobody', email: 'nobody@example.invalid', is_anonymous: false };
@@ -49,9 +49,12 @@ test('on the edit page', async ({ page }) => {
       isLoggedIn: true, isConnected: true, user,
       server: { config: { user, workspace: 'made-up' }, getService: async () => { throw new Error('made up: none'); } },
       artifactManager: {
-        read: async ({ artifact_id }: any) => (artifact_id === record.id ? { ...record, created_by: user.id, _permissions: { [user.id]: '*' } } : { config: { permissions: {} } }),
+        read: async ({ artifact_id, silent }: any) => ((window as any).__reads = [...((window as any).__reads ?? []), [artifact_id, silent]]) && (artifact_id === record.id ? { ...record, created_by: user.id, _permissions: { [user.id]: '*' } } : { config: { permissions: {} } }),
         list_files: async ({ dir_path }: any) => (dir_path ? [] : files), list: async () => [],
-        get_file: async () => { throw new Error('made up: not there'); },
+        get_file: async ({ file_path, use_proxy }: any) => {
+          (window as any).__files = { ...(window as any).__files, [file_path]: use_proxy };
+          throw new Error('made up: not there');
+        },
       },
     });
     window.location.hash = `/edit/${encodeURIComponent(record.id)}`;
@@ -61,6 +64,13 @@ test('on the edit page', async ({ page }) => {
     await row.hover({ timeout: 60000 });
     await row.getByRole('button', { name: 'Download file' }).click();
   }
+  await page.getByText('graph.json', { exact: true }).last().click();
+  await expect.poll(() => page.evaluate(() => (window as any).__files)).toMatchObject({ 'graph.json': false, 'rdf.yaml': undefined });
+  // None of it is a visit, neither to the model nor to the collection.
+  const reads: [string, boolean | undefined][] = await page.evaluate(() => (window as any).__reads);
+  expect(reads.map(([id]) => id)).toContain('bioimage-io/bioimage.io');
+  expect(reads.filter(([, silent]) => !silent)).toEqual([]);
+
   const [large, small] = await opened(page);
   expect(large).toMatch(/^weights\.pt\?(version=[^&]+&)?use_proxy=false$/);
   expect(small).toMatch(/^rdf\.yaml(\?version=[^&]+)?$/);

@@ -511,14 +511,16 @@ const Comments: React.FC<CommentsProps> = ({
   useEffect(() => {
     if (artifactManager) return;
     const timer = setTimeout(() => {
-      if (!artifactManager) {
+      // A thread that is on the screen stays there, with every half-written reply in it.
+      if (loadedFor.current !== artifactId) {
         setIsLoading(false);
         setLoadError('Comments could not be loaded, because this page is not connected to the '
           + 'server. Reload the page, and sign in if you are not already.');
       }
     }, 15000);
     return () => clearTimeout(timer);
-  }, [artifactManager]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [artifactId, artifactManager]);
 
   const loadComments = async () => {
     // Still connecting. `isLoading` deliberately stays true: this IS loading, and the effect
