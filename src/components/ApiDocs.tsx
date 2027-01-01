@@ -1173,13 +1173,13 @@ if __name__ == "__main__":
                               <td className="p-1"><code>version</code></td>
                               <td className="p-1">string</td>
                               <td className="p-1"></td>
-                              <td className="p-1">Version or "draft"/"stage"</td>
+                              <td className="p-1">Name of a published version. For a draft use <code>stage</code></td>
                             </tr>
                             <tr className="border-b">
                               <td className="p-1"><code>stage</code></td>
                               <td className="p-1">boolean</td>
                               <td className="p-1"></td>
-                              <td className="p-1">Create as staged version</td>
+                              <td className="p-1">true creates a draft, published only after review</td>
                             </tr>
                             <tr>
                               <td className="p-1"><code>overwrite</code></td>
@@ -1603,7 +1603,7 @@ if __name__ == "__main__":
               {/* create method */}
               <details className="border rounded-lg p-4">
                 <summary className="font-medium text-gray-900 cursor-pointer">
-                  create(parent_id, type, manifest, alias?, config?, version?)
+                  create(parent_id, type, manifest, alias?, config?, version?, stage?)
                 </summary>
                 <div className="mt-4 space-y-2 text-sm">
                   <p className="text-gray-600">Creates a new artifact in the collection.</p>
@@ -1615,7 +1615,8 @@ if __name__ == "__main__":
                       <li><code className="font-mono">manifest</code> - Metadata object with name, description, authors, etc.</li>
                       <li><code className="font-mono">alias</code> - Custom ID or pattern like <code>{`{animal_adjective}-{animal}`}</code></li>
                       <li><code className="font-mono">config</code> - Additional configuration (e.g., publish_to settings)</li>
-                      <li><code className="font-mono">version</code> - Version identifier or "draft"/"stage"</li>
+                      <li><code className="font-mono">version</code> - Name of a published version. For a draft use <code className="font-mono">stage</code></li>
+                      <li><code className="font-mono">stage</code> - true creates a draft, published only after review</li>
                     </ul>
                   </div>
                 </div>
@@ -1850,7 +1851,7 @@ async def main():
             "tags": ["test", "demo"]
         },
         alias="{animal_adjective}-{animal}",  # Auto-generate name
-        version="draft"
+        stage=True  # a draft, published only after review
     )
     print(f"\\nCreated new model: {new_model['id']}")
     
@@ -1928,7 +1929,7 @@ async function main() {
             tags: ["test", "demo"]
         },
         alias: "{animal_adjective}-{animal}",  // Auto-generate name
-        version: "draft",
+        stage: true,  // a draft, published only after review
         _rkwargs: true
     });
     console.log(\`\\nCreated new model: \${newModel.id}\`);
@@ -2051,7 +2052,7 @@ main().catch(console.error);`}
                   <li><strong>Published:</strong> Final version, publicly available and immutable</li>
                 </ul>
                 <p className="mt-2">
-                  Use <code>version="draft"</code> when creating, then update status to "in-review" when ready.
+                  Use <code>stage=True</code> when creating, then set the status to "in-review" when ready.
                 </p>
               </div>
             </details>
