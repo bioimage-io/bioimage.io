@@ -195,6 +195,8 @@ const corpusLoader = createCorpusLoader({
   reportAliasToModelAlias,
 });
 
+let latestFetch = 0;
+
 export const useHyphaStore = create<HyphaState>((set, get) => ({
   client: hyphaWebsocketClient,
   server: null,
@@ -711,6 +713,10 @@ export const useHyphaStore = create<HyphaState>((set, get) => ({
     }
   },
   fetchResource: async (id: string, version?: string) => {
+    latestFetch += 1;
+    const thisFetch = latestFetch;
+    // Somebody has gone on to another record. An answer that comes late is not for the page they are on.
+    const isOutdated = () => latestFetch !== thisFetch;
     set({ isLoading: true, selectedResource: null, error: null });
     try {
       // Split on the FIRST slash only. A plain `split('/')` silently dropped
@@ -723,13 +729,16 @@ export const useHyphaStore = create<HyphaState>((set, get) => ({
       const url = `${HYPHA_SERVER_URL}/${workspace}/artifacts/${artifactName}` + (version ? `?version=${version}` : '');
 
       const response = await fetch(url);
+      if (isOutdated()) return;
       if (!response.ok) {
         throw new Error(`Failed to fetch artifact: ${artifactName} ${version ? `version: ${version}` : ''}`);
       }
 
       const data = await response.json();
+      if (isOutdated()) return;
       set({ selectedResource: data, isLoading: false });
     } catch (error) {
+      if (isOutdated()) return;
       console.error('Error fetching artifact:', error);
       set({
         isLoading: false,

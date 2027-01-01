@@ -8,6 +8,9 @@ import { ReviewChecklistState } from '../hooks/useReviewChecklist';
 import { AuthorDisplay, authorDisplay, authorInitials, captureName } from '../utils/commentAuthor';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { isMissingFileError } from '../utils/commentThread';
+
+export { isMissingFileError };
 
 interface CommentsProps {
   artifactId: string;
@@ -331,54 +334,6 @@ const CommentItem: React.FC<{
     </div>
   );
 };
-
-/**
- * Whether an error thrown by `get_file` means the file is simply not in the artifact yet,
- * as opposed to a failure that leaves the thread unknown.
- *
- * It has to be decided from the message, because the artifact manager raises one
- * `RemoteException` type for everything. Measured against the live service (hypha 0.21.136) on
- * 2026-12-15, a missing file raises a 2019-character message carrying BOTH of these:
- *
- *   botocore.exceptions.ClientError: An error occurred (404) when calling the HeadObject
- *       operation: Not Found
- *   FileNotFoundError: File 'comments.json' does not exist in the artifact.
- *
- * while a readable file returns a URL and does not throw at all.
- *
- * BOTH HALVES ARE REQUIRED, and that is the whole point rather than belt and braces. The
- * server maps the HeadObject probe to that FileNotFoundError inside a bare
- * `except ClientError:`, so EVERY botocore client error arrives with the same final line: a
- * 403 from expired or rotated S3 credentials, a 500 InternalError, a 503 SlowDown once
- * botocore's own retries are exhausted. Keying on the FileNotFoundError tail alone would
- * classify all of those as "no comments yet", draw an empty thread with a working composer,
- * and let the next post replace the file. That is precisely the data loss this whole change
- * exists to stop, merely moved from the fetch to the HeadObject. Only the botocore status
- * line distinguishes them, so it has to be consulted.
- *
- * Matching on the lowercased message is the convention already used for artifact-manager
- * errors elsewhere here (see `withStageRetry` in components/colab/datasetApi.ts).
- *
- * It errs toward "something went wrong", deliberately and in the only safe direction. A
- * failure misread as an absence loses comments other people wrote. An absence misread as a
- * failure only asks the first commenter on a fresh model to reload. So if the message ever
- * stops carrying the botocore line, this returns false and the first comment on an empty
- * thread is refused until the matcher is updated. That is a worse first-comment experience
- * and not a loss of anyone's work, which is the trade this is meant to make.
- */
-export function isMissingFileError(error: unknown): boolean {
-  const message = String((error as Error)?.message ?? error).toLowerCase();
-  if (!message) return false;
-  // The server said, in words, that the artifact does not hold this path.
-  const saysAbsentFromArtifact = message.includes('does not exist in the artifact');
-  // And the underlying object-store probe really was a not-found, rather than a 403 or a 5xx
-  // that the server funnelled into the same FileNotFoundError.
-  const probeWasNotFound =
-    message.includes('(404)') ||
-    message.includes('not found') ||
-    message.includes('nosuchkey');
-  return saysAbsentFromArtifact && probeWasNotFound;
-}
 
 /** What somebody has under way about one model. */
 interface Underway {

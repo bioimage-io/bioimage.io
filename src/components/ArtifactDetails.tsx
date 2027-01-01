@@ -69,9 +69,12 @@ function aliasOfArtifactId(value: string | null | undefined): string {
 // score (see the effect in ArtifactDetails), replacing the former consolidated
 // inference-report artifact.
 
-const ArtifactDetails = () => {
+const ArtifactPage = () => {
   const { id, version } = useParams<{ id: string; version?: string }>();
-  const { selectedResource, fetchResource, isLoading, error, user, isLoggedIn, artifactManager } = useHyphaStore();
+  // Until this page has asked for its own record, the store holds the one of the page before.
+  const [hasAsked, setHasAsked] = useState(!id);
+  const { selectedResource: recordInStore, fetchResource, isLoading, error, user, isLoggedIn, artifactManager } = useHyphaStore();
+  const selectedResource = hasAsked ? recordInStore : null;
   const [documentation, setDocumentation] = useState<string | null>(null);
   const [documentationFailure, setDocumentationFailure] = useState<string | null>(null);
   const [documentationTry, setDocumentationTry] = useState(0);
@@ -307,22 +310,8 @@ const ArtifactDetails = () => {
     if (lastFetched.current === key) return;
     lastFetched.current = key;
     fetchResource(resolved.artifactId, target);
+    setHasAsked(true);
   }, [id, version, editRights, fetchResource]);
-
-  // Tear down the warm model-runner when navigating to a different model. The
-  // route is not keyed by id, so this component re-renders (not remounts) on
-  // navigation. Without this reset the persisted ImageJ window would stay bound
-  // to the previous model's container and runner state.
-  useEffect(() => {
-    setShowModelRunner(false);
-    setRunnerMounted(false);
-    setCurrentContainerId(null);
-    setContainerHeight('400px');
-    // The previous record's viewer window is gone with the runner above, so the prefetch must
-    // stop believing one is open. Left set, the next record would never prefetch at all.
-    setViewerWindowReady(false);
-    setRunnerSide('left');
-  }, [id]);
 
   // Bring the viewer into the window when the runner is opened for the first time. It only starts
   // while it can be seen, see runnerLayout.ts. The controls go to the top and not the viewer, so
@@ -336,9 +325,6 @@ const ArtifactDetails = () => {
     // Only on opening: later the page is the visitor's to scroll.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showModelRunner]);
-
-  // The source of the model before is not the source of this one.
-  useEffect(() => { setIsRdfDialogOpen(false); }, [id]);
 
   // Staged only for somebody who may see a draft. The fetch above gives everybody else the published
   // model on a staged address, and that must not be labelled as unpublished.
@@ -381,6 +367,7 @@ const ArtifactDetails = () => {
 
   // Fetch compatibility data and test report for model artifacts
   useEffect(() => {
+    let isGone = false;
     const fetchCompatibilityData = async () => {
       if (selectedResource?.manifest?.type !== 'model') {
         return;
@@ -396,6 +383,7 @@ const ArtifactDetails = () => {
       try {
         setIsLoadingCompatibility(true);
         setCompatibilityError(null);
+        setCompatibilityData(null);
 
         const compatibilityUrl = `https://bioimage-io.github.io/collection/reports/bioimage-io/${artifactAlias}/${versionString}/summary.json`;
         const response = await fetch(compatibilityUrl);
@@ -405,6 +393,7 @@ const ArtifactDetails = () => {
         }
 
         const data = await response.json();
+        if (isGone) return;
         setCompatibilityData(data);
 
         // Build partner icon map from compatibility data
@@ -426,10 +415,11 @@ const ArtifactDetails = () => {
           setPartnerIcons(iconMap);
         }
       } catch (error) {
+        if (isGone) return;
         console.error('Failed to fetch compatibility data:', error);
         setCompatibilityError(error instanceof Error ? error.message : 'Failed to load compatibility data');
       } finally {
-        setIsLoadingCompatibility(false);
+        if (!isGone) setIsLoadingCompatibility(false);
       }
     };
 
@@ -465,6 +455,7 @@ const ArtifactDetails = () => {
 
     fetchCompatibilityData();
     fetchTestReport();
+    return () => { isGone = true; };
   }, [selectedResource?.id, selectedResource?.manifest?.type, version, latestVersion]);
 
   // Derive the BioEngine inference-check status from the model's test-report
@@ -852,7 +843,7 @@ const ArtifactDetails = () => {
     };
   }, []);
 
-  if (isLoading) {
+  if (isLoading || !hasAsked) {
     return <ArtifactDetailsSkeleton />;
   }
 
@@ -2619,6 +2610,12 @@ const ArtifactDetails = () => {
       </div>
     </div>
   );
+};
+
+/** A page of its own for each record, so that nothing of the one before can stay on it. */
+const ArtifactDetails = () => {
+  const { id } = useParams<{ id: string }>();
+  return <ArtifactPage key={id} />;
 };
 
 export default ArtifactDetails;

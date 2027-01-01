@@ -68,6 +68,6 @@ describe('a viewer that starts below the window', () => {
 
   it('is brought into view on opening, and the side starts over with another model', () => {
     expect(page()).toMatch(/viewerIsOutOfView\([^;]*\)\) \{\s*runnerPanelRef\.current\?\.scrollIntoView/);
-    expect(page()).toMatch(/setRunnerSide\('left'\);\s*\}, \[id\]\);/);
+    expect(page()).toContain('<ArtifactPage key={id} />');
   });
 });

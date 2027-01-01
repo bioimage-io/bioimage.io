@@ -11,8 +11,7 @@
 // The reason is also appended to the model's comment thread (comments.json),
 // matching "state a reason for deletion in the comments".
 
-import { v4 as uuidv4 } from 'uuid';
-import { Comment, CommentsData } from '../types/comments';
+import { appendComment } from './commentThread';
 import { RoleUser } from './roles';
 
 export interface DeletionRequest {
@@ -29,52 +28,6 @@ export function getDeletionRequest(artifact: any): DeletionRequest | null {
     return r as DeletionRequest;
   }
   return null;
-}
-
-// Append an entry to comments.json (best-effort). The artifact must already be
-// in staging (the caller stages it first).
-async function appendComment(
-  artifactManager: any,
-  artifactId: string,
-  content: string,
-  user: RoleUser,
-): Promise<void> {
-  let comments: Comment[] = [];
-  try {
-    const url = await artifactManager.get_file({
-      artifact_id: artifactId,
-      file_path: 'comments.json',
-      version: 'stage',
-      _rkwargs: true,
-    });
-    const resp = await fetch(url);
-    if (resp.ok) {
-      const data: CommentsData = await resp.json();
-      comments = data.comments || [];
-    }
-  } catch {
-    // No comments yet — start a fresh thread.
-  }
-
-  comments.push({
-    id: uuidv4(),
-    content,
-    userId: user.id,
-    userName: user.email || user.id,
-    createdAt: new Date().toISOString(),
-  });
-
-  const body: CommentsData = { comments, lastUpdated: new Date().toISOString() };
-  const putUrl = await artifactManager.put_file({
-    artifact_id: artifactId,
-    file_path: 'comments.json',
-    _rkwargs: true,
-  });
-  await fetch(putUrl, {
-    method: 'PUT',
-    body: JSON.stringify(body, null, 2),
-    headers: { 'Content-Type': '' }, // s3 presigned-url workaround (see Comments.tsx)
-  });
 }
 
 /**
@@ -163,9 +116,6 @@ export async function declineDeletion(
     _rkwargs: true,
   });
 
-  try {
-    await appendComment(artifactManager, artifact.id, `↩️ Deletion request declined: ${trimmed}`, user);
-  } catch (e) {
-    console.error('Failed to append deletion-decline comment:', e);
-  }
+  // The reason is kept nowhere else, so a failure is shown. Pressing the button again does no harm.
+  await appendComment(artifactManager, artifact.id, `↩️ Deletion request declined: ${trimmed}`, user);
 }
