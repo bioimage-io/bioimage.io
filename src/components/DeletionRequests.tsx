@@ -116,6 +116,8 @@ const DeletionRequests: React.FC = () => {
     setDeleting(true);
     setError(null);
     try {
+      // Its test report may stay behind in the collection of the reports, where this page may not delete. Reports without
+      // a model are looked for every day and removed by hand.
       await artifactManager.delete({
         artifact_id: target.id,
         delete_files: true,

@@ -354,6 +354,8 @@ const MyArtifacts: React.FC = () => {
         });
       } else {
         // Artifact has no published versions - delete it entirely
+        // Its test report may stay behind in the collection of the reports, where this page may not delete. Reports
+        // without a model are looked for every day and removed by hand.
         await artifactManager.delete({
           artifact_id: artifactToDelete.id,
           delete_files: true,
